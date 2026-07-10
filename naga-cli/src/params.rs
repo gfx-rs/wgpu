@@ -91,6 +91,22 @@ pub fn build_parameters(args: &Args) -> anyhow::Result<Parameters<'static>> {
     params.compact = args.compact || args.before_compaction.is_some();
     params.capabilities = args.capabilities;
 
+    // Apply CommonBackendOptions (fake_missing_bindings, force_loop_bounding,
+    // ray_query_initialization_tracking) to the three backends that embed it.
+    params.spv_out.common = args.common.clone();
+    params.msl.common = args.common.clone();
+    params.hlsl.common = args.common.clone();
+
+    // Apply --zero-initialize-workgroup-memory to all four backends.
+    if let Some(mode) = args.zero_initialize_workgroup_memory {
+        params.spv_out.zero_initialize_workgroup_memory = mode;
+        params.msl.zero_initialize_workgroup_memory = mode;
+        params.hlsl.zero_initialize_workgroup_memory = mode;
+        params.glsl.zero_initialize_workgroup_memory = mode;
+    }
+
+    // Bespoke overrides for fields in CommonBackendOptions that have their own CLI flags
+    // (--task-limits, --validate-mesh-output). These run AFTER the .common copy so they win.
     params.spv_out.common.mesh_shader_primitive_indices_clamp = args.validate_mesh_output;
     params.spv_out.common.task_dispatch_limits = args.task_limits;
     params.msl.common.mesh_shader_primitive_indices_clamp = args.validate_mesh_output;
