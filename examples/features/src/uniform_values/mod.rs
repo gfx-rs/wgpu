@@ -211,7 +211,7 @@ impl WgpuContext {
         let surface_config = surface
             .get_default_config(&adapter, size.width, size.height)
             .unwrap();
-        surface.configure(&device, &surface_config);
+        surface.configure(&device, &surface_config, Default::default());
 
         // (5)
         WgpuContext {
@@ -230,7 +230,8 @@ impl WgpuContext {
     fn resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {
         self.surface_config.width = new_size.width;
         self.surface_config.height = new_size.height;
-        self.surface.configure(&self.device, &self.surface_config);
+        self.surface
+            .configure(&self.device, &self.surface_config, Default::default());
     }
 }
 
@@ -405,18 +406,22 @@ impl ApplicationHandler<UniformAction> for App {
                     CurrentSurfaceTexture::Suboptimal(texture) => {
                         drop(texture);
 
-                        wgpu_ctx
-                            .surface
-                            .configure(&wgpu_ctx.device, &wgpu_ctx.surface_config);
+                        wgpu_ctx.surface.configure(
+                            &wgpu_ctx.device,
+                            &wgpu_ctx.surface_config,
+                            Default::default(),
+                        );
                         if let Some(window) = &self.window {
                             window.request_redraw();
                         }
                         return;
                     }
                     CurrentSurfaceTexture::Outdated => {
-                        wgpu_ctx
-                            .surface
-                            .configure(&wgpu_ctx.device, &wgpu_ctx.surface_config);
+                        wgpu_ctx.surface.configure(
+                            &wgpu_ctx.device,
+                            &wgpu_ctx.surface_config,
+                            Default::default(),
+                        );
                         if let Some(window) = &self.window {
                             window.request_redraw();
                         }
@@ -430,9 +435,11 @@ impl ApplicationHandler<UniformAction> for App {
                             .instance
                             .create_surface(wgpu_ctx.window.clone())
                             .unwrap();
-                        wgpu_ctx
-                            .surface
-                            .configure(&wgpu_ctx.device, &wgpu_ctx.surface_config);
+                        wgpu_ctx.surface.configure(
+                            &wgpu_ctx.device,
+                            &wgpu_ctx.surface_config,
+                            Default::default(),
+                        );
                         if let Some(window) = &self.window {
                             window.request_redraw();
                         }
