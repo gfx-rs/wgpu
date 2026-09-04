@@ -378,6 +378,9 @@ surface_configuration! {
         ///
         /// [VK_NV_low_latency2]: https://registry.khronos.org/vulkan/specs/latest/man/html/VK_NV_low_latency2.html
         pub swapchain_create_chain: Option<PnextChain>,
+        /// Caller-provided flags to include in [`vk::SwapchainCreateFlagsKHR`] when
+        /// creating the swapchain.
+        pub swapchain_create_flags: vk::SwapchainCreateFlagsKHR,
     }
 }
 
