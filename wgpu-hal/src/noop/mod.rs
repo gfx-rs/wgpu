@@ -165,6 +165,10 @@ pub fn adapter_info() -> wgt::AdapterInfo {
     wgt::AdapterInfo {
         name: String::from("noop wgpu backend"),
         driver: String::from("wgpu"),
+        queue_families: vec![wgt::QueueFamilyInfo {
+            capabilities: wgt::QueueFlags::all(),
+            num_queues: 1,
+        }],
         ..wgt::AdapterInfo::new(wgt::DeviceType::Cpu, wgt::Backend::Noop)
     }
 }

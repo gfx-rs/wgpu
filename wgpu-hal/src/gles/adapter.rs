@@ -188,6 +188,10 @@ impl super::Adapter {
             name: renderer_orig,
             vendor: vendor_id,
             driver_info: version,
+            queue_families: vec![wgt::QueueFamilyInfo {
+                capabilities: wgt::QueueFlags::all(),
+                num_queues: 1,
+            }],
             ..wgt::AdapterInfo::new(inferred_device_type, wgt::Backend::Gl)
         }
     }

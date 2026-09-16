@@ -2496,7 +2496,7 @@ impl super::Instance {
             vk::PhysicalDeviceType::CPU => wgt::DeviceType::Cpu,
             _ => wgt::DeviceType::Other,
         };
-        let info = wgt::AdapterInfo {
+        let mut info = wgt::AdapterInfo {
             name: {
                 phd_capabilities
                     .properties
@@ -2621,6 +2621,34 @@ impl super::Instance {
             log::debug!("The first queue only exposes {queue_flags:?}");
             return None;
         }
+
+        info.queue_families = queue_families
+            .iter()
+            .map(|family| {
+                let mut capabilities = wgt::QueueFlags::empty();
+                capabilities.set(
+                    wgt::QueueFlags::GRAPHICS,
+                    family.queue_flags.contains(vk::QueueFlags::GRAPHICS),
+                );
+                capabilities.set(
+                    wgt::QueueFlags::COMPUTE,
+                    family.queue_flags.contains(vk::QueueFlags::COMPUTE),
+                );
+                // Graphics and compute families support transfer without having to report it.
+                capabilities.set(
+                    wgt::QueueFlags::TRANSFER,
+                    family.queue_flags.intersects(
+                        vk::QueueFlags::TRANSFER
+                            | vk::QueueFlags::GRAPHICS
+                            | vk::QueueFlags::COMPUTE,
+                    ),
+                );
+                wgt::QueueFamilyInfo {
+                    capabilities,
+                    num_queues: family.queue_count,
+                }
+            })
+            .collect();
 
         let (available_features, mut downlevel_flags) = phd_features.to_wgpu(
             &self.shared.raw,
@@ -2766,7 +2794,6 @@ impl super::Instance {
         let adapter = super::Adapter {
             raw: phd,
             instance: Arc::clone(&self.shared),
-            //queue_families,
             known_memory_flags: vk::MemoryPropertyFlags::DEVICE_LOCAL
                 | vk::MemoryPropertyFlags::HOST_VISIBLE
                 | vk::MemoryPropertyFlags::HOST_COHERENT
