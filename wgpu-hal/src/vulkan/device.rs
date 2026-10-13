@@ -444,6 +444,7 @@ impl super::Device {
         let raw = self.create_vk_image(
             desc,
             vk::ImageTiling::OPTIMAL,
+            vk::ImageCreateFlags::empty(),
             external_memory_image_create_info,
             None,
         )?;
@@ -466,13 +467,20 @@ impl super::Device {
     }
 
     /// Compute the parameters for creating a [`vk::Image`] within [`Self::create_vk_image`].
+    ///
+    /// # Panics
+    ///
+    /// If `extra_flags` contains flags other than [`vk::ImageCreateFlags::ALIAS`].
     fn vk_image_params(
         &self,
         desc: &crate::TextureDescriptor,
         tiling: vk::ImageTiling,
+        extra_flags: vk::ImageCreateFlags,
         external_memory: bool,
     ) -> VkImageParams {
-        let mut raw_flags = vk::ImageCreateFlags::empty();
+        assert!((extra_flags & !vk::ImageCreateFlags::ALIAS).is_empty());
+
+        let mut raw_flags = extra_flags;
         if desc.dimension == wgt::TextureDimension::D3
             && desc.usage.contains(wgt::TextureUses::COLOR_TARGET)
         {
@@ -531,16 +539,27 @@ impl super::Device {
     ///
     /// This is the lowest-level image creation helper, used by various other image creation
     /// paths. It does not allocate or bind memory.
+    ///
+    /// # Panics
+    ///
+    /// If `extra_flags` contains flags other than [`vk::ImageCreateFlags::ALIAS`].
     fn create_vk_image(
         &self,
         desc: &crate::TextureDescriptor,
         tiling: vk::ImageTiling,
+        extra_flags: vk::ImageCreateFlags,
         external_memory_image_create_info: Option<&mut vk::ExternalMemoryImageCreateInfo>,
         drm_modifier_info: Option<&mut vk::ImageDrmFormatModifierExplicitCreateInfoEXT>,
     ) -> Result<vk::Image, crate::DeviceError> {
+        assert!((extra_flags & !vk::ImageCreateFlags::ALIAS).is_empty());
+
         let copy_size = desc.copy_extent();
-        let params =
-            self.vk_image_params(desc, tiling, external_memory_image_create_info.is_some());
+        let params = self.vk_image_params(
+            desc,
+            tiling,
+            extra_flags,
+            external_memory_image_create_info.is_some(),
+        );
 
         let mut vk_info = vk::ImageCreateInfo::default()
             .flags(params.flags)
@@ -715,6 +734,14 @@ impl super::Device {
                 ash::khr::external_memory_fd::NAME,
             ))?;
 
+        // Setting ALIAS_BIT here should be redundant:
+        //
+        // > If the pNext chain includes a `VkExternalMemoryImageCreateInfo` [...] structure
+        // > whose `handleTypes` member is not 0, it is as if `VK_IMAGE_CREATE_ALIAS_BIT` is set.
+        //
+        // <https://docs.vulkan.org/refpages/latest/refpages/source/VkImageCreateFlagBits.html#:~:text=If%20the%20pNext%20chain%20includes>:
+        let flags = vk::ImageCreateFlags::ALIAS;
+
         let mut external_memory_image_info = vk::ExternalMemoryImageCreateInfo::default()
             .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
 
@@ -742,6 +769,7 @@ impl super::Device {
         let raw = self.create_vk_image(
             desc,
             vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT,
+            flags,
             Some(&mut external_memory_image_info),
             Some(&mut drm_modifier_info),
         )?;
