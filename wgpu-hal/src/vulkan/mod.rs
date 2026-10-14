@@ -38,6 +38,7 @@ mod semaphore_list;
 mod swapchain;
 
 pub use adapter::PhysicalDeviceFeatures;
+pub use device::ImportTextureError;
 pub use instance::VulkanAdapterOptions;
 pub(crate) use pnext_chain::PnextChain;
 
