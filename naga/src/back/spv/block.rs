@@ -2213,6 +2213,9 @@ impl BlockContext<'_> {
                 ));
                 id
             }
+            crate::Expression::RayQueryGetCurrentTMax { .. } => {
+                return Err(Error::FeatureNotImplemented("RayQueryGetCurrentTMax"));
+            }
             crate::Expression::HitObjectQuery { hit_object, query } => {
                 self.write_hit_object_query(hit_object, query, block)?
             }

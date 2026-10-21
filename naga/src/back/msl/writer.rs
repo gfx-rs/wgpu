@@ -3214,6 +3214,7 @@ impl<W: Write> Writer<W> {
                 }
             }
             crate::Expression::RayQueryVertexPositions { .. }
+            | crate::Expression::RayQueryGetCurrentTMax { .. }
             | crate::Expression::HitObjectQuery { .. } => {
                 unimplemented!()
             }
