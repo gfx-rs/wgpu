@@ -1,0 +1,360 @@
+; SPIR-V
+; Version: 1.1
+; Generator: rspirv
+; Bound: 187
+OpCapability Shader
+OpCapability Sampled1D
+OpCapability ImageQuery
+%1 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %163 "fragment_shader" %161
+OpExecutionMode %163 OriginUpperLeft
+%3 = OpString "bounds-check-image-restrict-unsigned-coords.wgsl"
+OpSource Unknown 0 %3 "// Restrict with unsigned coordinates, which the i32-only bounds-check-image-restrict does not cover.
+
+@group(0) @binding(0)
+var image_1d: texture_1d<f32>;
+
+fn test_textureLoad_1d(coords: u32, level: u32) -> vec4<f32> {
+   return textureLoad(image_1d, coords, level);
+}
+
+@group(0) @binding(1)
+var image_2d: texture_2d<f32>;
+
+fn test_textureLoad_2d(coords: vec2<u32>, level: u32) -> vec4<f32> {
+   return textureLoad(image_2d, coords, level);
+}
+
+@group(0) @binding(2)
+var image_2d_array: texture_2d_array<f32>;
+
+fn test_textureLoad_2d_array_u(coords: vec2<u32>, index: u32, level: u32) -> vec4<f32> {
+   return textureLoad(image_2d_array, coords, index, level);
+}
+
+fn test_textureLoad_2d_array_s(coords: vec2<u32>, index: i32, level: u32) -> vec4<f32> {
+   return textureLoad(image_2d_array, coords, index, level);
+}
+
+@group(0) @binding(3)
+var image_3d: texture_3d<f32>;
+
+fn test_textureLoad_3d(coords: vec3<u32>, level: u32) -> vec4<f32> {
+   return textureLoad(image_3d, coords, level);
+}
+
+@group(0) @binding(4)
+var image_multisampled_2d: texture_multisampled_2d<f32>;
+
+fn test_textureLoad_multisampled_2d(coords: vec2<u32>, _sample: u32) -> vec4<f32> {
+   return textureLoad(image_multisampled_2d, coords, _sample);
+}
+
+@group(0) @binding(5)
+var image_depth_2d: texture_depth_2d;
+
+fn test_textureLoad_depth_2d(coords: vec2<u32>, level: u32) -> f32 {
+   return textureLoad(image_depth_2d, coords, level);
+}
+
+@group(0) @binding(6)
+var image_depth_2d_array: texture_depth_2d_array;
+
+fn test_textureLoad_depth_2d_array(coords: vec2<u32>, index: u32, level: u32) -> f32 {
+   return textureLoad(image_depth_2d_array, coords, index, level);
+}
+
+@fragment
+fn fragment_shader() -> @location(0) vec4<f32> {
+    test_textureLoad_1d(0u, 0u);
+    test_textureLoad_2d(vec2<u32>(), 0u);
+    test_textureLoad_2d_array_u(vec2<u32>(), 0u, 0u);
+    test_textureLoad_2d_array_s(vec2<u32>(), 0, 0u);
+    test_textureLoad_3d(vec3<u32>(), 0u);
+    test_textureLoad_multisampled_2d(vec2<u32>(), 0u);
+    test_textureLoad_depth_2d(vec2<u32>(), 0u);
+    test_textureLoad_depth_2d_array(vec2<u32>(), 0u, 0u);
+
+    return vec4<f32>(0.,0.,0.,0.);
+}
+"
+OpName %17 "image_1d"
+OpName %19 "image_2d"
+OpName %21 "image_2d_array"
+OpName %23 "image_3d"
+OpName %25 "image_multisampled_2d"
+OpName %27 "image_depth_2d"
+OpName %29 "image_depth_2d_array"
+OpName %32 "coords"
+OpName %33 "level"
+OpName %34 "test_textureLoad_1d"
+OpName %48 "coords"
+OpName %49 "level"
+OpName %50 "test_textureLoad_2d"
+OpName %63 "coords"
+OpName %64 "index"
+OpName %65 "level"
+OpName %66 "test_textureLoad_2d_array_u"
+OpName %80 "coords"
+OpName %81 "index"
+OpName %82 "level"
+OpName %83 "test_textureLoad_2d_array_s"
+OpName %98 "coords"
+OpName %99 "level"
+OpName %100 "test_textureLoad_3d"
+OpName %113 "coords"
+OpName %114 "_sample"
+OpName %115 "test_textureLoad_multisampled_2d"
+OpName %127 "coords"
+OpName %128 "level"
+OpName %129 "test_textureLoad_depth_2d"
+OpName %143 "coords"
+OpName %144 "index"
+OpName %145 "level"
+OpName %146 "test_textureLoad_depth_2d_array"
+OpName %163 "fragment_shader"
+OpDecorate %17 DescriptorSet 0
+OpDecorate %17 Binding 0
+OpDecorate %19 DescriptorSet 0
+OpDecorate %19 Binding 1
+OpDecorate %21 DescriptorSet 0
+OpDecorate %21 Binding 2
+OpDecorate %23 DescriptorSet 0
+OpDecorate %23 Binding 3
+OpDecorate %25 DescriptorSet 0
+OpDecorate %25 Binding 4
+OpDecorate %27 DescriptorSet 0
+OpDecorate %27 Binding 5
+OpDecorate %29 DescriptorSet 0
+OpDecorate %29 Binding 6
+OpDecorate %161 Location 0
+%2 = OpTypeVoid
+%4 = OpTypeFloat 32
+%5 = OpTypeImage %4 1D 0 0 0 1 Unknown
+%6 = OpTypeInt 32 0
+%7 = OpTypeVector %4 4
+%8 = OpTypeImage %4 2D 0 0 0 1 Unknown
+%9 = OpTypeVector %6 2
+%10 = OpTypeImage %4 2D 0 1 0 1 Unknown
+%11 = OpTypeInt 32 1
+%12 = OpTypeImage %4 3D 0 0 0 1 Unknown
+%13 = OpTypeVector %6 3
+%14 = OpTypeImage %4 2D 0 0 1 1 Unknown
+%15 = OpTypeImage %4 2D 1 0 0 1 Unknown
+%16 = OpTypeImage %4 2D 1 1 0 1 Unknown
+%18 = OpTypePointer UniformConstant %5
+%17 = OpVariable  %18  UniformConstant
+%20 = OpTypePointer UniformConstant %8
+%19 = OpVariable  %20  UniformConstant
+%22 = OpTypePointer UniformConstant %10
+%21 = OpVariable  %22  UniformConstant
+%24 = OpTypePointer UniformConstant %12
+%23 = OpVariable  %24  UniformConstant
+%26 = OpTypePointer UniformConstant %14
+%25 = OpVariable  %26  UniformConstant
+%28 = OpTypePointer UniformConstant %15
+%27 = OpVariable  %28  UniformConstant
+%30 = OpTypePointer UniformConstant %16
+%29 = OpVariable  %30  UniformConstant
+%35 = OpTypeFunction %7 %6 %6
+%39 = OpConstant  %11  1
+%43 = OpConstant  %6  1
+%51 = OpTypeFunction %7 %9 %6
+%58 = OpConstantComposite  %9  %43 %43
+%67 = OpTypeFunction %7 %9 %6 %6
+%75 = OpConstantComposite  %13  %43 %43 %43
+%84 = OpTypeFunction %7 %9 %11 %6
+%93 = OpConstantComposite  %13  %43 %43 %43
+%101 = OpTypeFunction %7 %13 %6
+%108 = OpConstantComposite  %13  %43 %43 %43
+%122 = OpConstantComposite  %9  %43 %43
+%130 = OpTypeFunction %4 %9 %6
+%137 = OpConstantComposite  %9  %43 %43
+%147 = OpTypeFunction %4 %9 %6 %6
+%155 = OpConstantComposite  %13  %43 %43 %43
+%162 = OpTypePointer Output %7
+%161 = OpVariable  %162  Output
+%164 = OpTypeFunction %2
+%172 = OpConstant  %6  0
+%173 = OpConstantNull  %9
+%174 = OpConstant  %11  0
+%175 = OpConstantNull  %13
+%176 = OpConstant  %4  0
+%177 = OpConstantComposite  %7  %176 %176 %176 %176
+%34 = OpFunction  %7  None %35
+%32 = OpFunctionParameter  %6
+%33 = OpFunctionParameter  %6
+%31 = OpLabel
+%36 = OpLoad  %5  %17
+OpBranch %37
+%37 = OpLabel
+OpLine %3 7 11
+%38 = OpImageQueryLevels  %11  %36
+%40 = OpISub  %11  %38 %39
+%41 = OpExtInst  %11  %1 UMin %33 %40
+%42 = OpImageQuerySizeLod  %6  %36 %41
+%44 = OpISub  %6  %42 %43
+%45 = OpExtInst  %6  %1 UMin %32 %44
+%46 = OpImageFetch  %7  %36 %45 Lod %41
+OpReturnValue %46
+OpFunctionEnd
+%50 = OpFunction  %7  None %51
+%48 = OpFunctionParameter  %9
+%49 = OpFunctionParameter  %6
+%47 = OpLabel
+%52 = OpLoad  %8  %19
+OpBranch %53
+%53 = OpLabel
+OpLine %3 14 11
+%54 = OpImageQueryLevels  %11  %52
+%55 = OpISub  %11  %54 %39
+%56 = OpExtInst  %11  %1 UMin %49 %55
+%57 = OpImageQuerySizeLod  %9  %52 %56
+%59 = OpISub  %9  %57 %58
+%60 = OpExtInst  %9  %1 UMin %48 %59
+%61 = OpImageFetch  %7  %52 %60 Lod %56
+OpReturnValue %61
+OpFunctionEnd
+%66 = OpFunction  %7  None %67
+%63 = OpFunctionParameter  %9
+%64 = OpFunctionParameter  %6
+%65 = OpFunctionParameter  %6
+%62 = OpLabel
+%68 = OpLoad  %10  %21
+OpBranch %69
+%69 = OpLabel
+OpLine %3 21 11
+%70 = OpCompositeConstruct  %13  %63 %64
+%71 = OpImageQueryLevels  %11  %68
+%72 = OpISub  %11  %71 %39
+%73 = OpExtInst  %11  %1 UMin %65 %72
+%74 = OpImageQuerySizeLod  %13  %68 %73
+%76 = OpISub  %13  %74 %75
+%77 = OpExtInst  %13  %1 UMin %70 %76
+%78 = OpImageFetch  %7  %68 %77 Lod %73
+OpReturnValue %78
+OpFunctionEnd
+%83 = OpFunction  %7  None %84
+%80 = OpFunctionParameter  %9
+%81 = OpFunctionParameter  %11
+%82 = OpFunctionParameter  %6
+%79 = OpLabel
+%85 = OpLoad  %10  %21
+OpBranch %86
+%86 = OpLabel
+OpLine %3 25 11
+%87 = OpBitcast  %6  %81
+%88 = OpCompositeConstruct  %13  %80 %87
+%89 = OpImageQueryLevels  %11  %85
+%90 = OpISub  %11  %89 %39
+%91 = OpExtInst  %11  %1 UMin %82 %90
+%92 = OpImageQuerySizeLod  %13  %85 %91
+%94 = OpISub  %13  %92 %93
+%95 = OpExtInst  %13  %1 UMin %88 %94
+%96 = OpImageFetch  %7  %85 %95 Lod %91
+OpReturnValue %96
+OpFunctionEnd
+%100 = OpFunction  %7  None %101
+%98 = OpFunctionParameter  %13
+%99 = OpFunctionParameter  %6
+%97 = OpLabel
+%102 = OpLoad  %12  %23
+OpBranch %103
+%103 = OpLabel
+OpLine %3 32 11
+%104 = OpImageQueryLevels  %11  %102
+%105 = OpISub  %11  %104 %39
+%106 = OpExtInst  %11  %1 UMin %99 %105
+%107 = OpImageQuerySizeLod  %13  %102 %106
+%109 = OpISub  %13  %107 %108
+%110 = OpExtInst  %13  %1 UMin %98 %109
+%111 = OpImageFetch  %7  %102 %110 Lod %106
+OpReturnValue %111
+OpFunctionEnd
+%115 = OpFunction  %7  None %51
+%113 = OpFunctionParameter  %9
+%114 = OpFunctionParameter  %6
+%112 = OpLabel
+%116 = OpLoad  %14  %25
+OpBranch %117
+%117 = OpLabel
+OpLine %3 39 11
+%118 = OpImageQuerySamples  %11  %116
+%119 = OpISub  %11  %118 %39
+%120 = OpExtInst  %11  %1 UMin %114 %119
+%121 = OpImageQuerySize  %9  %116
+%123 = OpISub  %9  %121 %122
+%124 = OpExtInst  %9  %1 UMin %113 %123
+%125 = OpImageFetch  %7  %116 %124 Sample %120
+OpReturnValue %125
+OpFunctionEnd
+%129 = OpFunction  %4  None %130
+%127 = OpFunctionParameter  %9
+%128 = OpFunctionParameter  %6
+%126 = OpLabel
+%131 = OpLoad  %15  %27
+OpBranch %132
+%132 = OpLabel
+OpLine %3 46 11
+%133 = OpImageQueryLevels  %11  %131
+%134 = OpISub  %11  %133 %39
+%135 = OpExtInst  %11  %1 UMin %128 %134
+%136 = OpImageQuerySizeLod  %9  %131 %135
+%138 = OpISub  %9  %136 %137
+%139 = OpExtInst  %9  %1 UMin %127 %138
+%140 = OpImageFetch  %7  %131 %139 Lod %135
+%141 = OpCompositeExtract  %4  %140 0
+OpReturnValue %141
+OpFunctionEnd
+%146 = OpFunction  %4  None %147
+%143 = OpFunctionParameter  %9
+%144 = OpFunctionParameter  %6
+%145 = OpFunctionParameter  %6
+%142 = OpLabel
+%148 = OpLoad  %16  %29
+OpBranch %149
+%149 = OpLabel
+OpLine %3 53 11
+%150 = OpCompositeConstruct  %13  %143 %144
+%151 = OpImageQueryLevels  %11  %148
+%152 = OpISub  %11  %151 %39
+%153 = OpExtInst  %11  %1 UMin %145 %152
+%154 = OpImageQuerySizeLod  %13  %148 %153
+%156 = OpISub  %13  %154 %155
+%157 = OpExtInst  %13  %1 UMin %150 %156
+%158 = OpImageFetch  %7  %148 %157 Lod %153
+%159 = OpCompositeExtract  %4  %158 0
+OpReturnValue %159
+OpFunctionEnd
+%163 = OpFunction  %2  None %164
+%160 = OpLabel
+%165 = OpLoad  %5  %17
+%166 = OpLoad  %8  %19
+%167 = OpLoad  %10  %21
+%168 = OpLoad  %12  %23
+%169 = OpLoad  %14  %25
+%170 = OpLoad  %15  %27
+%171 = OpLoad  %16  %29
+OpBranch %178
+%178 = OpLabel
+OpLine %3 58 5
+%179 = OpFunctionCall  %7  %34 %172 %172
+OpLine %3 59 5
+%180 = OpFunctionCall  %7  %50 %173 %172
+OpLine %3 60 5
+%181 = OpFunctionCall  %7  %66 %173 %172 %172
+OpLine %3 61 5
+%182 = OpFunctionCall  %7  %83 %173 %174 %172
+OpLine %3 62 5
+%183 = OpFunctionCall  %7  %100 %175 %172
+OpLine %3 63 5
+%184 = OpFunctionCall  %7  %115 %173 %172
+OpLine %3 64 5
+%185 = OpFunctionCall  %4  %129 %173 %172
+OpLine %3 65 5
+%186 = OpFunctionCall  %4  %146 %173 %172 %172
+OpLine %3 67 12
+OpStore %161 %177
+OpReturn
+OpFunctionEnd
