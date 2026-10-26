@@ -232,6 +232,8 @@ pub struct BackendOptions {
     pub dx12: Dx12BackendOptions,
     /// Options for the Vulkan backend, [`Backend::Vulkan`].
     pub vulkan: VulkanBackendOptions,
+    /// Options for the Metal backend, [`Backend::Metal`].
+    pub metal: MetalBackendOptions,
     /// Options for the noop backend, [`Backend::Noop`].
     pub noop: NoopBackendOptions,
 }
@@ -246,6 +248,7 @@ impl BackendOptions {
             gl: GlBackendOptions::from_env_or_default(),
             dx12: Dx12BackendOptions::from_env_or_default(),
             vulkan: VulkanBackendOptions::from_env_or_default(),
+            metal: MetalBackendOptions::from_env_or_default(),
             noop: NoopBackendOptions::from_env_or_default(),
         }
     }
@@ -259,8 +262,117 @@ impl BackendOptions {
             gl: self.gl.with_env(),
             dx12: self.dx12.with_env(),
             vulkan: self.vulkan.with_env(),
+            metal: self.metal.with_env(),
             noop: self.noop.with_env(),
         }
+    }
+}
+
+/// Metal Shading Language versions, ordered from oldest to newest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MetalShadingLanguageVersion {
+    /// MSL 1.0.
+    Version1_0,
+    /// MSL 1.1.
+    Version1_1,
+    /// MSL 1.2.
+    Version1_2,
+    /// MSL 2.0.
+    Version2_0,
+    /// MSL 2.1.
+    Version2_1,
+    /// MSL 2.2.
+    Version2_2,
+    /// MSL 2.3.
+    Version2_3,
+    /// MSL 2.4.
+    Version2_4,
+    /// MSL 3.0.
+    Version3_0,
+    /// MSL 3.1.
+    Version3_1,
+    /// MSL 3.2.
+    Version3_2,
+    /// MSL 4.0.
+    Version4_0,
+}
+
+impl FromStr for MetalShadingLanguageVersion {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim() {
+            "1.0" => Ok(Self::Version1_0),
+            "1.1" => Ok(Self::Version1_1),
+            "1.2" => Ok(Self::Version1_2),
+            "2.0" => Ok(Self::Version2_0),
+            "2.1" => Ok(Self::Version2_1),
+            "2.2" => Ok(Self::Version2_2),
+            "2.3" => Ok(Self::Version2_3),
+            "2.4" => Ok(Self::Version2_4),
+            "3.0" => Ok(Self::Version3_0),
+            "3.1" => Ok(Self::Version3_1),
+            "3.2" => Ok(Self::Version3_2),
+            "4.0" => Ok(Self::Version4_0),
+            _ => Err("unknown Metal Shading Language version"),
+        }
+    }
+}
+
+/// Configuration for adapters enumerated by the Metal backend.
+///
+/// By default, use the OS-selected version. On macOS with OpenCore Legacy Patcher
+/// root patches, probe for the newest compiler-supported version up to OS support.
+///
+/// These options do not affect devices imported using the unsafe HAL `device_from_raw` API.
+#[derive(Clone, Debug, Eq, PartialEq, ConstDefault!)]
+pub struct MetalBackendOptions {
+    /// Pin an exact MSL version for debugging or to work around a known compiler
+    /// issue. Leave this unset for normal use.
+    ///
+    /// Pinning a version skips compiler probing. A version newer than the OS
+    /// supports excludes the adapter. If the compiler rejects a pinned version,
+    /// clear this setting and enable [`Self::probe_msl_version`] to find a version
+    /// the compiler accepts.
+    pub msl_version: Option<MetalShadingLanguageVersion>,
+    /// Enable compiler probing if Metal rejects the OS-selected MSL version.
+    /// Probing tries versions from newest to oldest, starting at the OS-selected version.
+    /// Probing is also enabled automatically on macOS with OpenCore Legacy Patcher root patches.
+    /// Adapters for which no candidate compiles are excluded.
+    pub probe_msl_version: bool,
+}
+
+impl MetalBackendOptions {
+    /// Choose Metal options using [`Self::with_env`].
+    #[must_use]
+    pub fn from_env_or_default() -> Self {
+        Self::default().with_env()
+    }
+
+    /// Apply `WGPU_METAL_MSL_VERSION` and `WGPU_METAL_PROBE_MSL_VERSION` overrides.
+    ///
+    /// `WGPU_METAL_MSL_VERSION` accepts a version such as `3.1`, with optional surrounding
+    /// whitespace. An invalid value logs a warning and preserves the configured version.
+    /// Setting `WGPU_METAL_PROBE_MSL_VERSION` to any value enables probing.
+    #[must_use]
+    pub fn with_env(self) -> Self {
+        self.with_env_values(
+            crate::env::var("WGPU_METAL_MSL_VERSION").as_deref(),
+            crate::env::is_set("WGPU_METAL_PROBE_MSL_VERSION"),
+        )
+    }
+
+    fn with_env_values(mut self, version: Option<&str>, probe: bool) -> Self {
+        if let Some(value) = version {
+            match value.parse() {
+                Ok(version) => self.msl_version = Some(version),
+                Err(_) => {
+                    log::warn!("WGPU_METAL_MSL_VERSION={value:?} is not a recognized Metal language version");
+                }
+            }
+        }
+        self.probe_msl_version |= probe;
+        self
     }
 }
 
@@ -1168,5 +1280,54 @@ impl GlFenceBehavior {
         } else {
             self
         }
+    }
+}
+
+#[cfg(test)]
+mod metal_tests {
+    use super::{MetalBackendOptions, MetalShadingLanguageVersion as Version};
+    use alloc::format;
+
+    #[test]
+    fn parse_msl_versions() {
+        let values = [
+            "1.0", "1.1", "1.2", "2.0", "2.1", "2.2", "2.3", "2.4", "3.0", "3.1", "3.2", "4.0",
+        ];
+        let mut previous = None;
+        for value in values {
+            let version: Version = value.parse().unwrap();
+            assert_eq!(format!("  {value}\n").parse(), Ok(version));
+            if let Some(previous) = previous {
+                assert!(previous < version);
+            }
+            previous = Some(version);
+        }
+        for value in ["", "3", "3.3", "3.1.0", "metal3.1", "5.0"] {
+            assert!(value.parse::<Version>().is_err());
+        }
+    }
+
+    #[test]
+    fn msl_environment_overrides_preserve_configuration() {
+        let defaults = MetalBackendOptions::default();
+        assert_eq!(defaults.msl_version, None);
+        assert!(!defaults.probe_msl_version);
+        assert_eq!(defaults.clone().with_env_values(None, false), defaults);
+        assert_eq!(
+            defaults.clone().with_env_values(Some("invalid"), false),
+            defaults
+        );
+        let configured = MetalBackendOptions {
+            msl_version: Some(Version::Version3_1),
+            probe_msl_version: true,
+        };
+        assert_eq!(configured.clone().with_env_values(None, false), configured);
+        assert_eq!(
+            configured.clone().with_env_values(Some("invalid"), false),
+            configured
+        );
+        let selected = defaults.with_env_values(Some(" 2.4 "), true);
+        assert_eq!(selected.msl_version, Some(Version::Version2_4));
+        assert!(selected.probe_msl_version);
     }
 }
