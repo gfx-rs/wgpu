@@ -139,6 +139,8 @@ impl OsFeatures {
 #[derive(Debug)]
 pub struct Instance {
     flags: wgt::InstanceFlags,
+    options: wgt::MetalBackendOptions,
+    oclp_root_patched: bool,
 }
 
 impl Instance {
@@ -154,7 +156,15 @@ impl crate::Instance for Instance {
         profiling::scope!("Init Metal Backend");
         // We do not enable metal validation based on the validation flags as it affects the entire
         // process. Instead, we enable the validation inside the test harness itself in tests/src/native.rs.
-        Ok(Instance { flags: desc.flags })
+        Ok(Instance {
+            flags: desc.flags,
+            options: desc.backend_options.metal.clone(),
+            oclp_root_patched: cfg!(target_os = "macos")
+                && std::path::Path::new(
+                    "/System/Library/CoreServices/OpenCore-Legacy-Patcher.plist",
+                )
+                .exists(),
+        })
     }
 
     unsafe fn create_surface(
@@ -195,7 +205,9 @@ impl crate::Instance for Instance {
         let instance_flags = self.flags;
         let mut adapters: Vec<crate::ExposedAdapter<Api>> = devices
             .into_iter()
-            .map(|d| AdapterShared::expose(d, instance_flags))
+            .filter_map(|d| {
+                AdapterShared::expose(d, instance_flags, &self.options, self.oclp_root_patched)
+            })
             .collect();
         adapters.sort_by_key(|ad| {
             (
@@ -465,14 +477,16 @@ impl AdapterShared {
     fn expose(
         device: Retained<ProtocolObject<dyn MTLDevice>>,
         instance_flags: wgt::InstanceFlags,
-    ) -> crate::ExposedAdapter<Api> {
+        options: &wgt::MetalBackendOptions,
+        oclp_root_patched: bool,
+    ) -> Option<crate::ExposedAdapter<Api>> {
         autoreleasepool(|_| {
             let name = device.name().to_string();
-            let capabilities_query = CapabilitiesQuery::new(&device);
+            let capabilities_query = CapabilitiesQuery::query(&device, options, oclp_root_patched)?;
             let shared = AdapterShared::new(device, &capabilities_query, instance_flags);
             let capabilities = capabilities_query.capabilities(instance_flags);
             let features = capabilities_query.features(&capabilities);
-            crate::ExposedAdapter {
+            Some(crate::ExposedAdapter {
                 info: wgt::AdapterInfo {
                     name,
                     // These are hardcoded based on typical values for Metal devices
@@ -487,7 +501,7 @@ impl AdapterShared {
                 features,
                 capabilities,
                 adapter: Adapter::new(Arc::new(shared)),
-            }
+            })
         })
     }
 }
