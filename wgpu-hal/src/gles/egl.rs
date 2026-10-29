@@ -1323,13 +1323,15 @@ impl crate::Surface for Surface {
         config: &crate::SurfaceConfiguration,
     ) -> Result<(), crate::SurfaceError> {
         use raw_window_handle::RawWindowHandle as Rwh;
+        #[cfg(unix)]
+        use wayland_sys::egl::*;
 
         let (surface, wl_window) = match unsafe { self.unconfigure_impl(device) } {
             Some((sc, wl_window)) => {
                 #[cfg(unix)]
                 if let Some(window) = wl_window {
                     wayland_sys::ffi_dispatch!(
-                        wayland_sys::egl::wayland_egl_handle(),
+                        wayland_egl_handle(),
                         wl_egl_window_resize,
                         window.cast(),
                         config.extent.width as i32,
@@ -1365,7 +1367,7 @@ impl crate::Surface for Surface {
                     #[cfg(unix)]
                     (WindowKind::Wayland, Rwh::Wayland(handle)) => {
                         let window = wayland_sys::ffi_dispatch!(
-                            wayland_sys::egl::wayland_egl_handle(),
+                            wayland_egl_handle(),
                             wl_egl_window_create,
                             handle.surface.as_ptr().cast(),
                             config.extent.width as i32,
@@ -1529,10 +1531,13 @@ impl crate::Surface for Surface {
                 .instance
                 .destroy_surface(self.egl.display, surface)
                 .unwrap();
+
+            #[cfg(unix)]
             if let Some(_window) = wl_window {
-                #[cfg(unix)]
+                use wayland_sys::egl::*;
+
                 wayland_sys::ffi_dispatch!(
-                    wayland_sys::egl::wayland_egl_handle(),
+                    wayland_egl_handle(),
                     wl_egl_window_destroy,
                     _window.cast(),
                 );
