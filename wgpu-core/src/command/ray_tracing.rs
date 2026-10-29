@@ -244,101 +244,150 @@ pub(crate) fn build_acceleration_structures(
         let mut instance_count = 0;
 
         let mut max_intersection_idx = None;
-        for (instance_idx, instance) in mem::take(&mut package.instances)
+
+        let null_handle = state
+            .device
+            .null_blas_handle()
+            .expect("acceleration structures must be allowed as we are building them!");
+
+        let instances = mem::take(&mut package.instances);
+        let mut final_some_instance = 0;
+        for (idx, instance) in instances.iter().enumerate().rev() {
+            if let Some(_) = instance {
+                final_some_instance = idx;
+                break;
+            }
+        }
+
+        // Take all the instances that are some as well as those which are none between them.
+        for (instance_idx, instance) in instances
             .into_iter()
+            .take(final_some_instance + 1)
             .enumerate()
-            .flat_map(|(idx, instance)| instance.map(|inst| (idx, inst)))
         {
-            if instance.custom_data >= (1u32 << 24u32) {
-                return Err(BuildAccelerationStructureError::TlasInvalidCustomData(
-                    tlas.error_ident(),
-                    instance_idx,
-                ));
-            }
-
-            let max_intersection_idx = max_intersection_idx.get_or_insert(0);
-
-            *max_intersection_idx = (*max_intersection_idx).max(instance.intersection_index);
-
-            if instance.flags.contains(
-                wgt::AccelerationStructureInstanceFlags::FORCE_NO_OPAQUE
-                    | wgt::AccelerationStructureInstanceFlags::FORCE_OPAQUE,
-            ) {
-                return Err(BuildAccelerationStructureError::TlasInstanceFlagsInvalid(
-                    instance.flags,
-                ));
-            }
-
-            let blas = instance.blas;
-            let is_new_dependency = seen_dependencies.insert(blas.tracker_index());
-
-            if is_new_dependency {
-                state.tracker.blas_s.insert_single(blas.clone());
-            }
-
-            if instance.intersection_index >= (1u32 << 24u32) {
-                return Err(
-                    BuildAccelerationStructureError::TlasInvalidIntersectionIndex(
-                        tlas.error_ident(),
-                        instance_idx,
-                        instance.intersection_index,
-                    ),
-                );
-            } else if instance.intersection_index != 0 {
-                state
-                    .device
-                    .require_features(Features::EXPERIMENTAL_RAY_TRACING_PIPELINES)?;
-            }
-
-            state.device.raw().tlas_instance_to_bytes(
-                hal::TlasInstance {
-                    transform: instance.transform,
-                    custom_data: instance.custom_data,
-                    mask: instance.mask,
-                    blas_address: blas.handle,
-                    pipeline_intersection_data_offset: instance.intersection_index,
-                    flags: instance.flags,
-                },
-                &mut instance_buffer_staging_source,
-            );
-
-            if tlas
-                .flags
-                .contains(wgpu_types::AccelerationStructureFlags::ALLOW_RAY_HIT_VERTEX_RETURN)
-                && !blas
-                    .flags
-                    .contains(wgpu_types::AccelerationStructureFlags::ALLOW_RAY_HIT_VERTEX_RETURN)
-            {
-                return Err(
-                    BuildAccelerationStructureError::TlasDependentMissingVertexReturn(
-                        tlas.error_ident(),
-                        blas.error_ident(),
-                    ),
-                );
-            }
-
             instance_count += 1;
 
-            let intersection_ty = crate::resource::TlasIntersectionType {
-                index: instance.intersection_index,
-                required_intersection_ty: match blas.sizes {
-                    wgt::BlasGeometrySizeDescriptors::Triangles { .. } => {
-                        crate::ray_tracing_pipeline::RayTracingIntersectionType::Triangle
+            match instance {
+                None => {
+                    state.device.raw().tlas_instance_to_bytes(
+                        hal::TlasInstance {
+                            transform: [0.0; 12],
+                            custom_data: 0,
+                            mask: 0,
+                            blas_address: null_handle,
+                            pipeline_intersection_data_offset: 0,
+                            flags: wgt::AccelerationStructureInstanceFlags::empty(),
+                        },
+                        &mut instance_buffer_staging_source,
+                    );
+                }
+                Some(instance) => {
+                    if instance.custom_data >= (1u32 << 24u32) {
+                        return Err(BuildAccelerationStructureError::TlasInvalidCustomData(
+                            tlas.error_ident(),
+                            instance_idx,
+                        ));
                     }
-                    wgt::BlasGeometrySizeDescriptors::AABBs { .. } => {
-                        crate::ray_tracing_pipeline::RayTracingIntersectionType::AABB
+
+                    let max_intersection_idx = max_intersection_idx.get_or_insert(0);
+
+                    *max_intersection_idx =
+                        (*max_intersection_idx).max(instance.intersection_index);
+
+                    if instance.flags.contains(
+                        wgt::AccelerationStructureInstanceFlags::FORCE_NO_OPAQUE
+                            | wgt::AccelerationStructureInstanceFlags::FORCE_OPAQUE,
+                    ) {
+                        return Err(BuildAccelerationStructureError::TlasInstanceFlagsInvalid(
+                            instance.flags,
+                        ));
                     }
-                },
-            };
 
-            let new_intersection_ty = seen_intersection_types.insert(intersection_ty);
+                    let blas = instance.blas;
+                    let is_new_dependency = seen_dependencies.insert(blas.tracker_index());
 
-            if new_intersection_ty {
-                required_intersection_types.push(intersection_ty);
-            }
+                    if is_new_dependency {
+                        state.tracker.blas_s.insert_single(blas.clone());
+                    }
+                    if is_new_dependency {
+                        state.tracker.blas_s.insert_single(blas.clone());
+                    }
 
-            if is_new_dependency {
-                dependencies.push(blas);
+                    if instance.intersection_index >= (1u32 << 24u32) {
+                        return Err(
+                            BuildAccelerationStructureError::TlasInvalidIntersectionIndex(
+                                tlas.error_ident(),
+                                instance_idx,
+                                instance.intersection_index,
+                            ),
+                        );
+                    } else if instance.intersection_index != 0 {
+                        state
+                            .device
+                            .require_features(Features::EXPERIMENTAL_RAY_TRACING_PIPELINES)?;
+                    }
+
+                    if instance.intersection_index >= (1u32 << 24u32) {
+                        return Err(
+                            BuildAccelerationStructureError::TlasInvalidIntersectionIndex(
+                                tlas.error_ident(),
+                                instance_idx,
+                                instance.intersection_index,
+                            ),
+                        );
+                    } else if instance.intersection_index != 0 {
+                        state
+                            .device
+                            .require_features(Features::EXPERIMENTAL_RAY_TRACING_PIPELINES)?;
+                    }
+
+                    state.device.raw().tlas_instance_to_bytes(
+                        hal::TlasInstance {
+                            transform: instance.transform,
+                            custom_data: instance.custom_data,
+                            mask: instance.mask,
+                            blas_address: blas.handle,
+                            pipeline_intersection_data_offset: instance.intersection_index,
+                            flags: instance.flags,
+                        },
+                        &mut instance_buffer_staging_source,
+                    );
+
+                    if tlas.flags.contains(
+                        wgpu_types::AccelerationStructureFlags::ALLOW_RAY_HIT_VERTEX_RETURN,
+                    ) && !blas.flags.contains(
+                        wgpu_types::AccelerationStructureFlags::ALLOW_RAY_HIT_VERTEX_RETURN,
+                    ) {
+                        return Err(
+                            BuildAccelerationStructureError::TlasDependentMissingVertexReturn(
+                                tlas.error_ident(),
+                                blas.error_ident(),
+                            ),
+                        );
+                    }
+
+                    let intersection_ty = crate::resource::TlasIntersectionType {
+                        index: instance.intersection_index,
+                        required_intersection_ty: match blas.sizes {
+                            wgt::BlasGeometrySizeDescriptors::Triangles { .. } => {
+                                crate::ray_tracing_pipeline::RayTracingIntersectionType::Triangle
+                            }
+                            wgt::BlasGeometrySizeDescriptors::AABBs { .. } => {
+                                crate::ray_tracing_pipeline::RayTracingIntersectionType::AABB
+                            }
+                        },
+                    };
+
+                    let new_intersection_ty = seen_intersection_types.insert(intersection_ty);
+
+                    if new_intersection_ty {
+                        required_intersection_types.push(intersection_ty);
+                    }
+
+                    if is_new_dependency {
+                        dependencies.push(blas);
+                    }
+                }
             }
         }
 
