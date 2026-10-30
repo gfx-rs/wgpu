@@ -5147,18 +5147,13 @@ impl<W: Write> Writer<W> {
             match type_key {
                 &crate::PredeclaredType::ModfResult { size, scalar }
                 | &crate::PredeclaredType::FrexpResult { size, scalar } => {
+                    let scalar_name = scalar.to_msl_name();
                     let arg_type_name_owner;
                     let arg_type_name = if let Some(size) = size {
-                        arg_type_name_owner = format!(
-                            "{NAMESPACE}::{}{}",
-                            if scalar.width == 8 { "double" } else { "float" },
-                            size as u8
-                        );
+                        arg_type_name_owner = format!("{NAMESPACE}::{scalar_name}{}", size as u8);
                         &arg_type_name_owner
-                    } else if scalar.width == 8 {
-                        "double"
                     } else {
-                        "float"
+                        scalar_name
                     };
 
                     let other_type_name_owner;
@@ -5176,6 +5171,11 @@ impl<W: Write> Writer<W> {
                         };
 
                     let struct_name = &self.names[&NameKey::Type(*struct_ty)];
+                    let pad_init = if self.struct_member_pads.contains(&(*struct_ty, 1)) {
+                        "{}, "
+                    } else {
+                        ""
+                    };
 
                     writeln!(self.out)?;
                     writeln!(
@@ -5183,7 +5183,7 @@ impl<W: Write> Writer<W> {
                         "{struct_name} {defined_func_name}({arg_type_name} arg) {{
     {other_type_name} other;
     {arg_type_name} fract = {NAMESPACE}::{called_func_name}(arg, other);
-    return {struct_name}{{ fract, other }};
+    return {struct_name}{{ fract, {pad_init}other }};
 }}"
                     )?;
                 }
