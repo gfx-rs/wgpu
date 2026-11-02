@@ -46,7 +46,7 @@ Bottom level categories:
 
 #### naga
 
-- Fix invalid MSL for mesh shaders that write `@builtin(clip_distances)`. By @inner-daemons in [#XXXXX](https://github.com/gfx-rs/wgpu/pull/XXXXX).
+- Fix invalid MSL for mesh shaders that write `@builtin(clip_distances)`. By @inner-daemons in [#10811](https://github.com/gfx-rs/wgpu/pull/10811).
 
 #### Vulkan
 
