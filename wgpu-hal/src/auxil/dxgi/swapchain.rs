@@ -17,6 +17,8 @@ pub(crate) enum SurfaceTarget {
     /// `handle` is borrowed, lifetime externally managed
     VisualFromWndHandle {
         handle: Foundation::HWND,
+        /// Whether the visual goes above the child windows of the window.
+        topmost: bool,
         dcomp_state: Mutex<dcomp::DCompState>,
     },
     #[cfg(dx12)]
