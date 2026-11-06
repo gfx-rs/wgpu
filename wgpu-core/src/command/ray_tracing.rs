@@ -377,23 +377,23 @@ pub(crate) fn build_acceleration_structures(
                         );
                     }
 
-                    let intersection_ty = crate::resource::TlasIntersectionType {
-                        index: instance.intersection_index,
-                        required_intersection_ty: match blas.sizes {
-                            wgt::BlasGeometrySizeDescriptors::Triangles { .. } => {
-                                crate::ray_tracing_pipeline::RayTracingIntersectionType::Triangle
-                            }
-                            wgt::BlasGeometrySizeDescriptors::AABBs { .. } => {
-                                crate::ray_tracing_pipeline::RayTracingIntersectionType::AABB
-                            }
-                        },
-                    };
-
-                    let new_intersection_ty = seen_intersection_types.insert(intersection_ty);
-
-                    if new_intersection_ty {
-                        required_intersection_types.push(intersection_ty);
+            let intersection_ty = crate::resource::TlasIntersectionType {
+                index: instance.intersection_index,
+                required_intersection_ty: match blas.sizes {
+                    wgt::BlasGeometrySizeDescriptors::Triangles { .. } => {
+                        crate::ray_tracing_pipeline::RayTracingIntersectionType::Triangle
                     }
+                    wgt::BlasGeometrySizeDescriptors::AABBs { .. } => {
+                        crate::ray_tracing_pipeline::RayTracingIntersectionType::AABB
+                    }
+                },
+            };
+
+            let new_intersection_ty = seen_intersection_types.insert(intersection_ty);
+
+            if new_intersection_ty {
+                required_intersection_types.push(intersection_ty);
+            }
 
                     if is_new_dependency {
                         dependencies.push(blas);
