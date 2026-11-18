@@ -72,4 +72,6 @@ All changes are expected to pass CI. The commands below are useful local checks,
 
 ## Changelog
 
-We maintain a changelog in CHANGELOG.md. Changes should be noted in the changelog if they are user-visible (changes to documented public APIs, significant bug fixes, or new functionality). We generally do not consider changes to wgpu-core, wgpu-hal, wgpu-core-remote, or wgpu-core-remote-types worthy of changelogs, unless a `wgpu` user is expected to interface with them directly. Changelog descriptions should be concise. If you are not sure whether something should be in the CHANGELOG or you are not sure how to describe the change, ask the user for guidance.
+Add a changelog fragment for user-visible changes: changes to documented public APIs, significant bug fixes, and new functionality. Changes to wgpu-core, wgpu-hal, wgpu-core-remote, and wgpu-core-remote-types need a fragment only if a `wgpu` user is expected to use them directly. If you are unsure whether to add a fragment or how to write the entry, ask the user.
+
+Create the fragment with `cargo xtask changelog new --category <category> --area <area> --slug <slug> --entry "<entry>"`, and give all arguments. For a longer entry, edit the file directly. Do not run `cargo xtask changelog edit`, because it opens an interactive editor. Run `cargo xtask changelog preview <slug>` to validate the fragment. Keep the entry concise. For the format, see [changelog.d/README.md](changelog.d/README.md).
