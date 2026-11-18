@@ -56,7 +56,7 @@ Bottom level categories:
 #### GLES
 
 - `draw_indexed` with a non-zero `base_vertex`, in a render pass or a render bundle, now fails validation on adapters without `DownlevelFlags::BASE_VERTEX` (WebGL2, OpenGL ES 3.0 and 3.1). Previously the draw reached the backend, and on WebGL2 it panicked in `glow`. By @atorcam102 in [#11201](https://github.com/gfx-rs/wgpu/issues/11201).
-- Prefer an EGL config with 8 bits per color channel when choosing the GLES framebuffer configuration, so drivers that list an RGB565 config first (e.g. SwiftShader on the Android 11 emulator) no longer quantize presented colors. By @Victorbs-01 in [#XXXX](https://github.com/gfx-rs/wgpu/pull/XXXX).
+- Prefer an EGL config with 8 bits per color channel when choosing the GLES framebuffer configuration, so drivers that list an RGB565 config first (e.g. SwiftShader on the Android 11 emulator) no longer quantize presented colors. By @Victorbs-01 in [#10981](https://github.com/gfx-rs/wgpu/pull/10981).
 
 ## v31.0.1 (2026-12-04)
 
