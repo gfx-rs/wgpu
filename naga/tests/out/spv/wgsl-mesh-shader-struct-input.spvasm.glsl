@@ -210,9 +210,18 @@ shared _15 _19;
 void _142()
 {
     _16 _127 = _16(gl_LocalInvocationIndex, gl_WorkGroupID);
+    for (uint _153 = gl_LocalInvocationIndex; _153 < 3u; _153 += 64u)
+    {
+        _19._m0[_153] = _7(vec4(0.0));
+    }
+    for (uint _163 = gl_LocalInvocationIndex; _163 < 1u; _163 += 64u)
+    {
+        _19._m1[_163] = _9(uvec3(0u));
+    }
     if (gl_LocalInvocationIndex == 0u)
     {
-        _19 = _15(_7[](_7(vec4(0.0)), _7(vec4(0.0)), _7(vec4(0.0))), _9[](_9(uvec3(0u))), 0u, 0u);
+        _19._m2 = 0u;
+        _19._m3 = 0u;
     }
     barrier();
     if (_127._m0 == 0u)
@@ -236,16 +245,16 @@ void main()
 {
     _142();
     barrier();
-    uint _190 = min(_19._m2, 3u);
-    uint _193 = min(_19._m3, 1u);
-    SetMeshOutputsEXT(_190, _193);
-    for (uint _183 = gl_LocalInvocationIndex; _183 < _190; _183 += 64u)
+    uint _210 = min(_19._m2, 3u);
+    uint _213 = min(_19._m3, 1u);
+    SetMeshOutputsEXT(_210, _213);
+    for (uint _203 = gl_LocalInvocationIndex; _203 < _210; _203 += 64u)
     {
-        gl_MeshVerticesEXT[_183].gl_Position = _19._m0[_183]._m0;
+        gl_MeshVerticesEXT[_203].gl_Position = _19._m0[_203]._m0;
     }
-    for (uint _184 = gl_LocalInvocationIndex; _184 < _193; _184 += 64u)
+    for (uint _204 = gl_LocalInvocationIndex; _204 < _213; _204 += 64u)
     {
-        gl_PrimitiveTriangleIndicesEXT[_184] = _19._m1[_184]._m0;
+        gl_PrimitiveTriangleIndicesEXT[_204] = _19._m1[_204]._m0;
     }
 }
 
