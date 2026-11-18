@@ -5066,10 +5066,13 @@ dependencies = [
  "anyhow",
  "cfg-if",
  "env_logger",
+ "jiff",
  "log",
  "pico-args",
  "regex-lite",
+ "serde",
  "serde_json",
+ "toml",
  "ureq",
  "xshell",
 ]
