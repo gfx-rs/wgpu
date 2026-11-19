@@ -874,6 +874,8 @@ impl super::CapabilitiesQuery {
         // front; see `render_icb_probe_allowed`.
         let probe_allowed = render_icb_probe_allowed(is_virtual, os_type, argument_buffers);
         let indirect_command_buffers_rendering = probe_allowed
+            // MTLSimDevice aborts on `newIndirectCommandBufferWithDescriptor`
+            && !cfg!(target_abi = "sim")
             && available!(
                 macos = 10.15,
                 ios = 13.0,
