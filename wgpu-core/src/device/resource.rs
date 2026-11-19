@@ -43,7 +43,7 @@ use crate::{
         TextureInitTrackerAction,
     },
     instance::{Adapter, RequestDeviceError},
-    lock::{rank, Mutex, RwLock},
+    lock::{rank, Mutex, MutexGuard, RwLock},
     pipeline::{
         self, shader_module_error_into_compilation_info, ColorStateError, PassthroughInterface,
     },
@@ -242,9 +242,10 @@ pub struct Device {
 
     pub(crate) command_allocator: command::CommandAllocator,
 
-    /// Holding this lock for writing also serializes the operations on the
-    /// device's [`hal::Queue`] that must be externally synchronized:
+    /// Serializes operations on the device's [`hal::Queue`] that need external synchronization:
     /// submission, presentation, waiting for idle, and surface configuration.
+    raw_queue_lock: Mutex<()>,
+
     pub(crate) command_indices: RwLock<CommandIndices>,
 
     /// The index of the last successful submission to this device's
@@ -344,6 +345,7 @@ const _: () = {
             label,
             command_allocator,
             command_indices,
+            raw_queue_lock,
             last_successful_submission_index,
             fence,
             snatchable_lock,
@@ -377,6 +379,7 @@ const _: () = {
         _check_bound(label);
         _check_bound(command_allocator);
         _check_bound(command_indices);
+        _check_bound(raw_queue_lock);
         _check_bound(last_successful_submission_index);
         _check_bound(fence);
         _check_bound(snatchable_lock);
@@ -706,6 +709,7 @@ impl Device {
                         next_acceleration_structure_build_command_index: 1,
                     },
                 ),
+                raw_queue_lock: Mutex::new(rank::DEVICE_RAW_QUEUE_LOCK, ()),
                 last_successful_submission_index: AtomicU64::new(0),
                 fence: ManuallyDrop::new(fence),
                 snatchable_lock: unsafe { SnatchLock::new(rank::DEVICE_SNATCHABLE_LOCK) },
@@ -972,6 +976,13 @@ impl Device {
         }
     }
 
+    /// Locks [`Self::raw_queue_lock`], which must be held across hal queue
+    /// operations that need external synchronization.
+    #[track_caller]
+    pub(crate) fn lock_raw_queue(&self) -> MutexGuard<'_, ()> {
+        self.raw_queue_lock.lock()
+    }
+
     pub fn get_queue(&self) -> Option<Arc<Queue>> {
         self.queue.get().as_ref()?.upgrade()
     }
@@ -1124,12 +1135,14 @@ impl Device {
         // In this function, for `release_gpu_resources` to work as intended, we must be
         // sure that no further work can be submitted. Specifically, we must be sure that
         // if we see the device marked invalid, then so will any subsequent attempts to
-        // submit work to the queue, causing them to fail. To accomplish this, it suffices
-        // to hold the same lock while we call `is_valid` that `Queue::allocate_submission`
-        // holds while it does the submission.
-        let device_valid = {
-            let _command_indices_guard = self.command_indices.read();
-            self.is_valid()
+        // submit work to the queue, causing them to fail. Once we see the device marked
+        // invalid, it suffices to take the lock that `Queue::allocate_submission` holds
+        // while it does the submission. A device never becomes valid again, so we only
+        // take it then. Submissions hold that lock while they wait for presents, so taking
+        // it every time would make polls wait for presents too.
+        let device_valid = self.is_valid() || {
+            drop(self.command_indices.read());
+            false
         };
 
         // Maintain all finished submissions on the queue, updating the relevant user closures and

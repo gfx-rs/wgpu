@@ -108,7 +108,7 @@ define_lock_ranks! {
     // Non-leaf ranks, in topological order.
     rank INSTANCE_DEVICES "InstanceDevices" followed by {
         DEVICE_SNATCHABLE_LOCK,
-        DEVICE_COMMAND_INDICES,
+        DEVICE_RAW_QUEUE_LOCK,
         QUEUE_PENDING_WRITES,
         DEVICE_TRACKERS,
         QUEUE_LIFE_TRACKER,
@@ -125,7 +125,7 @@ define_lock_ranks! {
     // We do not expect all of these to be exercised in CI.
     rank SURFACE_PRESENTATION "Surface::presentation" followed by {
         DEVICE_SNATCHABLE_LOCK,
-        DEVICE_COMMAND_INDICES,
+        DEVICE_RAW_QUEUE_LOCK,
         QUEUE_PENDING_WRITES,
         DEVICE_TRACKERS,
         QUEUE_LIFE_TRACKER,
@@ -198,6 +198,7 @@ define_lock_ranks! {
         BUFFER_INITIALIZATION_STATUS,
         TEXTURE_INITIALIZATION_STATUS,
         SHARED_TRACKER_INDEX_ALLOCATOR_INNER,
+        DEVICE_RAW_QUEUE_LOCK,
     }
     rank DEVICE_TRACKERS "Device::trackers" followed by {
         BUFFER_BIND_GROUPS,
@@ -246,6 +247,7 @@ define_lock_ranks! {
     rank BUFFER_POOL "BufferPool::buffers" followed by { }
     rank DEVICE_DEFERRED_DESTROY "Device::deferred_destroy" followed by { }
     rank DEVICE_LOST_CLOSURE "Device::device_lost_closure" followed by { }
+    rank DEVICE_RAW_QUEUE_LOCK "Device::raw_queue_lock" followed by { }
     rank DEVICE_TRACE "Device::trace" followed by { }
     rank DEVICE_USAGE_SCOPES "Device::usage_scopes" followed by { }
     rank QUERY_SET_INITIALIZED_SLOTS "QuerySet::initialized_slots" followed by { }
