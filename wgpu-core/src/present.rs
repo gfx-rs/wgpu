@@ -35,6 +35,15 @@ pub(crate) struct Presentation {
     pub(crate) device: Arc<Device>,
     pub(crate) config: wgt::SurfaceConfiguration<Vec<wgt::TextureFormat>>,
     pub(crate) acquired_texture: Option<Arc<resource::Texture>>,
+    /// Set when the backend failed to configure the surface. The hal surface is then not
+    /// configured, and acquiring returns this status until the next configure.
+    pub(crate) failed: Option<FailedConfigure>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FailedConfigure {
+    Outdated,
+    Lost,
 }
 
 #[derive(Clone, Debug, Error)]
@@ -180,6 +189,16 @@ impl Surface {
 
         let (device, config) = if let Some(ref present) = *self.presentation.lock() {
             present.device.check_is_valid()?;
+            if let Some(failed) = present.failed {
+                let status = match failed {
+                    FailedConfigure::Outdated => Status::Outdated,
+                    FailedConfigure::Lost => Status::Lost,
+                };
+                return Ok(SurfaceOutput {
+                    status,
+                    texture: None,
+                });
+            }
             (present.device.clone(), present.config.clone())
         } else {
             return Err(SurfaceError::NotConfigured);
