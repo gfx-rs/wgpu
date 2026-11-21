@@ -47,6 +47,7 @@ Bottom level categories:
 #### naga
 
 - Fix invalid MSL for mesh shaders that write `@builtin(clip_distances)`. By @inner-daemons in [#10811](https://github.com/gfx-rs/wgpu/pull/10811).
+- Reject shaders with a function that would contain more than `naga::valid::MAX_INLINED_FUNCTION_SIZE` (128Mi) statements and expressions if all of its calls were inlined. Nested calls could otherwise grow the inlined program exponentially and stall shader compilers that inline every call. By @inner-daemons in [#TODO](https://github.com/gfx-rs/wgpu/pull/TODO).
 
 #### Vulkan
 
