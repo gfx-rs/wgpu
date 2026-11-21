@@ -167,6 +167,7 @@ fn create_target(ctx: &TestingContext) -> TextureView {
             usage: TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
             texture_binding_view_dimension: None,
+            mapped_at_creation: false,
         })
         .create_view(&Default::default())
 }
