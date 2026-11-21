@@ -4856,6 +4856,7 @@ impl<W: Write> Writer<W> {
             &back::passes::Passes {
                 inline: crate::inline::InlineStrategy::OnlyNeeded(crate::inline::InlineTarget::Msl),
                 workgroup_zero_init: options.zero_initialize_workgroup_memory,
+                uniform_matrix_layout: false,
                 ..options.passes.into()
             },
         )?;
