@@ -295,6 +295,7 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - Bit reinterpretation is now represented in the Naga IR by the new `naga::ir::Expression::Bitcast`, which names its result type. `naga::ir::Expression::As` now only converts, and its `kind` and `convert` fields are replaced by `target: Scalar`. By @DouglasDwyer in [#10613](https://github.com/gfx-rs/wgpu/pull/10613).
 - The GLSL backend's `Writer` API now matches the other backends: `Writer::new(out, options, pipeline_options, policies)` no longer takes the module and cannot fail, and `Writer::write(module, info)` takes the module and returns all errors. By @inner-daemons in [#11045](https://github.com/gfx-rs/wgpu/pull/11045).
 - The GLSL backend's `ReflectionInfo` now reports resources by binding instead of `Handle<GlobalVariable>`, so it stays valid if the module is compacted before writing. `uniforms` is now a `Vec<BufferMapping>`, and `TextureMapping` carries a `GlobalResource` (binding and name) for the texture and sampler, plus the image's type. By @inner-daemons in [#11079](https://github.com/gfx-rs/wgpu/pull/11079).
+- The GLSL backend now gives uniform blocks that contain `matCx2<f32>` matrices the std140-compatible type names `*_std140_*`, so their block names change, e.g. `S_block_0Fragment` becomes `S_std140_block_0Fragment`. Code that hard-codes GLSL uniform block names needs updating. By @inner-daemons in [#11070](https://github.com/gfx-rs/wgpu/pull/11070).
 
 #### Hal
 
@@ -370,6 +371,8 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - Fix WGSL `continuing` blocks falsely rejecting declarations that shadow variables from the loop body (e.g., `loop { let x = a; continuing { let x = b; } }`) as redefinitions. By @ekarad1um in [#10980](https://github.com/gfx-rs/wgpu/pull/10980).
 - In the MSL backend, fix generated code for `bitcast` of a packed `vec3` struct field. By @IsseW in [#10961](https://github.com/gfx-rs/wgpu/pull/10961).
 - Reject WGSL array value constructors with more than 2047 elements, as required by the WGSL specification. By @sagudev in [#10891](https://github.com/gfx-rs/wgpu/pull/10891).
+- Fix the layout of `matCx2<f32>` in GLSL uniform buffers ([#4371](https://github.com/gfx-rs/wgpu/issues/4371)) and of `matCx3<f16>` and `matCx4<f16>` in SPIR-V and HLSL uniform buffers (the uniform half of [#10083](https://github.com/gfx-rs/wgpu/issues/10083)). The HLSL backend also now pads `f16` and `i16` scalars and vectors in uniform buffers to their correct offsets. By @inner-daemons in [#11070](https://github.com/gfx-rs/wgpu/pull/11070).
+- Fix the HLSL backend losing whole-matrix stores to `matCx2` members of function-space structs ([#10658](https://github.com/gfx-rs/wgpu/issues/10658)), and generating invalid HLSL when a pointer to such a member is passed to a function ([#7415](https://github.com/gfx-rs/wgpu/issues/7415)). By @inner-daemons in [#11070](https://github.com/gfx-rs/wgpu/pull/11070).
 
 #### Validation
 
