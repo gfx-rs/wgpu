@@ -30,11 +30,58 @@ struct _15
 
 shared _15 _16;
 
-void _29()
+uint _18(uint _20, uint _21)
 {
+    return _20 / ((_21 == 0u) ? 1u : _21);
+}
+
+uint _28(uint _29, uint _30)
+{
+    return _29 % ((_30 == 0u) ? 1u : _30);
+}
+
+void _46()
+{
+    uint _60 = 0u;
+    uvec2 _74 = uvec2(4294967295u);
+    uvec2 _98 = uvec2(4294967295u);
+    _60 = gl_LocalInvocationIndex;
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), _74)))
+        {
+            break;
+        }
+        _74 -= uvec2(uint(_74.y == 0u), 1u);
+        if (_60 >= 3u)
+        {
+            break;
+        }
+        _16._m0[_60]._m0 = vec4(0.0);
+        _60++;
+        continue;
+    }
+    _60 = gl_LocalInvocationIndex;
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), _98)))
+        {
+            break;
+        }
+        _98 -= uvec2(uint(_98.y == 0u), 1u);
+        if (_60 >= 6u)
+        {
+            break;
+        }
+        _16._m0[_18(_60, 2u)]._m1[_28(_60, 2u)] = 0.0;
+        _60++;
+        continue;
+    }
+    _16._m1[gl_LocalInvocationIndex] = _10(uvec3(0u));
     if (gl_LocalInvocationIndex == 0u)
     {
-        _16 = _15(_8[](_8(vec4(0.0), float[](0.0, 0.0)), _8(vec4(0.0), float[](0.0, 0.0)), _8(vec4(0.0), float[](0.0, 0.0))), _10[](_10(uvec3(0u))), 0u, 0u);
+        _16._m2 = 0u;
+        _16._m3 = 0u;
     }
     barrier();
     _16._m2 = 3u;
@@ -53,19 +100,19 @@ void _29()
 
 void main()
 {
-    _29();
+    _46();
     barrier();
-    uint _79 = min(_16._m2, 3u);
-    uint _82 = min(_16._m3, 1u);
-    SetMeshOutputsEXT(_79, _82);
-    for (uint _72 = gl_LocalInvocationIndex; _72 < _79; _72++)
+    uint _150 = min(_16._m2, 3u);
+    uint _153 = min(_16._m3, 1u);
+    SetMeshOutputsEXT(_150, _153);
+    for (uint _144 = gl_LocalInvocationIndex; _144 < _150; _144++)
     {
-        gl_MeshVerticesEXT[_72].gl_Position = _16._m0[_72]._m0;
-        gl_MeshVerticesEXT[_72].gl_ClipDistance = _16._m0[_72]._m1;
+        gl_MeshVerticesEXT[_144].gl_Position = _16._m0[_144]._m0;
+        gl_MeshVerticesEXT[_144].gl_ClipDistance = _16._m0[_144]._m1;
     }
-    for (uint _73 = gl_LocalInvocationIndex; _73 < _82; _73++)
+    for (uint _145 = gl_LocalInvocationIndex; _145 < _153; _145++)
     {
-        gl_PrimitiveTriangleIndicesEXT[_73] = _16._m1[_73]._m0;
+        gl_PrimitiveTriangleIndicesEXT[_145] = _16._m1[_145]._m0;
     }
 }
 
