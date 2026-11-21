@@ -769,6 +769,7 @@ impl Surface for DxgiSurface {
                 memory_flags: crate::MemoryFlags::empty(),
                 texture_binding_view_dimension: None,
                 view_formats: view_formats.clone(),
+                start_in_host_copy_state: false,
             };
             let texture = unsafe {
                 device.texture_from_shared_handle(
