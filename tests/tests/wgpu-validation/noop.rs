@@ -105,6 +105,7 @@ fn draw_indirect_with_indirect_validation() {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
         texture_binding_view_dimension: None,
+        mapped_at_creation: false,
     });
     let view = texture.create_view(&Default::default());
     let indirect = device.create_buffer(&wgpu::BufferDescriptor {
