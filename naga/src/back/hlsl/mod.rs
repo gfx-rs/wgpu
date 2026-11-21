@@ -54,48 +54,16 @@ as the translation of WGSL's `m[i]`:
   translate WGSL `m * v` and `v * m` to HLSL by simply reversing the
   arguments to `mul`.
 
-## Padding in two-row matrices
+## Matrices with narrow columns
 
-An HLSL `row_major floatKx2` matrix has padding between its rows that
-the WGSL `matKx2<f32>` matrix it represents does not. HLSL stores all
-matrix rows [aligned on 16-byte boundaries][16bb], whereas WGSL says
-that the columns of a `matKx2<f32>` need only be [aligned as required
-for `vec2<f32>`][ilov], which is [eight-byte alignment][8bb].
-
-To compensate for this, any time a `matKx2<f32>` appears in a WGSL
-`uniform` value or as part of a struct/array, we actually emit `K`
-separate `float2` members, and assemble/disassemble the matrix from its
-columns (in WGSL; rows in HLSL) upon load and store.
-
-For example, the following WGSL struct type:
-
-```ignore
-struct Baz {
-        m: mat3x2<f32>,
-}
-```
-
-is rendered as the HLSL struct type:
-
-```ignore
-struct Baz {
-    float2 m_0; float2 m_1; float2 m_2;
-};
-```
-
-The `wrapped_struct_matrix` functions in `help.rs` generate HLSL
-helper functions to access such members, converting between the stored
-form and the HLSL matrix types appropriately. For example, for reading
-the member `m` of the `Baz` struct above, we emit:
-
-```ignore
-float3x2 GetMatmOnBaz(Baz obj) {
-    return float3x2(obj.m_0, obj.m_1, obj.m_2);
-}
-```
-
-We also emit an analogous `Set` function, as well as functions for
-accessing individual columns by dynamic index.
+HLSL places each row of a matrix in a `cbuffer` [on a 16-byte boundary][16bb],
+whereas WGSL aligns the columns of `matCx2<f32>` and of `f16` matrices
+[as required for their vector type][8bb]. Before writing HLSL, the backend runs
+a pass that rewrites `uniform` globals containing such matrices to use
+equivalent types made of vectors, so the writer itself needs no special
+handling. The exception is the external texture params `cbuffer`, which the
+pass does not see: the writer declares the `mat3x2` members of its struct as
+separate `float2` columns.
 
 ## Layout of values in `immediate` buffers
 
@@ -122,7 +90,8 @@ information.
 
 Support for [`crate::ImageClass::External`] textures is implemented by lowering
 each external texture global variable to 3 `Texture2D<float4>`s, and a `cbuffer`
-of type `NagaExternalTextureParams`. This provides up to 3 planes of texture
+of type `NagaExternalTextureParamsCbuffer`, which has the layout of
+`NagaExternalTextureParams`. This provides up to 3 planes of texture
 data (for example single planar RGBA, or separate Y, Cb, and Cr planes), and the
 parameters buffer containing information describing how to handle these
 correctly. The bind target to use for each of these globals is specified via
@@ -435,7 +404,7 @@ pub struct ExternalTextureBindTarget {
 
     /// HLSL binding information for a buffer holding the sampling parameters.
     ///
-    /// This should refer to a cbuffer of type `NagaExternalTextureParams`, that
+    /// This should refer to a cbuffer with the layout of `NagaExternalTextureParams`, that
     /// the code Naga generates for `textureSampleBaseClampToEdge` consults to
     /// decide how to combine the data in [`planes`] to get the result required
     /// by the spec.
@@ -706,8 +675,6 @@ enum WrappedType {
     ImageLoad(help::WrappedImageLoad),
     ImageLoadScalar(crate::Scalar),
     Constructor(help::WrappedConstructor),
-    StructMatrixAccess(help::WrappedStructMatrixAccess),
-    MatCx2(help::WrappedMatCx2),
     Math(help::WrappedMath),
     UnaryOp(help::WrappedUnaryOp),
     BinaryOp(help::WrappedBinaryOp),
@@ -815,6 +782,13 @@ pub struct Writer<'a, W> {
     ///
     /// [`Immediate`]: crate::AddressSpace::Immediate
     immediate_raw_names: crate::FastHashMap<Handle<crate::GlobalVariable>, String>,
+
+    /// The name of a copy of [`SpecialTypes::external_texture_params`] with its
+    /// `matCx2` members split into columns, for external texture `cbuffer`s,
+    /// which the uniform matrix layout pass does not see.
+    ///
+    /// [`SpecialTypes::external_texture_params`]: crate::SpecialTypes::external_texture_params
+    external_texture_params_cbuffer_name: String,
 }
 
 pub fn supported_capabilities() -> crate::valid::Capabilities {

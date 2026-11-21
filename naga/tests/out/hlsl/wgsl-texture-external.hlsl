@@ -11,6 +11,19 @@ struct NagaExternalTextureParams {
     int _pad2_0;
     NagaExternalTextureTransferFn src_tf;
     NagaExternalTextureTransferFn dst_tf;
+    row_major float3x2 sample_transform;
+    row_major float3x2 load_transform;
+    uint2 size;
+    uint num_planes;
+    int _end_pad_0;
+};
+
+struct NagaExternalTextureParamsCbuffer {
+    row_major float4x4 yuv_conversion_matrix;
+    row_major float3x3 gamut_conversion_matrix;
+    int _pad2_0;
+    NagaExternalTextureTransferFn src_tf;
+    NagaExternalTextureTransferFn dst_tf;
     float2 sample_transform_0; float2 sample_transform_1; float2 sample_transform_2;
     float2 load_transform_0; float2 load_transform_1; float2 load_transform_2;
     uint2 size;
@@ -21,7 +34,7 @@ struct NagaExternalTextureParams {
 Texture2D<float4> tex_plane0_: register(t0);
 Texture2D<float4> tex_plane1_: register(t1);
 Texture2D<float4> tex_plane2_: register(t2);
-cbuffer tex_params: register(b3) { NagaExternalTextureParams tex_params; };
+cbuffer tex_params: register(b3) { NagaExternalTextureParamsCbuffer tex_params; };
 SamplerState nagaSamplerHeap[2048]: register(s0, space0);
 SamplerComparisonState nagaComparisonSamplerHeap[2048]: register(s0, space1);
 StructuredBuffer<uint> nagaGroup0SamplerIndexArray : register(t0, space255);
@@ -31,7 +44,7 @@ float4 nagaTextureSampleBaseClampToEdge(
     Texture2D<float4> plane0,
     Texture2D<float4> plane1,
     Texture2D<float4> plane2,
-    NagaExternalTextureParams params,
+    NagaExternalTextureParamsCbuffer params,
     SamplerState samp,
     float2 coords)
 {
@@ -82,7 +95,7 @@ float4 nagaTextureLoadExternal(
     Texture2D<float4> plane0,
     Texture2D<float4> plane1,
     Texture2D<float4> plane2,
-    NagaExternalTextureParams params,
+    NagaExternalTextureParamsCbuffer params,
     uint2 coords)
 {
     uint2 plane0_size;
@@ -123,7 +136,7 @@ float4 nagaTextureLoadExternal(
     }
 }
 
-uint2 NagaExternalDimensions2D(Texture2D<float4> plane0, Texture2D<float4> plane1, Texture2D<float4> plane2, NagaExternalTextureParams params) {
+uint2 NagaExternalDimensions2D(Texture2D<float4> plane0, Texture2D<float4> plane1, Texture2D<float4> plane2, NagaExternalTextureParamsCbuffer params) {
     if (any(params.size)) {
         return params.size;
     } else {
@@ -133,7 +146,7 @@ uint2 NagaExternalDimensions2D(Texture2D<float4> plane0, Texture2D<float4> plane
     }
 }
 
-float4 test(Texture2D<float4> t_plane0_, Texture2D<float4> t_plane1_, Texture2D<float4> t_plane2_, NagaExternalTextureParams t_params)
+float4 test(Texture2D<float4> t_plane0_, Texture2D<float4> t_plane1_, Texture2D<float4> t_plane2_, NagaExternalTextureParamsCbuffer t_params)
 {
     float4 a = (float4)0;
     float4 b = (float4)0;

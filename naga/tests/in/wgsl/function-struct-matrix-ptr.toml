@@ -1,0 +1,2 @@
+capabilities = "UNRESTRICTED_POINTER_PARAMETERS"
+targets = "HLSL | GLSL"
