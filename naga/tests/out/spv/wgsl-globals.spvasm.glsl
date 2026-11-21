@@ -86,12 +86,29 @@ mat3x2 _108(_26 _110)
 
 void main()
 {
-    float _134 = 1.0;
-    bool _136 = true;
+    float _139 = 1.0;
+    bool _141 = true;
+    uint _143 = 0u;
+    uvec2 _157 = uvec2(4294967295u);
+    _143 = gl_LocalInvocationIndex;
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), _157)))
+        {
+            break;
+        }
+        _157 -= uvec2(uint(_157.y == 0u), 1u);
+        if (_143 >= 10u)
+        {
+            break;
+        }
+        _31[_143] = 0.0;
+        _143++;
+        continue;
+    }
     if (gl_LocalInvocationIndex == 0u)
     {
-        _31 = float[](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-        _33 = 0u;
+        atomicExchange(_33, 0u);
     }
     barrier();
     _62();
