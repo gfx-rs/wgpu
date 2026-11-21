@@ -49,6 +49,7 @@ impl<'a, W: Write> Writer<'a, W> {
                     crate::inline::InlineTarget::Glsl,
                 ),
                 workgroup_zero_init: self.options.zero_initialize_workgroup_memory,
+                uniform_matrix_layout: true,
                 ..self.options.passes.into()
             },
         )?;
