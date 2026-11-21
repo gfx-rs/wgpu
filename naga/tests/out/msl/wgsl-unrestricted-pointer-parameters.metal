@@ -148,13 +148,23 @@ kernel void main_(
 , constant _mslBufferSizes& _buffer_sizes [[user(fake0)]]
 ) {
     type_1 private_arr = {};
-    if (index == 0u) {
-        wg = {};
-    }
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     type_14 local = type_14 {};
     uint i = 0u;
     uint whole = 3u;
+    uint zero_init_index = {};
+    zero_init_index = index;
+    uint2 loop_bound_1 = uint2(4294967295u);
+    while(true) {
+        if (metal::all(loop_bound_1 == uint2(0u))) { break; }
+        loop_bound_1 -= uint2(loop_bound_1.y == 0u, 1u);
+        uint _e63 = zero_init_index;
+        if (_e63 >= 64u) {
+            break;
+        }
+        wg.inner[_e63] = 0u;
+        zero_init_index = _e63 + 1u;
+    }
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     store(buf.a, index);
     store(arr[index], 1u);
     uint _e10 = load_add(buf.b.inner[1], 2u);
@@ -165,11 +175,11 @@ kernel void main_(
     arr[1] = static_cast<uint>(_e22);
     uint _e28 = classify(arr[3]);
     arr[2] = _e28;
-    uint2 loop_bound_1 = uint2(4294967295u);
+    uint2 loop_bound_2 = uint2(4294967295u);
     bool loop_init_1 = true;
     while(true) {
-        if (metal::all(loop_bound_1 == uint2(0u))) { break; }
-        loop_bound_1 -= uint2(loop_bound_1.y == 0u, 1u);
+        if (metal::all(loop_bound_2 == uint2(0u))) { break; }
+        loop_bound_2 -= uint2(loop_bound_2.y == 0u, 1u);
         if (!loop_init_1) {
             uint _e39 = i;
             i = _e39 + 1u;
@@ -216,11 +226,11 @@ fragment fragOutput frag(
         default: {
             i_1 = 0u;
             local_2 = false;
-            uint2 loop_bound_2 = uint2(4294967295u);
+            uint2 loop_bound_3 = uint2(4294967295u);
             bool loop_init_2 = true;
             while(true) {
-                if (metal::all(loop_bound_2 == uint2(0u))) { break; }
-                loop_bound_2 -= uint2(loop_bound_2.y == 0u, 1u);
+                if (metal::all(loop_bound_3 == uint2(0u))) { break; }
+                loop_bound_3 -= uint2(loop_bound_3.y == 0u, 1u);
                 if (!loop_init_2) {
                     uint _e14 = i_1;
                     i_1 = _e14 + 1u;
