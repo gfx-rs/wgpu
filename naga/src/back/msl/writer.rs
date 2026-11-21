@@ -4843,7 +4843,14 @@ impl<W: Write> Writer<W> {
         options: &Options,
         pipeline_options: &PipelineOptions,
     ) -> Result<TranslationInfo, Error> {
-        let (module, info) = back::passes::run(module, info, &options.passes.into())?;
+        let (module, info) = back::passes::run(
+            module,
+            info,
+            &back::passes::Passes {
+                uniform_matrix_layout: false,
+                ..options.passes.into()
+            },
+        )?;
         let (module, info) = (&*module, &*info);
         self.emit_int_div_checks = options.emit_int_div_checks;
         self.names.clear();
