@@ -40,12 +40,10 @@ impl NestedEntryPointArgs {
 }
 
 impl<W: fmt::Write> super::Writer<'_, W> {
-    #[expect(clippy::too_many_arguments)]
     fn write_mesh_shader_wrapper(
         &mut self,
         module: &Module,
         func_ctx: &back::FunctionCtx,
-        need_workgroup_variables_initialization: bool,
         nested_name: &str,
         entry_point: &crate::EntryPoint,
         args: NestedEntryPointArgs,
@@ -97,13 +95,6 @@ impl<W: fmt::Write> super::Writer<'_, W> {
             }
         }
         writeln!(self.out, ") {{")?;
-        if need_workgroup_variables_initialization {
-            self.write_workgroup_variables_initialization(
-                func_ctx,
-                module,
-                &args.local_invocation_index,
-            )?;
-        }
         write!(self.out, "{}{nested_name}(", back::INDENT)?;
         args.write_call_args(&mut self.out)?;
         writeln!(self.out, ");")?;
@@ -224,22 +215,12 @@ impl<W: fmt::Write> super::Writer<'_, W> {
 
     fn write_task_shader_wrapper(
         &mut self,
-        module: &Module,
-        func_ctx: &back::FunctionCtx,
-        need_workgroup_variables_initialization: bool,
         nested_name: &str,
         entry_point: &crate::EntryPoint,
         args: NestedEntryPointArgs,
     ) -> BackendResult {
         // Task shader wrapper
         writeln!(self.out, ") {{")?;
-        if need_workgroup_variables_initialization {
-            self.write_workgroup_variables_initialization(
-                func_ctx,
-                module,
-                &args.local_invocation_index,
-            )?;
-        }
         let grid_size = self.namer.call("gridSize");
         write!(
             self.out,
@@ -297,7 +278,6 @@ impl<W: fmt::Write> super::Writer<'_, W> {
         func_ctx: &back::FunctionCtx,
         header: &str,
         name: &str,
-        need_workgroup_variables_initialization: bool,
         nested_name: &str,
         entry_point: &crate::EntryPoint,
         // Built in write_function alongside the inner function signature, so the
@@ -359,21 +339,13 @@ impl<W: fmt::Write> super::Writer<'_, W> {
             self.write_mesh_shader_wrapper(
                 module,
                 func_ctx,
-                need_workgroup_variables_initialization,
                 nested_name,
                 entry_point,
                 args,
                 separator_if_needed,
             )?;
         } else {
-            self.write_task_shader_wrapper(
-                module,
-                func_ctx,
-                need_workgroup_variables_initialization,
-                nested_name,
-                entry_point,
-                args,
-            )?;
+            self.write_task_shader_wrapper(nested_name, entry_point, args)?;
         }
 
         writeln!(self.out, "}}")?;
