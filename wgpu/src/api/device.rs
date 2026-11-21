@@ -202,6 +202,8 @@ impl Device {
     /// operations.
     ///
     /// See the documentation for [`ShaderRuntimeChecks`] for more information about specific checks.
+    /// Shaders translated from SPIR-V or other languages should usually turn off
+    /// [`ShaderRuntimeChecks::uniformity_analysis`].
     ///
     /// [csm]: Self::create_shader_module
     #[must_use]

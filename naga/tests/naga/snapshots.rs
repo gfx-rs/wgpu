@@ -52,11 +52,19 @@ Note: this is an issue with snapshot configuration, not code. If you added a new
         }
     }
 
-    let validation_flags = if targets.contains(Targets::NO_VALIDATION) {
+    let mut validation_flags = if targets.contains(Targets::NO_VALIDATION) {
         naga::valid::ValidationFlags::empty()
     } else {
         naga::valid::ValidationFlags::all()
     };
+    // SPIR-V doesn't carry WGSL's uniformity guarantees.
+    if input
+        .file_name
+        .extension()
+        .is_some_and(|ext| ext == "spvasm")
+    {
+        validation_flags -= naga::valid::ValidationFlags::CONTROL_FLOW_UNIFORMITY;
+    }
 
     let info = naga::valid::Validator::new(validation_flags, capabilities)
         .validate(module)

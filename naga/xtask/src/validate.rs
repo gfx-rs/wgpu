@@ -115,8 +115,19 @@ fn collect_validation_jobs(jobs: &mut Vec<Job>, cmd: ValidateSubcommand) -> anyh
                     Ok(())
                 })
             });
+            // SPIR-V doesn't carry WGSL's uniformity guarantees.
+            let (spv_paths, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with("spv-"))
+            });
             if !paths.is_empty() {
-                jobs.push(Box::new(move || validate_wgsl(&paths)));
+                jobs.push(Box::new(move || validate_wgsl(&paths, &[])));
+            }
+            if !spv_paths.is_empty() {
+                // All `ValidationFlags` except `CONTROL_FLOW_UNIFORMITY`.
+                jobs.push(Box::new(move || {
+                    validate_wgsl(&spv_paths, &["--validate", "59"])
+                }));
             }
         }
         ValidateSubcommand::Hlsl(cmd) => {
@@ -349,9 +360,10 @@ fn validate_dot(path: &Path, dot: &str) -> anyhow::Result<()> {
     .success()
 }
 
-fn validate_wgsl(paths: &[std::path::PathBuf]) -> anyhow::Result<()> {
+fn validate_wgsl(paths: &[std::path::PathBuf], extra_args: &[&str]) -> anyhow::Result<()> {
     EasyCommand::new("cargo", |cmd| {
         cmd.args(["run", "-p", "naga-cli", "--", "--bulk-validate"])
+            .args(extra_args)
             .args(paths)
     })
     .success()

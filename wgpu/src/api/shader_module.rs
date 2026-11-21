@@ -69,6 +69,9 @@ pub enum ShaderSource<'a> {
     /// SPIR-V module represented as a slice of words.
     ///
     /// See also: [`util::make_spirv`], [`include_spirv`]
+    ///
+    /// Consider turning off [`crate::ShaderRuntimeChecks::uniformity_analysis`]
+    /// with [`crate::Device::create_shader_module_trusted`].
     #[cfg(feature = "spirv")]
     SpirV(alloc::borrow::Cow<'a, [u32]>),
     /// GLSL module as a string slice.
