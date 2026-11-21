@@ -25,11 +25,6 @@ struct VertexInput_copy_parameters {
     uint vertex_index_3 : SV_VertexID;
 };
 
-uint sum_indices(Input in_2)
-{
-    return (in_2.vertex_index + in_2.instance_index);
-}
-
 float4 copy_struct_members(VertexInput_copy_struct_members vertexinput_copy_struct_members) : SV_Position
 {
     Input in_ = { (_NagaConstants.first_vertex + vertexinput_copy_struct_members.vertex_index_1), (_NagaConstants.first_instance + vertexinput_copy_struct_members.instance_index_1) };
@@ -43,9 +38,20 @@ float4 copy_struct_members(VertexInput_copy_struct_members vertexinput_copy_stru
 float4 pass_struct_to_function(VertexInput_pass_struct_to_function vertexinput_pass_struct_to_function) : SV_Position
 {
     Input in_1 = { (_NagaConstants.first_vertex + vertexinput_pass_struct_to_function.vertex_index_2), (_NagaConstants.first_instance + vertexinput_pass_struct_to_function.instance_index_2) };
-    const uint _e1 = sum_indices(in_1);
-    const uint _e3 = sum_indices(in_1);
-    return float4(float(_e1), float(_e3), 0.0, 1.0);
+    Input in_2 = (Input)0;
+    uint local = (uint)0;
+    Input in_3 = (Input)0;
+    uint local_1 = (uint)0;
+
+    in_2 = in_1;
+    Input _e1 = in_2;
+    local = (_e1.vertex_index + _e1.instance_index);
+    uint _e6 = local;
+    in_3 = in_1;
+    Input _e9 = in_3;
+    local_1 = (_e9.vertex_index + _e9.instance_index);
+    uint _e14 = local_1;
+    return float4(float(_e6), float(_e14), 0.0, 1.0);
 }
 
 float4 copy_parameters(VertexInput_copy_parameters vertexinput_copy_parameters) : SV_Position

@@ -68,24 +68,15 @@ struct FragmentInput_fs_main {
     float4 position_3 : SV_Position;
 };
 
-bool helper_reader(in TaskPayload taskPayload)
-{
-    bool _e2 = taskPayload.visible;
-    return _e2;
-}
-
-void helper_writer(bool value)
-{
-    taskPayload.visible = value;
-    return;
-}
-
 TaskPayload ZeroValueTaskPayload() {
     return (TaskPayload)0;
 }
 
 uint3 _ts_main(uint local_invocation_index : SV_GroupIndex)
 {
+    bool value = (bool)0;
+    bool local = (bool)0;
+
     if ((local_invocation_index == 0u)) {
         taskPayload = ZeroValueTaskPayload();
         workgroupData = 0.0;
@@ -93,9 +84,13 @@ uint3 _ts_main(uint local_invocation_index : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
     workgroupData = 1.0;
     taskPayload.colorMask = float4(1.0, 1.0, 0.0, 1.0);
-    helper_writer(true);
-    const bool _e12 = helper_reader(taskPayload);
-    taskPayload.visible = _e12;
+    value = true;
+    bool _e11 = value;
+    taskPayload.visible = _e11;
+    bool _e18 = taskPayload.visible;
+    local = _e18;
+    bool _e20 = local;
+    taskPayload.visible = _e20;
     return uint3(1u, 1u, 1u);
 }
 [numthreads(1, 1, 1)]
@@ -153,6 +148,7 @@ PrimitiveOutput ZeroValuePrimitiveOutput() {
 
 void _ms_main(uint local_invocation_index_2 : SV_GroupIndex, in TaskPayload taskPayload)
 {
+    bool local_1 = (bool)0;
     uint zero_init_index = (uint)0;
 
     zero_init_index = local_invocation_index_2;
@@ -160,12 +156,12 @@ void _ms_main(uint local_invocation_index_2 : SV_GroupIndex, in TaskPayload task
     while(true) {
         if (all(loop_bound == uint2(0u, 0u))) { break; }
         loop_bound -= uint2(loop_bound.y == 0u, 1u);
-        uint _e101 = zero_init_index;
-        if ((_e101 >= 3u)) {
+        uint _e2 = zero_init_index;
+        if ((_e2 >= 3u)) {
             break;
         }
-        mesh_output.vertices_[min(uint(_e101), 2u)] = ZeroValueVertexOutput();
-        zero_init_index = (_e101 + 1u);
+        mesh_output.vertices_[min(uint(_e2), 2u)] = ZeroValueVertexOutput();
+        zero_init_index = (_e2 + 1u);
     }
     mesh_output.primitives_[min(uint(local_invocation_index_2), 0u)] = ZeroValuePrimitiveOutput();
     if ((local_invocation_index_2 == 0u)) {
@@ -178,17 +174,19 @@ void _ms_main(uint local_invocation_index_2 : SV_GroupIndex, in TaskPayload task
     mesh_output.primitive_count = 1u;
     workgroupData = 2.0;
     mesh_output.vertices_[0].position = float4(0.0, 1.0, 0.0, 1.0);
-    float4 _e23 = taskPayload.colorMask;
-    mesh_output.vertices_[0].color = (float4(0.0, 1.0, 0.0, 1.0) * _e23);
+    float4 _e38 = taskPayload.colorMask;
+    mesh_output.vertices_[0].color = (float4(0.0, 1.0, 0.0, 1.0) * _e38);
     mesh_output.vertices_[1].position = float4(-1.0, -1.0, 0.0, 1.0);
-    float4 _e45 = taskPayload.colorMask;
-    mesh_output.vertices_[1].color = (float4(0.0, 0.0, 1.0, 1.0) * _e45);
+    float4 _e60 = taskPayload.colorMask;
+    mesh_output.vertices_[1].color = (float4(0.0, 0.0, 1.0, 1.0) * _e60);
     mesh_output.vertices_[2].position = float4(1.0, -1.0, 0.0, 1.0);
-    float4 _e67 = taskPayload.colorMask;
-    mesh_output.vertices_[2].color = (float4(1.0, 0.0, 0.0, 1.0) * _e67);
+    float4 _e82 = taskPayload.colorMask;
+    mesh_output.vertices_[2].color = (float4(1.0, 0.0, 0.0, 1.0) * _e82);
     mesh_output.primitives_[0].indices_ = uint3(0u, 1u, 2u);
-    const bool _e86 = helper_reader(taskPayload);
-    mesh_output.primitives_[0].cull = !(_e86);
+    bool _e103 = taskPayload.visible;
+    local_1 = _e103;
+    bool _e105 = local_1;
+    mesh_output.primitives_[0].cull = !(_e105);
     mesh_output.primitives_[0].colorMask = float4(1.0, 0.0, 1.0, 1.0);
     return;
 }

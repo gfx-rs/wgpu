@@ -43,6 +43,7 @@ void main()
     uint _105 = 0u;
     uint _99 = 0u;
     uint _95 = 0u;
+    uint _129 = 0u;
     uint _123 = 0u;
     bool _116 = false;
     uint _109 = 0u;
@@ -55,11 +56,24 @@ void main()
     uint _107 = 0u;
     uint _101 = 0u;
     uint _96 = 3u;
-    uvec2 _169 = uvec2(4294967295u);
-    uvec2 _220 = uvec2(4294967295u);
-    if (gl_LocalInvocationIndex == 0u)
+    uvec2 _142 = uvec2(4294967295u);
+    uvec2 _188 = uvec2(4294967295u);
+    uvec2 _238 = uvec2(4294967295u);
+    _129 = gl_LocalInvocationIndex;
+    for (;;)
     {
-        _35 = uint[](0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+        if (all(equal(uvec2(0u), _142)))
+        {
+            break;
+        }
+        _142 -= uvec2(uint(_142.y == 0u), 1u);
+        if (_129 >= 64u)
+        {
+            break;
+        }
+        _35[_129] = 0u;
+        _129++;
+        continue;
     }
     barrier();
     _97 = gl_LocalInvocationIndex;
@@ -67,13 +81,13 @@ void main()
     _99 = 1u;
     _25._m0[gl_LocalInvocationIndex] = _99;
     _101 = 2u;
-    uint _144 = _22._m0._m1[1u];
-    _22._m0._m1[1u] = _144 + _101;
-    _103 = _144;
+    uint _169 = _22._m0._m1[1u];
+    _22._m0._m1[1u] = _169 + _101;
+    _103 = _169;
     _105 = 3u;
-    uint _150 = _22._m0._m1[2u];
-    _22._m0._m1[2u] = _150 + _105;
-    _107 = _150;
+    uint _175 = _22._m0._m1[2u];
+    _22._m0._m1[2u] = _175 + _105;
+    _107 = _175;
     _25._m0[0u] = _103 + _107;
     _109 = gl_LocalInvocationIndex;
     do
@@ -82,11 +96,11 @@ void main()
         int _111 = 0;
         for (;;)
         {
-            if (all(equal(uvec2(0u), _169)))
+            if (all(equal(uvec2(0u), _188)))
             {
                 break;
             }
-            _169 -= uvec2(uint(_169.y == 0u), 1u);
+            _188 -= uvec2(uint(_188.y == 0u), 1u);
             if (!(_111 < 64))
             {
                 break;
@@ -141,11 +155,11 @@ void main()
     _25._m0[2u] = _119;
     for (;;)
     {
-        if (all(equal(uvec2(0u), _220)))
+        if (all(equal(uvec2(0u), _238)))
         {
             break;
         }
-        _220 -= uvec2(uint(_220.y == 0u), 1u);
+        _238 -= uvec2(uint(_238.y == 0u), 1u);
         if (!(_95 < 2u))
         {
             break;
@@ -203,47 +217,47 @@ layout(set = 0, binding = 2, std430) readonly buffer _29_28
 layout(set = 0, binding = 3) uniform texture2D _31;
 layout(set = 0, binding = 4) uniform sampler _33;
 
-layout(location = 0) in vec2 _271;
-layout(location = 0) out vec4 _274;
+layout(location = 0) in vec2 _289;
+layout(location = 0) out vec4 _292;
 shared uint _35[64];
 uint _37[4] = uint[](0u, 0u, 0u, 0u);
 
 void main()
 {
-    float _284 = 0.0;
-    bool _287 = false;
-    uvec2 _296 = uvec2(4294967295u);
+    float _302 = 0.0;
+    bool _305 = false;
+    uvec2 _314 = uvec2(4294967295u);
     do
     {
-        _287 = false;
-        uint _282 = 0u;
+        _305 = false;
+        uint _300 = 0u;
         for (;;)
         {
-            if (all(equal(uvec2(0u), _296)))
+            if (all(equal(uvec2(0u), _314)))
             {
                 break;
             }
-            _296 -= uvec2(uint(_296.y == 0u), 1u);
-            if (!(_282 < uint(_28._m0.length())))
+            _314 -= uvec2(uint(_314.y == 0u), 1u);
+            if (!(_300 < uint(_28._m0.length())))
             {
                 break;
             }
-            if (_28._m0[_282] > 0.0)
+            if (_28._m0[_300] > 0.0)
             {
-                _284 = _28._m0[_282];
-                _287 = true;
+                _302 = _28._m0[_300];
+                _305 = true;
                 break;
             }
-            _282++;
+            _300++;
             continue;
         }
-        if (_287)
+        if (_305)
         {
             break;
         }
-        _284 = 0.0;
+        _302 = 0.0;
         break;
     } while(false);
-    _274 = texture(sampler2D(_31, _33), _271) * _284;
+    _292 = texture(sampler2D(_31, _33), _289) * _302;
 }
 

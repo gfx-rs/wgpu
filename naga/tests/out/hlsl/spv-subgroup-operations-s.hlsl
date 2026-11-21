@@ -7,34 +7,6 @@ struct ComputeInput_main {
     uint local_invocation_index : SV_GroupIndex;
 };
 
-void function()
-{
-    uint _e6 = global_2;
-    uint _e7 = global_3;
-    const uint4 _e10 = WaveActiveBallot(((_e7 & 1u) == 1u));
-    const uint4 _e11 = WaveActiveBallot(true);
-    const bool _e13 = WaveActiveAllTrue((_e7 != 0u));
-    const bool _e15 = WaveActiveAnyTrue((_e7 == 0u));
-    const uint _e16 = WaveActiveSum(_e7);
-    const uint _e17 = WaveActiveProduct(_e7);
-    const uint _e18 = WaveActiveMin(_e7);
-    const uint _e19 = WaveActiveMax(_e7);
-    const uint _e20 = WaveActiveBitAnd(_e7);
-    const uint _e21 = WaveActiveBitOr(_e7);
-    const uint _e22 = WaveActiveBitXor(_e7);
-    const uint _e23 = WavePrefixSum(_e7);
-    const uint _e24 = WavePrefixProduct(_e7);
-    const uint _e25 = _e7 + WavePrefixSum(_e7);
-    const uint _e26 = _e7 * WavePrefixProduct(_e7);
-    const uint _e27 = WaveReadLaneFirst(_e7);
-    const uint _e28 = WaveReadLaneAt(_e7, 4u);
-    const uint _e31 = WaveReadLaneAt(_e7, ((_e6 - 1u) - _e7));
-    const uint _e32 = WaveReadLaneAt(_e7, WaveGetLaneIndex() + 1u);
-    const uint _e33 = WaveReadLaneAt(_e7, WaveGetLaneIndex() - 1u);
-    const uint _e35 = WaveReadLaneAt(_e7, WaveGetLaneIndex() ^ (_e6 - 1u));
-    return;
-}
-
 [numthreads(1, 1, 1)]
 void main(ComputeInput_main computeinput_main)
 {
@@ -46,5 +18,27 @@ void main(ComputeInput_main computeinput_main)
     global_1 = param_1;
     global_2 = param_2;
     global_3 = param_3;
-    function();
+    uint _e14 = global_2;
+    uint _e15 = global_3;
+    const uint4 _e18 = WaveActiveBallot(((_e15 & 1u) == 1u));
+    const uint4 _e19 = WaveActiveBallot(true);
+    const bool _e21 = WaveActiveAllTrue((_e15 != 0u));
+    const bool _e23 = WaveActiveAnyTrue((_e15 == 0u));
+    const uint _e24 = WaveActiveSum(_e15);
+    const uint _e25 = WaveActiveProduct(_e15);
+    const uint _e26 = WaveActiveMin(_e15);
+    const uint _e27 = WaveActiveMax(_e15);
+    const uint _e28 = WaveActiveBitAnd(_e15);
+    const uint _e29 = WaveActiveBitOr(_e15);
+    const uint _e30 = WaveActiveBitXor(_e15);
+    const uint _e31 = WavePrefixSum(_e15);
+    const uint _e32 = WavePrefixProduct(_e15);
+    const uint _e33 = _e15 + WavePrefixSum(_e15);
+    const uint _e34 = _e15 * WavePrefixProduct(_e15);
+    const uint _e35 = WaveReadLaneFirst(_e15);
+    const uint _e36 = WaveReadLaneAt(_e15, 4u);
+    const uint _e39 = WaveReadLaneAt(_e15, ((_e14 - 1u) - _e15));
+    const uint _e40 = WaveReadLaneAt(_e15, WaveGetLaneIndex() + 1u);
+    const uint _e41 = WaveReadLaneAt(_e15, WaveGetLaneIndex() - 1u);
+    const uint _e43 = WaveReadLaneAt(_e15, WaveGetLaneIndex() ^ (_e14 - 1u));
 }
