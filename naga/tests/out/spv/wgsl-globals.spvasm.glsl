@@ -108,7 +108,7 @@ void main()
     }
     if (gl_LocalInvocationIndex == 0u)
     {
-        atomicExchange(_33, 0u);
+        _33 = 0u;
     }
     barrier();
     _62();
