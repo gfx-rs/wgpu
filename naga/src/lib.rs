@@ -44,7 +44,7 @@ glsl::Writer::new(
         multiview: None,
     },
     naga::proc::BoundsCheckPolicies::default(),
-).write(&module, &module_info)?;
+).write(std::borrow::Cow::Borrowed(&module), &module_info)?;
 
 assert_eq!(glsl_source, "\
 #version 310 es

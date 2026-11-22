@@ -1,4 +1,5 @@
 use alloc::{
+    borrow::Cow,
     format,
     string::{String, ToString},
     vec,
@@ -4837,7 +4838,7 @@ impl<W: Write> Writer<W> {
 
     pub fn write(
         &mut self,
-        module: &crate::Module,
+        module: Cow<'_, crate::Module>,
         info: &valid::ModuleInfo,
         options: &Options,
         pipeline_options: &PipelineOptions,

@@ -4055,7 +4055,7 @@ impl Writer {
 
     pub fn write(
         &mut self,
-        ir_module: &crate::Module,
+        ir_module: alloc::borrow::Cow<'_, crate::Module>,
         info: &ModuleInfo,
         pipeline_options: Option<&PipelineOptions>,
         debug_info: &Option<DebugInfo>,

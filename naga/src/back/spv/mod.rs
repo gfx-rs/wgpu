@@ -1175,7 +1175,7 @@ pub struct PipelineOptions {
 }
 
 pub fn write_vec(
-    module: &crate::Module,
+    module: alloc::borrow::Cow<'_, crate::Module>,
     info: &crate::valid::ModuleInfo,
     options: &Options,
     pipeline_options: Option<&PipelineOptions>,
