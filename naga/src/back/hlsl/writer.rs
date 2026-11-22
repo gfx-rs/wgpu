@@ -331,6 +331,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                 inline: crate::inline::InlineStrategy::All,
                 workgroup_zero_init: self.options.zero_initialize_workgroup_memory,
                 uniform_matrix_layout: true,
+                immediate_words: false,
                 ..self.options.passes.into()
             },
         )?;

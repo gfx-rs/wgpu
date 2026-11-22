@@ -3233,6 +3233,7 @@ impl Writer {
                 workgroup_zero_init: self.zero_initialize_workgroup_memory
                     == super::ZeroInitializeWorkgroupMemoryMode::Polyfill,
                 uniform_matrix_layout: true,
+                immediate_words: true,
                 ..self.passes.into()
             },
         )?;
