@@ -57,11 +57,14 @@ STRUCTURED OUTPUT
   `naga --print-output-schema` prints its JSON Schema. --json-out <file> writes that document
   to a file instead, so the shader can go to stdout.
 
-EXTERNAL TOOLS (found on PATH, or set with --spirv-val-path / --spirv-opt-path / --dxc-path)
+TOOL HOOKS
   --spirv-val and --spirv-opt validate / optimize SPIR-V output; --dxc compiles each HLSL
-  entry point to `<hlsl-stem>.<entry-point>.dxil`. With stdout (`-`) output, SPIR-V hooks
-  run on a temporary file, and --dxc (which then requires --entry-point) writes the DXIL to
-  stdout instead of the HLSL.
+  entry point to `<hlsl-stem>.<entry-point>.dxil` (shader model 6.0+); --metallib compiles
+  MSL output to `<msl-stem>.metallib` with `xcrun metal` / `xcrun metallib`. With stdout (`-`)
+  output, --dxc (which then requires --entry-point) and --metallib write the binary to stdout
+  instead of the source. Tools are found on PATH or set with --spirv-val-path /
+  --spirv-opt-path / --dxc-path / --xcrun-path. Builds with the `static-dxc` /
+  `static-spirv-tools` features use the linked library unless that tool's path is given.
 
 NOTES
   * Coordinate-space conversion is controlled by --keep-coordinate-space, not by spv_out.flags.
@@ -118,6 +121,9 @@ Options:
       --hlsl-multisampled
           HLSL: the pipeline renders to multisampled attachments (disables conservative depth)
 
+      --hlsl-fragment-entry-point <HLSL_FRAGMENT_ENTRY_POINT>
+          HLSL: the fragment entry point that consumes the vertex shader's outputs, so vertex outputs it does not read can be dropped
+
       --msl-force-point-size
           MSL: emit and force `point_size` (for vertex/mesh shaders drawing point primitives)
 
@@ -126,6 +132,9 @@ Options:
 
       --wgsl-explicit-types
           WGSL output: always write explicit types instead of relying on inference
+
+      --wgsl-parse-doc-comments
+          WGSL input: keep `///` doc comments in the module
 
       --spv-in-strict-capabilities
           SPIR-V input: reject modules declaring capabilities naga does not know, instead of warning
@@ -176,6 +185,9 @@ Options:
 
       --compact
           Compact the module's IR and revalidate
+
+      --compact-keep-unused
+          With compaction, keep functions and globals that no entry point uses
 
       --before-compaction <BEFORE_COMPACTION>
           Write the module's IR before compaction to the given file. Implies `--compact`
@@ -251,13 +263,19 @@ Options:
           After writing HLSL output, compile each entry point to DXIL with `dxc`
 
       --spirv-val-path <SPIRV_VAL_PATH>
-          Path to the `spirv-val` executable (default: search PATH)
+          Path to the `spirv-val` executable (default: the statically linked SPIRV-Tools if built with the `static-spirv-tools` feature, else search PATH)
 
       --spirv-opt-path <SPIRV_OPT_PATH>
-          Path to the `spirv-opt` executable (default: search PATH)
+          Path to the `spirv-opt` executable (default: the statically linked SPIRV-Tools if built with the `static-spirv-tools` feature, else search PATH)
 
       --dxc-path <DXC_PATH>
-          Path to the `dxc` executable (default: search PATH)
+          Path to the `dxc` executable (default: the statically linked DXC if built with the `static-dxc` feature, else search PATH)
+
+      --metallib
+          After writing MSL output, compile it to `<stem>.metallib` with the Metal toolchain (`xcrun metal` and `xcrun metallib`, macOS only)
+
+      --xcrun-path <XCRUN_PATH>
+          Path to the `xcrun` executable used by --metallib (default: search PATH)
 
       --format <FORMAT>
           Output format for diagnostics and reflection: `text` (human, default) or `json`

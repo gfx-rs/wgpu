@@ -52,5 +52,18 @@ schemars = { workspace = true }
 tempfile.workspace = true
 which = { workspace = true }
 
+mach-dxcompiler-rs = { workspace = true, optional = true }
+
+[features]
+## Statically link DXC (prebuilt by mach-dxcompiler, downloaded at build time) so `--dxc`
+## works without a `dxc` executable.
+static-dxc = ["dep:mach-dxcompiler-rs"]
+## Statically link an installed SPIRV-Tools so `--spirv-val` and `--spirv-opt` work without
+## the executables. The static libraries are found in `SPIRV_TOOLS_LIB_DIR`, or else in the
+## Vulkan SDK's `lib` directory (`VULKAN_SDK`).
+static-spirv-tools = []
+## All statically linked tools.
+static-tools = ["static-dxc", "static-spirv-tools"]
+
 [lints]
 workspace = true

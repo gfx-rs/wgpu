@@ -292,37 +292,68 @@ naga --print-output-schema
 
 ---
 
-## External tool hooks
+## Tool hooks
 
-naga can hand off output files to external tools. The tools are looked up on `PATH` unless
-`--spirv-val-path`, `--spirv-opt-path`, or `--dxc-path` names the executable. These are also
-config keys (`spirv_val` / `spirv_opt` / `dxc` and `spirv_val_path` / `spirv_opt_path` /
-`dxc_path`), so set them in `--config` rather than as flags when using a config file.
+naga can pass its output to other tools: SPIRV-Tools (`--spirv-val`, `--spirv-opt`), DXC
+(`--dxc`), and the Metal toolchain (`--metallib`). These are also config keys (`spirv_val`,
+`spirv_opt`, `dxc`, `metallib`), so set them in `--config` rather than as flags when using a
+config file.
 
 ```sh
 # Validate SPIR-V output with spirv-val (Khronos SPIRV-Tools).
 naga shader.wgsl out.spv --spirv-val
 
-# Optimize SPIR-V output in place with spirv-opt -O.
+# Optimize SPIR-V output with spirv-opt -O.
 naga shader.wgsl out.spv --spirv-opt
 
-# Compile HLSL output to DXIL with dxc.
-# (Requires dxc on PATH, e.g. from the DirectX Shader Compiler release.)
-naga shader.wgsl out.hlsl --dxc
+# Compile HLSL output to DXIL with DXC. DXC needs shader model 6.0 or later.
+naga shader.wgsl out.hlsl --dxc --hlsl-shader-model 60
+
+# Compile MSL output to out.metallib with `xcrun metal` and `xcrun metallib` (macOS, with the
+# Metal toolchain installed).
+naga shader.wgsl out.metal --metallib
 ```
+
+SPIRV-Tools are told the SPIR-V version of the output as their target environment.
 
 When `--dxc` is used, naga compiles each entry point in the HLSL file separately and writes the
 DXIL binary to `<hlsl-stem>.<entry-point-name>.dxil`. For example, a shader with entry points
 `vs_main` and `fs_main` produced from `out.hlsl` will emit `out.vs_main.dxil` and
 `out.fs_main.dxil`. With `--entry-point`, only that entry point is written and compiled.
+`--metallib` writes `<msl-stem>.metallib` next to the MSL file, compiled for the
+`--metal-version` language version.
 
-The hooks also work with stdout output. SPIR-V is round-tripped through a temporary file.
-`--dxc` requires `--entry-point` in that case and writes the DXIL to stdout:
+The hooks also work with stdout output. With `--dxc` (which then requires `--entry-point`) or
+`--metallib`, the compiled binary is written to stdout instead of the source:
 
 ```sh
 naga shader.wgsl - --output-kind spv --spirv-val > out.spv
-naga shader.wgsl - --output-kind hlsl --dxc --entry-point fs_main > fs_main.dxil
+naga shader.wgsl - --output-kind hlsl --dxc --hlsl-shader-model 60 --entry-point fs_main > fs_main.dxil
+naga shader.wgsl - --output-kind metal --metallib > shader.metallib
 ```
+
+### Statically linked tools
+
+By default the tools are executables found on `PATH`, or named with `--spirv-val-path`,
+`--spirv-opt-path`, `--dxc-path`, and `--xcrun-path`. To get a single `naga` binary that does not
+need SPIRV-Tools or DXC installed, build it with these features:
+
+- `static-dxc` links the DXC build from [mach-dxcompiler], the same one wgpu's `static-dxc`
+  feature uses. The prebuilt library is downloaded while building. It supports shader models
+  6.0 to 6.7.
+- `static-spirv-tools` links an installed SPIRV-Tools: `libSPIRV-Tools.a` and
+  `libSPIRV-Tools-opt.a` from `SPIRV_TOOLS_LIB_DIR`, or else from the Vulkan SDK's `lib`
+  directory (`VULKAN_SDK`).
+- `static-tools` enables both.
+
+```sh
+cargo install naga-cli --features static-tools
+```
+
+A statically linked tool is used unless its `--*-path` flag is given, which runs that executable
+instead. The Metal toolchain cannot be linked statically, so `--metallib` always runs `xcrun`.
+
+[mach-dxcompiler]: https://github.com/DouglasDwyer/mach-dxcompiler
 
 ---
 

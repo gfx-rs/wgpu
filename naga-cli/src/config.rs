@@ -50,6 +50,10 @@ pub struct Config {
     /// HLSL: the pipeline renders to multisampled attachments (disables conservative depth).
     pub hlsl_multisampled: Option<bool>,
 
+    /// HLSL: the fragment entry point that consumes the vertex shader's outputs, so vertex
+    /// outputs it does not read can be dropped.
+    pub hlsl_fragment_entry_point: Option<String>,
+
     /// Per-pipeline MSL options.
     pub msl_pipeline: Option<MslPipeline>,
 
@@ -58,6 +62,9 @@ pub struct Config {
 
     /// WGSL output: always write explicit types instead of relying on inference.
     pub wgsl_explicit_types: Option<bool>,
+
+    /// WGSL input: keep `///` doc comments in the module.
+    pub wgsl_parse_doc_comments: Option<bool>,
 
     /// Shader stages in which the validator allows subgroup operations, as bitflag names
     /// (e.g. `"COMPUTE | FRAGMENT"`). Defaults to all stages.
@@ -75,6 +82,9 @@ pub struct Config {
     /// Compact the module's IR and revalidate before output.
     pub compact: Option<bool>,
 
+    /// With compaction, keep functions and globals that no entry point uses.
+    pub compact_keep_unused: Option<bool>,
+
     /// Generate debug symbols (spv-out only, for now).
     pub generate_debug_symbols: Option<bool>,
 
@@ -87,14 +97,23 @@ pub struct Config {
     /// After writing HLSL output, compile each entry point to DXIL with `dxc`.
     pub dxc: Option<bool>,
 
-    /// Path to the `spirv-val` executable (default: search PATH).
+    /// Path to the `spirv-val` executable (default: the statically linked SPIRV-Tools if
+    /// built with `static-spirv-tools`, else search PATH).
     pub spirv_val_path: Option<std::path::PathBuf>,
 
-    /// Path to the `spirv-opt` executable (default: search PATH).
+    /// Path to the `spirv-opt` executable (default: the statically linked SPIRV-Tools if
+    /// built with `static-spirv-tools`, else search PATH).
     pub spirv_opt_path: Option<std::path::PathBuf>,
 
-    /// Path to the `dxc` executable (default: search PATH).
+    /// Path to the `dxc` executable (default: the statically linked DXC if built with
+    /// `static-dxc`, else search PATH).
     pub dxc_path: Option<std::path::PathBuf>,
+
+    /// After writing MSL output, compile it to `<stem>.metallib` with the Metal toolchain.
+    pub metallib: Option<bool>,
+
+    /// Path to the `xcrun` executable used by `metallib` (default: search PATH).
+    pub xcrun_path: Option<std::path::PathBuf>,
 
     /// Input format (overrides extension detection; required to read stdin `-`).
     pub input_kind: Option<crate::cli::InputKind>,
@@ -129,6 +148,17 @@ pub struct MslPipeline {
     pub vertex_pulling_transform: bool,
     /// Vertex buffer layouts used by the vertex pulling transform.
     pub vertex_buffer_mappings: Vec<naga::back::msl::VertexBufferMapping>,
+    /// Element counts of unbounded `binding_array`s, reported to the shader by the MSL
+    /// writer.
+    pub binding_array_length_map: Vec<BindingArrayLength>,
+}
+
+/// One entry of [`MslPipeline::binding_array_length_map`].
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BindingArrayLength {
+    pub resource_binding: naga::ResourceBinding,
+    pub count: u32,
 }
 
 /// Apply a loaded [`Config`] on top of already-built [`crate::params::Parameters`].
@@ -235,6 +265,9 @@ pub fn apply_config(
     if let Some(multisampled) = config.hlsl_multisampled {
         params.hlsl_multisampled = multisampled;
     }
+    if let Some(name) = config.hlsl_fragment_entry_point {
+        params.hlsl_fragment_entry_point = Some(name);
+    }
     if let Some(msl_pipeline) = config.msl_pipeline {
         params.msl_pipeline = msl_pipeline;
     }
@@ -243,6 +276,9 @@ pub fn apply_config(
     }
     if let Some(explicit) = config.wgsl_explicit_types {
         params.wgsl_explicit_types = explicit;
+    }
+    if let Some(doc_comments) = config.wgsl_parse_doc_comments {
+        params.wgsl_parse_doc_comments = doc_comments;
     }
     if let Some(stages) = config.subgroup_stages {
         params.subgroup_stages = Some(stages);
@@ -260,6 +296,9 @@ pub fn apply_config(
     // force compaction; hence the `|| params.compact` to preserve an already-set value.)
     if let Some(compact) = config.compact {
         params.compact = compact || params.compact;
+    }
+    if let Some(keep_unused) = config.compact_keep_unused {
+        params.compact_keep_unused = keep_unused;
     }
     if let Some(g) = config.generate_debug_symbols {
         params.generate_debug_symbols = g;
@@ -281,6 +320,12 @@ pub fn apply_config(
     }
     if let Some(path) = config.dxc_path {
         params.dxc_path = Some(path);
+    }
+    if let Some(m) = config.metallib {
+        params.metallib = m;
+    }
+    if let Some(path) = config.xcrun_path {
+        params.xcrun_path = Some(path);
     }
 
     // I/O format specifiers (let stdin/stdout `-` work in config mode).

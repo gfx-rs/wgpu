@@ -2,7 +2,7 @@
 
 use crate::cli::{Args, InputKind, OutputFormat};
 use crate::error::CliError;
-use crate::hooks::{run_dxc, Hooks};
+use crate::hooks::Hooks;
 use crate::output::{
     glsl_parse_errors_to_diagnostics, spv_error_to_diagnostic, validation_error_to_diagnostic,
     wgsl_parse_error_to_diagnostic, Diagnostic, JsonOutput,
@@ -143,9 +143,11 @@ pub fn run(args: &Args, params: &mut Parameters) -> anyhow::Result<bool> {
         spirv_val: params.spirv_val,
         spirv_opt: params.spirv_opt,
         dxc: params.dxc,
+        metallib: params.metallib,
         spirv_val_path: params.spirv_val_path.clone(),
         spirv_opt_path: params.spirv_opt_path.clone(),
         dxc_path: params.dxc_path.clone(),
+        xcrun_path: params.xcrun_path.clone(),
     };
 
     // Constraints on stdout (`-`) output.
@@ -171,6 +173,9 @@ pub fn run(args: &Args, params: &mut Parameters) -> anyhow::Result<bool> {
         }
         if hooks.dxc && !exts.iter().any(|e| e == "hlsl") {
             return Err(anyhow!("--dxc requires an HLSL (.hlsl) output"));
+        }
+        if hooks.metallib && !exts.iter().any(|e| e == "metal") {
+            return Err(anyhow!("--metallib requires an MSL (.metal) output"));
         }
         let hlsl_to_stdout =
             writes_stdout && params.output_kind.map(crate::cli::OutputKind::as_ext) == Some("hlsl");
@@ -253,7 +258,14 @@ pub fn run(args: &Args, params: &mut Parameters) -> anyhow::Result<bool> {
                 )?;
             }
 
-            naga::compact::compact(&mut module, KeepUnused::No);
+            naga::compact::compact(
+                &mut module,
+                if params.compact_keep_unused {
+                    KeepUnused::Yes
+                } else {
+                    KeepUnused::No
+                },
+            );
 
             // Re-validate the IR after compaction.
             match params.validator(validation_caps).validate(&module) {
@@ -411,7 +423,7 @@ fn parse_input(input_path: &Path, input: Vec<u8>, params: &Parameters) -> anyhow
         InputKind::Wgsl => {
             let input = String::from_utf8(input)?;
             let options = naga::front::wgsl::Options {
-                parse_doc_comments: false,
+                parse_doc_comments: params.wgsl_parse_doc_comments,
                 capabilities: params.capabilities,
             };
             let mut frontend = naga::front::wgsl::Frontend::new_with_options(options);
@@ -555,7 +567,7 @@ fn parse_input_json(
                 }]
             })?;
             let options = naga::front::wgsl::Options {
-                parse_doc_comments: false,
+                parse_doc_comments: params.wgsl_parse_doc_comments,
                 capabilities: params.capabilities,
             };
             let mut frontend = naga::front::wgsl::Frontend::new_with_options(options);
@@ -732,10 +744,26 @@ fn write_output(
                 allow_and_force_point_size: params.msl_pipeline.allow_and_force_point_size,
                 vertex_pulling_transform: params.msl_pipeline.vertex_pulling_transform,
                 vertex_buffer_mappings: params.msl_pipeline.vertex_buffer_mappings.clone(),
-                ..Default::default()
+                binding_array_length_map: params
+                    .msl_pipeline
+                    .binding_array_length_map
+                    .iter()
+                    .map(|entry| (entry.resource_binding, entry.count))
+                    .collect(),
             };
             let (msl, _) = msl::write_string(&module, &info, &options, &pipeline_options)?;
-            write_out(output_path, to_stdout, msl.as_bytes())?;
+            if !hooks.metallib {
+                write_out(output_path, to_stdout, msl.as_bytes())?;
+            } else {
+                // With stdout output the metallib replaces the MSL, as with --dxc.
+                let metallib = hooks.compile_metallib(&msl, options.lang_version)?;
+                if to_stdout {
+                    write_out(output_path, true, &metallib)?;
+                } else {
+                    write_out(output_path, false, msl.as_bytes())?;
+                    fs::write(Path::new(output_path).with_extension("metallib"), metallib)?;
+                }
+            }
         }
         "spv" | "spirv" => {
             use naga::back::spv;
@@ -766,20 +794,8 @@ fn write_output(
                     v
                 });
 
-            if hooks.spirv_opt || hooks.spirv_val {
-                if to_stdout {
-                    // The tools work on files, so round-trip stdout output through a tempfile.
-                    let tmp = tempfile::Builder::new().suffix(".spv").tempfile()?;
-                    fs::write(tmp.path(), &bytes)?;
-                    hooks.run_spirv(tmp.path())?;
-                    write_out(output_path, true, &fs::read(tmp.path())?)?;
-                } else {
-                    write_out(output_path, false, &bytes)?;
-                    hooks.run_spirv(Path::new(output_path))?;
-                }
-            } else {
-                write_out(output_path, to_stdout, bytes.as_slice())?;
-            }
+            let bytes = hooks.process_spirv(bytes)?;
+            write_out(output_path, to_stdout, &bytes)?;
         }
         stage @ ("vert" | "frag" | "comp") => {
             use naga::back::glsl;
@@ -871,7 +887,15 @@ fn write_output(
                 multisampled: params.hlsl_multisampled,
             };
             let mut writer = hlsl::Writer::new(&mut buffer, &params.hlsl, &pipeline_options);
-            let reflection = writer.write(&module, &info, None)?;
+            let fragment_entry_point = match params.hlsl_fragment_entry_point.as_deref() {
+                Some(name) => {
+                    Some(hlsl::FragmentEntryPoint::new(&module, name).ok_or_else(|| {
+                        anyhow!("--hlsl-fragment-entry-point: no fragment entry point `{name}`")
+                    })?)
+                }
+                None => None,
+            };
+            let reflection = writer.write(&module, &info, fragment_entry_point.as_ref())?;
             // Drop the writer borrow on `buffer` before we consume it.
             drop(writer);
             if !hooks.dxc {
@@ -895,25 +919,20 @@ fn write_output(
                     "--dxc: no entry points to compile in {output_path}"
                 ));
             }
-            let tool = hooks.dxc_tool()?;
             let model = params.hlsl.shader_model;
             if to_stdout {
                 // Only one entry point is written (checked by the caller); its DXIL goes to
                 // stdout instead of the HLSL.
-                let dir = tempfile::tempdir()?;
-                let hlsl_path = dir.path().join("shader.hlsl");
-                let dxil_path = dir.path().join("shader.dxil");
-                fs::write(&hlsl_path, buffer.as_bytes())?;
                 let (name, stage) = &entries[0];
-                run_dxc(&tool, &hlsl_path, name, *stage, model, &dxil_path)?;
-                write_out(output_path, true, &fs::read(&dxil_path)?)?;
+                let dxil = hooks.compile_dxil(&buffer, name, *stage, model)?;
+                write_out(output_path, true, &dxil)?;
             } else {
                 write_out(output_path, false, buffer.as_bytes())?;
                 let hlsl_path = Path::new(output_path);
                 for (name, stage) in &entries {
                     // Output: <hlsl_path stem>.<entry>.dxil next to the HLSL file.
-                    let out = hlsl_path.with_extension(format!("{name}.dxil"));
-                    run_dxc(&tool, hlsl_path, name, *stage, model, &out)?;
+                    let dxil = hooks.compile_dxil(&buffer, name, *stage, model)?;
+                    fs::write(hlsl_path.with_extension(format!("{name}.dxil")), dxil)?;
                 }
             }
         }

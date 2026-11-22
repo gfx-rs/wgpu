@@ -52,6 +52,14 @@
       ],
       "default": null
     },
+    "compact_keep_unused": {
+      "description": "With compaction, keep functions and globals that no entry point uses.",
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "default": null
+    },
     "defines": {
       "description": "Preprocessor defines for the GLSL frontend (`KEY → VALUE`).",
       "type": [
@@ -84,7 +92,7 @@
       "default": null
     },
     "dxc_path": {
-      "description": "Path to the `dxc` executable (default: search PATH).",
+      "description": "Path to the `dxc` executable (default: the statically linked DXC if built with\n`static-dxc`, else search PATH).",
       "type": [
         "string",
         "null"
@@ -153,6 +161,14 @@
       ],
       "default": null
     },
+    "hlsl_fragment_entry_point": {
+      "description": "HLSL: the fragment entry point that consumes the vertex shader's outputs, so vertex\noutputs it does not read can be dropped.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "hlsl_multisampled": {
       "description": "HLSL: the pipeline renders to multisampled attachments (disables conservative depth).",
       "type": [
@@ -183,6 +199,14 @@
     },
     "keep_coordinate_space": {
       "description": "If `true`, suppress coordinate-space conversions in frontends/backends.",
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "default": null
+    },
+    "metallib": {
+      "description": "After writing MSL output, compile it to `<stem>.metallib` with the Metal toolchain.",
       "type": [
         "boolean",
         "null"
@@ -258,7 +282,7 @@
       "default": null
     },
     "spirv_opt_path": {
-      "description": "Path to the `spirv-opt` executable (default: search PATH).",
+      "description": "Path to the `spirv-opt` executable (default: the statically linked SPIRV-Tools if\nbuilt with `static-spirv-tools`, else search PATH).",
       "type": [
         "string",
         "null"
@@ -274,7 +298,7 @@
       "default": null
     },
     "spirv_val_path": {
-      "description": "Path to the `spirv-val` executable (default: search PATH).",
+      "description": "Path to the `spirv-val` executable (default: the statically linked SPIRV-Tools if\nbuilt with `static-spirv-tools`, else search PATH).",
       "type": [
         "string",
         "null"
@@ -336,6 +360,22 @@
       "description": "WGSL output: always write explicit types instead of relying on inference.",
       "type": [
         "boolean",
+        "null"
+      ],
+      "default": null
+    },
+    "wgsl_parse_doc_comments": {
+      "description": "WGSL input: keep `///` doc comments in the module.",
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "default": null
+    },
+    "xcrun_path": {
+      "description": "Path to the `xcrun` executable used by `metallib` (default: search PATH).",
+      "type": [
+        "string",
         "null"
       ],
       "default": null
@@ -535,6 +575,25 @@
       "required": [
         "space",
         "register"
+      ]
+    },
+    "BindingArrayLength": {
+      "description": "One entry of [`MslPipeline::binding_array_length_map`].",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "resource_binding": {
+          "$ref": "#/$defs/ResourceBinding"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resource_binding",
+        "count"
       ]
     },
     "BindingInfo": {
@@ -797,6 +856,14 @@
           "description": "Allow `BuiltIn::PointSize` and inject it if it doesn't exist.",
           "type": "boolean",
           "default": false
+        },
+        "binding_array_length_map": {
+          "description": "Element counts of unbounded `binding_array`s, reported to the shader by the MSL\nwriter.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/BindingArrayLength"
+          }
         },
         "vertex_buffer_mappings": {
           "description": "Vertex buffer layouts used by the vertex pulling transform.",
@@ -1316,6 +1383,28 @@
       "required": [
         "start",
         "end"
+      ]
+    },
+    "ResourceBinding": {
+      "description": "Pipeline binding information for global resources.",
+      "type": "object",
+      "properties": {
+        "binding": {
+          "description": "Binding number within the group.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "group": {
+          "description": "The bind group index.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "group",
+        "binding"
       ]
     },
     "SamplerHeapBindTargets": {

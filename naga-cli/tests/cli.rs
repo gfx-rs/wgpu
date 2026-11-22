@@ -2753,3 +2753,273 @@ fn output_schema_matches_snapshot() {
          NAGA_CLI_BLESS=1 cargo nextest run -p naga-cli output_schema"
     );
 }
+
+// ── Remaining naga options ────────────────────────────────────────────────────
+
+#[test]
+fn hlsl_fragment_entry_point_drops_unread_vertex_outputs() {
+    let src = write_tmp(
+        "naga_cli_hlsl_fep",
+        "s.wgsl",
+        "struct V { @builtin(position) p: vec4<f32>, @location(0) a: vec4<f32>, @location(1) b: vec4<f32> }
+@vertex fn vs() -> V { return V(vec4(0.0), vec4(1.0), vec4(2.0)); }
+@fragment fn fs(@location(0) a: vec4<f32>) -> @location(0) vec4<f32> { return a; }",
+    );
+    let hlsl = |extra: &[&str]| {
+        let r = naga()
+            .arg(&src)
+            .args(["-", "--output-kind", "hlsl", "--entry-point", "vs"])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+        String::from_utf8(r.stdout).unwrap()
+    };
+    // The user struct keeps `b`, but the entry point's output struct drops it.
+    assert_eq!(hlsl(&[]).matches("LOC1").count(), 2);
+    assert_eq!(
+        hlsl(&["--hlsl-fragment-entry-point", "fs"])
+            .matches("LOC1")
+            .count(),
+        1
+    );
+
+    let r = naga()
+        .arg(&src)
+        .args([
+            "-",
+            "--output-kind",
+            "hlsl",
+            "--hlsl-fragment-entry-point",
+            "nope",
+        ])
+        .output()
+        .unwrap();
+    assert!(!r.status.success());
+    assert!(String::from_utf8_lossy(&r.stderr).contains("no fragment entry point `nope`"));
+}
+
+const DOC_COMMENT_WGSL: &str = "/// Doubles the input.
+fn double(x: f32) -> f32 { return x * 2.0; }
+fn unused() {}
+@compute @workgroup_size(1) fn main() { _ = double(1.0); }";
+
+#[test]
+fn wgsl_parse_doc_comments_keeps_them_in_the_ir() {
+    let src = write_tmp("naga_cli_doc_comments", "s.wgsl", DOC_COMMENT_WGSL);
+    let ir = |extra: &[&str]| {
+        let r = naga()
+            .arg(&src)
+            .args(["-", "--output-kind", "txt"])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+        String::from_utf8(r.stdout).unwrap()
+    };
+    assert!(!ir(&[]).contains("Doubles the input"));
+    assert!(ir(&["--wgsl-parse-doc-comments"]).contains("Doubles the input"));
+}
+
+#[test]
+fn compact_keep_unused_keeps_unreachable_functions() {
+    let src = write_tmp("naga_cli_keep_unused", "s.wgsl", DOC_COMMENT_WGSL);
+    let wgsl = |extra: &[&str]| {
+        let r = naga()
+            .arg(&src)
+            .args(["-", "--output-kind", "wgsl", "--compact"])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+        String::from_utf8(r.stdout).unwrap()
+    };
+    assert!(!wgsl(&[]).contains("fn unused"));
+    assert!(wgsl(&["--compact-keep-unused"]).contains("fn unused"));
+}
+
+#[test]
+fn msl_binding_array_length_map_config() {
+    let src = write_tmp(
+        "naga_cli_msl_length_map",
+        "s.wgsl",
+        "enable wgpu_binding_array;
+struct Foo { far: array<i32> }
+@group(0) @binding(0) var<storage, read> arr: binding_array<Foo>;
+@compute @workgroup_size(1) fn main() { _ = arrayLength(&arr[0].far); }",
+    );
+    let msl = |config: &str| {
+        let r = naga()
+            .arg(&src)
+            .arg("-")
+            .args(["--config-json", config])
+            .output()
+            .unwrap();
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+        String::from_utf8(r.stdout).unwrap()
+    };
+    let base = r#""output_kind": "metal", "msl": { "lang_version": [3, 0] }"#;
+    assert!(msl(&format!("{{ {base} }}")).contains("[1];"));
+    let mapped = msl(&format!(
+        r#"{{ {base}, "msl_pipeline": {{ "binding_array_length_map": [
+            {{ "resource_binding": {{ "group": 0, "binding": 0 }}, "count": 10 }}
+        ] }} }}"#
+    ));
+    assert!(mapped.contains("[10];"), "{mapped}");
+}
+
+// ── --metallib ────────────────────────────────────────────────────────────────
+
+/// True if the Metal toolchain is installed (tests skip when absent).
+fn have_metal() -> bool {
+    let found = Command::new("xcrun")
+        .args(["-sdk", "macosx", "-f", "metal"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !found {
+        eprintln!("skipping: the Metal toolchain (xcrun metal) is not installed");
+    }
+    found
+}
+
+#[test]
+fn metallib_file_output() {
+    if !have_metal() {
+        return;
+    }
+    let src = write_tmp("naga_cli_metallib", "s.wgsl", TRIANGLE_WGSL);
+    let out = src.with_file_name("s.metal");
+    let r = naga()
+        .arg(&src)
+        .arg(&out)
+        .arg("--metallib")
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert!(out.exists());
+    let lib = std::fs::read(out.with_extension("metallib")).unwrap();
+    assert_eq!(&lib[..4], b"MTLB");
+}
+
+#[test]
+fn metallib_stdout_output() {
+    if !have_metal() {
+        return;
+    }
+    let src = write_tmp("naga_cli_metallib_stdout", "s.wgsl", TRIANGLE_WGSL);
+    let r = naga()
+        .arg(&src)
+        .args([
+            "-",
+            "--output-kind",
+            "metal",
+            "--metallib",
+            "--metal-version",
+            "2.4",
+        ])
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(&r.stdout[..4], b"MTLB");
+}
+
+#[test]
+fn metallib_requires_metal_output() {
+    let src = write_tmp("naga_cli_metallib_no_msl", "s.wgsl", TRIANGLE_WGSL);
+    let r = naga()
+        .arg(&src)
+        .arg(src.with_file_name("s.spv"))
+        .arg("--metallib")
+        .output()
+        .unwrap();
+    assert!(!r.status.success());
+    assert!(String::from_utf8_lossy(&r.stderr).contains("--metallib requires an MSL"));
+}
+
+#[test]
+fn xcrun_path_requires_metallib() {
+    let src = write_tmp("naga_cli_xcrun_path", "s.wgsl", TRIANGLE_WGSL);
+    let r = naga()
+        .arg(&src)
+        .arg(src.with_file_name("s.metal"))
+        .args(["--xcrun-path", "/nonexistent/xcrun"])
+        .output()
+        .unwrap();
+    assert!(!r.status.success());
+}
+
+#[test]
+fn spirv_val_uses_the_output_spirv_version() {
+    if !tool_on_path("spirv-val") {
+        eprintln!("skipping: spirv-val not on PATH");
+        return;
+    }
+    let src = write_tmp("naga_cli_spirv_val_16", "s.wgsl", TRIANGLE_WGSL);
+    let r = naga()
+        .arg(&src)
+        .arg(src.with_file_name("s.spv"))
+        .args(["--spirv-version", "1.6", "--spirv-val"])
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+}
+
+// ── Statically linked tools ──────────────────────────────────────────────────
+
+/// Run naga with a PATH that cannot contain SPIRV-Tools or DXC.
+#[cfg(any(feature = "static-dxc", feature = "static-spirv-tools"))]
+fn naga_without_tools_on_path() -> Command {
+    let mut cmd = naga();
+    cmd.env("PATH", "/nonexistent");
+    cmd
+}
+
+#[cfg(feature = "static-spirv-tools")]
+#[test]
+fn static_spirv_tools_need_no_executables() {
+    let src = write_tmp("naga_cli_static_spirv_tools", "s.wgsl", TRIANGLE_WGSL);
+    let out = src.with_file_name("s.spv");
+    let r = naga_without_tools_on_path()
+        .arg(&src)
+        .arg(&out)
+        .args(["--spirv-version", "1.6", "--spirv-opt", "--spirv-val"])
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        &std::fs::read(&out).unwrap()[0..4],
+        &[0x03, 0x02, 0x23, 0x07]
+    );
+}
+
+#[cfg(feature = "static-dxc")]
+#[test]
+fn static_dxc_compiles_every_entry_point() {
+    let src = write_tmp("naga_cli_static_dxc", "s.wgsl", TRIANGLE_WGSL);
+    let out = src.with_file_name("s.hlsl");
+    let r = naga_without_tools_on_path()
+        .arg(&src)
+        .arg(&out)
+        .args(["--dxc", "--hlsl-shader-model", "60"])
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    for name in ["vs_main", "fs_main"] {
+        let dxil = std::fs::read(out.with_extension(format!("{name}.dxil"))).unwrap();
+        assert_eq!(&dxil[..4], b"DXBC");
+    }
+}
+
+#[cfg(feature = "static-dxc")]
+#[test]
+fn static_dxc_rejects_unsupported_shader_models() {
+    let src = write_tmp("naga_cli_static_dxc_sm", "s.wgsl", TRIANGLE_WGSL);
+    let r = naga_without_tools_on_path()
+        .arg(&src)
+        .arg(src.with_file_name("s.hlsl"))
+        .arg("--dxc")
+        .output()
+        .unwrap();
+    assert!(!r.status.success());
+    assert!(String::from_utf8_lossy(&r.stderr).contains("supports shader models 6.0 to 6.7"));
+}

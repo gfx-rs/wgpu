@@ -63,11 +63,14 @@ STRUCTURED OUTPUT
   `naga --print-output-schema` prints its JSON Schema. --json-out <file> writes that document
   to a file instead, so the shader can go to stdout.
 
-EXTERNAL TOOLS (found on PATH, or set with --spirv-val-path / --spirv-opt-path / --dxc-path)
+TOOL HOOKS
   --spirv-val and --spirv-opt validate / optimize SPIR-V output; --dxc compiles each HLSL
-  entry point to `<hlsl-stem>.<entry-point>.dxil`. With stdout (`-`) output, SPIR-V hooks
-  run on a temporary file, and --dxc (which then requires --entry-point) writes the DXIL to
-  stdout instead of the HLSL.
+  entry point to `<hlsl-stem>.<entry-point>.dxil` (shader model 6.0+); --metallib compiles
+  MSL output to `<msl-stem>.metallib` with `xcrun metal` / `xcrun metallib`. With stdout (`-`)
+  output, --dxc (which then requires --entry-point) and --metallib write the binary to stdout
+  instead of the source. Tools are found on PATH or set with --spirv-val-path /
+  --spirv-opt-path / --dxc-path / --xcrun-path. Builds with the `static-dxc` /
+  `static-spirv-tools` features use the linked library unless that tool's path is given.
 
 NOTES
   * Coordinate-space conversion is controlled by --keep-coordinate-space, not by spv_out.flags.
@@ -143,6 +146,11 @@ pub struct Args {
     #[arg(long, group = "options")]
     pub hlsl_multisampled: bool,
 
+    /// HLSL: the fragment entry point that consumes the vertex shader's outputs, so vertex
+    /// outputs it does not read can be dropped.
+    #[arg(long, group = "options")]
+    pub hlsl_fragment_entry_point: Option<String>,
+
     /// MSL: emit and force `point_size` (for vertex/mesh shaders drawing point primitives).
     #[arg(long, group = "options")]
     pub msl_force_point_size: bool,
@@ -154,6 +162,10 @@ pub struct Args {
     /// WGSL output: always write explicit types instead of relying on inference.
     #[arg(long, group = "options")]
     pub wgsl_explicit_types: bool,
+
+    /// WGSL input: keep `///` doc comments in the module.
+    #[arg(long, group = "options")]
+    pub wgsl_parse_doc_comments: bool,
 
     /// SPIR-V input: reject modules declaring capabilities naga does not know, instead of warning.
     #[arg(long, group = "options")]
@@ -197,6 +209,10 @@ pub struct Args {
     /// Compact the module's IR and revalidate.
     #[arg(long, group = "options")]
     pub compact: bool,
+
+    /// With compaction, keep functions and globals that no entry point uses.
+    #[arg(long, group = "options")]
+    pub compact_keep_unused: bool,
 
     /// Write the module's IR before compaction to the given file. Implies `--compact`.
     #[arg(long, group = "options")]
@@ -262,17 +278,29 @@ pub struct Args {
     #[arg(long, group = "options")]
     pub dxc: bool,
 
-    /// Path to the `spirv-val` executable (default: search PATH).
+    /// Path to the `spirv-val` executable (default: the statically linked SPIRV-Tools if built
+    /// with the `static-spirv-tools` feature, else search PATH).
     #[arg(long, requires = "spirv_val", group = "options")]
     pub spirv_val_path: Option<std::path::PathBuf>,
 
-    /// Path to the `spirv-opt` executable (default: search PATH).
+    /// Path to the `spirv-opt` executable (default: the statically linked SPIRV-Tools if built
+    /// with the `static-spirv-tools` feature, else search PATH).
     #[arg(long, requires = "spirv_opt", group = "options")]
     pub spirv_opt_path: Option<std::path::PathBuf>,
 
-    /// Path to the `dxc` executable (default: search PATH).
+    /// Path to the `dxc` executable (default: the statically linked DXC if built with the
+    /// `static-dxc` feature, else search PATH).
     #[arg(long, requires = "dxc", group = "options")]
     pub dxc_path: Option<std::path::PathBuf>,
+
+    /// After writing MSL output, compile it to `<stem>.metallib` with the Metal toolchain
+    /// (`xcrun metal` and `xcrun metallib`, macOS only).
+    #[arg(long, group = "options")]
+    pub metallib: bool,
+
+    /// Path to the `xcrun` executable used by --metallib (default: search PATH).
+    #[arg(long, requires = "metallib", group = "options")]
+    pub xcrun_path: Option<std::path::PathBuf>,
 
     /// Output format for diagnostics and reflection: `text` (human, default) or `json`.
     #[arg(long, value_enum, default_value_t = OutputFormat::Text, group = "options")]

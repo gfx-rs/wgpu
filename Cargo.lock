@@ -2370,6 +2370,7 @@ dependencies = [
  "codespan-reporting",
  "env_logger",
  "log",
+ "mach-dxcompiler-rs",
  "naga",
  "schemars",
  "serde",

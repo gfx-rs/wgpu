@@ -18,9 +18,11 @@ pub struct Parameters<'a> {
     pub glsl: naga::back::glsl::Options,
     pub hlsl: naga::back::hlsl::Options,
     pub hlsl_multisampled: bool,
+    pub hlsl_fragment_entry_point: Option<String>,
     pub msl_pipeline: crate::config::MslPipeline,
     pub glsl_multiview: Option<core::num::NonZeroU32>,
     pub wgsl_explicit_types: bool,
+    pub wgsl_parse_doc_comments: bool,
     /// Subgroup stages/operations the validator accepts; `None` means all.
     pub subgroup_stages: Option<naga::valid::ShaderStages>,
     pub subgroup_operations: Option<naga::valid::SubgroupOperationSet>,
@@ -31,6 +33,8 @@ pub struct Parameters<'a> {
     pub capabilities: naga::valid::Capabilities,
     /// Whether to pass the entry point to `process_overrides` (drops unreachable items).
     pub compact: bool,
+    /// With compaction, keep items that no entry point uses.
+    pub compact_keep_unused: bool,
     /// Generate debug symbols (spv-out). Settable via flag or config.
     pub generate_debug_symbols: bool,
     /// Post-output tool hooks (settable via flag or config).
@@ -40,6 +44,8 @@ pub struct Parameters<'a> {
     pub spirv_val_path: Option<std::path::PathBuf>,
     pub spirv_opt_path: Option<std::path::PathBuf>,
     pub dxc_path: Option<std::path::PathBuf>,
+    pub metallib: bool,
+    pub xcrun_path: Option<std::path::PathBuf>,
     /// Output format for diagnostics/reflection (text or json).
     pub format: crate::cli::OutputFormat,
     /// Write the JSON document to this file instead of stdout.
@@ -111,9 +117,13 @@ pub fn build_parameters(args: &Args) -> anyhow::Result<Parameters<'static>> {
         params.hlsl.shader_model = model.to_model();
     }
     params.hlsl_multisampled = args.hlsl_multisampled;
+    params
+        .hlsl_fragment_entry_point
+        .clone_from(&args.hlsl_fragment_entry_point);
     params.msl_pipeline.allow_and_force_point_size = args.msl_force_point_size;
     params.glsl_multiview = args.glsl_multiview;
     params.wgsl_explicit_types = args.wgsl_explicit_types;
+    params.wgsl_parse_doc_comments = args.wgsl_parse_doc_comments;
     if let Some(version) = args.metal_version {
         params.msl.lang_version = version;
     }
@@ -135,6 +145,7 @@ pub fn build_parameters(args: &Args) -> anyhow::Result<Parameters<'static>> {
 
     params.before_compaction = args.before_compaction.clone();
     params.compact = args.compact || args.before_compaction.is_some();
+    params.compact_keep_unused = args.compact_keep_unused;
     params.generate_debug_symbols = args.generate_debug_symbols;
     params.spirv_val = args.spirv_val;
     params.spirv_opt = args.spirv_opt;
@@ -142,6 +153,8 @@ pub fn build_parameters(args: &Args) -> anyhow::Result<Parameters<'static>> {
     params.spirv_val_path.clone_from(&args.spirv_val_path);
     params.spirv_opt_path.clone_from(&args.spirv_opt_path);
     params.dxc_path.clone_from(&args.dxc_path);
+    params.metallib = args.metallib;
+    params.xcrun_path.clone_from(&args.xcrun_path);
     params.format = args.format;
     params.json_out.clone_from(&args.json_out);
     params.bulk_validate = args.bulk_validate;
