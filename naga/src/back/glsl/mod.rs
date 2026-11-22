@@ -49,7 +49,7 @@ pub use features::Features;
 pub use writer::Writer;
 
 use alloc::{
-    borrow::ToOwned,
+    borrow::{Cow, ToOwned},
     format,
     string::{String, ToString},
     vec,
