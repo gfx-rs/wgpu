@@ -1,4 +1,5 @@
 use alloc::{
+    borrow::Cow,
     format,
     string::{String, ToString},
     vec::Vec,
@@ -339,7 +340,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
 
     pub fn write(
         &mut self,
-        module: &Module,
+        module: Cow<'_, Module>,
         module_info: &valid::ModuleInfo,
         fragment_entry_point: Option<&FragmentEntryPoint<'_>>,
     ) -> Result<super::ReflectionInfo, Error> {

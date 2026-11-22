@@ -1,4 +1,8 @@
-use alloc::{borrow::ToOwned as _, sync::Arc, vec::Vec};
+use alloc::{
+    borrow::{Cow, ToOwned as _},
+    sync::Arc,
+    vec::Vec,
+};
 use core::{mem::align_of, ptr::NonNull, sync::atomic};
 
 use bytemuck::TransparentWrapper;
@@ -275,7 +279,7 @@ impl super::Device {
                 };
 
                 let (source, info) = naga::back::msl::write_string(
-                    &module,
+                    Cow::Borrowed(&module),
                     &module_info,
                     &options,
                     &pipeline_options,

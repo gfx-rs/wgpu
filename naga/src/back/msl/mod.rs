@@ -838,7 +838,7 @@ pub struct TranslationInfo {
 }
 
 pub fn write_string(
-    module: &crate::Module,
+    module: alloc::borrow::Cow<'_, crate::Module>,
     info: &ModuleInfo,
     options: &Options,
     pipeline_options: &PipelineOptions,

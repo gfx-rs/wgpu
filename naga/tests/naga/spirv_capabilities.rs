@@ -4,6 +4,8 @@ Test SPIR-V backend capability checks.
 
 #![cfg(all(feature = "wgsl-in", spv_out))]
 
+use alloc::borrow::Cow;
+
 use spirv::Capability as Ca;
 
 use rspirv::binary::Disassemble;
@@ -26,7 +28,7 @@ fn capabilities_used(source: &str) -> naga::FastIndexSet<Ca> {
     let mut words = vec![];
     let mut writer = spv::Writer::new(&spv::Options::default()).unwrap();
     writer
-        .write(&module, &info, None, &None, &mut words)
+        .write(Cow::Borrowed(&module), &info, None, &None, &mut words)
         .unwrap();
     writer.get_capabilities_used().clone()
 }
@@ -263,7 +265,13 @@ fn f16_io_capabilities() {
     let mut words_native = vec![];
     let mut writer_native = spv::Writer::new(&options_native).unwrap();
     writer_native
-        .write(&module, &info, None, &None, &mut words_native)
+        .write(
+            Cow::Borrowed(&module),
+            &info,
+            None,
+            &None,
+            &mut words_native,
+        )
         .unwrap();
     let caps_native = writer_native.get_capabilities_used();
 
@@ -279,7 +287,13 @@ fn f16_io_capabilities() {
     let mut words_polyfill = vec![];
     let mut writer_polyfill = spv::Writer::new(&options_polyfill).unwrap();
     writer_polyfill
-        .write(&module, &info, None, &None, &mut words_polyfill)
+        .write(
+            Cow::Borrowed(&module),
+            &info,
+            None,
+            &None,
+            &mut words_polyfill,
+        )
         .unwrap();
     let caps_polyfill = writer_polyfill.get_capabilities_used();
 
@@ -326,7 +340,13 @@ fn f16_io_polyfill_codegen() {
     let mut words_native = vec![];
     let mut writer_native = spv::Writer::new(&options_native).unwrap();
     writer_native
-        .write(&module, &info, None, &None, &mut words_native)
+        .write(
+            Cow::Borrowed(&module),
+            &info,
+            None,
+            &None,
+            &mut words_native,
+        )
         .unwrap();
     let caps_native = writer_native.get_capabilities_used();
     let dis_native = rspirv::dr::load_words(words_native).unwrap().disassemble();
@@ -343,7 +363,13 @@ fn f16_io_polyfill_codegen() {
     let mut words_polyfill = vec![];
     let mut writer_polyfill = spv::Writer::new(&options_polyfill).unwrap();
     writer_polyfill
-        .write(&module, &info, None, &None, &mut words_polyfill)
+        .write(
+            Cow::Borrowed(&module),
+            &info,
+            None,
+            &None,
+            &mut words_polyfill,
+        )
         .unwrap();
     let caps_polyfill = writer_polyfill.get_capabilities_used();
     let dis_polyfill = rspirv::dr::load_words(words_polyfill)
