@@ -202,6 +202,7 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - Added `Queue` getter on `Device`. By @sagudev in [#10895](https://github.com/gfx-rs/wgpu/pull/10895).
 - Add `Queue::present_with_damage`, which takes the regions that changed since the last present as a hint for the compositor. Implemented for Vulkan (`VK_KHR_incremental_present`) and EGL (`EGL_KHR_swap_buffers_with_damage` / `EGL_EXT_swap_buffers_with_damage`); ignored elsewhere. Adds `wgpu::Rect`, moved from `wgpu_core::command::Rect`. By @sauliusvl in [#10152](https://github.com/gfx-rs/wgpu/pull/10152).
 - Add flags for changing behaviour of `TlasInstance`s. By @Vecvec in [#11080](https://github.com/gfx-rs/wgpu/pull/11080).
+- Add `RayTracingPass::trace_rays_indirect`, which reads the number of rays from a buffer. Supported on Vulkan. By @JMS55 in [#11077](https://github.com/gfx-rs/wgpu/pull/11077).
 
 #### Naga
 
