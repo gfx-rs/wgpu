@@ -47,7 +47,7 @@ pub fn run(args: &Args, params: &mut Parameters) -> anyhow::Result<bool> {
         Some(path) if path == "-" => {
             if params.input_kind.is_none() {
                 return Err(anyhow!(
-                    "reading from stdin (`-`) requires --input-kind <wgsl|glsl|spv|bin>"
+                    "reading from stdin (`-`) requires --input-kind <wgsl|glsl|spv|spvasm|bin>"
                 ));
             }
             let mut input = vec![];
@@ -164,12 +164,18 @@ pub fn run(args: &Args, params: &mut Parameters) -> anyhow::Result<bool> {
             .clone()
             .filter_map(|p| resolve_output_ext(p, params.output_kind).ok())
             .collect();
-        let has_spv = exts.iter().any(|e| e == "spv" || e == "spirv");
+        let has_spv = exts
+            .iter()
+            .any(|e| e == "spv" || e == "spirv" || e == "spvasm");
         if hooks.spirv_val && !has_spv {
-            return Err(anyhow!("--spirv-val requires a SPIR-V (.spv) output"));
+            return Err(anyhow!(
+                "--spirv-val requires a SPIR-V (.spv or .spvasm) output"
+            ));
         }
         if hooks.spirv_opt && !has_spv {
-            return Err(anyhow!("--spirv-opt requires a SPIR-V (.spv) output"));
+            return Err(anyhow!(
+                "--spirv-opt requires a SPIR-V (.spv or .spvasm) output"
+            ));
         }
         if hooks.dxc && !exts.iter().any(|e| e == "hlsl") {
             return Err(anyhow!("--dxc requires an HLSL (.hlsl) output"));
@@ -199,7 +205,9 @@ pub fn run(args: &Args, params: &mut Parameters) -> anyhow::Result<bool> {
                 Some("wgsl") => naga::back::wgsl::supported_capabilities(),
                 Some("metal") => naga::back::msl::supported_capabilities(),
                 Some("hlsl") => naga::back::hlsl::supported_capabilities(),
-                Some("spv") | Some("spirv") => naga::back::spv::supported_capabilities(),
+                Some("spv") | Some("spirv") | Some("spvasm") => {
+                    naga::back::spv::supported_capabilities()
+                }
                 Some("glsl") | Some("frag") | Some("vert") | Some("comp") | Some("task")
                 | Some("mesh") => naga::back::glsl::supported_capabilities(),
                 _ => C::all() - C::TEXTURE_EXTERNAL,
@@ -420,6 +428,14 @@ fn parse_input(input_path: &Path, input: Vec<u8>, params: &Parameters) -> anyhow
             input_text: None,
             language: naga::back::spv::SourceLanguage::Unknown,
         },
+        InputKind::Spvasm => {
+            let binary = crate::hooks::assemble_spirv(&input, &params.spirv_as_path)?;
+            Parsed {
+                module: naga::front::spv::parse_u8_slice(&binary, &params.spv_in)?,
+                input_text: None,
+                language: naga::back::spv::SourceLanguage::Unknown,
+            }
+        }
         InputKind::Wgsl => {
             let input = String::from_utf8(input)?;
             let options = naga::front::wgsl::Options {
@@ -547,8 +563,21 @@ fn parse_input_json(
                 language: naga::back::spv::SourceLanguage::Unknown,
             }
         }
-        InputKind::Spv => {
-            let module = naga::front::spv::parse_u8_slice(&input, &params.spv_in)
+        InputKind::Spv | InputKind::Spvasm => {
+            let binary = if input_kind == InputKind::Spvasm {
+                crate::hooks::assemble_spirv(&input, &params.spirv_as_path).map_err(|e| {
+                    vec![Diagnostic {
+                        severity: crate::output::Severity::Error,
+                        message: format!("{e:#}"),
+                        location: None,
+                        labels: Vec::new(),
+                        notes: Vec::new(),
+                    }]
+                })?
+            } else {
+                input
+            };
+            let module = naga::front::spv::parse_u8_slice(&binary, &params.spv_in)
                 .map_err(|e| vec![spv_error_to_diagnostic(&e)])?;
             Parsed {
                 module,
@@ -765,7 +794,7 @@ fn write_output(
                 }
             }
         }
-        "spv" | "spirv" => {
+        ext @ ("spv" | "spirv" | "spvasm") => {
             use naga::back::spv;
 
             let pipeline_options = entry_point.map(|(shader_stage, name)| spv::PipelineOptions {
@@ -795,7 +824,16 @@ fn write_output(
                 });
 
             let bytes = hooks.process_spirv(bytes)?;
-            write_out(output_path, to_stdout, &bytes)?;
+            if ext == "spvasm" {
+                let words = bytes
+                    .chunks_exact(4)
+                    .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+                    .collect();
+                let text = crate::hooks::disassemble_spirv(words)?;
+                write_out(output_path, to_stdout, text.as_bytes())?;
+            } else {
+                write_out(output_path, to_stdout, &bytes)?;
+            }
         }
         stage @ ("vert" | "frag" | "comp") => {
             use naga::back::glsl;

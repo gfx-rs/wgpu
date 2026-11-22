@@ -44,6 +44,7 @@ pub struct Parameters<'a> {
     pub spirv_val_path: Option<std::path::PathBuf>,
     pub spirv_opt_path: Option<std::path::PathBuf>,
     pub dxc_path: Option<std::path::PathBuf>,
+    pub spirv_as_path: Option<std::path::PathBuf>,
     pub metallib: bool,
     pub xcrun_path: Option<std::path::PathBuf>,
     /// Output format for diagnostics/reflection (text or json).
@@ -153,6 +154,7 @@ pub fn build_parameters(args: &Args) -> anyhow::Result<Parameters<'static>> {
     params.spirv_val_path.clone_from(&args.spirv_val_path);
     params.spirv_opt_path.clone_from(&args.spirv_opt_path);
     params.dxc_path.clone_from(&args.dxc_path);
+    params.spirv_as_path.clone_from(&args.spirv_as_path);
     params.metallib = args.metallib;
     params.xcrun_path.clone_from(&args.xcrun_path);
     params.format = args.format;

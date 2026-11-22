@@ -68,9 +68,11 @@ TOOL HOOKS
   entry point to `<hlsl-stem>.<entry-point>.dxil` (shader model 6.0+); --metallib compiles
   MSL output to `<msl-stem>.metallib` with `xcrun metal` / `xcrun metallib`. With stdout (`-`)
   output, --dxc (which then requires --entry-point) and --metallib write the binary to stdout
-  instead of the source. Tools are found on PATH or set with --spirv-val-path /
-  --spirv-opt-path / --dxc-path / --xcrun-path. Builds with the `static-dxc` /
-  `static-spirv-tools` features use the linked library unless that tool's path is given.
+  instead of the source. `.spvasm` output is disassembled after the SPIR-V hooks run, and
+  `.spvasm` input is assembled with `spirv-as`. Tools are found on PATH or set with
+  --spirv-val-path / --spirv-opt-path / --spirv-as-path / --dxc-path / --xcrun-path. Builds
+  with the `static-dxc` / `static-spirv-tools` features use the linked library unless that
+  tool's path is given.
 
 NOTES
   * Coordinate-space conversion is controlled by --keep-coordinate-space, not by spv_out.flags.
@@ -180,8 +182,8 @@ pub struct Args {
     #[arg(long, group = "options")]
     pub shader_stage: Option<ShaderStageArg>,
 
-    /// Kind of input: `glsl`, `wgsl`, `spv`, or `bin` (overrides extension detection;
-    /// required for stdin `-`).
+    /// Kind of input: `glsl`, `wgsl`, `spv`, `spvasm`, or `bin` (overrides extension
+    /// detection; required for stdin `-`).
     #[arg(long, group = "options")]
     pub input_kind: Option<InputKind>,
 
@@ -287,6 +289,11 @@ pub struct Args {
     /// with the `static-spirv-tools` feature, else search PATH).
     #[arg(long, requires = "spirv_opt", group = "options")]
     pub spirv_opt_path: Option<std::path::PathBuf>,
+
+    /// Path to the `spirv-as` executable used for `.spvasm` input (default: the statically
+    /// linked SPIRV-Tools if built with the `static-spirv-tools` feature, else search PATH).
+    #[arg(long, group = "options")]
+    pub spirv_as_path: Option<std::path::PathBuf>,
 
     /// Path to the `dxc` executable (default: the statically linked DXC if built with the
     /// `static-dxc` feature, else search PATH).
@@ -437,6 +444,8 @@ pub enum InputKind {
     Bin,
     Glsl,
     Spv,
+    /// SPIR-V assembly, assembled with `spirv-as` (or the statically linked SPIRV-Tools).
+    Spvasm,
     Wgsl,
 }
 
@@ -457,6 +466,8 @@ pub enum InputKind {
 pub enum OutputKind {
     Wgsl,
     Spv,
+    /// SPIR-V assembly, in the format of naga's `.spvasm` snapshots.
+    Spvasm,
     Hlsl,
     Metal,
     Dot,
@@ -476,6 +487,7 @@ impl OutputKind {
         match self {
             OutputKind::Wgsl => "wgsl",
             OutputKind::Spv => "spv",
+            OutputKind::Spvasm => "spvasm",
             OutputKind::Hlsl => "hlsl",
             OutputKind::Metal => "metal",
             OutputKind::Dot => "dot",
@@ -496,6 +508,7 @@ impl std::str::FromStr for InputKind {
             "bin" => InputKind::Bin,
             "glsl" => InputKind::Glsl,
             "spv" => InputKind::Spv,
+            "spvasm" => InputKind::Spvasm,
             "wgsl" => InputKind::Wgsl,
             _ => return Err(format!("Unknown input kind: {s}")),
         })

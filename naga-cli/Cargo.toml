@@ -51,6 +51,7 @@ serde_json = { workspace = true }
 schemars = { workspace = true }
 tempfile.workspace = true
 which = { workspace = true }
+rspirv.workspace = true
 
 mach-dxcompiler-rs = { workspace = true, optional = true }
 

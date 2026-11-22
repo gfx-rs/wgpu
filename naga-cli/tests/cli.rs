@@ -2964,6 +2964,142 @@ fn spirv_val_uses_the_output_spirv_version() {
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
 }
 
+// ── SPIR-V assembly ──────────────────────────────────────────────────────────
+
+/// A compute shader as SPIR-V 1.3 assembly.
+const COMPUTE_SPVASM: &str = "; SPIR-V
+; Version: 1.3
+; Generator: hand-written
+; Bound: 5
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main \"main\"
+OpExecutionMode %main LocalSize 1 1 1
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%main = OpFunction %void None %fn
+%entry = OpLabel
+OpReturn
+OpFunctionEnd
+";
+
+#[test]
+fn spvasm_output_is_disassembled_spirv() {
+    let src = write_tmp("naga_cli_spvasm_out", "s.wgsl", TRIANGLE_WGSL);
+    let out = src.with_file_name("s.spvasm");
+    let r = naga()
+        .arg(&src)
+        .arg(&out)
+        .args(["--spirv-version", "1.3"])
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.starts_with("; SPIR-V\n; Version: 1.3\n"), "{text}");
+    assert!(text.contains("OpEntryPoint Vertex"), "{text}");
+    assert!(text.contains("OpEntryPoint Fragment"), "{text}");
+}
+
+#[test]
+fn spvasm_output_to_stdout() {
+    let src = write_tmp("naga_cli_spvasm_stdout", "s.wgsl", TRIANGLE_WGSL);
+    let r = naga()
+        .arg(&src)
+        .args(["-", "--output-kind", "spvasm"])
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert!(String::from_utf8_lossy(&r.stdout).starts_with("; SPIR-V\n"));
+}
+
+#[test]
+fn spirv_hooks_accept_spvasm_output() {
+    if !tool_on_path("spirv-val") {
+        eprintln!("skipping: spirv-val not on PATH");
+        return;
+    }
+    let src = write_tmp("naga_cli_spvasm_val", "s.wgsl", TRIANGLE_WGSL);
+    let r = naga()
+        .arg(&src)
+        .arg(src.with_file_name("s.spvasm"))
+        .arg("--spirv-val")
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+}
+
+#[test]
+fn spvasm_input_round_trips() {
+    if !tool_on_path("spirv-as") {
+        eprintln!("skipping: spirv-as not on PATH");
+        return;
+    }
+    let src = write_tmp("naga_cli_spvasm_round_trip", "s.wgsl", TRIANGLE_WGSL);
+    let asm = src.with_file_name("s.spvasm");
+    let back = src.with_file_name("back.wgsl");
+    let r = naga().arg(&src).arg(&asm).output().unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let r = naga().arg(&asm).arg(&back).output().unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let wgsl = std::fs::read_to_string(&back).unwrap();
+    assert!(wgsl.contains("fn vs_main("), "{wgsl}");
+    assert!(wgsl.contains("fn fs_main("), "{wgsl}");
+}
+
+#[test]
+fn spvasm_input_from_stdin() {
+    if !tool_on_path("spirv-as") {
+        eprintln!("skipping: spirv-as not on PATH");
+        return;
+    }
+    let src = write_tmp("naga_cli_spvasm_stdin", "c.spvasm", COMPUTE_SPVASM);
+    let r = naga()
+        .args(["-", "--input-kind", "spvasm"])
+        .arg(src.with_file_name("c.txt"))
+        .stdin(std::fs::File::open(&src).unwrap())
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let ir = std::fs::read_to_string(src.with_file_name("c.txt")).unwrap();
+    assert!(ir.contains("name: \"main\""), "{ir}");
+}
+
+#[test]
+fn spvasm_input_errors_are_reported() {
+    if !tool_on_path("spirv-as") {
+        eprintln!("skipping: spirv-as not on PATH");
+        return;
+    }
+    let src = write_tmp("naga_cli_spvasm_bad", "bad.spvasm", "OpCapability Bogus\n");
+    let r = naga().arg(&src).output().unwrap();
+    assert!(!r.status.success());
+    assert!(String::from_utf8_lossy(&r.stderr).contains("spirv-as failed"));
+
+    let r = naga()
+        .arg(&src)
+        .args(["--format", "json"])
+        .output()
+        .unwrap();
+    assert!(!r.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&r.stdout).unwrap();
+    assert_eq!(json["success"], false);
+    let message = json["diagnostics"][0]["message"].as_str().unwrap();
+    assert!(message.contains("spirv-as failed"), "{message}");
+}
+
+#[test]
+fn spirv_as_path_overrides_path_lookup() {
+    let src = write_tmp("naga_cli_spirv_as_path", "c.spvasm", COMPUTE_SPVASM);
+    let r = naga()
+        .arg(&src)
+        .args(["--spirv-as-path", "/nonexistent/spirv-as"])
+        .output()
+        .unwrap();
+    assert!(!r.status.success());
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert!(stderr.contains("/nonexistent/spirv-as"), "{stderr}");
+}
+
 // ── Statically linked tools ──────────────────────────────────────────────────
 
 /// Run naga with a PATH that cannot contain SPIRV-Tools or DXC.
@@ -3022,4 +3158,26 @@ fn static_dxc_rejects_unsupported_shader_models() {
         .unwrap();
     assert!(!r.status.success());
     assert!(String::from_utf8_lossy(&r.stderr).contains("supports shader models 6.0 to 6.7"));
+}
+
+#[cfg(feature = "static-spirv-tools")]
+#[test]
+fn static_spirv_tools_assemble_spvasm() {
+    let src = write_tmp("naga_cli_static_spirv_as", "c.spvasm", COMPUTE_SPVASM);
+    let out = src.with_file_name("c.spv");
+    let r = naga_without_tools_on_path()
+        .arg(&src)
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+
+    let bad = write_tmp(
+        "naga_cli_static_spirv_as",
+        "bad.spvasm",
+        "OpCapability Bogus\n",
+    );
+    let r = naga_without_tools_on_path().arg(&bad).output().unwrap();
+    assert!(!r.status.success());
+    assert!(String::from_utf8_lossy(&r.stderr).contains("spirv-as failed"));
 }

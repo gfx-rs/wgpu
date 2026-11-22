@@ -273,6 +273,14 @@
       ],
       "default": null
     },
+    "spirv_as_path": {
+      "description": "Path to the `spirv-as` executable used for `.spvasm` input (default: the statically\nlinked SPIRV-Tools if built with `static-spirv-tools`, else search PATH).",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "spirv_opt": {
       "description": "After writing SPIR-V output, optimize it in place with `spirv-opt`.",
       "type": [
@@ -840,12 +848,21 @@
       ]
     },
     "InputKind": {
-      "type": "string",
-      "enum": [
-        "bin",
-        "glsl",
-        "spv",
-        "wgsl"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "bin",
+            "glsl",
+            "spv",
+            "wgsl"
+          ]
+        },
+        {
+          "description": "SPIR-V assembly, assembled with `spirv-as` (or the statically linked SPIRV-Tools).",
+          "type": "string",
+          "const": "spvasm"
+        }
       ]
     },
     "MslPipeline": {
@@ -1350,6 +1367,11 @@
             "txt",
             "bin"
           ]
+        },
+        {
+          "description": "SPIR-V assembly, in the format of naga's `.spvasm` snapshots.",
+          "type": "string",
+          "const": "spvasm"
         },
         {
           "description": "GLSL vertex shader.",

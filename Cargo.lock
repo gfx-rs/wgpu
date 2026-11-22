@@ -2372,6 +2372,7 @@ dependencies = [
  "log",
  "mach-dxcompiler-rs",
  "naga",
+ "rspirv",
  "schemars",
  "serde",
  "serde_json",

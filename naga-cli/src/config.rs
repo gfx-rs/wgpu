@@ -105,6 +105,10 @@ pub struct Config {
     /// built with `static-spirv-tools`, else search PATH).
     pub spirv_opt_path: Option<std::path::PathBuf>,
 
+    /// Path to the `spirv-as` executable used for `.spvasm` input (default: the statically
+    /// linked SPIRV-Tools if built with `static-spirv-tools`, else search PATH).
+    pub spirv_as_path: Option<std::path::PathBuf>,
+
     /// Path to the `dxc` executable (default: the statically linked DXC if built with
     /// `static-dxc`, else search PATH).
     pub dxc_path: Option<std::path::PathBuf>,
@@ -317,6 +321,9 @@ pub fn apply_config(
     }
     if let Some(path) = config.spirv_opt_path {
         params.spirv_opt_path = Some(path);
+    }
+    if let Some(path) = config.spirv_as_path {
+        params.spirv_as_path = Some(path);
     }
     if let Some(path) = config.dxc_path {
         params.dxc_path = Some(path);

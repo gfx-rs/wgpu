@@ -62,9 +62,11 @@ TOOL HOOKS
   entry point to `<hlsl-stem>.<entry-point>.dxil` (shader model 6.0+); --metallib compiles
   MSL output to `<msl-stem>.metallib` with `xcrun metal` / `xcrun metallib`. With stdout (`-`)
   output, --dxc (which then requires --entry-point) and --metallib write the binary to stdout
-  instead of the source. Tools are found on PATH or set with --spirv-val-path /
-  --spirv-opt-path / --dxc-path / --xcrun-path. Builds with the `static-dxc` /
-  `static-spirv-tools` features use the linked library unless that tool's path is given.
+  instead of the source. `.spvasm` output is disassembled after the SPIR-V hooks run, and
+  `.spvasm` input is assembled with `spirv-as`. Tools are found on PATH or set with
+  --spirv-val-path / --spirv-opt-path / --spirv-as-path / --dxc-path / --xcrun-path. Builds
+  with the `static-dxc` / `static-spirv-tools` features use the linked library unless that
+  tool's path is given.
 
 NOTES
   * Coordinate-space conversion is controlled by --keep-coordinate-space, not by spv_out.flags.
@@ -150,9 +152,14 @@ Options:
           [possible values: vert, frag, comp]
 
       --input-kind <INPUT_KIND>
-          Kind of input: `glsl`, `wgsl`, `spv`, or `bin` (overrides extension detection; required for stdin `-`)
-          
-          [possible values: bin, glsl, spv, wgsl]
+          Kind of input: `glsl`, `wgsl`, `spv`, `spvasm`, or `bin` (overrides extension detection; required for stdin `-`)
+
+          Possible values:
+          - bin
+          - glsl
+          - spv
+          - spvasm: SPIR-V assembly, assembled with `spirv-as` (or the statically linked SPIRV-Tools)
+          - wgsl
 
       --output-kind <OUTPUT_KIND>
           Output format when writing to stdout (output path `-`), which has no extension to infer from. Ignored when the output is a regular file
@@ -160,14 +167,15 @@ Options:
           Possible values:
           - wgsl
           - spv
+          - spvasm: SPIR-V assembly, in the format of naga's `.spvasm` snapshots
           - hlsl
           - metal
           - dot
           - txt
           - bin
-          - vert:  GLSL vertex shader
-          - frag:  GLSL fragment shader
-          - comp:  GLSL compute shader
+          - vert:   GLSL vertex shader
+          - frag:   GLSL fragment shader
+          - comp:   GLSL compute shader
 
       --metal-version <METAL_VERSION>
           Metal Shading Language version
@@ -267,6 +275,9 @@ Options:
 
       --spirv-opt-path <SPIRV_OPT_PATH>
           Path to the `spirv-opt` executable (default: the statically linked SPIRV-Tools if built with the `static-spirv-tools` feature, else search PATH)
+
+      --spirv-as-path <SPIRV_AS_PATH>
+          Path to the `spirv-as` executable used for `.spvasm` input (default: the statically linked SPIRV-Tools if built with the `static-spirv-tools` feature, else search PATH)
 
       --dxc-path <DXC_PATH>
           Path to the `dxc` executable (default: the statically linked DXC if built with the `static-dxc` feature, else search PATH)

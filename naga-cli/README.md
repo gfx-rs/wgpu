@@ -22,10 +22,10 @@ The binary is called `naga` and is placed in `target/debug/naga` (or `target/rel
 
 ## Basic usage
 
-The input format is inferred from the file extension (`wgsl`, `glsl`, `spv`, `bin` — there is no
-HLSL or MSL frontend). The output format is inferred from the output file extension (`spv`,
-`metal`, `hlsl`, `wgsl`, `dot`, `txt` for the IR, `bin` for the serialized IR, and `vert`/`frag`/
-`comp` for GLSL). When no output file is given, the
+The input format is inferred from the file extension (`wgsl`, `glsl`, `spv`, `spvasm`, `bin` —
+there is no HLSL or MSL frontend). The output format is inferred from the output file extension
+(`spv`, `spvasm`, `metal`, `hlsl`, `wgsl`, `dot`, `txt` for the IR, `bin` for the serialized IR,
+and `vert`/`frag`/`comp` for GLSL). When no output file is given, the
 shader is validated only. To write to **stdout** instead of a file, use `-` as the output path
 and give the format explicitly with `--output-kind` (there is no extension to infer from):
 
@@ -48,6 +48,13 @@ naga shader.wgsl out.spv
 
 # Translate SPIR-V back to WGSL.
 naga in.spv out.wgsl
+
+# Write SPIR-V assembly, in the format of naga's `tests/out/spv` snapshots.
+naga shader.wgsl out.spvasm
+
+# Read SPIR-V assembly. This assembles it with `spirv-as` (or the statically linked
+# SPIRV-Tools), for the SPIR-V version in its `; Version:` header comment (default 1.6).
+naga in.spvasm out.wgsl
 
 # Translate WGSL to MSL or HLSL.
 naga shader.wgsl out.metal
@@ -314,7 +321,8 @@ naga shader.wgsl out.hlsl --dxc --hlsl-shader-model 60
 naga shader.wgsl out.metal --metallib
 ```
 
-SPIRV-Tools are told the SPIR-V version of the output as their target environment.
+SPIRV-Tools are told the SPIR-V version of the output as their target environment. With
+`.spvasm` output, the hooks run on the binary before it is disassembled.
 
 When `--dxc` is used, naga compiles each entry point in the HLSL file separately and writes the
 DXIL binary to `<hlsl-stem>.<entry-point-name>.dxil`. For example, a shader with entry points
@@ -335,7 +343,7 @@ naga shader.wgsl - --output-kind metal --metallib > shader.metallib
 ### Statically linked tools
 
 By default the tools are executables found on `PATH`, or named with `--spirv-val-path`,
-`--spirv-opt-path`, `--dxc-path`, and `--xcrun-path`. To get a single `naga` binary that does not
+`--spirv-opt-path`, `--spirv-as-path`, `--dxc-path`, and `--xcrun-path`. To get a single `naga` binary that does not
 need SPIRV-Tools or DXC installed, build it with these features:
 
 - `static-dxc` links the DXC build from [mach-dxcompiler], the same one wgpu's `static-dxc`

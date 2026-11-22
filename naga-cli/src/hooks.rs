@@ -1,4 +1,5 @@
-//! Tool hooks run on backend output: spirv-val, spirv-opt, dxc, and the Metal compiler.
+//! Tool hooks run on backend output: spirv-val, spirv-opt, dxc, and the Metal compiler,
+//! plus SPIR-V assembly and disassembly for `.spvasm` input and output.
 //!
 //! Each tool runs as an external executable, found on PATH or given by an explicit path.
 //! When naga-cli is built with `static-spirv-tools` or `static-dxc`, the statically linked
@@ -96,6 +97,41 @@ impl Hooks {
     }
 }
 
+/// Assemble SPIR-V assembly text. The target version comes from a `; Version: X.Y` header
+/// comment, as written by naga's disassembly, and defaults to SPIR-V 1.6.
+pub fn assemble_spirv(text: &[u8], spirv_as_path: &Option<PathBuf>) -> anyhow::Result<Vec<u8>> {
+    let text = std::str::from_utf8(text).context("SPIR-V assembly is not valid UTF-8")?;
+    let version = spirv_asm_version(text)?.unwrap_or((1, 6));
+    match *spirv_as_path {
+        Some(ref tool) => external_spirv_as(tool, text, version),
+        None => default_spirv_as(text, version),
+    }
+}
+
+/// Disassemble a SPIR-V module to the text format of naga's `.spvasm` snapshots.
+pub fn disassemble_spirv(words: Vec<u32>) -> anyhow::Result<String> {
+    use rspirv::binary::Disassemble as _;
+    let module =
+        rspirv::dr::load_words(words).map_err(|e| anyhow!("failed to disassemble SPIR-V: {e}"))?;
+    Ok(module.disassemble())
+}
+
+fn spirv_asm_version(text: &str) -> anyhow::Result<Option<(u8, u8)>> {
+    let Some(version) = text
+        .lines()
+        .take_while(|line| line.trim_start().starts_with(';'))
+        .find_map(|line| line.trim_start().strip_prefix("; Version:"))
+    else {
+        return Ok(None);
+    };
+    let version = version.trim();
+    version
+        .split_once('.')
+        .and_then(|(major, minor)| Some((major.parse().ok()?, minor.parse().ok()?)))
+        .map(Some)
+        .ok_or_else(|| anyhow!("invalid `; Version:` header in SPIR-V assembly: `{version}`"))
+}
+
 /// Map a shader stage + HLSL shader model to a DXC target profile, e.g. `cs_6_0`.
 pub fn dxc_profile(stage: naga::ShaderStage, model: naga::back::hlsl::ShaderModel) -> String {
     let prefix = match stage {
@@ -174,6 +210,23 @@ fn external_spirv_val(tool: &Path, spirv: &[u8], (major, minor): (u8, u8)) -> an
     )
 }
 
+fn external_spirv_as(tool: &Path, text: &str, (major, minor): (u8, u8)) -> anyhow::Result<Vec<u8>> {
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("shader.spvasm");
+    let output = dir.path().join("shader.spv");
+    fs::write(&input, text)?;
+    run(
+        Command::new(tool)
+            .arg("--target-env")
+            .arg(format!("spv{major}.{minor}"))
+            .arg(&input)
+            .arg("-o")
+            .arg(&output),
+        "spirv-as",
+    )?;
+    Ok(fs::read(&output)?)
+}
+
 fn external_spirv_opt(
     tool: &Path,
     spirv: &[u8],
@@ -221,6 +274,11 @@ fn default_spirv_val(spirv: &[u8], target_env: (u8, u8)) -> anyhow::Result<()> {
 }
 
 #[cfg(not(feature = "static-spirv-tools"))]
+fn default_spirv_as(text: &str, version: (u8, u8)) -> anyhow::Result<Vec<u8>> {
+    external_spirv_as(&find_tool("spirv-as", "spirv-as", &None)?, text, version)
+}
+
+#[cfg(not(feature = "static-spirv-tools"))]
 fn default_spirv_opt(spirv: &[u8], target_env: (u8, u8)) -> anyhow::Result<Vec<u8>> {
     external_spirv_opt(
         &find_tool("spirv-opt", "spirv-opt", &None)?,
@@ -242,7 +300,7 @@ fn default_dxc(hlsl: &str, args: &[&str]) -> anyhow::Result<Vec<u8>> {
 }
 
 #[cfg(feature = "static-spirv-tools")]
-use static_spirv_tools::{default_spirv_opt, default_spirv_val};
+use static_spirv_tools::{default_spirv_as, default_spirv_opt, default_spirv_val};
 
 #[cfg(feature = "static-spirv-tools")]
 mod static_spirv_tools {
@@ -295,6 +353,13 @@ mod static_spirv_tools {
             diagnostic: *mut *mut Diagnostic,
         ) -> c_int;
         fn spvDiagnosticDestroy(diagnostic: *mut Diagnostic);
+        fn spvTextToBinary(
+            context: *const c_void,
+            text: *const c_char,
+            length: usize,
+            binary: *mut *mut Binary,
+            diagnostic: *mut *mut Diagnostic,
+        ) -> c_int;
         fn spvOptimizerCreate(env: c_int) -> *mut c_void;
         fn spvOptimizerDestroy(optimizer: *mut c_void);
         fn spvOptimizerSetMessageConsumer(optimizer: *mut c_void, consumer: MessageConsumer);
@@ -364,6 +429,44 @@ mod static_spirv_tools {
             }
         }
         Ok(())
+    }
+
+    pub fn default_spirv_as(text: &str, version: (u8, u8)) -> anyhow::Result<Vec<u8>> {
+        let env = target_env(version)?;
+        // SAFETY: `text` outlives the call and its length is passed explicitly. The assembled
+        // binary is copied out before it is destroyed, and every object is destroyed once.
+        unsafe {
+            let context = spvContextCreate(env);
+            let mut binary = core::ptr::null_mut();
+            let mut diagnostic = core::ptr::null_mut();
+            let result = spvTextToBinary(
+                context,
+                text.as_ptr().cast(),
+                text.len(),
+                &mut binary,
+                &mut diagnostic,
+            );
+            let assembled = if result == SPV_SUCCESS && !binary.is_null() {
+                let words = core::slice::from_raw_parts((*binary).code, (*binary).word_count);
+                Ok(words.iter().flat_map(|w| w.to_le_bytes()).collect())
+            } else if diagnostic.is_null() || (*diagnostic).error.is_null() {
+                Err(anyhow::anyhow!("spirv-as failed"))
+            } else {
+                let position = &(*diagnostic).position;
+                Err(anyhow::anyhow!(
+                    "spirv-as failed:\n{}:{}: {}",
+                    position.line + 1,
+                    position.column + 1,
+                    CStr::from_ptr((*diagnostic).error).to_string_lossy()
+                ))
+            };
+            if !binary.is_null() {
+                spvBinaryDestroy(binary);
+            }
+            spvDiagnosticDestroy(diagnostic);
+            spvContextDestroy(context);
+            assembled
+        }
     }
 
     thread_local! {
@@ -557,7 +660,7 @@ mod static_dxc {
 
 #[cfg(test)]
 mod tests {
-    use super::{dxc_profile, metal_std_flag, spirv_target_env};
+    use super::{dxc_profile, metal_std_flag, spirv_asm_version, spirv_target_env};
     use naga::back::hlsl::ShaderModel;
     use naga::ShaderStage;
 
@@ -591,5 +694,17 @@ mod tests {
         let bytes: Vec<u8> = header.iter().flat_map(|w| w.to_le_bytes()).collect();
         assert_eq!(spirv_target_env(&bytes).unwrap(), (1, 3));
         assert!(spirv_target_env(&bytes[..4]).is_err());
+    }
+
+    #[test]
+    fn spirv_asm_version_from_header_comment() {
+        let text = "; SPIR-V\n; Version: 1.5\n; Generator: rspirv\nOpCapability Shader\n";
+        assert_eq!(spirv_asm_version(text).unwrap(), Some((1, 5)));
+        assert_eq!(spirv_asm_version("OpCapability Shader\n").unwrap(), None);
+        assert_eq!(
+            spirv_asm_version("OpCapability Shader\n; Version: 1.2\n").unwrap(),
+            None
+        );
+        assert!(spirv_asm_version("; Version: one\n").is_err());
     }
 }
