@@ -345,7 +345,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
         fragment_entry_point: Option<&FragmentEntryPoint<'_>>,
     ) -> Result<super::ReflectionInfo, Error> {
         let (module, module_info) =
-            back::passes::run(module, module_info, &back::passes::Passes::default())?;
+            back::passes::run(module, module_info, &self.options.passes.into())?;
         let (module, module_info) = (&*module, &*module_info);
         self.reset(module);
 

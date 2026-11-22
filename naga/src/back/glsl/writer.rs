@@ -41,7 +41,7 @@ impl<'a, W: Write> Writer<'a, W> {
         module: Cow<'_, crate::Module>,
         info: &valid::ModuleInfo,
     ) -> Result<ReflectionInfo, Error> {
-        let (module, info) = back::passes::run(module, info, &back::passes::Passes::default())?;
+        let (module, info) = back::passes::run(module, info, &self.options.passes.into())?;
         let (module, info) = (&*module, &*info);
         ModuleWriter::new(
             &mut self.out,
