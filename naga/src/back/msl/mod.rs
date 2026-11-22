@@ -207,6 +207,8 @@ pub enum Error {
     Format(#[from] FmtError),
     #[error(transparent)]
     Pass(#[from] crate::back::passes::PassError),
+    #[error("function `{0}` has pointer parameters or arguments that must be inlined by `naga::inline::process`")]
+    NeedsInline(String),
     #[error("bind target {0:?} is empty")]
     UnimplementedBindTarget(BindTarget),
     #[error("composing of {0:?} is not implemented yet")]
@@ -897,7 +899,6 @@ pub fn supported_capabilities() -> crate::valid::Capabilities {
         | Caps::MEMORY_DECORATION_COHERENT
         | Caps::LINEAR_INTERPOLATION
         | Caps::DEBUG_PRINTF
-        | Caps::UNRESTRICTED_POINTER_PARAMETERS
 }
 
 #[test]

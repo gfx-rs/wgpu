@@ -2302,45 +2302,80 @@ fn invalid_functions() {
         })
     }
 
-    // Pointers of these address spaces cannot be passed as arguments.
+    // `unrestricted_pointer_parameters` permits these address spaces.
     check_validation! {
-        "fn unacceptable_ptr_space(arg: ptr<storage, array<f32>>) { }":
-        Err(naga::valid::ValidationError::Function {
-            name: function_name,
-            source: naga::valid::FunctionError::InvalidArgumentPointerSpace {
-                index: 0,
-                name: argument_name,
-                space: naga::AddressSpace::Storage { .. },
-            },
-            ..
-        })
-        if function_name == "unacceptable_ptr_space" && argument_name == "arg"
+        "fn acceptable_ptr_space(arg: ptr<storage, array<f32>>) { }",
+        "fn acceptable_ptr_space(arg: ptr<uniform, f32>) { }",
+        "fn acceptable_ptr_space(arg: ptr<workgroup, f32>) { }",
+        "fn acceptable_ptr_space(arg: ptr<immediate, f32>) { }",
+        "
+        enable wgpu_mesh_shader;
+        fn acceptable_ptr_space(arg: ptr<task_payload, f32>) { }
+        ":
+        Ok(_)
     }
+
+    // A mesh shader may not write the task payload through a pointer argument.
     check_validation! {
-        "fn unacceptable_ptr_space(arg: ptr<uniform, f32>) { }":
-        Err(naga::valid::ValidationError::Function {
-            name: function_name,
-            source: naga::valid::FunctionError::InvalidArgumentPointerSpace {
-                index: 0,
-                name: argument_name,
-                space: naga::AddressSpace::Uniform,
-            },
+        "
+        enable wgpu_mesh_shader;
+        struct Payload { a: u32 }
+        struct Vertex { @builtin(position) position: vec4<f32> }
+        struct Primitive { @builtin(triangle_indices) indices: vec3<u32> }
+        struct MeshOutput {
+            @builtin(vertices) vertices: array<Vertex, 3>,
+            @builtin(primitives) primitives: array<Primitive, 1>,
+            @builtin(vertex_count) vertex_count: u32,
+            @builtin(primitive_count) primitive_count: u32,
+        }
+        var<task_payload> payload: Payload;
+        var<workgroup> mesh_output: MeshOutput;
+        fn store(p: ptr<task_payload, u32>) { *p = 1u; }
+        fn forward(p: ptr<task_payload, u32>) { store(p); }
+        @mesh(mesh_output) @payload(payload) @workgroup_size(1)
+        fn main() { forward(&payload.a); }
+        ":
+        Err(naga::valid::ValidationError::EntryPoint {
+            source: naga::valid::EntryPointError::InvalidGlobalUsage(_, usage),
             ..
         })
-        if function_name == "unacceptable_ptr_space" && argument_name == "arg"
+        if usage.contains(naga::valid::GlobalUse::WRITE),
+        naga::valid::Capabilities::all()
     }
+
+    // Binding arrays of textures and samplers may be passed to functions.
     check_validation! {
-        "fn unacceptable_ptr_space(arg: ptr<workgroup, f32>) { }":
+        "
+        enable wgpu_binding_array;
+        fn acceptable_binding_array(arg: binding_array<texture_2d<f32>, 2>) { }
+        ",
+        "
+        enable wgpu_binding_array;
+        fn acceptable_binding_array(arg: binding_array<texture_2d<f32>>) { }
+        ",
+        "
+        enable wgpu_binding_array;
+        fn acceptable_binding_array(arg: binding_array<sampler, 2>) { }
+        ":
+        Ok(_)
+    }
+
+    check_validation! {
+        "
+        enable wgpu_binding_array;
+        enable wgpu_ray_query;
+        fn unacceptable_binding_array(arg: binding_array<acceleration_structure, 2>) { }
+        ":
         Err(naga::valid::ValidationError::Function {
             name: function_name,
-            source: naga::valid::FunctionError::InvalidArgumentPointerSpace {
+            source: naga::valid::FunctionError::InvalidArgumentType {
                 index: 0,
                 name: argument_name,
-                space: naga::AddressSpace::WorkGroup,
             },
             ..
         })
-        if function_name == "unacceptable_ptr_space" && argument_name == "arg"
+        if function_name == "unacceptable_binding_array" && argument_name == "arg",
+        naga::valid::Capabilities::all()
     }
 
     check_validation! {
@@ -2379,8 +2414,8 @@ fn invalid_functions() {
     );
 }
 
-/// Without `unrestricted_pointer_parameters`, a pointer argument must have the
-/// same memory view as its root identifier.
+/// A pointer argument may refer to part of its root identifier. Backends that
+/// can't express such a call inline it.
 ///
 /// <https://github.com/gfx-rs/wgpu/issues/6875>
 /// <https://github.com/gfx-rs/wgpu/issues/4540>
@@ -2402,62 +2437,44 @@ fn derived_pointer_call_argument() {
         fn take(p: ptr<function, f32>) {}
         fn f(s: ptr<function, S>) { let p = &(*s).a; take(p); }
         ":
-        Err(naga::valid::ValidationError::Function {
-            source: naga::valid::FunctionError::InvalidCall {
-                error: naga::valid::CallError::DerivedPointerArgument { index: 0, .. },
-                ..
-            },
-            ..
-        })
+        Ok(_)
     }
-
-    no_validation_error(
-        "
-        struct S { a: f32 }
-        fn take(p: ptr<function, f32>) {}
-        fn take_value(x: f32) {}
-        fn forward(p: ptr<function, f32>) { take(p); }
-        fn f() { var x: f32; var s: S; take(&x); forward(&x); take_value(s.a); }
-        ",
-        naga::valid::Capabilities::default(),
-    );
-
-    no_validation_error(
-        "
-        struct S { a: f32, b: array<f32, 4> }
-        fn take(p: ptr<function, f32>) {}
-        fn f() { var s: S; let i = 2; take(&s.a); take(&s.b[i]); }
-        ",
-        naga::valid::Capabilities::UNRESTRICTED_POINTER_PARAMETERS,
-    );
 }
 
-/// `Capabilities::UNRESTRICTED_POINTER_PARAMETERS` only allows partial memory
-/// views. Pointer parameters stay limited to the `function` and `private`
-/// address spaces with or without it.
+/// Pointer parameters may be in the `workgroup` address space. Backends that
+/// can't express them inline the call, which leaves no function that takes
+/// one.
 #[test]
-fn unrestricted_pointer_parameters_keeps_address_space_rule() {
+fn workgroup_pointer_parameter() {
     let workgroup_shader = "
         var<workgroup> w: f32;
         fn take(p: ptr<workgroup, f32>) -> f32 { return *p; }
         @compute @workgroup_size(1)
         fn main() { _ = take(&w); }
     ";
-    for caps in [
-        naga::valid::Capabilities::default(),
-        naga::valid::Capabilities::UNRESTRICTED_POINTER_PARAMETERS,
+    no_validation_error(workgroup_shader, Capabilities::default());
+    let module = naga::front::wgsl::parse_str(workgroup_shader).unwrap();
+    for target in [
+        naga::inline::InlineTarget::Spirv,
+        naga::inline::InlineTarget::Hlsl,
+        naga::inline::InlineTarget::Glsl,
     ] {
-        assert!(matches!(
-            validation_error(workgroup_shader, caps),
-            Err(naga::valid::ValidationError::Function {
-                source: naga::valid::FunctionError::InvalidArgumentPointerSpace {
-                    index: 0,
-                    space: naga::AddressSpace::WorkGroup,
-                    ..
-                },
-                ..
-            })
-        ));
+        let mut inlined = module.clone();
+        naga::inline::process(
+            &mut inlined,
+            naga::inline::InlineStrategy::OnlyNeeded(target),
+        )
+        .unwrap()
+        .expect("the call should be inlined");
+        assert!(inlined.functions.is_empty(), "{target:?}");
+        assert!(
+            !inlined.entry_points[0]
+                .function
+                .body
+                .iter()
+                .any(|statement| matches!(*statement, naga::Statement::Call { .. })),
+            "{target:?}"
+        );
     }
 }
 
@@ -2551,8 +2568,7 @@ fn pointer_type_equivalence() {
                f(pv);
             }
         "#:
-        Ok(_),
-        naga::valid::Capabilities::UNRESTRICTED_POINTER_PARAMETERS
+        Ok(_)
     }
 }
 
