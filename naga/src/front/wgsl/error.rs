@@ -674,9 +674,6 @@ pub(crate) struct ConcretizationFailedError {
 impl<'a> Error<'a> {
     #[cold]
     #[inline(never)]
-    // This function is not recursive, so it can exceed our conservatively-set
-    // `stack-frame-limit` without causing problems.
-    #[allow(clippy::large_stack_frames)]
     pub(crate) fn as_parse_error(&self, source: &'a str) -> ParseError {
         // This function normally produces a lot of binary bloat, so has been structured in a
         // non-idiomatic way to minimize its size.

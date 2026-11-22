@@ -1,3 +1,5 @@
+#![warn(clippy::allow_attributes, clippy::allow_attributes_without_reason)]
+
 mod example_wgsl;
 mod snapshots;
 mod spirv_capabilities;

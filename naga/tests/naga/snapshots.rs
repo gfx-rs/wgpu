@@ -4,7 +4,6 @@ use naga_test::*;
 const DIR_IN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/in");
 const DIR_OUT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/out");
 
-#[allow(unused_variables)]
 fn check_targets(input: &Input, module: &mut naga::Module, source_code: Option<&str>) {
     let params = input.read_parameters(DIR_IN);
     let name = input.file_name.display().to_string();
@@ -56,7 +55,7 @@ Note: this is an issue with snapshot configuration, not code. If you added a new
         naga::valid::ValidationFlags::all()
     };
 
-    let info = naga::valid::Validator::new(validation_flags, capabilities)
+    naga::valid::Validator::new(validation_flags, capabilities)
         .validate(module)
         .unwrap_or_else(|err| {
             panic!("Naga module validation failed on test `{name}`:\n{err:?}");
@@ -418,7 +417,10 @@ fn write_output_msl(
     input.write_output_file("msl", "metal", string, DIR_OUT);
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each GLSL writer input is passed separately"
+)]
 fn write_output_glsl(
     input: &Input,
     module: &naga::Module,
