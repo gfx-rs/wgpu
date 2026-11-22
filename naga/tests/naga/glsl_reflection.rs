@@ -4,6 +4,8 @@ Test the GLSL backend's reflection info.
 
 #![cfg(all(feature = "wgsl-in", glsl_out))]
 
+use alloc::borrow::Cow;
+
 use naga::back::glsl::{self, BufferKind, BufferMapping, GlobalResource, ReflectionInfo};
 use naga::{ImageClass, ImageDimension, ResourceBinding};
 
@@ -38,7 +40,7 @@ fn reflect(module: &naga::Module) -> ReflectionInfo {
         &pipeline_options,
         Default::default(),
     )
-    .write(module, &info)
+    .write(Cow::Borrowed(module), &info)
     .unwrap()
 }
 

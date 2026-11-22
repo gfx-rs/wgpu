@@ -4,6 +4,7 @@
 //! packed the raw UTF-8 bytes without any interior-NUL handling, so the emitted instruction
 //! word count disagreed with where a parser stops the string.
 
+use alloc::borrow::Cow;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 
@@ -41,8 +42,13 @@ fn write_and_validate(file_name: &str, source_code: &str) {
         shader_stage: naga::ShaderStage::Compute,
     };
 
-    let words =
-        naga::back::spv::write_vec(&module, &info, &options, Some(&pipeline_options)).unwrap();
+    let words = naga::back::spv::write_vec(
+        Cow::Borrowed(&module),
+        &info,
+        &options,
+        Some(&pipeline_options),
+    )
+    .unwrap();
     let bytes = words_to_bytes(&words);
 
     let mut child = Command::new("spirv-val")
