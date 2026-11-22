@@ -4,6 +4,7 @@
     reason = "A lot of the code can be unused based on configuration flags; \
         the corresponding warnings aren't helpful."
 )]
+#![warn(clippy::allow_attributes, clippy::allow_attributes_without_reason)]
 
 use core::fmt::Write;
 

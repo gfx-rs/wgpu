@@ -1,7 +1,10 @@
 // Copyright 2018-2025 the Deno authors. MIT license.
 #![cfg(not(target_arch = "wasm32"))]
 #![warn(unsafe_op_in_unsafe_fn)]
-#![allow(clippy::disallowed_types)]
+#![allow(
+  clippy::disallowed_types,
+  reason = "uses std HashMap, which the workspace clippy.toml disallows"
+)]
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -50,7 +53,7 @@ pub const UNSTABLE_FEATURE_NAME: &str = "webgpu";
 pub const DX12_COMPILER_ENV_VAR: &str = "DENO_WEBGPU_DX12_COMPILER";
 pub const STRICT_COMPLIANCE_ENV_VAR: &str = "DENO_WEBGPU_STRICT_COMPLIANCE";
 
-#[allow(clippy::print_stdout)]
+#[expect(clippy::print_stdout, reason = "prints cargo build script directives")]
 pub fn print_linker_flags(name: &str) {
   if cfg!(windows) {
     // these dls load slowly, so delay loading them

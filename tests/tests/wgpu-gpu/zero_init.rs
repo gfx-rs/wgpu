@@ -16,7 +16,10 @@ use wgpu_test::{
 
 /// A way to write data into a texture.
 #[derive(Clone, Copy)]
-#[allow(clippy::enum_variant_names)]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "variants are named after the wgpu operations they use"
+)]
 enum WriteMethod {
     WriteTexture,
     CopyBufferToTexture,
@@ -3253,7 +3256,6 @@ const ZB_SENTINEL_BYTE: u8 = 0xDE;
 const ZB_VERT_COUNT: u32 = 4;
 
 #[derive(Clone, Copy, Debug)]
-#[allow(clippy::enum_variant_names)]
 enum ZeroBindingCase {
     /// Zero-size vertex binding at the end of a buffer holding non-zero data.
     VertexAtEnd,

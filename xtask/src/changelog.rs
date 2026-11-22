@@ -62,10 +62,7 @@ pub(crate) fn check_changelog(shell: Shell, mut args: Arguments) -> anyhow::Resu
     if !odd_characters.is_empty() {
         failed = true;
 
-        #[expect(clippy::uninlined_format_args)]
-        {
-            eprintln!("Found odd character(s) in `{}`:\n", CHANGELOG_PATH_RELATIVE,);
-        }
+        eprintln!("Found odd character(s) in `{CHANGELOG_PATH_RELATIVE}`:\n");
 
         for odd_character in &odd_characters {
             eprintln!("{odd_character}");
@@ -87,13 +84,9 @@ pub(crate) fn check_changelog(shell: Shell, mut args: Arguments) -> anyhow::Resu
     if !hunks_in_a_released_section.is_empty() {
         failed = true;
 
-        #[expect(clippy::uninlined_format_args)]
-        {
-            eprintln!(
-                "Found hunk(s) in released sections of `{}`, which we don't want:\n",
-                CHANGELOG_PATH_RELATIVE,
-            );
-        }
+        eprintln!(
+            "Found hunk(s) in released sections of `{CHANGELOG_PATH_RELATIVE}`, which we don't want:\n"
+        );
 
         for hunk in &hunks_in_a_released_section {
             eprintln!("{hunk}");
@@ -108,10 +101,8 @@ pub(crate) fn check_changelog(shell: Shell, mut args: Arguments) -> anyhow::Resu
     }
 
     if failed {
-        #[expect(clippy::uninlined_format_args)]
         let msg = format!(
-            "one or more checks against `{}` failed; see above for details",
-            CHANGELOG_PATH_RELATIVE,
+            "one or more checks against `{CHANGELOG_PATH_RELATIVE}` failed; see above for details"
         );
         if allow_released_changes {
             log::warn!("{msg}");
