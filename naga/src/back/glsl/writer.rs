@@ -50,6 +50,7 @@ impl<'a, W: Write> Writer<'a, W> {
                 ),
                 workgroup_zero_init: self.options.zero_initialize_workgroup_memory,
                 uniform_matrix_layout: true,
+                immediate_words: false,
                 ..self.options.passes.into()
             },
         )?;
