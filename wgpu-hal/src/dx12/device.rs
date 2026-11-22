@@ -368,9 +368,8 @@ impl super::Device {
                         hlsl::Writer::new(&mut source, naga_options, &pipeline_options);
 
                     profiling::scope!("naga::back::hlsl::write");
-                    let mut reflection_info = writer
-                        .write(&module, &info, frag_ep.as_ref())
-                        .map_err(|e| {
+                    let mut reflection_info =
+                        writer.write(module, &info, frag_ep.as_ref()).map_err(|e| {
                             crate::PipelineError::Linkage(stage_bit, format!("HLSL: {e:?}"))
                         })?;
 

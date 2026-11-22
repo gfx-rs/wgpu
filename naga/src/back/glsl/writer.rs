@@ -38,7 +38,7 @@ impl<'a, W: Write> Writer<'a, W> {
     /// Might panic if the module is invalid
     pub fn write(
         &mut self,
-        module: &crate::Module,
+        module: Cow<'_, crate::Module>,
         info: &valid::ModuleInfo,
     ) -> Result<ReflectionInfo, Error> {
         let (module, info) = back::passes::run(module, info, &back::passes::Passes::default())?;
