@@ -1,0 +1,2 @@
+bin.name = "naga"
+args = ["-", "--input-kind", "wgsl"]

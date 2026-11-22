@@ -5,4 +5,5 @@ target-rust-analyzer/
 deno_webgpu/**/*.js
 naga/tests/in/
 naga/tests/out/
-naga-cli/tests/snapshots/
+naga-cli/tests/cmd/
+naga-cli/tests/in/

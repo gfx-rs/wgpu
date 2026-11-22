@@ -1,0 +1,2 @@
+bin.name = "naga"
+args = ["tests/in/compute.wgsl", "out.xyz", "--format", "json"]

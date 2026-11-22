@@ -34,6 +34,8 @@ This is a table of contents, in the form of the repository's directory structure
     - [spirv-capabilities](#naga-spirv-capabilities-test)
     - [validation](#naga-validation)
     - [wgsl_errors](#naga-wgsl-error-tests)
+- naga-cli
+  - [tests](#naga-cli-tests)
 - player
   - [tests](#player-tests)
 - tests
@@ -146,6 +148,21 @@ the [wgsl errors](#naga-wgsl-error-tests) tests.
 These are tests for the error messages that the `wgsl` frontend
 produces. Additionally you can check that a given validation error
 is produced by the validator from a given `wgsl` snippet.
+
+## `naga-cli` Tests
+
+- Located in: `naga-cli/tests/cli.rs`, `naga-cli/tests/cmd`, and `naga-cli/tests/in`
+- Run with `cargo nextest run -p naga-cli`
+- `trycmd` snapshot tests of the `naga` command's output.
+
+Each `.md` file in `naga-cli/tests/cmd` lists `naga` commands with their expected
+output, and each `.toml` file describes one command whose output is in the
+matching `.stdout`, `.stderr`, or `.out/` files. Commands run from the `naga-cli`
+directory, and read their shaders from `naga-cli/tests/in`. To update the expected
+output, run `TRYCMD=overwrite cargo test -p naga-cli --test cli trycmd_cases`.
+
+Tests that loop over many inputs, check colors, or need SPIRV-Tools, DXC, or the
+Metal toolchain stay in `cli.rs`. Those that need a tool skip when it is not installed.
 
 ## `player` Tests
 

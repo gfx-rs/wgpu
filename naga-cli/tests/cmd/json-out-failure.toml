@@ -1,0 +1,5 @@
+bin.name = "naga"
+args = ["parse-error.wgsl", "--json-out", "report.json"]
+fs.base = "../in"
+fs.sandbox = true
+status.code = 1

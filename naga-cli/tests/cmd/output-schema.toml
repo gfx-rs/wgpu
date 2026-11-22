@@ -1,0 +1,4 @@
+bin.name = "naga"
+args = ["--print-output-schema"]
+# Output with backslashes is compared as bytes, since text comparison rewrites `\\` to `/`.
+binary = true

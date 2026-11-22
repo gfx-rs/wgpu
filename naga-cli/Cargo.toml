@@ -59,6 +59,10 @@ rspirv.workspace = true
 [target.'cfg(any(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"), any(target_env = "gnu", target_env = "musl")), all(target_os = "windows", target_arch = "x86_64", any(target_env = "gnu", target_env = "msvc")), all(target_os = "windows", target_arch = "aarch64", target_env = "gnu"), all(target_os = "macos", any(target_arch = "x86_64", target_arch = "aarch64"))))'.dependencies]
 mach-dxcompiler-rs = { workspace = true, optional = true }
 
+# `trycmd` does not build for wasm.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+trycmd.workspace = true
+
 [features]
 ## Statically link DXC (prebuilt by mach-dxcompiler, downloaded at build time) so `--dxc`
 ## works without a `dxc` executable. On targets mach-dxcompiler has no build for, `--dxc`

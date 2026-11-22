@@ -1,0 +1,29 @@
+; SPIR-V
+; Version: 1.0
+; Generator: rspirv
+; Bound: 14
+OpCapability Shader
+%1 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %9 "main" %7
+OpExecutionMode %9 OriginUpperLeft
+%3 = OpString "tests/in/frag.wgsl"
+OpSource WGSL 0 %3 "@fragment fn main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }\n"
+OpName %9 "main"
+OpDecorate %7 Location 0
+%2 = OpTypeVoid
+%5 = OpTypeFloat 32
+%4 = OpTypeVector %5 4
+%8 = OpTypePointer Output %4
+%7 = OpVariable  %8  Output
+%10 = OpTypeFunction %2
+%11 = OpConstant  %5  1
+%12 = OpConstantComposite  %4  %11 %11 %11 %11
+%9 = OpFunction  %2  None %10
+%6 = OpLabel
+OpBranch %13
+%13 = OpLabel
+OpLine %3 1 56
+OpStore %7 %12
+OpReturn
+OpFunctionEnd
