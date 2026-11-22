@@ -3103,14 +3103,14 @@ fn spirv_as_path_overrides_path_lookup() {
 // ── Statically linked tools ──────────────────────────────────────────────────
 
 /// Run naga with a PATH that cannot contain SPIRV-Tools or DXC.
-#[cfg(any(feature = "static-dxc", feature = "static-spirv-tools"))]
+#[cfg(any(static_dxc, static_spirv_tools))]
 fn naga_without_tools_on_path() -> Command {
     let mut cmd = naga();
     cmd.env("PATH", "/nonexistent");
     cmd
 }
 
-#[cfg(feature = "static-spirv-tools")]
+#[cfg(static_spirv_tools)]
 #[test]
 fn static_spirv_tools_need_no_executables() {
     let src = write_tmp("naga_cli_static_spirv_tools", "s.wgsl", TRIANGLE_WGSL);
@@ -3128,7 +3128,7 @@ fn static_spirv_tools_need_no_executables() {
     );
 }
 
-#[cfg(feature = "static-dxc")]
+#[cfg(static_dxc)]
 #[test]
 fn static_dxc_compiles_every_entry_point() {
     let src = write_tmp("naga_cli_static_dxc", "s.wgsl", TRIANGLE_WGSL);
@@ -3146,7 +3146,7 @@ fn static_dxc_compiles_every_entry_point() {
     }
 }
 
-#[cfg(feature = "static-dxc")]
+#[cfg(static_dxc)]
 #[test]
 fn static_dxc_rejects_unsupported_shader_models() {
     let src = write_tmp("naga_cli_static_dxc_sm", "s.wgsl", TRIANGLE_WGSL);
@@ -3160,7 +3160,7 @@ fn static_dxc_rejects_unsupported_shader_models() {
     assert!(String::from_utf8_lossy(&r.stderr).contains("supports shader models 6.0 to 6.7"));
 }
 
-#[cfg(feature = "static-spirv-tools")]
+#[cfg(static_spirv_tools)]
 #[test]
 fn static_spirv_tools_assemble_spvasm() {
     let src = write_tmp("naga_cli_static_spirv_as", "c.spvasm", COMPUTE_SPVASM);

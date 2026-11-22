@@ -343,16 +343,19 @@ naga shader.wgsl - --output-kind metal --metallib > shader.metallib
 ### Statically linked tools
 
 By default the tools are executables found on `PATH`, or named with `--spirv-val-path`,
-`--spirv-opt-path`, `--spirv-as-path`, `--dxc-path`, and `--xcrun-path`. To get a single `naga` binary that does not
-need SPIRV-Tools or DXC installed, build it with these features:
+`--spirv-opt-path`, `--spirv-as-path`, `--dxc-path`, and `--xcrun-path`. To get a single `naga`
+binary that does not need SPIRV-Tools or DXC installed, build it with these features:
 
 - `static-dxc` links the DXC build from [mach-dxcompiler], the same one wgpu's `static-dxc`
   feature uses. The prebuilt library is downloaded while building. It supports shader models
-  6.0 to 6.7.
+  6.0 to 6.7, on x86_64 and aarch64 Linux and macOS, x86_64 Windows, and aarch64 Windows GNU.
 - `static-spirv-tools` links an installed SPIRV-Tools: `libSPIRV-Tools.a` and
   `libSPIRV-Tools-opt.a` from `SPIRV_TOOLS_LIB_DIR`, or else from the Vulkan SDK's `lib`
-  directory (`VULKAN_SDK`).
+  directory (`VULKAN_SDK`) when building for the host.
 - `static-tools` enables both.
+
+When a tool cannot be linked (an unsupported target, or no SPIRV-Tools libraries found), the build
+prints a warning and that tool's hooks run the executable instead.
 
 ```sh
 cargo install naga-cli --features static-tools

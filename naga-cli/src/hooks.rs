@@ -264,7 +264,7 @@ fn external_dxc(tool: &Path, hlsl: &str, args: &[&str]) -> anyhow::Result<Vec<u8
     Ok(fs::read(&output)?)
 }
 
-#[cfg(not(feature = "static-spirv-tools"))]
+#[cfg(not(static_spirv_tools))]
 fn default_spirv_val(spirv: &[u8], target_env: (u8, u8)) -> anyhow::Result<()> {
     external_spirv_val(
         &find_tool("spirv-val", "spirv-val", &None)?,
@@ -273,12 +273,12 @@ fn default_spirv_val(spirv: &[u8], target_env: (u8, u8)) -> anyhow::Result<()> {
     )
 }
 
-#[cfg(not(feature = "static-spirv-tools"))]
+#[cfg(not(static_spirv_tools))]
 fn default_spirv_as(text: &str, version: (u8, u8)) -> anyhow::Result<Vec<u8>> {
     external_spirv_as(&find_tool("spirv-as", "spirv-as", &None)?, text, version)
 }
 
-#[cfg(not(feature = "static-spirv-tools"))]
+#[cfg(not(static_spirv_tools))]
 fn default_spirv_opt(spirv: &[u8], target_env: (u8, u8)) -> anyhow::Result<Vec<u8>> {
     external_spirv_opt(
         &find_tool("spirv-opt", "spirv-opt", &None)?,
@@ -287,22 +287,22 @@ fn default_spirv_opt(spirv: &[u8], target_env: (u8, u8)) -> anyhow::Result<Vec<u
     )
 }
 
-#[cfg(not(feature = "static-dxc"))]
+#[cfg(not(static_dxc))]
 const fn check_default_dxc_shader_model(
     _model: naga::back::hlsl::ShaderModel,
 ) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(not(feature = "static-dxc"))]
+#[cfg(not(static_dxc))]
 fn default_dxc(hlsl: &str, args: &[&str]) -> anyhow::Result<Vec<u8>> {
     external_dxc(&find_tool("dxc", "dxc", &None)?, hlsl, args)
 }
 
-#[cfg(feature = "static-spirv-tools")]
+#[cfg(static_spirv_tools)]
 use static_spirv_tools::{default_spirv_as, default_spirv_opt, default_spirv_val};
 
-#[cfg(feature = "static-spirv-tools")]
+#[cfg(static_spirv_tools)]
 mod static_spirv_tools {
     //! Bindings to the C API of an installed SPIRV-Tools (`libspirv.h`), linked by
     //! `build.rs`.
@@ -531,10 +531,10 @@ mod static_spirv_tools {
     }
 }
 
-#[cfg(feature = "static-dxc")]
+#[cfg(static_dxc)]
 use static_dxc::{check_default_dxc_shader_model, default_dxc};
 
-#[cfg(feature = "static-dxc")]
+#[cfg(static_dxc)]
 mod static_dxc {
     //! Bindings to the C API of the DXC build from mach-dxcompiler.
 
