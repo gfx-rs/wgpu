@@ -341,6 +341,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
             module_info,
             &back::passes::Passes {
                 uniform_matrix_layout: true,
+                immediate_words: false,
                 ..self.options.passes.into()
             },
         )?;

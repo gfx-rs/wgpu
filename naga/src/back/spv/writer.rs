@@ -3366,6 +3366,7 @@ impl Writer {
             info,
             &crate::back::passes::Passes {
                 uniform_matrix_layout: true,
+                immediate_words: true,
                 ..self.passes.into()
             },
         )?;

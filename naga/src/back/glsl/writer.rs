@@ -46,6 +46,7 @@ impl<'a, W: Write> Writer<'a, W> {
             info,
             &back::passes::Passes {
                 uniform_matrix_layout: true,
+                immediate_words: false,
                 ..self.options.passes.into()
             },
         )?;
