@@ -1699,7 +1699,7 @@ impl super::CapabilitiesQuery {
         if self.supported_vertex_amplification_factor > 1
             && self.msl_version >= MTLLanguageVersion::Version2_2
         {
-            features.insert(F::MULTIVIEW);
+            features.insert(F::MULTIVIEW | F::SELECTIVE_MULTIVIEW);
         }
 
         features.set(
