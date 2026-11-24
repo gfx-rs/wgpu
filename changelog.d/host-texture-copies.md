@@ -40,3 +40,5 @@ mapped.copy_from_memory(
 drop(mapped);
 texture.unmap();
 ```
+
+Independently of the feature, `Queue::write_texture` now writes directly from the CPU into textures the GPU hasn't used yet, if their format has `TextureFormatFeatureFlags::HOST_VISIBLE_OPTIMAL` (currently block-compressed formats on Apple GPUs, and the formats the driver reports on Vulkan with `VK_EXT_host_image_copy`). This can be disabled with `InstanceFlags::DISABLE_IMPLICIT_HOST_TEXTURE_COPY`.
