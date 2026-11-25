@@ -362,6 +362,7 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - In the MSL backend, fix generated code for `bitcast` of a packed `vec3` struct field. By @IsseW in [#10961](https://github.com/gfx-rs/wgpu/pull/10961).
 - Reject WGSL array value constructors with more than 2047 elements, as required by the WGSL specification. By @sagudev in [#10891](https://github.com/gfx-rs/wgpu/pull/10891).
 - Fixed invalid HLSL due to duplicate function definitions when performing image queries on multiple storage textures differing only in access mode. By @andyleiserson in [#11040](https://github.com/gfx-rs/wgpu/pull/11040).
+- Report a WGSL error that points at the attributes, instead of an internal error with no source location, when `@group` and `@binding` are followed by a declaration other than `var`. By @engrmnaveed in [#11119](https://github.com/gfx-rs/wgpu/pull/11119).
 
 #### Validation
 
