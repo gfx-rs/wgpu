@@ -42,6 +42,12 @@ Bottom level categories:
 
 ## Unreleased
 
+### Bug Fixes
+
+#### naga
+
+- Report a WGSL error that points at the attributes, instead of an internal error with no source location, when `@group` and `@binding` are followed by a declaration other than `var`. By @engrmnaveed in [#11119](https://github.com/gfx-rs/wgpu/pull/11119).
+
 ## v31.0.1 (2026-12-04)
 
 ### Bug Fixes
