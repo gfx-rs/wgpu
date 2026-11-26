@@ -1655,6 +1655,15 @@ impl crate::Device for super::Device {
             }
         }
 
+        // The placeholder is never statically used. Reserve its pool capacity,
+        // but leave the shader binding map and logical layout unchanged.
+        if vk_bindings.is_empty() {
+            if let Some(binding) = self.shared.workarounds.empty_set_placeholder() {
+                vk_bindings.push(binding);
+                binding_flags.push(vk::DescriptorBindingFlags::empty());
+                desc_count.uniform_buffer = 1;
+            }
+        }
         let vk_info = vk::DescriptorSetLayoutCreateInfo::default()
             .bindings(&vk_bindings)
             .flags(if contains_binding_arrays {
