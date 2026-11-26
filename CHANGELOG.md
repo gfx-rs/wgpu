@@ -47,6 +47,7 @@ Bottom level categories:
 #### naga
 
 - Fix invalid MSL for mesh shaders that write `@builtin(clip_distances)`. By @inner-daemons in [#10811](https://github.com/gfx-rs/wgpu/pull/10811).
+- Stop marking multisampled depth textures as depth images in SPIR-V (the `Depth` operand of `OpTypeImage`). Arm's proprietary Mali driver (seen with `r20p0` on a Mali-G52) failed to create any pipeline whose shader declares a `texture_depth_multisampled_2d`. By @matthargett in [#11131](https://github.com/gfx-rs/wgpu/pull/11131).
 
 #### Vulkan
 
