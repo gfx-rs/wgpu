@@ -1125,6 +1125,7 @@ impl Swapchain for DxgiSwapchain {
         let texture = crate::vulkan::SurfaceTexture {
             index: index as u32,
             texture: crate::vulkan::Texture {
+                density_image: Default::default(),
                 raw: buffer.texture.raw,
                 drop_guard: None,
                 memory: crate::vulkan::TextureMemory::External,
