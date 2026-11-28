@@ -50,9 +50,11 @@ pub type NeedBakeExpressions = crate::FastHashSet<crate::Handle<crate::Expressio
 /// [`Handle`]: crate::Handle
 #[cfg_attr(
     not(any(glsl_out, hlsl_out, msl_out, wgsl_out)),
-    expect(
+    allow(
+        clippy::allow_attributes,
         dead_code,
-        reason = "shared helpers can be dead if none of the enabled backends need it"
+        reason = "shared helpers can be dead if none of the enabled backends need it; \
+            older toolchains don't report this one, so `expect` would fail there"
     )
 )]
 struct Baked(crate::Handle<crate::Expression>);
@@ -232,12 +234,12 @@ impl FunctionCtx<'_> {
                     external_texture_key,
                 )
             }
-            #[cfg_attr(
-                not(test),
-                expect(
-                    clippy::panic,
-                    reason = "entry points never have external texture arguments"
-                )
+            #[allow(
+                clippy::allow_attributes,
+                clippy::panic,
+                reason = "entry points never have external texture arguments; this is a \
+                    const function that only sometimes gets called, so whether the lint \
+                    fires depends on the feature set and toolchain"
             )]
             FunctionType::EntryPoint(_) => {
                 panic!("External textures cannot be used as arguments to entry points")
