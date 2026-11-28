@@ -364,3 +364,5 @@ env_logger.workspace = true
 glam.workspace = true # for ray-traced-triangle example
 naga = { workspace = true, features = ["wgsl-in", "termcolor"] }
 winit.workspace = true # for "halmark" example
+# Unit tests observe `HalCounters`. The feature is not enabled for dependents.
+wgpu-types = { workspace = true, default-features = false, features = ["counters"] }
