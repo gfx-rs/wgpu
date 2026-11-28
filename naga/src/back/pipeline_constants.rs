@@ -20,8 +20,12 @@ use crate::{
     Span, Statement, TypeInner, WithSpan,
 };
 
-// Provides float methods such as `trunc` that are only inherent with `std`
-#[cfg(no_std)]
+// Provides float methods such as `trunc` in `no_std` builds.
+#[allow(
+    clippy::allow_attributes,
+    unused_imports,
+    reason = "needed by some `no_std` builds but unused in others, including CI's"
+)]
 use num_traits::float::FloatCore as _;
 
 #[derive(Error, Debug, Clone)]
