@@ -367,7 +367,7 @@ impl<W: Write> super::Writer<'_, W> {
             level = level.next();
             writeln!(
                 self.out,
-                "{level}{rq_tracker} = {rq_tracker} | {};",
+                "{level}{rq_tracker} = {};",
                 crate::back::RayQueryPoint::INITIALIZED.bits()
             )?;
         }
