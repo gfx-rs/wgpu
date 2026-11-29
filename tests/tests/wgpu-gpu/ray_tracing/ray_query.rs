@@ -1,19 +1,34 @@
-use wgpu::{AccelerationStructureFlags, BindGroupDescriptor, BindGroupEntry, BufferAddress, BufferDescriptor, BufferUsages, CommandEncoderDescriptor, ComputePassDescriptor, ComputePipelineDescriptor, Features, Limits, PipelineCompilationOptions, PollType, ShaderModuleDescriptor};
+use wgpu::{
+    AccelerationStructureFlags, BindGroupDescriptor, BindGroupEntry, BufferAddress,
+    BufferDescriptor, BufferUsages, CommandEncoderDescriptor, ComputePassDescriptor,
+    ComputePipelineDescriptor, Features, Limits, PipelineCompilationOptions, PollType,
+    ShaderModuleDescriptor,
+};
 
-use wgpu_test::{FailureCase, GpuTestConfiguration, GpuTestInitializer, TestParameters, TestingContext, apply, gpu_test};
+use wgpu_test::{
+    apply, gpu_test, FailureCase, GpuTestConfiguration, GpuTestInitializer, TestParameters,
+    TestingContext,
+};
 
 use crate::ray_tracing::AsBuildContext;
 
 /// Runs a test on `source`. This expects a acceleration structure to be
 /// defined in binding 0 and an output buffer in binding 1 (both group 0).
 /// The shader must contain a entrypoint called 'main' which is a compute
-/// entry point. Runs the test and expects a 1 returned in the output buffer. 
+/// entry point. Runs the test and expects a 1 returned in the output buffer.
 fn ray_query_test(ctx: TestingContext, source: &str) {
-    let as_ctx = AsBuildContext::with_vertices(&ctx, super::Z_TRIANGLE, AccelerationStructureFlags::empty(), AccelerationStructureFlags::empty());
+    let as_ctx = AsBuildContext::with_vertices(
+        &ctx,
+        super::Z_TRIANGLE,
+        AccelerationStructureFlags::empty(),
+        AccelerationStructureFlags::empty(),
+    );
 
-    let mut encoder = ctx.device.create_command_encoder(&CommandEncoderDescriptor {
-        label: Some("Acceleration structure build")
-    });
+    let mut encoder = ctx
+        .device
+        .create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("Acceleration structure build"),
+        });
 
     encoder.build_acceleration_structures([&as_ctx.blas_build_entry()], [&as_ctx.tlas]);
 
@@ -24,14 +39,16 @@ fn ray_query_test(ctx: TestingContext, source: &str) {
         source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(source)),
     });
 
-    let pipeline = ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
-        label: None,
-        layout: None,
-        module: &src,
-        entry_point: Some("main"),
-        compilation_options: PipelineCompilationOptions::default(),
-        cache: None,
-    });
+    let pipeline = ctx
+        .device
+        .create_compute_pipeline(&ComputePipelineDescriptor {
+            label: None,
+            layout: None,
+            module: &src,
+            entry_point: Some("main"),
+            compilation_options: PipelineCompilationOptions::default(),
+            cache: None,
+        });
 
     let output_buf = ctx.device.create_buffer(&BufferDescriptor {
         label: Some("output buffer"),
@@ -57,13 +74,15 @@ fn ray_query_test(ctx: TestingContext, source: &str) {
             BindGroupEntry {
                 binding: 1,
                 resource: output_buf.as_entire_binding(),
-            }
+            },
         ],
     });
 
-    let mut encoder = ctx.device.create_command_encoder(&CommandEncoderDescriptor {
-        label: Some("Run tests")
-    });
+    let mut encoder = ctx
+        .device
+        .create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("Run tests"),
+        });
 
     {
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor::default());
@@ -73,17 +92,26 @@ fn ray_query_test(ctx: TestingContext, source: &str) {
         pass.dispatch_workgroups(1, 1, 1);
     }
 
-    encoder.copy_buffer_to_buffer(&output_buf, 0, &readback_buf, 0, size_of::<u32>() as BufferAddress);
+    encoder.copy_buffer_to_buffer(
+        &output_buf,
+        0,
+        &readback_buf,
+        0,
+        size_of::<u32>() as BufferAddress,
+    );
 
     ctx.queue.submit([encoder.finish()]);
-    
+
     readback_buf.map_async(wgpu::MapMode::Read, .., |res| res.unwrap());
 
     ctx.device.poll(PollType::wait_indefinitely()).unwrap();
 
     let mapped = readback_buf.get_mapped_range(..).unwrap();
 
-    assert_eq!(u32::from_ne_bytes(<[u8; 4]>::try_from(&mapped[..]).unwrap()), 1);
+    assert_eq!(
+        u32::from_ne_bytes(<[u8; 4]>::try_from(&mapped[..]).unwrap()),
+        1
+    );
 
     drop(mapped);
     readback_buf.unmap();

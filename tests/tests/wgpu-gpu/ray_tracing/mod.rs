@@ -6,7 +6,8 @@ use wgpu::{
     CreateTlasDescriptor, Tlas, TlasInstance,
 };
 use wgpu::{
-    AccelerationStructureFlags, AccelerationStructureGeometryFlags, AccelerationStructureUpdateMode, BufferAddress, BufferUsages, VertexFormat
+    AccelerationStructureFlags, AccelerationStructureGeometryFlags,
+    AccelerationStructureUpdateMode, BufferAddress, BufferUsages, VertexFormat,
 };
 use wgpu_test::TestingContext;
 
@@ -16,9 +17,9 @@ mod as_create;
 mod as_use_after_free;
 mod limits;
 mod pipelines;
+mod ray_query;
 mod scene;
 mod shader;
-mod ray_query;
 
 pub fn all_tests(tests: &mut Vec<wgpu_test::GpuTestInitializer>) {
     as_aabb::all_tests(tests);
