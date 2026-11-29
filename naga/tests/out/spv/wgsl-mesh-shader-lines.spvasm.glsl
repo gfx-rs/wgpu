@@ -28,19 +28,42 @@ struct _15
     uint _m3;
 };
 
-struct _42
+struct _17
+{
+    uint _m0;
+};
+
+struct _20
+{
+    vec4 _m0;
+};
+
+struct _22
+{
+    uvec2 _m0;
+};
+
+struct _24
+{
+    _20 _m0[2];
+    _22 _m1[1];
+    uint _m2;
+    uint _m3;
+};
+
+struct _48
 {
     uint _m0;
     uint _m1;
 };
 
-taskPayloadSharedEXT _4 _16;
+taskPayloadSharedEXT _17 _16;
 
-uvec3 _21()
+uvec3 _27()
 {
     if (gl_LocalInvocationIndex == 0u)
     {
-        _16 = _4(0u);
+        _16 = _17(0u);
     }
     barrier();
     return uvec3(1u);
@@ -48,14 +71,14 @@ uvec3 _21()
 
 void main()
 {
-    uvec3 _39 = _21();
+    uvec3 _45 = _27();
     barrier();
-    _42 _49;
-    umulExtended(_39.x, _39.y, _49._m1, _49._m0);
-    _42 _51;
-    umulExtended(_49._m0, _39.z, _51._m1, _51._m0);
-    uvec3 _64 = ((((((_51._m0 > 1024u) || (_39.x > 256u)) || (_39.y > 256u)) || (_39.z > 256u)) || (_49._m1 != 0u)) || (_51._m1 != 0u)) ? uvec3(0u) : _39;
-    EmitMeshTasksEXT(_64.x, _64.y, _64.z);
+    _48 _55;
+    umulExtended(_45.x, _45.y, _55._m1, _55._m0);
+    _48 _57;
+    umulExtended(_55._m0, _45.z, _57._m1, _57._m0);
+    uvec3 _70 = ((((((_57._m0 > 1024u) || (_45.x > 256u)) || (_45.y > 256u)) || (_45.z > 256u)) || (_55._m1 != 0u)) || (_57._m1 != 0u)) ? uvec3(0u) : _45;
+    EmitMeshTasksEXT(_70.x, _70.y, _70.z);
 }
 
 
@@ -90,38 +113,61 @@ struct _15
     uint _m3;
 };
 
-struct _42
+struct _17
+{
+    uint _m0;
+};
+
+struct _20
+{
+    vec4 _m0;
+};
+
+struct _22
+{
+    uvec2 _m0;
+};
+
+struct _24
+{
+    _20 _m0[2];
+    _22 _m1[1];
+    uint _m2;
+    uint _m3;
+};
+
+struct _48
 {
     uint _m0;
     uint _m1;
 };
 
-taskPayloadSharedEXT _4 _16;
-shared _15 _18;
+taskPayloadSharedEXT _17 _16;
+shared _24 _19;
 
-void _79()
+void _85()
 {
     if (gl_LocalInvocationIndex == 0u)
     {
-        _18 = _15(_7[](_7(vec4(0.0)), _7(vec4(0.0))), _9[](_9(uvec2(0u))), 0u, 0u);
+        _19 = _24(_20[](_20(vec4(0.0)), _20(vec4(0.0))), _22[](_22(uvec2(0u))), 0u, 0u);
     }
     barrier();
 }
 
 void main()
 {
-    _79();
+    _85();
     barrier();
-    uint _96 = min(_18._m2, 2u);
-    uint _100 = min(_18._m3, 1u);
-    SetMeshOutputsEXT(_96, _100);
-    for (uint _88 = gl_LocalInvocationIndex; _88 < _96; _88 += 64u)
+    uint _102 = min(_19._m2, 2u);
+    uint _106 = min(_19._m3, 1u);
+    SetMeshOutputsEXT(_102, _106);
+    for (uint _94 = gl_LocalInvocationIndex; _94 < _102; _94 += 64u)
     {
-        gl_MeshVerticesEXT[_88].gl_Position = _18._m0[_88]._m0;
+        gl_MeshVerticesEXT[_94].gl_Position = _19._m0[_94]._m0;
     }
-    for (uint _89 = gl_LocalInvocationIndex; _89 < _100; _89 += 64u)
+    for (uint _95 = gl_LocalInvocationIndex; _95 < _106; _95 += 64u)
     {
-        gl_PrimitiveLineIndicesEXT[_89] = _18._m1[_89]._m0;
+        gl_PrimitiveLineIndicesEXT[_95] = _19._m1[_95]._m0;
     }
 }
 

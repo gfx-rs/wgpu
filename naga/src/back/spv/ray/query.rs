@@ -27,8 +27,10 @@ impl Writer {
         }
         let ray_intersection = ir_module.special_types.ray_intersection.unwrap();
         let intersection_type_id = self.get_handle_type_id(ray_intersection);
+        let intersection_memory_type_id =
+            self.get_memory_type_id(intersection_type_id, spirv::StorageClass::Function);
         let intersection_pointer_type_id =
-            self.get_pointer_type_id(intersection_type_id, spirv::StorageClass::Function);
+            self.get_pointer_type_id(intersection_memory_type_id, spirv::StorageClass::Function);
 
         let flag_type_id = self.get_u32_type_id();
         let flag_pointer_type_id =
@@ -69,7 +71,7 @@ impl Writer {
         let label_id = self.id_gen.next();
         let mut block = Block::new(label_id);
 
-        let blank_intersection = self.get_constant_null(intersection_type_id);
+        let blank_intersection = self.get_constant_null(intersection_memory_type_id);
         let blank_intersection_id = self.id_gen.next();
         // This must be before everything else in the function.
         block.body.push(Instruction::variable(
@@ -479,14 +481,21 @@ impl Writer {
 
         let loaded_blank_intersection_id = self.id_gen.next();
         final_block.body.push(Instruction::load(
-            intersection_type_id,
+            intersection_memory_type_id,
             loaded_blank_intersection_id,
             blank_intersection_id,
             None,
         ));
+        let return_intersection_id = self.convert_layout_runtime_value(
+            intersection_memory_type_id,
+            intersection_type_id,
+            loaded_blank_intersection_id,
+            &mut function,
+            &mut final_block,
+        );
         function.consume(
             final_block,
-            Instruction::return_value(loaded_blank_intersection_id),
+            Instruction::return_value(return_intersection_id),
         );
 
         function.to_words(&mut self.logical_layout.function_definitions);
@@ -1250,8 +1259,12 @@ impl Writer {
                 .as_ref()
                 .expect("must be generated when reading in get vertex position"),
         );
-        let ptr_return_ty =
-            self.get_pointer_type_id(rq_get_vertex_positions_ty_id, spirv::StorageClass::Function);
+        let rq_get_vertex_positions_memory_ty_id =
+            self.get_memory_type_id(rq_get_vertex_positions_ty_id, spirv::StorageClass::Function);
+        let ptr_return_ty = self.get_pointer_type_id(
+            rq_get_vertex_positions_memory_ty_id,
+            spirv::StorageClass::Function,
+        );
 
         let bool_type_id = self.get_bool_type_id();
 
@@ -1271,7 +1284,7 @@ impl Writer {
             ptr_return_ty,
             return_id,
             spirv::StorageClass::Function,
-            Some(self.get_constant_null(rq_get_vertex_positions_ty_id)),
+            Some(self.get_constant_null(rq_get_vertex_positions_memory_ty_id)),
         ));
 
         let valid_id = self.id_gen.next();
@@ -1368,7 +1381,7 @@ impl Writer {
         vertex_return_block
             .body
             .push(Instruction::ray_query_return_vertex_position(
-                rq_get_vertex_positions_ty_id,
+                rq_get_vertex_positions_memory_ty_id,
                 vertices_id,
                 query_id,
                 intersection_id,
@@ -1382,13 +1395,20 @@ impl Writer {
 
         let loaded_pos_id = self.id_gen.next();
         final_block.body.push(Instruction::load(
-            rq_get_vertex_positions_ty_id,
+            rq_get_vertex_positions_memory_ty_id,
             loaded_pos_id,
             return_id,
             None,
         ));
+        let return_pos_id = self.convert_layout_runtime_value(
+            rq_get_vertex_positions_memory_ty_id,
+            rq_get_vertex_positions_ty_id,
+            loaded_pos_id,
+            &mut function,
+            &mut final_block,
+        );
 
-        function.consume(final_block, Instruction::return_value(loaded_pos_id));
+        function.consume(final_block, Instruction::return_value(return_pos_id));
 
         self.ray_query_functions.insert(
             LookupRayQueryFunction::GetVertexPositions {

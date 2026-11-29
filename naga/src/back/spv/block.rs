@@ -8,9 +8,10 @@ use arrayvec::ArrayVec;
 use spirv::Word;
 
 use super::{
-    helpers::map_storage_class, index::BoundsCheckResult, selection::Selection, Block,
-    BlockContext, Dimension, Error, IdGenerator, Instruction, LocalType, LookupType, NumericType,
-    ResultMember, WrappedFunction, Writer, WriterFlags,
+    helpers::map_storage_class, index::BoundsCheckResult, memory_layout::type_has_explicit_layout,
+    selection::Selection, Block, BlockContext, Dimension, Error, Function, IdGenerator,
+    Instruction, LocalType, LookupType, NumericType, ResultMember, WrappedFunction, Writer,
+    WriterFlags,
 };
 use crate::{
     arena::Handle, back::spv::helpers::is_uniform_matcx2_struct_member_access,
@@ -775,10 +776,10 @@ impl BlockContext<'_> {
                     matrix_type_id,
                     condition,
                     block,
-                    |id_gen, block| {
+                    |writer, _function, block| {
                         let pointer_id = access.result_id.unwrap();
                         block.body.push(access);
-                        load_mat_from_struct(pointer_id, id_gen, block)
+                        load_mat_from_struct(pointer_id, &mut writer.id_gen, block)
                     },
                 ),
         };
@@ -811,28 +812,50 @@ impl BlockContext<'_> {
             crate::Expression::Override(_) => return Err(Error::Override),
             crate::Expression::ZeroValue(_) => self.writer.get_constant_null(result_type_id),
             crate::Expression::Compose { ty, ref components } => {
-                self.temp_list.clear();
                 if self.expression_constness.is_const(expr_handle) {
-                    self.temp_list.extend(
-                        crate::proc::flatten_compose(
-                            ty,
-                            components,
-                            &self.ir_function.expressions,
-                            &self.ir_module.types,
-                        )
-                        .map(|component| self.cached[component]),
-                    );
-                    self.writer
-                        .get_constant_composite(LookupType::Handle(ty), &self.temp_list)
+                    let mut iter = crate::proc::flatten_compose(
+                        ty,
+                        components,
+                        &self.ir_function.expressions,
+                        &self.ir_module.types,
+                    )
+                    .map(|component| self.cached[component]);
+                    let mut inline = ArrayVec::<Word, 4>::new();
+                    loop {
+                        let Some(component_id) = iter.next() else {
+                            break self
+                                .writer
+                                .get_constant_composite(LookupType::Handle(ty), &inline);
+                        };
+                        if !inline.is_full() {
+                            inline.push(component_id);
+                        } else {
+                            self.temp_list.clear();
+                            self.temp_list.reserve(components.len());
+                            self.temp_list.extend_from_slice(&inline);
+                            self.temp_list.push(component_id);
+                            self.temp_list.extend(iter);
+                            break self
+                                .writer
+                                .get_constant_composite(LookupType::Handle(ty), &self.temp_list);
+                        }
+                    }
                 } else {
-                    self.temp_list
-                        .extend(components.iter().map(|&component| self.cached[component]));
-
                     let id = self.gen_id();
+                    let mut inline = ArrayVec::<Word, 4>::new();
+                    let constituent_ids: &[Word] = if components.len() <= 4 {
+                        inline.extend(components.iter().map(|&component| self.cached[component]));
+                        &inline
+                    } else {
+                        self.temp_list.clear();
+                        self.temp_list
+                            .extend(components.iter().map(|&component| self.cached[component]));
+                        &self.temp_list
+                    };
                     block.body.push(Instruction::composite_construct(
                         result_type_id,
                         id,
-                        &self.temp_list,
+                        constituent_ids,
                     ));
                     id
                 }
@@ -2252,10 +2275,10 @@ impl BlockContext<'_> {
                             result_type_id,
                             condition,
                             block,
-                            |id_gen, block| {
+                            |writer, _function, block| {
                                 let pointer_id = access.result_id.unwrap();
                                 block.body.push(access);
-                                let id = id_gen.next();
+                                let id = writer.id_gen.next();
                                 block.body.push(Instruction::coop_load(
                                     result_type_id,
                                     id,
@@ -2880,6 +2903,50 @@ impl BlockContext<'_> {
         }
     }
 
+    /// If `pointer`'s physical SPIR-V pointee type differs from its canonical
+    /// value type, return `Some((canonical_type_id, memory_type_id))`.
+    ///
+    /// Inspects `fun_info` directly without reading `self.cached`, so it is safe to
+    /// call before `write_access_chain` materializes deferred pointer expressions.
+    fn memory_type_remap(
+        &mut self,
+        pointer: Handle<crate::Expression>,
+        adjustment: AccessTypeAdjustment,
+    ) -> Option<(Word, Word)> {
+        if !self.writer.layout.enabled {
+            return None;
+        }
+        let canonical_type_id = match adjustment {
+            AccessTypeAdjustment::IntroducePointer(class) => {
+                let inner = self.fun_info[pointer].ty.inner_with(&self.ir_module.types);
+                if !self.writer.uses_implicit_layout(class) || !type_has_explicit_layout(inner) {
+                    return None;
+                }
+                self.get_expression_type_id(&self.fun_info[pointer].ty)
+            }
+            AccessTypeAdjustment::None | AccessTypeAdjustment::UseStd140CompatType => {
+                match *self.fun_info[pointer].ty.inner_with(&self.ir_module.types) {
+                    crate::TypeInner::Pointer { base, space } => {
+                        let class = map_storage_class(space);
+                        let inner = &self.ir_module.types[base].inner;
+                        if !self.writer.uses_implicit_layout(class)
+                            || !type_has_explicit_layout(inner)
+                        {
+                            return None;
+                        }
+                        self.writer.get_handle_type_id(base)
+                    }
+                    // `ValuePointer` pointees are scalars or vectors, which never
+                    // require memory-layout remapping.
+                    _ => return None,
+                }
+            }
+        };
+        let memory_type_id = self.writer.get_implicit_layout_type_id(canonical_type_id);
+        debug_assert_ne!(canonical_type_id, memory_type_id);
+        Some((canonical_type_id, memory_type_id))
+    }
+
     fn write_checked_load(
         &mut self,
         pointer: Handle<crate::Expression>,
@@ -2887,15 +2954,42 @@ impl BlockContext<'_> {
         access_type_adjustment: AccessTypeAdjustment,
         result_type_id: Word,
     ) -> Result<Word, Error> {
+        self.write_checked_load_with_target(
+            pointer,
+            block,
+            access_type_adjustment,
+            result_type_id,
+            result_type_id,
+        )
+    }
+
+    /// Emit a checked load from `pointer` whose canonical Naga expression type is
+    /// `result_type_id`, converting the loaded value into `target_type_id`
+    /// (`target_type_id` differs from `result_type_id` only when selected by
+    /// [`Self::direct_store_target`]).
+    fn write_checked_load_with_target(
+        &mut self,
+        pointer: Handle<crate::Expression>,
+        block: &mut Block,
+        access_type_adjustment: AccessTypeAdjustment,
+        result_type_id: Word,
+        target_type_id: Word,
+    ) -> Result<Word, Error> {
+        // `Immediate` and `Uniform` never use implicit layout types (even when `Uniform`
+        // uses a `std140`-compatible variant), so `Self::direct_store_target` never
+        // selects loads from these address spaces.
         if let Some(result_id) = self.maybe_write_immediate_vector_dynamic_access(pointer, block)? {
+            debug_assert_eq!(result_type_id, target_type_id);
             Ok(result_id)
         } else if let Some(result_id) =
             self.maybe_write_uniform_matcx2_dynamic_access(pointer, block)?
         {
+            debug_assert_eq!(result_type_id, target_type_id);
             Ok(result_id)
         } else if let Some(result_id) =
             self.maybe_write_load_uniform_matcx2_struct_member(pointer, block)?
         {
+            debug_assert_eq!(result_type_id, target_type_id);
             Ok(result_id)
         } else {
             // If `pointer` refers to a uniform address space pointer to a type
@@ -2925,12 +3019,29 @@ impl BlockContext<'_> {
                 };
             };
 
-            let (load_type_id, access_type_adjustment) = match wrapped_load {
-                Some(ref wrapped_load) => (
-                    self.writer.std140_compat_uniform_types[&wrapped_load.r#type].type_id,
-                    wrapped_load.access_type_adjustment,
-                ),
-                None => (result_type_id, access_type_adjustment),
+            let (load_type_id, merge_type_id, access_type_adjustment) = match wrapped_load {
+                Some(ref wrapped_load) => {
+                    let std140_type_id =
+                        self.writer.std140_compat_uniform_types[&wrapped_load.r#type].type_id;
+                    (
+                        std140_type_id,
+                        std140_type_id,
+                        wrapped_load.access_type_adjustment,
+                    )
+                }
+                None => {
+                    let load_type_id = if target_type_id != result_type_id {
+                        debug_assert_eq!(
+                            self.memory_type_remap(pointer, access_type_adjustment),
+                            Some((result_type_id, target_type_id)),
+                        );
+                        target_type_id
+                    } else {
+                        self.memory_type_remap(pointer, access_type_adjustment)
+                            .map_or(result_type_id, |(_, memory)| memory)
+                    };
+                    (load_type_id, target_type_id, access_type_adjustment)
+                }
             };
 
             let load_id = match self.write_access_chain(pointer, block, access_type_adjustment)? {
@@ -2961,18 +3072,27 @@ impl BlockContext<'_> {
                         Instruction::load(load_type_id, id, pointer_id, None)
                     };
                     block.body.push(instruction);
-                    id
+                    self.writer.convert_layout_runtime_value(
+                        load_type_id,
+                        merge_type_id,
+                        id,
+                        self.function,
+                        block,
+                    )
                 }
                 ExpressionPointer::Conditional { condition, access } => {
                     //TODO: support atomics?
+                    // Pass `merge_type_id` as the merge type so the out-of-bounds
+                    // path yields `OpConstantNull(merge_type_id)` directly without
+                    // running layout conversion on zero.
                     self.write_conditional_indexed_load(
-                        load_type_id,
+                        merge_type_id,
                         condition,
                         block,
-                        move |id_gen, block| {
+                        move |writer, function, block| {
                             // The in-bounds path. Perform the access and the load.
                             let pointer_id = access.result_id.unwrap();
-                            let value_id = id_gen.next();
+                            let value_id = writer.id_gen.next();
                             block.body.push(access);
                             block.body.push(Instruction::load(
                                 load_type_id,
@@ -2980,7 +3100,13 @@ impl BlockContext<'_> {
                                 pointer_id,
                                 None,
                             ));
-                            value_id
+                            writer.convert_layout_runtime_value(
+                                load_type_id,
+                                merge_type_id,
+                                value_id,
+                                function,
+                                block,
+                            )
                         },
                     )
                 }
@@ -3001,6 +3127,7 @@ impl BlockContext<'_> {
                         function_id,
                         &[load_id],
                     ));
+                    debug_assert_eq!(result_type_id, target_type_id);
                     Ok(result_id)
                 }
                 None => Ok(load_id),
@@ -3059,7 +3186,22 @@ impl BlockContext<'_> {
         // variable for `a` has already been declared, but it is still essential
         // that we store `a` into it, so that `a[z]` sees this iteration's value
         // of `a`.
-        let base_id = self.cached[base];
+        // `spill_variable_id` uses the physical `Function` layout (implicit on SPIR-V 1.5+),
+        // whereas `self.cached[base]` holds the canonical explicit-layout SSA value.
+        let base_id = if let Some((canonical_type_id, memory_type_id)) = self.memory_type_remap(
+            base,
+            AccessTypeAdjustment::IntroducePointer(spirv::StorageClass::Function),
+        ) {
+            self.writer.convert_layout_value(
+                canonical_type_id,
+                memory_type_id,
+                self.cached[base],
+                self.function,
+                block,
+            )
+        } else {
+            self.cached[base]
+        };
         block
             .body
             .push(Instruction::store(spill_variable_id, base_id, None));
@@ -3541,6 +3683,70 @@ impl BlockContext<'_> {
         Instruction::composite_construct(result_type_id, id, &parts)
     }
 
+    /// When a single-use `Load` from an implicit-layout space is consumed immediately
+    /// by the next `Statement::Store` into a space sharing the same implicit-layout
+    /// clone (same class, or cross-class among `Workgroup`, `TaskPayloadWorkgroupEXT`,
+    /// and on SPIR-V 1.5+ `Function`/`Private`), return `(src_pointer, canonical_type_id,
+    /// dst_memory_type_id)` so `write_block` loads directly as `dst_memory_type_id`
+    /// without an `implicit -> canonical -> implicit` round-trip.
+    fn direct_store_target(
+        &mut self,
+        handle: Handle<crate::Expression>,
+        next_store: Option<(Handle<crate::Type>, Handle<crate::Expression>)>,
+    ) -> Option<(Handle<crate::Expression>, Word, Word)> {
+        let (dst_base, store_value) = next_store?;
+        if handle != store_value || self.fun_info[handle].ref_count != 1 {
+            return None;
+        }
+        let crate::Expression::Load {
+            pointer: src_pointer,
+        } = self.ir_function.expressions[handle]
+        else {
+            return None;
+        };
+        let crate::TypeInner::Pointer {
+            base: src_base,
+            space: src_space,
+        } = *self.fun_info[src_pointer]
+            .ty
+            .inner_with(&self.ir_module.types)
+        else {
+            return None;
+        };
+        if src_base != dst_base
+            || !self
+                .writer
+                .uses_implicit_layout(map_storage_class(src_space))
+        {
+            return None;
+        }
+        let canonical_type_id = self.writer.get_handle_type_id(dst_base);
+        let dst_memory_type_id = self.writer.get_implicit_layout_type_id(canonical_type_id);
+        debug_assert_ne!(canonical_type_id, dst_memory_type_id);
+        Some((src_pointer, canonical_type_id, dst_memory_type_id))
+    }
+
+    fn next_implicit_store(
+        &self,
+        naga_block: &crate::Block,
+        statement_index: usize,
+    ) -> Option<(Handle<crate::Type>, Handle<crate::Expression>)> {
+        if !self.writer.layout.enabled {
+            return None;
+        }
+        let Some(&Statement::Store { pointer, value }) = naga_block.get(statement_index + 1) else {
+            return None;
+        };
+        let crate::TypeInner::Pointer { base, space } =
+            *self.fun_info[pointer].ty.inner_with(&self.ir_module.types)
+        else {
+            return None;
+        };
+        (self.writer.uses_implicit_layout(map_storage_class(space))
+            && type_has_explicit_layout(&self.ir_module.types[base].inner))
+        .then_some((base, value))
+    }
+
     /// Generate one or more SPIR-V blocks for `naga_block`.
     ///
     /// Use `label_id` as the label for the SPIR-V entry point block.
@@ -3566,7 +3772,8 @@ impl BlockContext<'_> {
         debug_info: Option<&DebugInfoInner>,
     ) -> Result<BlockExitDisposition, Error> {
         let mut block = Block::new(label_id);
-        for (statement, span) in naga_block.span_iter() {
+        let mut direct_store_value: Option<Handle<crate::Expression>> = None;
+        for (statement_index, (statement, span)) in naga_block.span_iter().enumerate() {
             if let (Some(debug_info), false) = (
                 debug_info,
                 matches!(
@@ -3586,13 +3793,33 @@ impl BlockContext<'_> {
                     loc.line_position,
                 ));
             };
+            let prev_direct_store = direct_store_value.take();
             match *statement {
                 Statement::Emit(ref range) => {
+                    let next_store = self.next_implicit_store(naga_block, statement_index);
                     for handle in range.clone() {
                         // omit const expressions as we've already cached those
-                        if !self.expression_constness.is_const(handle) {
-                            self.cache_expression_value(handle, &mut block)?;
+                        if self.expression_constness.is_const(handle) {
+                            continue;
                         }
+                        // Emitting in place at `handle` preserves evaluation order within `range`,
+                        // and `ref_count == 1` guarantees no other expression (including the
+                        // store's destination pointer) reads the non-canonical ID cached at `handle`.
+                        if let Some((src_pointer, canonical_type_id, dst_memory_type_id)) =
+                            self.direct_store_target(handle, next_store)
+                        {
+                            let id = self.write_checked_load_with_target(
+                                src_pointer,
+                                &mut block,
+                                AccessTypeAdjustment::None,
+                                canonical_type_id,
+                                dst_memory_type_id,
+                            )?;
+                            self.cached[handle] = id;
+                            direct_store_value = Some(handle);
+                            continue;
+                        }
+                        self.cache_expression_value(handle, &mut block)?;
                     }
                 }
                 Statement::Block(ref block_statements) => {
@@ -3896,13 +4123,37 @@ impl BlockContext<'_> {
                     self.writer.write_memory_barrier(flags, &mut block);
                 }
                 Statement::Store { pointer, value } => {
-                    let value_id = self.cached[value];
+                    let layout_conversion = if prev_direct_store == Some(value) {
+                        None
+                    } else {
+                        self.memory_type_remap(pointer, AccessTypeAdjustment::None)
+                    };
+                    let raw_value_id = self.cached[value];
+                    // Defer layout conversion into the active store block so conditional stores
+                    // under `ReadZeroSkipWrite` skip layout conversion when the store is out of
+                    // bounds.
+                    let convert_store_value =
+                        |writer: &mut Writer, function: &mut Function, target_block: &mut Block| {
+                            match layout_conversion {
+                                Some((source_type_id, memory_type_id)) => writer
+                                    .convert_layout_value(
+                                        source_type_id,
+                                        memory_type_id,
+                                        raw_value_id,
+                                        function,
+                                        target_block,
+                                    ),
+                                None => raw_value_id,
+                            }
+                        };
                     match self.write_access_chain(
                         pointer,
                         &mut block,
                         AccessTypeAdjustment::None,
                     )? {
                         ExpressionPointer::Ready { pointer_id } => {
+                            let value_id =
+                                convert_store_value(self.writer, self.function, &mut block);
                             let atomic_space = match *self.fun_info[pointer]
                                 .ty
                                 .inner_with(&self.ir_module.types)
@@ -3937,6 +4188,8 @@ impl BlockContext<'_> {
                             // The in-bounds path. Perform the access and the store.
                             let pointer_id = access.result_id.unwrap();
                             selection.block().body.push(access);
+                            let value_id =
+                                convert_store_value(self.writer, self.function, selection.block());
                             selection
                                 .block()
                                 .body

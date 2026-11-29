@@ -19,10 +19,10 @@ fn reexport_and_validate(
 ) {
     #[cfg(spv_out)]
     {
-        let _words =
+        let words =
             naga::back::spv::write_vec(module, info, &naga::back::spv::Options::default(), None)
                 .unwrap();
-        let _ = (environment, context);
+        validate_words(&words, environment, context);
     }
     #[cfg(not(spv_out))]
     let _ = (module, info, environment, context);

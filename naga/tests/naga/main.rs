@@ -2,12 +2,13 @@ mod example_wgsl;
 mod snapshots;
 mod spirv_capabilities;
 mod spirv_debug_info;
+mod spirv_layout;
 mod spirv_logical_copy;
 mod spirv_roundtrip;
 mod validation;
 mod wgsl_errors;
 
-#[cfg(feature = "spv-in")]
+#[cfg(any(feature = "spv-in", all(feature = "wgsl-in", spv_out)))]
 #[track_caller]
 pub(crate) fn validate_spirv_words(words: &[u32], environment: &str, context: &str) {
     use std::io::Write as _;
