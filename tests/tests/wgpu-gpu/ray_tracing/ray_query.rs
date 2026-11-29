@@ -119,6 +119,12 @@ fn basic(ctx: TestingContext) {
     @group(0) @binding(1)
     var<storage, read_write> out: u32;
 
+    fn near(f: f32, desired: f32, max_delta: f32) -> bool {
+        let delta = f - desired;
+
+        return (delta >= -max_delta) && (delta <= max_delta);
+    }
+
     @compute
     @workgroup_size(1)
     fn main() {
@@ -130,6 +136,9 @@ fn basic(ctx: TestingContext) {
             rayQueryConfirmIntersection(&rq_1);
         }
         let intersection_1 = rayQueryGetCommittedIntersection(&rq_1);
+        // Check that it hits a triangle and that the hit is roughly at one
+        // Note: at 1.0, the next valid f32 number is + 1e-7
+        let intersection_1_valid = intersection_1.kind == 1 && near(intersection_1.t, 1.0, 1.0e-5f);
 
         // Then test negative z which should miss.
         var rq_2: ray_query;
@@ -139,8 +148,9 @@ fn basic(ctx: TestingContext) {
             rayQueryConfirmIntersection(&rq_2);
         }
         let intersection_2 = rayQueryGetCommittedIntersection(&rq_2);
+        let intersection_2_valid = intersection_2.kind == 0;
 
-        out = u32(intersection_1.kind == 1 && intersection_2.kind == 0);
+        out = u32(intersection_1_valid && intersection_2_valid);
     }
     "
     );
