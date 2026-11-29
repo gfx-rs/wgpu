@@ -49,10 +49,6 @@ struct UnsafeTlasStore<'a> {
     update: bool,
 }
 
-fn allows_update(flags: wgt::AccelerationStructureFlags) -> bool {
-    flags.contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
-}
-
 /// Reserves `size` bytes in a scratch buffer whose reserved size is `total`, and returns their
 /// offset.
 fn reserve_scratch(total: &mut u64, size: u64, alignment: u32) -> u64 {
@@ -90,14 +86,20 @@ impl SubmissionAsBuilds {
             if let AsAction::Build(build) = action {
                 for blas_build in &build.blas_s_built {
                     let blas = &blas_build.blas;
-                    if allows_update(blas.flags) {
+                    if blas
+                        .flags
+                        .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+                    {
                         let last_build = blas.last_build.lock().clone();
                         self.blases.push((blas.clone(), last_build));
                     }
                 }
                 for tlas_build in &build.tlas_s_built {
                     let tlas = &tlas_build.tlas;
-                    if allows_update(tlas.flags) {
+                    if tlas
+                        .flags
+                        .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+                    {
                         let last_build = *tlas.last_build.lock();
                         self.tlases.push((tlas.clone(), last_build));
                     }
@@ -437,7 +439,11 @@ pub(crate) fn build_acceleration_structures(
         }
 
         let update = package.mode == wgt::AccelerationStructureBuildMode::Update;
-        if update && !allows_update(tlas.flags) {
+        if update
+            && !tlas
+                .flags
+                .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+        {
             return Err(BuildAccelerationStructureError::UpdateWithoutAllowUpdate(
                 tlas.error_ident(),
             ));
@@ -458,7 +464,10 @@ pub(crate) fn build_acceleration_structures(
             dependencies,
             max_intersection_idx,
             required_intersection_types,
-            instance_count: allows_update(tlas.flags).then_some(instance_count),
+            instance_count: tlas
+                .flags
+                .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+                .then_some(instance_count),
             update,
         });
 
@@ -673,7 +682,10 @@ impl CommandBufferMutable {
                         let blas = &blas_build.blas;
                         // Only acceleration structures with `ALLOW_UPDATE` can be updated (`finish`
                         // checks this), so others need no tracking.
-                        if allows_update(blas.flags) {
+                        if blas
+                            .flags
+                            .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+                        {
                             let mut last_build = blas.last_build.lock();
                             if blas_build.update && *last_build != blas_build.signature {
                                 return Err(ValidateAsActionsError::InvalidUpdateSource(
@@ -695,7 +707,11 @@ impl CommandBufferMutable {
                     }
 
                     for tlas_build in build.tlas_s_built.iter() {
-                        if allows_update(tlas_build.tlas.flags) {
+                        if tlas_build
+                            .tlas
+                            .flags
+                            .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+                        {
                             let mut last_build = tlas_build.tlas.last_build.lock();
                             if tlas_build.update && *last_build != tlas_build.instance_count {
                                 return Err(ValidateAsActionsError::InvalidUpdateSource(
@@ -852,14 +868,20 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
         state.tracker.blas_s.insert_single(blas.clone());
 
         let update = entry.mode == wgt::AccelerationStructureBuildMode::Update;
-        if update && !allows_update(blas.flags) {
+        if update
+            && !blas
+                .flags
+                .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+        {
             return Err(BuildAccelerationStructureError::UpdateWithoutAllowUpdate(
                 blas.error_ident(),
             ));
         }
 
-        let mut geometry_signatures =
-            allows_update(blas.flags).then(SmallVec::<[BlasGeometrySignature; 4]>::new);
+        let mut geometry_signatures = blas
+            .flags
+            .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+            .then(SmallVec::<[BlasGeometrySignature; 4]>::new);
 
         let entries = match &entry.geometries {
             ArcBlasGeometries::TriangleGeometries(triangle_geometries) => {
