@@ -240,8 +240,7 @@ impl crate::framework::Example for Example {
 
         let mut tlas = device.create_tlas(&wgpu::CreateTlasDescriptor {
             label: None,
-            flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE
-                | wgpu::AccelerationStructureFlags::ALLOW_UPDATE,
+            flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
             max_instances: side_count * side_count,
         });
 
@@ -423,12 +422,11 @@ impl crate::framework::Example for Example {
         let mut encoder =
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
 
-        // Only the instance transforms changed since the last build, so an update is enough.
         encoder.build_acceleration_structures(
             iter::empty(),
             iter::once(&wgpu::TlasBuildEntry {
                 tlas: &self.tlas,
-                mode: wgpu::AccelerationStructureBuildMode::Update,
+                mode: wgpu::AccelerationStructureBuildMode::Build,
             }),
         );
 
