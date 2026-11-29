@@ -49,9 +49,7 @@ struct UnsafeTlasStore<'a> {
     update: bool,
 }
 
-/// Whether a build records the inputs that a later update of the acceleration structure must
-/// match.
-fn records_build_inputs(flags: wgt::AccelerationStructureFlags) -> bool {
+fn allows_update(flags: wgt::AccelerationStructureFlags) -> bool {
     flags.contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
 }
 
@@ -80,26 +78,26 @@ fn find_duplicate<'a, T: 'a>(resources: impl Iterator<Item = &'a Arc<T>>) -> Opt
 /// The recorded build inputs of the acceleration structures built by the command buffers of one
 /// submission, from before the submission.
 #[derive(Default)]
-pub(crate) struct SubmissionAsBuilds {
+pub struct SubmissionAsBuilds {
     blases: Vec<(Arc<Blas>, Option<BlasBuildSignature>)>,
     tlases: Vec<(Arc<Tlas>, Option<u32>)>,
 }
 
 impl SubmissionAsBuilds {
     /// Must be called before validating `cmd_buf`, which records the inputs of its builds.
-    pub(crate) fn add(&mut self, cmd_buf: &CommandBufferMutable) {
+    pub fn add(&mut self, cmd_buf: &CommandBufferMutable) {
         for action in &cmd_buf.as_actions {
             if let AsAction::Build(build) = action {
                 for blas_build in &build.blas_s_built {
                     let blas = &blas_build.blas;
-                    if records_build_inputs(blas.flags) {
+                    if allows_update(blas.flags) {
                         let last_build = blas.last_build.lock().clone();
                         self.blases.push((blas.clone(), last_build));
                     }
                 }
                 for tlas_build in &build.tlas_s_built {
                     let tlas = &tlas_build.tlas;
-                    if records_build_inputs(tlas.flags) {
+                    if allows_update(tlas.flags) {
                         let last_build = *tlas.last_build.lock();
                         self.tlases.push((tlas.clone(), last_build));
                     }
@@ -109,7 +107,7 @@ impl SubmissionAsBuilds {
     }
 
     /// Restores the recorded inputs from before a submission that did not execute.
-    pub(crate) fn restore_last_builds(&mut self) {
+    pub fn restore_last_builds(&mut self) {
         // In reverse, so that an acceleration structure built by several command buffers gets
         // the value from before the first one.
         for (blas, last_build) in self.blases.drain(..).rev() {
@@ -120,7 +118,7 @@ impl SubmissionAsBuilds {
         }
     }
 
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.blases.clear();
         self.tlases.clear();
     }
@@ -439,7 +437,7 @@ pub(crate) fn build_acceleration_structures(
         }
 
         let update = package.mode == wgt::AccelerationStructureBuildMode::Update;
-        if update && !records_build_inputs(tlas.flags) {
+        if update && !allows_update(tlas.flags) {
             return Err(BuildAccelerationStructureError::UpdateWithoutAllowUpdate(
                 tlas.error_ident(),
             ));
@@ -460,7 +458,7 @@ pub(crate) fn build_acceleration_structures(
             dependencies,
             max_intersection_idx,
             required_intersection_types,
-            instance_count: records_build_inputs(tlas.flags).then_some(instance_count),
+            instance_count: allows_update(tlas.flags).then_some(instance_count),
             update,
         });
 
@@ -673,9 +671,9 @@ impl CommandBufferMutable {
                     command_index_guard.next_acceleration_structure_build_command_index += 1;
                     for blas_build in build.blas_s_built.iter() {
                         let blas = &blas_build.blas;
-                        // `finish` rejects updates of acceleration structures without
-                        // `ALLOW_UPDATE`, which never record their build inputs.
-                        if records_build_inputs(blas.flags) {
+                        // Only acceleration structures with `ALLOW_UPDATE` can be updated (`finish`
+                        // checks this), so others need no tracking.
+                        if allows_update(blas.flags) {
                             let mut last_build = blas.last_build.lock();
                             if blas_build.update && *last_build != blas_build.signature {
                                 return Err(ValidateAsActionsError::InvalidUpdateSource(
@@ -697,7 +695,7 @@ impl CommandBufferMutable {
                     }
 
                     for tlas_build in build.tlas_s_built.iter() {
-                        if records_build_inputs(tlas_build.tlas.flags) {
+                        if allows_update(tlas_build.tlas.flags) {
                             let mut last_build = tlas_build.tlas.last_build.lock();
                             if tlas_build.update && *last_build != tlas_build.instance_count {
                                 return Err(ValidateAsActionsError::InvalidUpdateSource(
@@ -854,14 +852,14 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
         state.tracker.blas_s.insert_single(blas.clone());
 
         let update = entry.mode == wgt::AccelerationStructureBuildMode::Update;
-        if update && !records_build_inputs(blas.flags) {
+        if update && !allows_update(blas.flags) {
             return Err(BuildAccelerationStructureError::UpdateWithoutAllowUpdate(
                 blas.error_ident(),
             ));
         }
 
         let mut geometry_signatures =
-            records_build_inputs(blas.flags).then(SmallVec::<[BlasGeometrySignature; 4]>::new);
+            allows_update(blas.flags).then(SmallVec::<[BlasGeometrySignature; 4]>::new);
 
         let entries = match &entry.geometries {
             ArcBlasGeometries::TriangleGeometries(triangle_geometries) => {

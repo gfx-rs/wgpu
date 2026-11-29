@@ -81,7 +81,7 @@ pub(crate) struct CommandIndices {
     pub(crate) next_acceleration_structure_build_command_index: u64,
     /// The acceleration structures built by the submission being validated. Kept here to reuse
     /// its allocation.
-    pub(crate) submission_as_builds: command::SubmissionAsBuilds,
+    pub submission_as_builds: command::SubmissionAsBuilds,
 }
 
 /// Parameters provided to shaders via a uniform buffer of the type
