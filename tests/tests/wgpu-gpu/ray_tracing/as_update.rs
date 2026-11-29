@@ -13,10 +13,12 @@ use crate::ray_tracing::acceleration_structure_limits;
 pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.extend([
         BLAS_UPDATE_MOVES_HITS,
+        BLAS_UPDATE_WITH_OTHER_VERTEX_BUFFER,
         INDEXED_BLAS_UPDATE_MOVES_HITS,
         TRANSFORMED_BLAS_UPDATE_MOVES_HITS,
         AABB_BLAS_UPDATE_MOVES_HITS,
         TLAS_UPDATE_MOVES_HITS,
+        TLAS_UPDATE_SWITCHES_BLAS,
         EMPTY_TLAS_UPDATE,
         ZERO_GEOMETRY_BLAS_UPDATE,
         BLAS_UPDATE_WITH_SAME_INPUTS,
@@ -37,6 +39,8 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
         UPDATE_BEFORE_BUILD_IN_SAME_COMMAND_BUFFER,
         UPDATE_SUBMISSION_ORDER,
         UPDATE_AFTER_FAILED_SUBMISSION,
+        FAILED_SUBMISSION_KEEPS_UPDATE_SOURCE,
+        FAILED_SUBMISSION_ON_OTHER_DEVICE_KEEPS_UPDATE_SOURCE,
         UPDATE_AFTER_MARK_BUILT,
         BLAS_UPDATE_AFTER_COMPACTION,
         BLAS_COMPACTION_AFTER_UPDATE,
@@ -746,6 +750,15 @@ fn update_submission_order(ctx: TestingContext) {
     let other_build = scene.encode_blas(&ctx, BlasInputs::vertices(&[0]), Build);
     ctx.queue.submit([other_build]);
     submit_update(&ctx, update, false);
+
+    let scene = Scene::new(&ctx, &triangle(0.0, 1.0), 1, UPDATABLE, NOT_UPDATABLE);
+    let update = scene.encode_blas(&ctx, inputs, Update);
+    let build = scene.encode_blas(&ctx, inputs, Build);
+    fail(
+        &ctx.device,
+        || ctx.queue.submit([update, build]),
+        Some(INVALID_UPDATE),
+    );
 }
 
 #[apply(gpu_test!)]
@@ -753,36 +766,132 @@ static UPDATE_AFTER_FAILED_SUBMISSION: GpuTestConfiguration = GpuTestConfigurati
     .parameters(update_test_parameters())
     .run_sync(update_after_failed_submission);
 
+/// Returns a command buffer that fails validation when submitted.
+fn invalid_command_buffer(device: &Device) -> CommandBuffer {
+    let buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("destroyed"),
+        size: 4,
+        usage: BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
+    encoder.clear_buffer(&buffer, 0, None);
+    let command_buffer = encoder.finish();
+    buffer.destroy();
+    command_buffer
+}
+
 /// Builds in a submission that fails validation never execute, so they cannot be updated.
 fn update_after_failed_submission(ctx: TestingContext) {
     let scene = Scene::new(&ctx, &triangle(0.0, 1.0), 1, UPDATABLE, UPDATABLE);
     let inputs = BlasInputs::vertices(&[3]);
 
-    let invalid = || {
-        let buffer = ctx.device.create_buffer(&BufferDescriptor {
-            label: Some("destroyed"),
-            size: 4,
-            usage: BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut encoder = ctx
-            .device
-            .create_command_encoder(&CommandEncoderDescriptor::default());
-        encoder.clear_buffer(&buffer, 0, None);
-        let command_buffer = encoder.finish();
-        buffer.destroy();
-        command_buffer
-    };
-
     let build = scene.encode_blas(&ctx, inputs, Build);
-    fail(&ctx.device, || ctx.queue.submit([build, invalid()]), None);
+    let invalid = invalid_command_buffer(&ctx.device);
+    fail(&ctx.device, || ctx.queue.submit([build, invalid]), None);
     submit_update(&ctx, scene.encode_blas(&ctx, inputs, Update), false);
 
     ctx.queue.submit([scene.encode_blas(&ctx, inputs, Build)]);
     let build = scene.encode_tlas(&ctx, Build);
-    fail(&ctx.device, || ctx.queue.submit([build, invalid()]), None);
+    let invalid = invalid_command_buffer(&ctx.device);
+    fail(&ctx.device, || ctx.queue.submit([build, invalid]), None);
     submit_update(&ctx, scene.encode_tlas(&ctx, Update), false);
 }
+
+#[apply(gpu_test!)]
+static FAILED_SUBMISSION_KEEPS_UPDATE_SOURCE: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(update_test_parameters())
+    .run_sync(failed_submission_keeps_update_source);
+
+/// A submission that fails validation does not change what an acceleration structure that was
+/// built before it can be updated from.
+fn failed_submission_keeps_update_source(ctx: TestingContext) {
+    let scene = Scene::new(&ctx, &triangle(0.0, 1.0), 1, UPDATABLE, UPDATABLE);
+    let inputs = BlasInputs::vertices(&[3]);
+    ctx.queue.submit([scene.encode_full(&ctx, Build, Build)]);
+
+    let update = scene.encode_full(&ctx, Update, Update);
+    let other_build = scene.encode(&ctx, Some((BlasInputs::vertices(&[0]), Build)), Some(Build));
+    let invalid = invalid_command_buffer(&ctx.device);
+    fail(
+        &ctx.device,
+        || ctx.queue.submit([update, other_build, invalid]),
+        None,
+    );
+
+    let encoder = ctx
+        .device
+        .create_command_encoder(&CommandEncoderDescriptor::default());
+    unsafe { encoder.mark_acceleration_structures_built([&scene.blas], [&scene.tlas]) };
+    let mark = encoder.finish();
+    let invalid = invalid_command_buffer(&ctx.device);
+    fail(&ctx.device, || ctx.queue.submit([mark, invalid]), None);
+
+    submit_update(&ctx, scene.encode_blas(&ctx, inputs, Update), true);
+    submit_update(&ctx, scene.encode_tlas(&ctx, Update), true);
+}
+
+#[apply(gpu_test!)]
+static FAILED_SUBMISSION_ON_OTHER_DEVICE_KEEPS_UPDATE_SOURCE: GpuTestConfiguration =
+    GpuTestConfiguration::new()
+        .parameters(update_test_parameters())
+        .run_async(|ctx| async move {
+            let (device, queue) = wgpu_test::initialize_device(
+                &ctx.adapter,
+                ctx.device_features,
+                ctx.device_limits.clone(),
+            )
+            .await;
+
+            let vertices = device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("vertices"),
+                contents: bytemuck::cast_slice(&triangle(0.0, 1.0)),
+                usage: BufferUsages::BLAS_INPUT,
+            });
+            let size = BlasTriangleGeometrySizeDescriptor {
+                vertex_format: VertexFormat::Float32x3,
+                vertex_count: 3,
+                index_format: None,
+                index_count: None,
+                flags: AccelerationStructureGeometryFlags::OPAQUE,
+            };
+            let blas = device.create_blas(
+                &CreateBlasDescriptor {
+                    label: Some("BLAS"),
+                    flags: UPDATABLE,
+                },
+                BlasGeometrySizeDescriptors::Triangles {
+                    descriptors: vec![size.clone()],
+                },
+            );
+            let encode = |mode| {
+                let mut encoder =
+                    device.create_command_encoder(&CommandEncoderDescriptor::default());
+                encoder.build_acceleration_structures(
+                    [&BlasBuildEntry {
+                        blas: &blas,
+                        geometry: BlasGeometries::TriangleGeometries(vec![BlasTriangleGeometry {
+                            size: &size,
+                            vertex_buffer: &vertices,
+                            first_vertex: 0,
+                            vertex_stride: VERTEX_STRIDE,
+                            index_buffer: None,
+                            first_index: None,
+                            transform_buffer: None,
+                            transform_buffer_offset: None,
+                        }]),
+                        mode,
+                    }],
+                    [],
+                );
+                encoder.finish()
+            };
+
+            queue.submit([encode(Build)]);
+            let update = encode(Update);
+            fail(&ctx.device, || ctx.queue.submit([update]), None);
+            valid(&device, || queue.submit([encode(Update)]));
+        });
 
 #[apply(gpu_test!)]
 static UPDATE_AFTER_MARK_BUILT: GpuTestConfiguration = GpuTestConfiguration::new()
@@ -986,6 +1095,49 @@ fn blas_update_moves_hits(ctx: TestingContext, layout: Layout) {
 }
 
 #[apply(gpu_test!)]
+static BLAS_UPDATE_WITH_OTHER_VERTEX_BUFFER: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(update_test_parameters())
+    .run_sync(blas_update_with_other_vertex_buffer);
+
+/// Updates may read their vertices from a different buffer and offset than the previous build.
+fn blas_update_with_other_vertex_buffer(ctx: TestingContext) {
+    let scene = Scene::new(&ctx, &triangle(0.0, 1.0), 1, UPDATABLE, NOT_UPDATABLE);
+    ctx.queue.submit([scene.encode_full(&ctx, Build, Build)]);
+    assert_eq!(scene.trace(&ctx), [Some(1.0), MISS]);
+
+    let other_vertices = ctx.device.create_buffer_init(&BufferInitDescriptor {
+        label: Some("other vertices"),
+        contents: bytemuck::cast_slice(&[triangle(0.0, 5.0), triangle(10.0, 2.0)]),
+        usage: BufferUsages::BLAS_INPUT,
+    });
+    let mut encoder = ctx
+        .device
+        .create_command_encoder(&CommandEncoderDescriptor::default());
+    encoder.build_acceleration_structures(
+        [&BlasBuildEntry {
+            blas: &scene.blas,
+            geometry: BlasGeometries::TriangleGeometries(vec![BlasTriangleGeometry {
+                size: &scene.sizes[0],
+                vertex_buffer: &other_vertices,
+                first_vertex: 3,
+                vertex_stride: VERTEX_STRIDE,
+                index_buffer: None,
+                first_index: None,
+                transform_buffer: None,
+                transform_buffer_offset: None,
+            }]),
+            mode: Update,
+        }],
+        [&TlasBuildEntry {
+            tlas: &scene.tlas,
+            mode: Build,
+        }],
+    );
+    submit_update(&ctx, encoder.finish(), true);
+    assert_eq!(scene.trace(&ctx), [MISS, Some(2.0)]);
+}
+
+#[apply(gpu_test!)]
 static TRANSFORMED_BLAS_UPDATE_MOVES_HITS: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(update_test_parameters())
     .run_sync(transformed_blas_update_moves_hits);
@@ -1076,6 +1228,25 @@ fn tlas_update_moves_hits(ctx: TestingContext) {
     );
     submit_update(&ctx, encoder.finish(), true);
     assert_eq!(scene.trace(&ctx), [Some(5.0), MISS]);
+}
+
+#[apply(gpu_test!)]
+static TLAS_UPDATE_SWITCHES_BLAS: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(update_test_parameters())
+    .run_sync(tlas_update_switches_blas);
+
+/// An update may change which BLAS an instance references.
+fn tlas_update_switches_blas(ctx: TestingContext) {
+    let mut scene = Scene::new(&ctx, &triangle(0.0, 1.0), 1, NOT_UPDATABLE, UPDATABLE);
+    let other = Scene::new(&ctx, &triangle(10.0, 1.0), 1, NOT_UPDATABLE, NOT_UPDATABLE);
+    ctx.queue
+        .submit([other.encode_blas(&ctx, BlasInputs::vertices(&[3]), Build)]);
+    ctx.queue.submit([scene.encode_full(&ctx, Build, Build)]);
+    assert_eq!(scene.trace(&ctx), [Some(1.0), MISS]);
+
+    scene.tlas[0].as_mut().unwrap().set_blas(&other.blas);
+    submit_update(&ctx, scene.encode_tlas(&ctx, Update), true);
+    assert_eq!(scene.trace(&ctx), [MISS, Some(1.0)]);
 }
 
 #[apply(gpu_test!)]

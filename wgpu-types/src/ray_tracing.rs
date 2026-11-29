@@ -72,9 +72,9 @@ pub enum AccelerationStructureBuildMode {
     ///
     /// The acceleration structure must have been created with
     /// [`AccelerationStructureFlags::ALLOW_UPDATE`]. Its previous build, earlier in the same
-    /// command buffer or in an earlier submission, must have been made through
-    /// `build_acceleration_structures` with the same inputs, except for the contents of the
-    /// vertex, AABB, transform and instance data:
+    /// command buffer, in an earlier command buffer of the same submission, or in an earlier
+    /// submission, must have been made through `build_acceleration_structures` with the same
+    /// inputs, except for the contents of the vertex, AABB, transform and instance data:
     /// - For a BLAS, the same number of geometries and, for each geometry, the same size
     ///   descriptor, vertex or AABB stride, and use of a transform buffer. Buffers and offsets
     ///   may differ.

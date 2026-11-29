@@ -160,7 +160,6 @@ define_lock_ranks! {
         TEXTURE_CLEAR_MODE,
         TEXTURE_INITIALIZATION_STATUS,
         TEXTURE_VIEWS,
-        TLAS_LAST_BUILD,
     }
     rank DEVICE_COMMAND_INDICES "Device::command_indices" followed by {
         COMMAND_BUFFER_DATA,
@@ -192,7 +191,6 @@ define_lock_ranks! {
         BLAS_COMPACTION_STATE,
         BLAS_LAST_BUILD,
         BUFFER_POOL,
-        TLAS_LAST_BUILD,
         DEVICE_TRACE,
         DEVICE_USAGE_SCOPES,
         SHARED_TRACKER_INDEX_ALLOCATOR_INNER,

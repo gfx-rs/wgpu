@@ -358,16 +358,17 @@ pub struct TlasPackage<'a, Tlas = Arc<resource::Tlas>, Blas = Arc<resource::Blas
     pub mode: wgt::AccelerationStructureBuildMode,
 }
 
-/// The parts of a BLAS build that an update must not change.
+/// The parts of a BLAS build that an update must not change, and that are not already fixed by
+/// validation against the creation descriptor (geometry kind, formats, flags, transform use).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BlasGeometrySignature {
     Triangles {
-        size: wgt::BlasTriangleGeometrySizeDescriptor,
+        vertex_count: u32,
+        index_count: Option<u32>,
         vertex_stride: BufferAddress,
-        has_transform: bool,
     },
     Aabbs {
-        size: wgt::BlasAABBGeometrySizeDescriptor,
+        primitive_count: u32,
         stride: BufferAddress,
     },
 }
@@ -471,6 +472,7 @@ pub type ArcBlasGeometries = OwnedBlasGeometries<ArcReferences>;
 pub struct OwnedBlasBuildEntry<R: ReferenceType> {
     pub blas: R::Blas,
     pub geometries: OwnedBlasGeometries<R>,
+    #[cfg_attr(feature = "serde", serde(default))]
     pub mode: wgt::AccelerationStructureBuildMode,
 }
 
@@ -494,6 +496,7 @@ pub struct OwnedTlasPackage<R: ReferenceType> {
     pub tlas: R::Tlas,
     pub instances: Vec<Option<OwnedTlasInstance<R>>>,
     pub lowest_unmodified: u32,
+    #[cfg_attr(feature = "serde", serde(default))]
     pub mode: wgt::AccelerationStructureBuildMode,
 }
 

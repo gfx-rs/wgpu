@@ -55,25 +55,34 @@ fn records_build_inputs(flags: wgt::AccelerationStructureFlags) -> bool {
     flags.contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
 }
 
-/// Returns a resource that appears more than once in `resources`.
-fn find_duplicate<'a, T: Trackable + 'a>(
-    resources: impl Iterator<Item = &'a Arc<T>>,
-) -> Option<&'a Arc<T>> {
-    let mut resources = resources
-        .map(|resource| (resource.tracker_index(), resource))
-        .collect::<SmallVec<[_; 32]>>();
-    resources.sort_unstable_by_key(|&(index, _)| index);
-    resources
-        .windows(2)
-        .find(|pair| pair[0].0 == pair[1].0)
-        .map(|pair| pair[0].1)
+/// Reserves `size` bytes in a scratch buffer whose reserved size is `total`, and returns their
+/// offset.
+fn reserve_scratch(total: &mut u64, size: u64, alignment: u32) -> u64 {
+    if size == 0 {
+        // Keeps the offset inside the buffer.
+        return 0;
+    }
+    let offset = *total;
+    *total = total.saturating_add(align_to(size, u64::from(alignment)));
+    offset
 }
 
-/// The acceleration structures built by the command buffers of one submission.
+/// Returns a resource that appears more than once in `resources`.
+fn find_duplicate<'a, T: 'a>(resources: impl Iterator<Item = &'a Arc<T>>) -> Option<&'a Arc<T>> {
+    let mut resources = resources.collect::<SmallVec<[_; 32]>>();
+    resources.sort_unstable_by_key(|resource| Arc::as_ptr(resource));
+    resources
+        .windows(2)
+        .find(|pair| Arc::ptr_eq(pair[0], pair[1]))
+        .map(|pair| pair[0])
+}
+
+/// The recorded build inputs of the acceleration structures built by the command buffers of one
+/// submission, from before the submission.
 #[derive(Default)]
 pub(crate) struct SubmissionAsBuilds {
-    blases: Vec<Arc<Blas>>,
-    tlases: Vec<Arc<Tlas>>,
+    blases: Vec<(Arc<Blas>, Option<BlasBuildSignature>)>,
+    tlases: Vec<(Arc<Tlas>, Option<u32>)>,
 }
 
 impl SubmissionAsBuilds {
@@ -81,32 +90,33 @@ impl SubmissionAsBuilds {
     pub(crate) fn add(&mut self, cmd_buf: &CommandBufferMutable) {
         for action in &cmd_buf.as_actions {
             if let AsAction::Build(build) = action {
-                self.blases.extend(
-                    build
-                        .blas_s_built
-                        .iter()
-                        .filter(|b| b.signature.is_some())
-                        .map(|b| b.blas.clone()),
-                );
-                self.tlases.extend(
-                    build
-                        .tlas_s_built
-                        .iter()
-                        .filter(|t| t.instance_count.is_some())
-                        .map(|t| t.tlas.clone()),
-                );
+                for blas_build in &build.blas_s_built {
+                    let blas = &blas_build.blas;
+                    if records_build_inputs(blas.flags) {
+                        let last_build = blas.last_build.lock().clone();
+                        self.blases.push((blas.clone(), last_build));
+                    }
+                }
+                for tlas_build in &build.tlas_s_built {
+                    let tlas = &tlas_build.tlas;
+                    if records_build_inputs(tlas.flags) {
+                        let last_build = *tlas.last_build.lock();
+                        self.tlases.push((tlas.clone(), last_build));
+                    }
+                }
             }
         }
     }
 
-    /// Forgets the recorded inputs of the builds of a submission that did not execute, so that
-    /// they are never used as the source of an update.
-    pub(crate) fn forget_last_builds(&mut self) {
-        for blas in self.blases.drain(..) {
-            *blas.last_build.lock() = None;
+    /// Restores the recorded inputs from before a submission that did not execute.
+    pub(crate) fn restore_last_builds(&mut self) {
+        // In reverse, so that an acceleration structure built by several command buffers gets
+        // the value from before the first one.
+        for (blas, last_build) in self.blases.drain(..).rev() {
+            *blas.last_build.lock() = last_build;
         }
-        for tlas in self.tlases.drain(..) {
-            *tlas.last_build.lock() = None;
+        for (tlas, last_build) in self.tlases.drain(..).rev() {
+            *tlas.last_build.lock() = last_build;
         }
     }
 
@@ -435,15 +445,15 @@ pub(crate) fn build_acceleration_structures(
             ));
         }
 
-        let scratch_buffer_offset = scratch_buffer_tlas_size;
-        scratch_buffer_tlas_size = scratch_buffer_tlas_size.saturating_add(align_to(
+        let scratch_buffer_offset = reserve_scratch(
+            &mut scratch_buffer_tlas_size,
             if update {
                 tlas.size_info.update_scratch_size
             } else {
                 tlas.size_info.build_scratch_size
             },
-            u64::from(state.device.alignments.ray_tracing_scratch_buffer_alignment),
-        ));
+            state.device.alignments.ray_tracing_scratch_buffer_alignment,
+        );
 
         build_command.tlas_s_built.push(TlasBuild {
             tlas: tlas.clone(),
@@ -663,7 +673,9 @@ impl CommandBufferMutable {
                     command_index_guard.next_acceleration_structure_build_command_index += 1;
                     for blas_build in build.blas_s_built.iter() {
                         let blas = &blas_build.blas;
-                        {
+                        // `finish` rejects updates of acceleration structures without
+                        // `ALLOW_UPDATE`, which never record their build inputs.
+                        if records_build_inputs(blas.flags) {
                             let mut last_build = blas.last_build.lock();
                             if blas_build.update && *last_build != blas_build.signature {
                                 return Err(ValidateAsActionsError::InvalidUpdateSource(
@@ -685,7 +697,7 @@ impl CommandBufferMutable {
                     }
 
                     for tlas_build in build.tlas_s_built.iter() {
-                        {
+                        if records_build_inputs(tlas_build.tlas.flags) {
                             let mut last_build = tlas_build.tlas.last_build.lock();
                             if tlas_build.update && *last_build != tlas_build.instance_count {
                                 return Err(ValidateAsActionsError::InvalidUpdateSource(
@@ -1182,9 +1194,9 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
                     };
                     if let Some(signatures) = &mut geometry_signatures {
                         signatures.push(BlasGeometrySignature::Triangles {
-                            size: mesh.size.clone(),
+                            vertex_count: mesh.size.vertex_count,
+                            index_count: mesh.size.index_count,
                             vertex_stride: mesh.vertex_stride,
-                            has_transform: triangles.transform.is_some(),
                         });
                     }
                     triangle_entries.push(triangles);
@@ -1306,7 +1318,7 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
                     });
                     if let Some(signatures) = &mut geometry_signatures {
                         signatures.push(BlasGeometrySignature::Aabbs {
-                            size: aabb.size.clone(),
+                            primitive_count: aabb.size.primitive_count,
                             stride: aabb.stride,
                         });
                     }
@@ -1324,15 +1336,15 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
             }
         });
 
-        let scratch_buffer_offset = *scratch_buffer_blas_size;
-        *scratch_buffer_blas_size = scratch_buffer_blas_size.saturating_add(align_to(
+        let scratch_buffer_offset = reserve_scratch(
+            scratch_buffer_blas_size,
             if update {
                 blas.size_info.update_scratch_size
             } else {
                 blas.size_info.build_scratch_size
             },
-            u64::from(state.device.alignments.ray_tracing_scratch_buffer_alignment),
-        ));
+            state.device.alignments.ray_tracing_scratch_buffer_alignment,
+        );
 
         build_command.blas_s_built.push(BlasBuild {
             blas: blas.clone(),
