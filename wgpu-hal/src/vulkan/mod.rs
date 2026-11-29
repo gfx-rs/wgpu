@@ -1824,11 +1824,13 @@ impl Queue {
 ///
 /// - VK_ERROR_OUT_OF_HOST_MEMORY
 /// - VK_ERROR_OUT_OF_DEVICE_MEMORY
+/// - VK_ERROR_DEVICE_LOST, which any command may return
 fn map_host_device_oom_err(err: vk::Result) -> crate::DeviceError {
     match err {
         vk::Result::ERROR_OUT_OF_HOST_MEMORY | vk::Result::ERROR_OUT_OF_DEVICE_MEMORY => {
             get_oom_err(err)
         }
+        vk::Result::ERROR_DEVICE_LOST => get_lost_err(),
         e => get_unexpected_err(e),
     }
 }
@@ -1871,9 +1873,11 @@ fn map_host_device_oom_and_ioca_err(err: vk::Result) -> crate::DeviceError {
 /// Maps
 ///
 /// - VK_ERROR_OUT_OF_HOST_MEMORY
+/// - VK_ERROR_DEVICE_LOST, which any command may return
 fn map_host_oom_err(err: vk::Result) -> crate::DeviceError {
     match err {
         vk::Result::ERROR_OUT_OF_HOST_MEMORY => get_oom_err(err),
+        vk::Result::ERROR_DEVICE_LOST => get_lost_err(),
         e => get_unexpected_err(e),
     }
 }
@@ -1881,9 +1885,11 @@ fn map_host_oom_err(err: vk::Result) -> crate::DeviceError {
 /// Maps
 ///
 /// - VK_ERROR_OUT_OF_DEVICE_MEMORY
+/// - VK_ERROR_DEVICE_LOST, which any command may return
 fn map_device_oom_err(err: vk::Result) -> crate::DeviceError {
     match err {
         vk::Result::ERROR_OUT_OF_DEVICE_MEMORY => get_oom_err(err),
+        vk::Result::ERROR_DEVICE_LOST => get_lost_err(),
         e => get_unexpected_err(e),
     }
 }
@@ -2041,6 +2047,21 @@ mod tests {
 
     use super::map_pipeline_err;
     use crate::{DeviceError, PipelineError};
+
+    #[test]
+    #[cfg(not(feature = "device_lost_panic"))]
+    fn device_lost_is_not_unexpected() {
+        use super::{map_device_oom_err, map_host_device_oom_err, map_host_oom_err};
+
+        let maps: [fn(vk::Result) -> DeviceError; 3] = [
+            map_host_device_oom_err,
+            map_host_oom_err,
+            map_device_oom_err,
+        ];
+        for map in maps {
+            assert_eq!(map(vk::Result::ERROR_DEVICE_LOST), DeviceError::Lost);
+        }
+    }
 
     #[test]
     fn pipeline_creation_errors() {
