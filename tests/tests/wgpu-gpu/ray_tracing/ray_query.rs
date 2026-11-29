@@ -1,6 +1,6 @@
 use wgpu::{AccelerationStructureFlags, BindGroupDescriptor, BindGroupEntry, BufferAddress, BufferDescriptor, BufferUsages, CommandEncoderDescriptor, ComputePassDescriptor, ComputePipelineDescriptor, Features, Limits, PipelineCompilationOptions, PollType, ShaderModuleDescriptor};
 
-use wgpu_test::{GpuTestConfiguration, GpuTestInitializer, TestParameters, TestingContext, apply, gpu_test};
+use wgpu_test::{FailureCase, GpuTestConfiguration, GpuTestInitializer, TestParameters, TestingContext, apply, gpu_test};
 
 use crate::ray_tracing::AsBuildContext;
 
@@ -103,7 +103,9 @@ static BASIC: GpuTestConfiguration = GpuTestConfiguration::new()
                     .using_minimum_supported_acceleration_structure_values()
                     .using_minimum_supported_ray_tracing_pipeline_values(),
             )
-            .disable_mtl_shader_validation(),
+            .disable_mtl_shader_validation()
+            // Simple builds like this are likely to be affected by https://github.com/gfx-rs/wgpu/issues/9215
+            .expect_fail(FailureCase::backend(wgpu::Backends::METAL).flaky()),
     )
     .run_sync(basic);
 
