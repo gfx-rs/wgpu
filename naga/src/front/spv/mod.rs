@@ -31,6 +31,7 @@ mod convert;
 mod error;
 mod function;
 mod image;
+mod logical_copy;
 mod next_block;
 mod null;
 
@@ -321,21 +322,41 @@ struct EntryPoint {
     variable_ids: Vec<spirv::Word>,
 }
 
-#[derive(Clone, Debug)]
-struct LookupType {
-    handle: Handle<crate::Type>,
-    base_id: Option<spirv::Word>,
+#[derive(Clone, Copy, Debug)]
+enum LookupTypeData {
+    None,
+    Base(spirv::Word),
+    Struct { start: u32, len: u16 },
 }
 
-#[derive(Debug)]
+impl LookupTypeData {
+    const fn base_id(self) -> Option<spirv::Word> {
+        match self {
+            Self::Base(id) => Some(id),
+            Self::None | Self::Struct { .. } => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LookupType {
+    handle: Handle<crate::Type>,
+    data: LookupTypeData,
+    copyable: bool,
+    has_row_major: bool,
+}
+
+const _: () = assert!(size_of::<LookupType>() <= 16);
+
+#[derive(Clone, Copy, Debug)]
 enum Constant {
     Constant(Handle<crate::Constant>),
     Override(Handle<crate::Override>),
 }
 
 impl Constant {
-    const fn to_expr(&self) -> crate::Expression {
-        match *self {
+    const fn to_expr(self) -> crate::Expression {
+        match self {
             Self::Constant(c) => crate::Expression::Constant(c),
             Self::Override(o) => crate::Expression::Override(o),
         }
@@ -346,6 +367,9 @@ impl Constant {
 struct LookupConstant {
     inner: Constant,
     type_id: spirv::Word,
+    /// `true` only for `OpConstantNull` (not `OpUndef` or zero-valued literals), which
+    /// `VUID-StandaloneSpirv-OpVariable-04734` permits as a `Workgroup` initializer.
+    is_null: bool,
 }
 
 #[derive(Debug)]
@@ -383,7 +407,7 @@ struct LookupExpression {
     block_id: spirv::Word,
 }
 
-#[derive(Debug)]
+#[derive(Copy, Clone, Debug)]
 struct LookupMember {
     type_id: spirv::Word,
     // This is true for either matrices, or arrays of matrices (yikes).
@@ -601,6 +625,10 @@ struct BlockContext<'function> {
     arguments: &'function [crate::FunctionArgument],
     /// Metadata about the usage of function parameters as sampling objects
     parameter_sampling: &'function mut [image::SamplingFlags],
+    /// Reusable `LocalVariable` expressions per array `Handle<Type>` for `OpCopyLogical`
+    logical_copy_array_locals: FastHashMap<Handle<crate::Type>, Handle<crate::Expression>>,
+    /// Reusable `u32` loop-counter `LocalVariable` expressions indexed by active loop depth
+    logical_copy_index_locals: Vec<Handle<crate::Expression>>,
 }
 
 enum SignAnchor {
@@ -612,6 +640,7 @@ enum SignAnchor {
 pub struct Frontend<I> {
     data: I,
     data_offset: usize,
+    version: u32,
     state: ModuleState,
     layouter: Layouter,
     temp_bytes: Vec<u8>,
@@ -620,7 +649,10 @@ pub struct Frontend<I> {
     ext_debug_printf_id: Option<spirv::Word>,
     future_decor: FastHashMap<spirv::Word, Decoration>,
     future_member_decor: FastHashMap<(spirv::Word, MemberIndex), Decoration>,
-    lookup_member: FastHashMap<(Handle<crate::Type>, MemberIndex), LookupMember>,
+    /// Per-SPIR-V-struct member metadata slices (indexed via `LookupTypeData::Struct`
+    /// rather than `Handle<Type>`, because `UniqueArena` deduplicates `BufferBlock`,
+    /// `Block`, `RowMajor`, and undecorated `Workgroup` structs with identical fields).
+    struct_members: Vec<LookupMember>,
     handle_sampling: FastHashMap<Handle<crate::GlobalVariable>, image::SamplingFlags>,
 
     /// A record of what is accessed by [`Atomic`] statements we've
@@ -632,7 +664,11 @@ pub struct Frontend<I> {
     lookup_string: FastHashMap<spirv::Word, String>,
     lookup_type: FastHashMap<spirv::Word, LookupType>,
     lookup_void_type: Option<spirv::Word>,
-    lookup_storage_buffer_types: FastHashMap<Handle<crate::Type>, crate::StorageAccess>,
+    /// Legacy `BufferBlock`-decorated SPIR-V struct IDs (keyed by SPIR-V `Word` rather
+    /// than `Handle<Type>` so deduplicated non-`BufferBlock` structs in `Uniform` or
+    /// `StorageBuffer`—such as `Block` UBOs—are not misclassified or given stale access
+    /// flags).
+    lookup_storage_buffer_types: FastHashMap<spirv::Word, crate::StorageAccess>,
     lookup_constant: FastHashMap<spirv::Word, LookupConstant>,
     lookup_variable: FastHashMap<spirv::Word, LookupVariable>,
     lookup_expression: FastHashMap<spirv::Word, LookupExpression>,
@@ -675,6 +711,7 @@ pub struct Frontend<I> {
     /// glslang declares those by default even though they are never written to
     /// (see <https://github.com/KhronosGroup/glslang/issues/1868>)
     gl_per_vertex_builtin_access: FastHashSet<crate::BuiltIn>,
+    logical_copy: logical_copy::LogicalCopyState,
 }
 
 impl<I: Iterator<Item = u32>> Frontend<I> {
@@ -682,6 +719,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         Frontend {
             data,
             data_offset: 0,
+            version: 0,
             state: ModuleState::Empty,
             layouter: Layouter::default(),
             temp_bytes: Vec::new(),
@@ -691,7 +729,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             future_decor: FastHashMap::default(),
             future_member_decor: FastHashMap::default(),
             handle_sampling: FastHashMap::default(),
-            lookup_member: FastHashMap::default(),
+            struct_members: Vec::new(),
             upgrade_atomics: Default::default(),
             lookup_string: FastHashMap::default(),
             lookup_type: FastHashMap::default(),
@@ -712,6 +750,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             options: options.clone(),
             switch_cases: FastIndexMap::default(),
             gl_per_vertex_builtin_access: FastHashSet::default(),
+            logical_copy: logical_copy::LogicalCopyState::new(),
         }
     }
 
@@ -721,6 +760,13 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
 
     fn span_from_with_op(&self, from: usize) -> crate::Span {
         crate::Span::from((from - 4)..self.data_offset)
+    }
+
+    fn lookup_member(&self, ty: LookupType, index: u32) -> Option<LookupMember> {
+        let LookupTypeData::Struct { start, len } = ty.data else {
+            return None;
+        };
+        (index < u32::from(len)).then(|| self.struct_members[start as usize + index as usize])
     }
 
     fn next(&mut self) -> Result<u32, Error> {
@@ -1346,13 +1392,12 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             None => return Ok(object_expr),
         };
         let root_span = expressions.get_span(root_expr);
-        let root_lookup = self.lookup_type.lookup(root_type_id)?;
+        let root_lookup = *self.lookup_type.lookup(root_type_id)?;
 
         let (count, child_type_id) = match type_arena[root_lookup.handle].inner {
             crate::TypeInner::Struct { ref members, .. } => {
                 let child_member = self
-                    .lookup_member
-                    .get(&(root_lookup.handle, selection))
+                    .lookup_member(root_lookup, selection)
                     .ok_or(Error::InvalidAccessType(root_type_id))?;
                 (members.len(), child_member.type_id)
             }
@@ -1369,7 +1414,8 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                 };
 
                 let child_type_id = root_lookup
-                    .base_id
+                    .data
+                    .base_id()
                     .ok_or(Error::InvalidAccessType(root_type_id))?;
 
                 (size as usize, child_type_id)
@@ -1377,7 +1423,8 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             crate::TypeInner::Vector { size, .. }
             | crate::TypeInner::Matrix { columns: size, .. } => {
                 let child_type_id = root_lookup
-                    .base_id
+                    .data
+                    .base_id()
                     .ok_or(Error::InvalidAccessType(root_type_id))?;
                 (size as usize, child_type_id)
             }
@@ -1446,7 +1493,10 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
 
         log::trace!("\t\t\tlooking up pointer type {pointer_id:?}");
         let p_ty = self.lookup_type.lookup(p_lexp_ty_id)?;
-        let p_ty_base_id = p_ty.base_id.ok_or(Error::InvalidAccessType(p_lexp_ty_id))?;
+        let p_ty_base_id = p_ty
+            .data
+            .base_id()
+            .ok_or(Error::InvalidAccessType(p_lexp_ty_id))?;
 
         log::trace!("\t\t\tlooking up pointer base type {p_ty_base_id:?} of {p_ty:?}");
         let p_base_ty = self.lookup_type.lookup(p_ty_base_id)?;
@@ -1710,6 +1760,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                 return Err(Error::InvalidHeader);
             }
             let version_raw = self.next()?;
+            self.version = version_raw;
             let generator = self.next()?;
             let _bound = self.next()?;
             let _schema = self.next()?;
@@ -2133,17 +2184,15 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         inst.expect(2)?;
         let id = self.next()?;
         let inner = crate::TypeInner::Scalar(crate::Scalar::BOOL);
+        let name = self.future_decor.remove(&id).and_then(|dec| dec.name);
+        let span = self.span_from_with_op(start);
         self.lookup_type.insert(
             id,
             LookupType {
-                handle: module.types.insert(
-                    crate::Type {
-                        name: self.future_decor.remove(&id).and_then(|dec| dec.name),
-                        inner,
-                    },
-                    self.span_from_with_op(start),
-                ),
-                base_id: None,
+                handle: module.types.insert(crate::Type { name, inner }, span),
+                data: LookupTypeData::None,
+                copyable: true,
+                has_row_major: false,
             },
         );
         Ok(())
@@ -2168,17 +2217,15 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             },
             width: map_width(width)?,
         });
+        let name = self.future_decor.remove(&id).and_then(|dec| dec.name);
+        let span = self.span_from_with_op(start);
         self.lookup_type.insert(
             id,
             LookupType {
-                handle: module.types.insert(
-                    crate::Type {
-                        name: self.future_decor.remove(&id).and_then(|dec| dec.name),
-                        inner,
-                    },
-                    self.span_from_with_op(start),
-                ),
-                base_id: None,
+                handle: module.types.insert(crate::Type { name, inner }, span),
+                data: LookupTypeData::None,
+                copyable: true,
+                has_row_major: false,
             },
         );
         Ok(())
@@ -2195,17 +2242,15 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         let id = self.next()?;
         let width = self.next()?;
         let inner = crate::TypeInner::Scalar(crate::Scalar::float(map_width(width)?));
+        let name = self.future_decor.remove(&id).and_then(|dec| dec.name);
+        let span = self.span_from_with_op(start);
         self.lookup_type.insert(
             id,
             LookupType {
-                handle: module.types.insert(
-                    crate::Type {
-                        name: self.future_decor.remove(&id).and_then(|dec| dec.name),
-                        inner,
-                    },
-                    self.span_from_with_op(start),
-                ),
-                base_id: None,
+                handle: module.types.insert(crate::Type { name, inner }, span),
+                data: LookupTypeData::None,
+                copyable: true,
+                has_row_major: false,
             },
         );
         Ok(())
@@ -2231,17 +2276,15 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             size: map_vector_size(component_count)?,
             scalar,
         };
+        let name = self.future_decor.remove(&id).and_then(|dec| dec.name);
+        let span = self.span_from_with_op(start);
         self.lookup_type.insert(
             id,
             LookupType {
-                handle: module.types.insert(
-                    crate::Type {
-                        name: self.future_decor.remove(&id).and_then(|dec| dec.name),
-                        inner,
-                    },
-                    self.span_from_with_op(start),
-                ),
-                base_id: Some(type_id),
+                handle: module.types.insert(crate::Type { name, inner }, span),
+                data: LookupTypeData::Base(type_id),
+                copyable: true,
+                has_row_major: false,
             },
         );
         Ok(())
@@ -2270,6 +2313,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             _ => return Err(Error::InvalidInnerType(vector_type_id)),
         };
 
+        let span = self.span_from_with_op(start);
         self.lookup_type.insert(
             id,
             LookupType {
@@ -2278,9 +2322,11 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         name: decor.and_then(|dec| dec.name),
                         inner,
                     },
-                    self.span_from_with_op(start),
+                    span,
                 ),
-                base_id: Some(vector_type_id),
+                data: LookupTypeData::Base(vector_type_id),
+                copyable: true,
+                has_row_major: false,
             },
         );
         Ok(())
@@ -2315,14 +2361,19 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         let type_id = self.next()?;
 
         let decor = self.future_decor.remove(&id);
-        let base_lookup_ty = self.lookup_type.lookup(type_id)?;
+        let base_lookup_ty = *self.lookup_type.lookup(type_id)?;
         let base_inner = &module.types[base_lookup_ty.handle].inner;
 
         let space = if let Some(space) = base_inner.pointer_space() {
             space
-        } else if self
-            .lookup_storage_buffer_types
-            .contains_key(&base_lookup_ty.handle)
+        // `BufferBlock` marks a legacy storage buffer in `Uniform` on SPIR-V 1.0–1.3;
+        // restrict remapping to `Uniform` / `StorageBuffer` (matching
+        // `parse_global_variable` for non-conformant legacy modules that combine
+        // `BufferBlock` with `StorageBuffer`) so pointers to the same struct ID in
+        // `Private`, `Function`, or `Workgroup` keep their own space.
+        } else if (storage_class == spirv::StorageClass::Uniform as u32
+            || storage_class == spirv::StorageClass::StorageBuffer as u32)
+            && self.lookup_storage_buffer_types.contains_key(&type_id)
         {
             crate::AddressSpace::Storage {
                 access: crate::StorageAccess::default(),
@@ -2352,7 +2403,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
 
         // Don't bother with pointer stuff for `Handle` types.
         let lookup_ty = if space == crate::AddressSpace::Handle {
-            base_lookup_ty.clone()
+            base_lookup_ty
         } else {
             LookupType {
                 handle: module.types.insert(
@@ -2365,7 +2416,9 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     },
                     self.span_from_with_op(start),
                 ),
-                base_id: Some(type_id),
+                data: LookupTypeData::Base(type_id),
+                copyable: false,
+                has_row_major: base_lookup_ty.has_row_major,
             }
         };
         self.lookup_type.insert(id, lookup_ty);
@@ -2390,7 +2443,8 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             .ok_or(Error::InvalidArraySize(length_id))?;
 
         let decor = self.future_decor.remove(&id).unwrap_or_default();
-        let base = self.lookup_type.lookup(type_id)?.handle;
+        let base_lookup = *self.lookup_type.lookup(type_id)?;
+        let base = base_lookup.handle;
 
         self.layouter.update(module.to_ctx()).unwrap();
 
@@ -2425,9 +2479,11 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         // Anyway, at the moment we don't support other kinds of image / sampler
         // arrays than those binding-based, so this assumption is pretty safe
         // for now.
-        let inner = if let crate::TypeInner::Image { .. } | crate::TypeInner::Sampler { .. } =
-            module.types[base].inner
-        {
+        let is_binding_array = matches!(
+            module.types[base].inner,
+            crate::TypeInner::Image { .. } | crate::TypeInner::Sampler { .. }
+        );
+        let inner = if is_binding_array {
             crate::TypeInner::BindingArray {
                 base,
                 size: crate::ArraySize::Constant(size),
@@ -2443,6 +2499,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             }
         };
 
+        let span = self.span_from_with_op(start);
         self.lookup_type.insert(
             id,
             LookupType {
@@ -2451,9 +2508,11 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         name: decor.name,
                         inner,
                     },
-                    self.span_from_with_op(start),
+                    span,
                 ),
-                base_id: Some(type_id),
+                data: LookupTypeData::Base(type_id),
+                copyable: !is_binding_array && base_lookup.copyable,
+                has_row_major: base_lookup.has_row_major,
             },
         );
         Ok(())
@@ -2471,7 +2530,8 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         let type_id = self.next()?;
 
         let decor = self.future_decor.remove(&id).unwrap_or_default();
-        let base = self.lookup_type.lookup(type_id)?.handle;
+        let base_lookup = *self.lookup_type.lookup(type_id)?;
+        let base = base_lookup.handle;
 
         self.layouter.update(module.to_ctx()).unwrap();
 
@@ -2480,12 +2540,12 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             module.types[base].inner
         {
             crate::TypeInner::BindingArray {
-                base: self.lookup_type.lookup(type_id)?.handle,
+                base,
                 size: crate::ArraySize::Dynamic,
             }
         } else {
             crate::TypeInner::Array {
-                base: self.lookup_type.lookup(type_id)?.handle,
+                base,
                 size: crate::ArraySize::Dynamic,
                 stride: match decor.array_stride {
                     Some(stride) => stride.get(),
@@ -2494,6 +2554,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             }
         };
 
+        let span = self.span_from_with_op(start);
         self.lookup_type.insert(
             id,
             LookupType {
@@ -2502,9 +2563,11 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         name: decor.name,
                         inner,
                     },
-                    self.span_from_with_op(start),
+                    span,
                 ),
-                base_id: Some(type_id),
+                data: LookupTypeData::Base(type_id),
+                copyable: false,
+                has_row_major: base_lookup.has_row_major,
             },
         );
         Ok(())
@@ -2526,14 +2589,21 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
 
         self.layouter.update(module.to_ctx()).unwrap();
 
-        let mut members = Vec::<crate::StructMember>::with_capacity(inst.wc as usize - 2);
-        let mut member_lookups = Vec::with_capacity(members.capacity());
+        let members_start =
+            u32::try_from(self.struct_members.len()).map_err(|_| Error::InvalidOperand)?;
+        let member_len = inst.wc - 2;
+        let mut members = Vec::<crate::StructMember>::with_capacity(usize::from(member_len));
+        self.struct_members.reserve(members.capacity());
         let mut storage_access = crate::StorageAccess::empty();
+        let mut has_row_major = false;
+        let mut copyable = member_len > 0;
         let mut span = 0;
         let mut alignment = Alignment::ONE;
-        for i in 0..u32::from(inst.wc) - 2 {
+        for i in 0..u32::from(member_len) {
             let type_id = self.next()?;
-            let ty = self.lookup_type.lookup(type_id)?.handle;
+            let member_lookup = *self.lookup_type.lookup(type_id)?;
+            let ty = member_lookup.handle;
+            copyable &= member_lookup.copyable;
             let decor = self
                 .future_member_decor
                 .remove(&(id, i))
@@ -2541,10 +2611,10 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
 
             storage_access |= decor.flags.to_storage_access();
 
-            member_lookups.push(LookupMember {
-                type_id,
-                row_major: decor.matrix_major == Some(Majority::Row),
-            });
+            let row_major = decor.matrix_major == Some(Majority::Row);
+            has_row_major |= row_major || member_lookup.has_row_major;
+            self.struct_members
+                .push(LookupMember { type_id, row_major });
 
             let member_alignment = self.layouter[ty].alignment;
             span = member_alignment.round_up(span);
@@ -2598,21 +2668,21 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             self.span_from_with_op(start),
         );
 
-        if is_storage_buffer {
-            self.lookup_storage_buffer_types
-                .insert(ty_handle, storage_access);
-        }
-        for (i, member_lookup) in member_lookups.into_iter().enumerate() {
-            self.lookup_member
-                .insert((ty_handle, i as u32), member_lookup);
-        }
         self.lookup_type.insert(
             id,
             LookupType {
                 handle: ty_handle,
-                base_id: None,
+                data: LookupTypeData::Struct {
+                    start: members_start,
+                    len: member_len,
+                },
+                copyable,
+                has_row_major,
             },
         );
+        if is_storage_buffer {
+            self.lookup_storage_buffer_types.insert(id, storage_access);
+        }
         Ok(())
     }
 
@@ -2706,7 +2776,9 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             id,
             LookupType {
                 handle,
-                base_id: Some(sample_type_id),
+                data: LookupTypeData::Base(sample_type_id),
+                copyable: false,
+                has_row_major: false,
             },
         );
         Ok(())
@@ -2717,11 +2789,14 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         inst.expect(3)?;
         let id = self.next()?;
         let image_id = self.next()?;
+        let handle = self.lookup_type.lookup(image_id)?.handle;
         self.lookup_type.insert(
             id,
             LookupType {
-                handle: self.lookup_type.lookup(image_id)?.handle,
-                base_id: Some(image_id),
+                handle,
+                data: LookupTypeData::Base(image_id),
+                copyable: false,
+                has_row_major: false,
             },
         );
         Ok(())
@@ -2748,7 +2823,9 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             id,
             LookupType {
                 handle,
-                base_id: None,
+                data: LookupTypeData::None,
+                copyable: false,
+                has_row_major: false,
             },
         );
         Ok(())
@@ -2827,7 +2904,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             .global_expressions
             .append(crate::Expression::Literal(literal), span);
 
-        self.insert_parsed_constant(module, id, type_id, ty, init, span)
+        self.insert_parsed_constant(module, id, (type_id, ty), init, false, span)
     }
 
     fn parse_composite_constant(
@@ -2862,7 +2939,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             .global_expressions
             .append(crate::Expression::Compose { ty, components }, span);
 
-        self.insert_parsed_constant(module, id, type_id, ty, init, span)
+        self.insert_parsed_constant(module, id, (type_id, ty), init, false, span)
     }
 
     fn parse_null_constant(
@@ -2884,7 +2961,14 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             .global_expressions
             .append(crate::Expression::ZeroValue(ty), span);
 
-        self.insert_parsed_constant(module, id, type_id, ty, init, span)
+        self.insert_parsed_constant(
+            module,
+            id,
+            (type_id, ty),
+            init,
+            inst.op == spirv::Op::ConstantNull,
+            span,
+        )
     }
 
     fn parse_bool_constant(
@@ -2908,16 +2992,16 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             span,
         );
 
-        self.insert_parsed_constant(module, id, type_id, ty, init, span)
+        self.insert_parsed_constant(module, id, (type_id, ty), init, false, span)
     }
 
     fn insert_parsed_constant(
         &mut self,
         module: &mut crate::Module,
         id: u32,
-        type_id: u32,
-        ty: Handle<crate::Type>,
+        (type_id, ty): (u32, Handle<crate::Type>),
         init: Handle<crate::Expression>,
+        is_null: bool,
         span: crate::Span,
     ) -> Result<(), Error> {
         let decor = self.future_decor.remove(&id).unwrap_or_default();
@@ -2939,8 +3023,14 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             Constant::Constant(module.constants.append(c, span))
         };
 
-        self.lookup_constant
-            .insert(id, LookupConstant { inner, type_id });
+        self.lookup_constant.insert(
+            id,
+            LookupConstant {
+                inner,
+                type_id,
+                is_null,
+            },
+        );
         Ok(())
     }
 
@@ -2955,27 +3045,27 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         let type_id = self.next()?;
         let id = self.next()?;
         let storage_class = self.next()?;
-        let init = if inst.wc > 4 {
+        let init_const = if inst.wc > 4 {
             inst.expect(5)?;
             let start = self.data_offset;
             let init_id = self.next()?;
             let span = self.span_from_with_op(start);
             let lconst = self.lookup_constant.lookup(init_id)?;
-            let expr = module
-                .global_expressions
-                .append(lconst.inner.to_expr(), span);
-            Some(expr)
+            Some((lconst.inner, lconst.is_null, span))
         } else {
             None
         };
         let span = self.span_from_with_op(start);
         let dec = self.future_decor.remove(&id).unwrap_or_default();
 
-        let original_ty = self.lookup_type.lookup(type_id)?.handle;
+        let original_lty = *self.lookup_type.lookup(type_id)?;
+        let original_ty = original_lty.handle;
         let mut ty = original_ty;
+        let mut pointee_id = None;
 
         if let crate::TypeInner::Pointer { base, space: _ } = module.types[original_ty].inner {
             ty = base;
+            pointee_id = original_lty.data.base_id();
         }
 
         if let crate::TypeInner::BindingArray { .. } = module.types[original_ty].inner {
@@ -3010,7 +3100,16 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             );
         }
 
-        let ext_class = match self.lookup_storage_buffer_types.get(&ty) {
+        // Restrict `BufferBlock` remapping to `Uniform` / `StorageBuffer` so global variables
+        // of the same struct type in other classes (such as `Private` or `Workgroup`) keep
+        // their own address space while preserving member access flags on `BufferBlock` SSBOs.
+        let ext_class = match pointee_id
+            .filter(|_| {
+                storage_class == spirv::StorageClass::Uniform as u32
+                    || storage_class == spirv::StorageClass::StorageBuffer as u32
+            })
+            .and_then(|id| self.lookup_storage_buffer_types.get(&id))
+        {
             Some(&access) => ExtendedClass::Global(crate::AddressSpace::Storage { access }),
             None => map_storage_class(storage_class)?,
         };
@@ -3020,6 +3119,18 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                 if let crate::AddressSpace::Storage { ref mut access } = space {
                     *access &= dec.flags.to_storage_access();
                 }
+                // `VUID-StandaloneSpirv-OpVariable-04734` permits `OpConstantNull` on `Workgroup`
+                // variables (emitted by `spv-out` for `ZeroInitializeWorkgroupMemoryMode::Native`),
+                // whereas Naga IR forbids `GlobalVariable::init` on `WorkGroup` (workgroup
+                // zero-initialization is controlled by backend options, while non-null
+                // initializers are kept so `Validator` rejects them).
+                let init = match init_const {
+                    Some((_, true, _)) if space == crate::AddressSpace::WorkGroup => None,
+                    Some((inner, _, init_span)) => {
+                        Some(module.global_expressions.append(inner.to_expr(), init_span))
+                    }
+                    None => None,
+                };
                 let var = crate::GlobalVariable {
                     binding: dec.resource_binding(),
                     name: dec.name,
