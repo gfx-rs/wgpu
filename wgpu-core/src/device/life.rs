@@ -389,18 +389,8 @@ impl LifetimeTracker {
 
     /// Hand over all pending user-visible work of a lost device.
     ///
-    /// Moves every pending map and compaction request to `self.ready_to_map`
-    /// and `self.ready_to_compact`, so the next [`handle_mapping`] and
-    /// [`handle_compact_read_back`] resolve them with a device loss error
-    /// (the device is invalid), and returns every pending
-    /// [`SubmittedWorkDoneClosure`].
-    ///
-    /// The [`ActiveSubmission`]s themselves stay in place: the hardware
-    /// abstraction layer has not confirmed that they finished executing, so
-    /// the resources they hold are released only when the fence reaches them.
-    ///
-    /// [`handle_mapping`]: LifetimeTracker::handle_mapping
-    /// [`handle_compact_read_back`]: LifetimeTracker::handle_compact_read_back
+    /// In-flight [`ActiveSubmission`]s stay in place so their resources outlive
+    /// any GPU execution the hal has not confirmed finished.
     #[must_use]
     pub fn take_pending_work_of_lost_device(&mut self) -> SmallVec<[SubmittedWorkDoneClosure; 1]> {
         let mut work_done_closures: SmallVec<_> = self.work_done_closures.drain(..).collect();

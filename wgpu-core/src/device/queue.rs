@@ -20,9 +20,9 @@ use crate::device::trace::{Action, IntoTrace};
 use crate::{
     api_log,
     command::{
-        extract_texture_selector, validate_linear_texture_data, validate_texture_buffer_copy,
+        validate_linear_texture_data, validate_texture_buffer_copy,
         validate_texture_copy_dst_format, validate_texture_copy_range, ClearError,
-        CommandAllocator, CommandBuffer, CommandEncoder, CommandEncoderError, CopySide,
+        CommandAllocator, CommandBuffer, CommandEncoder, CommandEncoderError, CopyRange, CopySide,
         TransferError,
     },
     device::{DeviceError, QueueDescriptor, WaitIdleError},
@@ -264,11 +264,9 @@ impl Queue {
 
     /// Completes the user-visible work of a device the hal reported lost.
     ///
-    /// Returns every pending `on_submitted_work_done` closure, and the
-    /// callbacks of every pending map and BLAS compaction request, which
-    /// receive a device loss error. In-flight submissions are left tracked, so
-    /// their resources outlive any execution the hal has not confirmed
-    /// finished. The device must already be marked lost.
+    /// In-flight submissions stay tracked so their resources outlive any
+    /// execution the hal has not confirmed finished. The device must already be
+    /// marked invalid.
     pub(crate) fn complete_work_of_lost_device(
         &self,
         snatch_guard: &SnatchGuard,
@@ -299,12 +297,21 @@ impl Drop for Queue {
 
         // On Vulkan, pending presents are not tracked by fences.
         // wait_for_idle covers both fence-tracked submissions and pending presents.
-        match unsafe { self.raw.wait_for_idle() } {
+        let result = {
+            // Synchronizes with surfaces being configured on other threads.
+            let _command_indices = self.device.command_indices.write();
+            unsafe { self.raw.wait_for_idle() }
+        };
+        match result {
             Ok(()) => {}
             Err(hal::DeviceError::Lost) => {
                 self.device.handle_hal_error(hal::DeviceError::Lost);
             }
             Err(e) => {
+                log::error!("Unexpected error while waiting for queue idle on drop: {e:?}");
+                #[cfg(feature = "std")]
+                std::process::abort();
+                #[cfg(not(feature = "std"))]
                 panic!("Unexpected error while waiting for queue idle on drop: {e:?}");
             }
         }
@@ -1158,10 +1165,12 @@ impl Queue {
 
         // Note: Doing the copy range validation early is important because ensures that the
         // dimensions are not going to cause overflow in other parts of the validation.
-        let (hal_copy_size, array_layer_count) =
-            validate_texture_copy_range(&destination, &dst.desc, CopySide::Destination, size)?;
-
-        let (selector, dst_base) = extract_texture_selector(&destination, size, &dst)?;
+        let CopyRange {
+            hal_copy_extent,
+            hal_base: dst_base,
+            array_layer_count,
+            selector,
+        } = validate_texture_copy_range(&destination, &dst.desc, CopySide::Destination, size)?;
 
         validate_texture_copy_dst_format(dst.desc.format, destination.aspect)?;
 
@@ -1335,7 +1344,7 @@ impl Queue {
                         rows_per_image: Some(rows_per_image),
                     },
                     texture_base,
-                    size: hal_copy_size,
+                    size: hal_copy_extent,
                 }
             })
             .collect::<Vec<_>>();
@@ -1447,6 +1456,7 @@ impl Queue {
                 texture_size: src_width,
                 dimension: crate::resource::TextureErrorDimension::X,
                 side: CopySide::Source,
+                plane: None,
             }
             .into());
         }
@@ -1457,6 +1467,7 @@ impl Queue {
                 texture_size: src_height,
                 dimension: crate::resource::TextureErrorDimension::Y,
                 side: CopySide::Source,
+                plane: None,
             }
             .into());
         }
@@ -1467,16 +1478,22 @@ impl Queue {
                 texture_size: 1,
                 dimension: crate::resource::TextureErrorDimension::Z,
                 side: CopySide::Source,
+                plane: None,
             }
             .into());
         }
 
         // Note: Doing the copy range validation early is important because ensures that the
         // dimensions are not going to cause overflow in other parts of the validation.
-        let (hal_copy_size, _) =
-            validate_texture_copy_range(&destination, &dst.desc, CopySide::Destination, &size)?;
+        let CopyRange {
+            hal_copy_extent,
+            hal_base: dst_base,
+            array_layer_count: _,
+            selector,
+        } = validate_texture_copy_range(&destination, &dst.desc, CopySide::Destination, &size)?;
 
-        let (selector, dst_base) = extract_texture_selector(&destination, &size, &dst)?;
+        // Ensured by is_valid_external_image_copy_dst_texture_format.
+        assert!(dst_base.aspect == hal::FormatAspects::COLOR);
 
         let snatch_guard = self.device.snatchable_lock.read();
 
@@ -1551,7 +1568,7 @@ impl Queue {
                 aspect: hal::FormatAspects::COLOR,
             },
             dst_base,
-            size: hal_copy_size,
+            size: hal_copy_extent,
         };
 
         let mut trackers = self.device.trackers.lock();

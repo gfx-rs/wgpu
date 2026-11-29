@@ -243,6 +243,9 @@ pub struct Device {
 
     pub(crate) command_allocator: command::CommandAllocator,
 
+    /// Holding this lock for writing also serializes the operations on the
+    /// device's [`hal::Queue`] that must be externally synchronized:
+    /// submission, presentation, waiting for idle, and surface configuration.
     pub(crate) command_indices: RwLock<CommandIndices>,
 
     /// The index of the last successful submission to this device's
@@ -838,6 +841,11 @@ impl Device {
         self.adapter.backend()
     }
 
+    /// Returns a reference to the adapter this device was created from.
+    pub fn adapter(&self) -> &Arc<Adapter> {
+        &self.adapter
+    }
+
     /// Return true if `self` is still valid.
     ///
     /// Note that a `false` result here does *not* guarantee that no further activity will
@@ -1083,11 +1091,7 @@ impl Device {
                 Ok(succeeded) => Some(succeeded),
                 Err(e) => {
                     self.handle_hal_error(e);
-                    return self.complete_work_of_lost_device(
-                        user_closures,
-                        wait_submission_index.is_some(),
-                        snatch_guard,
-                    );
+                    return self.complete_work_of_lost_device(user_closures, true, snatch_guard);
                 }
             }
         } else {
@@ -1243,12 +1247,9 @@ impl Device {
     /// Finishes a [`Self::maintain`] whose hal fence query failed, which has
     /// lost the device.
     ///
-    /// Per "lose the device", outstanding `map_async` and
-    /// `on_submitted_work_done` operations complete, the former with an error.
-    /// The hal can no longer tell which submissions finished, so they stay
-    /// tracked and their resources are released only by `Queue::drop`.
-    /// Operations on a lost device appear to succeed, so this reports
-    /// success, never an empty queue.
+    /// Outstanding `map_async` and `on_submitted_work_done` operations complete
+    /// per "lose the device", while in-flight submissions remain tracked until
+    /// `Queue::drop`.
     fn complete_work_of_lost_device(
         &self,
         mut user_closures: UserClosures,
@@ -1265,6 +1266,19 @@ impl Device {
             drop(snatch_guard);
         } else {
             drop(snatch_guard);
+        }
+
+        // If `Device::destroy` invalidated the device before the fence failed,
+        // `lose` left `device_lost_closure` in place so `Destroyed` is still
+        // reported.
+        if let Some(device_lost_closure) = self.device_lost_closure.lock().take() {
+            user_closures
+                .device_lost_invocations
+                .push(DeviceLostInvocation {
+                    closure: device_lost_closure,
+                    reason: DeviceLostReason::Destroyed,
+                    message: String::new(),
+                });
         }
 
         let status = if waited {
@@ -1710,6 +1724,7 @@ impl Device {
             format_features,
             resource::TextureClearMode::None,
             !cleared, // inverted so it marks the tracker properly
+            self.resolve_texture_binding_view_dimension(desc),
         );
 
         let texture = Arc::new(texture);
@@ -1871,7 +1886,9 @@ impl Device {
         desc: &resource::TextureDescriptor,
     ) -> Result<(wgt::TextureFormatFeatures, Vec<TextureFormat>), resource::CreateTextureError>
     {
-        use resource::{CreateTextureError, TextureDimensionError};
+        use resource::{
+            CreateTextureError, TextureBindingViewDimensionError, TextureDimensionError,
+        };
 
         self.check_is_valid()?;
 
@@ -2039,6 +2056,15 @@ impl Device {
             .describe_format_features(desc.format)
             .map_err(|error| CreateTextureError::MissingFeatures(desc.format, error))?;
 
+        if let Some(planes) = desc.format.planes() {
+            for plane in 0..planes {
+                let aspect = wgt::TextureAspect::from_plane(plane).unwrap();
+                let format = desc.format.aspect_specific_format(aspect).unwrap();
+                self.require_features(format.required_features())
+                    .map_err(|error| CreateTextureError::MissingFeatures(desc.format, error))?;
+            }
+        }
+
         if desc.sample_count > 1 {
             // <https://www.w3.org/TR/2025/CRD-webgpu-20251120/#:~:text=If%20descriptor%2EsampleCount%20%3E%201>
             //
@@ -2098,24 +2124,7 @@ impl Device {
             };
         }
 
-        let missing_allowed_usages = match desc.format.planes() {
-            Some(planes) => {
-                let mut planes_usages = wgt::TextureUsages::all();
-                for plane in 0..planes {
-                    let aspect = wgt::TextureAspect::from_plane(plane).unwrap();
-                    let format = desc.format.aspect_specific_format(aspect).unwrap();
-                    let format_features = self
-                        .describe_format_features(format)
-                        .map_err(|error| CreateTextureError::MissingFeatures(desc.format, error))?;
-
-                    planes_usages &= format_features.allowed_usages;
-                }
-
-                desc.usage - planes_usages
-            }
-            None => desc.usage - format_features.allowed_usages,
-        };
-
+        let missing_allowed_usages = desc.usage - format_features.allowed_usages;
         if !missing_allowed_usages.is_empty() {
             // detect downlevel incompatibilities
             let wgpu_allowed_usages = desc
@@ -2146,7 +2155,69 @@ impl Device {
             self.require_downlevel_flags(wgt::DownlevelFlags::VIEW_FORMATS)?;
         }
 
+        if !self
+            .downlevel
+            .flags
+            .contains(wgt::DownlevelFlags::ARBITRARY_BINDING_VIEW_DIMENSIONS)
+        {
+            if let Some(texture_binding_view_dimension) = desc.texture_binding_view_dimension {
+                match texture_binding_view_dimension {
+                    TextureViewDimension::D2 => {
+                        if desc.size.depth_or_array_layers != 1 {
+                            return Err(CreateTextureError::InvalidTextureBindingViewDimension(
+                                TextureBindingViewDimensionError::InvalidLayerCount {
+                                    dimension: texture_binding_view_dimension,
+                                    required: 1,
+                                    actual: desc.size.depth_or_array_layers,
+                                },
+                            ));
+                        }
+                    }
+                    TextureViewDimension::Cube => {
+                        if desc.size.depth_or_array_layers != 6 {
+                            return Err(CreateTextureError::InvalidTextureBindingViewDimension(
+                                TextureBindingViewDimensionError::InvalidLayerCount {
+                                    dimension: texture_binding_view_dimension,
+                                    required: 6,
+                                    actual: desc.size.depth_or_array_layers,
+                                },
+                            ));
+                        }
+                    }
+                    TextureViewDimension::CubeArray => {
+                        self.require_downlevel_flags(wgt::DownlevelFlags::CUBE_ARRAY_TEXTURES)?;
+                        if !desc.size.depth_or_array_layers.is_multiple_of(6) {
+                            return Err(CreateTextureError::InvalidTextureBindingViewDimension(
+                                TextureBindingViewDimensionError::InvalidCubeArrayLayerCount(
+                                    desc.size.depth_or_array_layers,
+                                ),
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
         Ok((format_features, hal_view_formats))
+    }
+
+    fn resolve_texture_binding_view_dimension(
+        &self,
+        desc: &resource::TextureDescriptor,
+    ) -> Option<TextureViewDimension> {
+        if self
+            .downlevel
+            .flags
+            .contains(wgt::DownlevelFlags::ARBITRARY_BINDING_VIEW_DIMENSIONS)
+        {
+            None
+        } else {
+            Some(
+                desc.texture_binding_view_dimension
+                    .unwrap_or_else(|| desc.default_view_dimension()),
+            )
+        }
     }
 
     fn create_texture_inner(
@@ -2156,6 +2227,8 @@ impl Device {
         let (format_features, hal_view_formats) = self.validate_texture_descriptor_inner(desc)?;
 
         let hal_usage = conv::map_texture_usage_for_texture(desc, &format_features);
+
+        let texture_binding_view_dimension = self.resolve_texture_binding_view_dimension(desc);
 
         let hal_desc = hal::TextureDescriptor {
             label: desc.label.to_hal(self.instance_flags),
@@ -2167,6 +2240,7 @@ impl Device {
             usage: hal_usage,
             memory_flags: hal::MemoryFlags::empty(),
             view_formats: hal_view_formats,
+            texture_binding_view_dimension,
         };
 
         let raw_texture = unsafe { self.raw().create_texture(&hal_desc) }
@@ -2191,45 +2265,17 @@ impl Device {
                 self.instance_flags,
             );
 
-            let mut clear_views = SmallVec::new();
-            for mip_level in 0..desc.mip_level_count {
-                for array_layer in 0..desc.size.depth_or_array_layers {
-                    macro_rules! push_clear_view {
-                        ($format:expr, $aspect:expr) => {
-                            let desc = hal::TextureViewDescriptor {
-                                label: clear_label,
-                                format: $format,
-                                dimension: TextureViewDimension::D2,
-                                usage,
-                                range: wgt::ImageSubresourceRange {
-                                    aspect: $aspect,
-                                    base_mip_level: mip_level,
-                                    mip_level_count: Some(1),
-                                    base_array_layer: array_layer,
-                                    array_layer_count: Some(1),
-                                },
-                                swizzle: wgt::TextureComponentSwizzle::default(),
-                            };
-                            clear_views.push(ManuallyDrop::new(
-                                unsafe {
-                                    self.raw().create_texture_view(raw_texture.as_ref(), &desc)
-                                }
-                                .map_err(|e| self.handle_hal_error(e))?,
-                            ));
-                        };
-                    }
-
-                    if let Some(planes) = desc.format.planes() {
-                        for plane in 0..planes {
-                            let aspect = wgt::TextureAspect::from_plane(plane).unwrap();
-                            let format = desc.format.aspect_specific_format(aspect).unwrap();
-                            push_clear_view!(format, aspect);
-                        }
-                    } else {
-                        push_clear_view!(desc.format, wgt::TextureAspect::All);
-                    }
-                }
-            }
+            let clear_views = resource::ClearViews::new(
+                clear_label,
+                usage,
+                desc.format,
+                desc.mip_level_count,
+                desc.size.depth_or_array_layers,
+                |desc| {
+                    unsafe { self.raw().create_texture_view(raw_texture.as_ref(), desc) }
+                        .map_err(|e| self.handle_hal_error(e))
+                },
+            )?;
             resource::TextureClearMode::RenderPass {
                 clear_views,
                 is_color,
@@ -2246,6 +2292,7 @@ impl Device {
             format_features,
             clear_mode,
             true,
+            texture_binding_view_dimension,
         );
 
         let texture = Arc::new(texture);
@@ -4216,6 +4263,17 @@ impl Device {
                         view_dimension: view.desc.dimension,
                     });
                 }
+                if let Some(texture_binding_view_dimension) =
+                    view.parent.texture_binding_view_dimension()
+                {
+                    if texture_binding_view_dimension != view.desc.dimension {
+                        return Err(Error::InvalidTextureBindingViewDimension {
+                            binding,
+                            view_dimension: view.desc.dimension,
+                            texture_binding_view_dimension,
+                        });
+                    }
+                }
                 view.check_usage(wgt::TextureUsages::TEXTURE_BINDING)?;
                 let depth_stencil_uses = if view.desc.aspects() == hal::FormatAspects::DEPTH {
                     wgt::TextureUses::DEPTH_SAMPLED
@@ -4244,6 +4302,17 @@ impl Device {
                         layout_dimension: view_dimension,
                         view_dimension: view.desc.dimension,
                     });
+                }
+                if let Some(texture_binding_view_dimension) =
+                    view.parent.texture_binding_view_dimension()
+                {
+                    if texture_binding_view_dimension != view.desc.dimension {
+                        return Err(Error::InvalidTextureBindingViewDimension {
+                            binding,
+                            view_dimension: view.desc.dimension,
+                            texture_binding_view_dimension,
+                        });
+                    }
                 }
 
                 let mip_level_count = view.selector.mips.end - view.selector.mips.start;
@@ -5656,8 +5725,12 @@ impl Device {
         // Follow the steps at https://gpuweb.github.io/gpuweb/#lose-the-device.
 
         // Mark the device explicitly as invalid. This is checked in various
-        // places to prevent new work from being submitted.
-        self.valid.store(false, Ordering::Release);
+        // places to prevent new work from being submitted. If the device was
+        // already invalidated (e.g. by `Device::destroy`), preserve its pending
+        // loss reason.
+        if !self.valid.swap(false, Ordering::AcqRel) {
+            return;
+        }
 
         // 1) Resolve the GPUDevice device.lost promise.
         if let Some(device_lost_closure) = self.device_lost_closure.lock().take() {
@@ -5761,3 +5834,570 @@ impl Device {
 crate::impl_resource_type!(Device);
 crate::impl_labeled!(Device);
 crate::impl_storage_item!(Device);
+
+#[cfg(test)]
+mod tests {
+    use alloc::{boxed::Box, sync::Arc, vec, vec::Vec};
+    use core::{any::Any, time::Duration};
+    use wgpu_sync::Mutex as SyncMutex;
+
+    use super::*;
+    use crate::{
+        device::queue::Queue,
+        instance::InstanceBuilder,
+        resource::{BufferAccessError, BufferDescriptor},
+    };
+
+    #[derive(Clone, Copy)]
+    enum FenceBehavior {
+        HoldAt(hal::FenceValue),
+        Lost,
+    }
+
+    struct FaultyFenceDevice {
+        inner: hal::noop::Context,
+        fence: Arc<SyncMutex<FenceBehavior>>,
+    }
+
+    impl hal::DynResource for FaultyFenceDevice {
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn Any {
+            self
+        }
+    }
+
+    impl hal::DynDevice for FaultyFenceDevice {
+        unsafe fn create_buffer(
+            &self,
+            desc: &hal::BufferDescriptor,
+        ) -> Result<(Box<dyn hal::DynBuffer>, wgt::BufferAddress), hal::DeviceError> {
+            unsafe { hal::DynDevice::create_buffer(&self.inner, desc) }
+        }
+
+        unsafe fn destroy_buffer(&self, buffer: Box<dyn hal::DynBuffer>) {
+            unsafe { hal::DynDevice::destroy_buffer(&self.inner, buffer) }
+        }
+
+        unsafe fn add_raw_buffer(&self, buffer: &dyn hal::DynBuffer) {
+            unsafe { hal::DynDevice::add_raw_buffer(&self.inner, buffer) }
+        }
+
+        unsafe fn map_buffer(
+            &self,
+            buffer: &dyn hal::DynBuffer,
+            range: hal::MemoryRange,
+        ) -> Result<hal::BufferMapping, hal::DeviceError> {
+            unsafe { hal::DynDevice::map_buffer(&self.inner, buffer, range) }
+        }
+
+        unsafe fn unmap_buffer(&self, buffer: &dyn hal::DynBuffer) {
+            unsafe { hal::DynDevice::unmap_buffer(&self.inner, buffer) }
+        }
+
+        unsafe fn flush_mapped_ranges(
+            &self,
+            buffer: &dyn hal::DynBuffer,
+            ranges: &[hal::MemoryRange],
+        ) {
+            unsafe { hal::DynDevice::flush_mapped_ranges(&self.inner, buffer, ranges) }
+        }
+
+        unsafe fn invalidate_mapped_ranges(
+            &self,
+            buffer: &dyn hal::DynBuffer,
+            ranges: &[hal::MemoryRange],
+        ) {
+            unsafe { hal::DynDevice::invalidate_mapped_ranges(&self.inner, buffer, ranges) }
+        }
+
+        unsafe fn create_texture(
+            &self,
+            desc: &hal::TextureDescriptor,
+        ) -> Result<Box<dyn hal::DynTexture>, hal::DeviceError> {
+            unsafe { hal::DynDevice::create_texture(&self.inner, desc) }
+        }
+
+        unsafe fn destroy_texture(&self, texture: Box<dyn hal::DynTexture>) {
+            unsafe { hal::DynDevice::destroy_texture(&self.inner, texture) }
+        }
+
+        unsafe fn add_raw_texture(&self, texture: &dyn hal::DynTexture) {
+            unsafe { hal::DynDevice::add_raw_texture(&self.inner, texture) }
+        }
+
+        unsafe fn create_texture_view(
+            &self,
+            texture: &dyn hal::DynTexture,
+            desc: &hal::TextureViewDescriptor,
+        ) -> Result<Box<dyn hal::DynTextureView>, hal::DeviceError> {
+            unsafe { hal::DynDevice::create_texture_view(&self.inner, texture, desc) }
+        }
+
+        unsafe fn destroy_texture_view(&self, view: Box<dyn hal::DynTextureView>) {
+            unsafe { hal::DynDevice::destroy_texture_view(&self.inner, view) }
+        }
+
+        unsafe fn create_sampler(
+            &self,
+            desc: &hal::SamplerDescriptor,
+        ) -> Result<Box<dyn hal::DynSampler>, hal::DeviceError> {
+            unsafe { hal::DynDevice::create_sampler(&self.inner, desc) }
+        }
+
+        unsafe fn destroy_sampler(&self, sampler: Box<dyn hal::DynSampler>) {
+            unsafe { hal::DynDevice::destroy_sampler(&self.inner, sampler) }
+        }
+
+        unsafe fn create_command_encoder(
+            &self,
+            desc: &hal::CommandEncoderDescriptor<dyn hal::DynQueue>,
+        ) -> Result<Box<dyn hal::DynCommandEncoder>, hal::DeviceError> {
+            unsafe { hal::DynDevice::create_command_encoder(&self.inner, desc) }
+        }
+
+        unsafe fn create_bind_group_layout(
+            &self,
+            desc: &hal::BindGroupLayoutDescriptor,
+        ) -> Result<Box<dyn hal::DynBindGroupLayout>, hal::DeviceError> {
+            unsafe { hal::DynDevice::create_bind_group_layout(&self.inner, desc) }
+        }
+
+        unsafe fn destroy_bind_group_layout(&self, bg_layout: Box<dyn hal::DynBindGroupLayout>) {
+            unsafe { hal::DynDevice::destroy_bind_group_layout(&self.inner, bg_layout) }
+        }
+
+        unsafe fn create_pipeline_layout(
+            &self,
+            desc: &hal::PipelineLayoutDescriptor<dyn hal::DynBindGroupLayout>,
+        ) -> Result<Box<dyn hal::DynPipelineLayout>, hal::DeviceError> {
+            unsafe { hal::DynDevice::create_pipeline_layout(&self.inner, desc) }
+        }
+
+        unsafe fn destroy_pipeline_layout(&self, pipeline_layout: Box<dyn hal::DynPipelineLayout>) {
+            unsafe { hal::DynDevice::destroy_pipeline_layout(&self.inner, pipeline_layout) }
+        }
+
+        unsafe fn create_bind_group(
+            &self,
+            desc: &hal::BindGroupDescriptor<
+                dyn hal::DynBindGroupLayout,
+                dyn hal::DynBuffer,
+                dyn hal::DynSampler,
+                dyn hal::DynTextureView,
+                dyn hal::DynAccelerationStructure,
+            >,
+        ) -> Result<Box<dyn hal::DynBindGroup>, hal::DeviceError> {
+            unsafe { hal::DynDevice::create_bind_group(&self.inner, desc) }
+        }
+
+        unsafe fn destroy_bind_group(&self, group: Box<dyn hal::DynBindGroup>) {
+            unsafe { hal::DynDevice::destroy_bind_group(&self.inner, group) }
+        }
+
+        unsafe fn create_shader_module(
+            &self,
+            desc: &hal::ShaderModuleDescriptor,
+            shader: hal::ShaderInput,
+        ) -> Result<Box<dyn hal::DynShaderModule>, hal::ShaderError> {
+            unsafe { hal::DynDevice::create_shader_module(&self.inner, desc, shader) }
+        }
+
+        unsafe fn destroy_shader_module(&self, module: Box<dyn hal::DynShaderModule>) {
+            unsafe { hal::DynDevice::destroy_shader_module(&self.inner, module) }
+        }
+
+        unsafe fn create_render_pipeline(
+            &self,
+            desc: &hal::RenderPipelineDescriptor<
+                dyn hal::DynPipelineLayout,
+                dyn hal::DynShaderModule,
+                dyn hal::DynPipelineCache,
+            >,
+        ) -> Result<Box<dyn hal::DynRenderPipeline>, hal::PipelineError> {
+            unsafe { hal::DynDevice::create_render_pipeline(&self.inner, desc) }
+        }
+
+        unsafe fn destroy_render_pipeline(&self, pipeline: Box<dyn hal::DynRenderPipeline>) {
+            unsafe { hal::DynDevice::destroy_render_pipeline(&self.inner, pipeline) }
+        }
+
+        unsafe fn create_compute_pipeline(
+            &self,
+            desc: &hal::ComputePipelineDescriptor<
+                dyn hal::DynPipelineLayout,
+                dyn hal::DynShaderModule,
+                dyn hal::DynPipelineCache,
+            >,
+        ) -> Result<Box<dyn hal::DynComputePipeline>, hal::PipelineError> {
+            unsafe { hal::DynDevice::create_compute_pipeline(&self.inner, desc) }
+        }
+
+        unsafe fn destroy_compute_pipeline(&self, pipeline: Box<dyn hal::DynComputePipeline>) {
+            unsafe { hal::DynDevice::destroy_compute_pipeline(&self.inner, pipeline) }
+        }
+
+        unsafe fn create_ray_tracing_pipeline(
+            &self,
+            desc: &hal::RayTracingPipelineDescriptor<
+                dyn hal::DynPipelineLayout,
+                dyn hal::DynShaderModule,
+                dyn hal::DynPipelineCache,
+            >,
+        ) -> Result<Box<dyn hal::DynRayTracingPipeline>, hal::PipelineError> {
+            unsafe { hal::DynDevice::create_ray_tracing_pipeline(&self.inner, desc) }
+        }
+
+        unsafe fn destroy_ray_tracing_pipeline(
+            &self,
+            pipeline: Box<dyn hal::DynRayTracingPipeline>,
+        ) {
+            unsafe { hal::DynDevice::destroy_ray_tracing_pipeline(&self.inner, pipeline) }
+        }
+
+        unsafe fn get_raytracing_pipeline_group_data(
+            &self,
+            pipeline: &dyn hal::DynRayTracingPipeline,
+            groups: core::ops::Range<u32>,
+        ) -> Result<Vec<u8>, hal::DeviceError> {
+            unsafe {
+                hal::DynDevice::get_raytracing_pipeline_group_data(&self.inner, pipeline, groups)
+            }
+        }
+
+        unsafe fn create_pipeline_cache(
+            &self,
+            desc: &hal::PipelineCacheDescriptor<'_>,
+        ) -> Result<Box<dyn hal::DynPipelineCache>, hal::PipelineCacheError> {
+            unsafe { hal::DynDevice::create_pipeline_cache(&self.inner, desc) }
+        }
+
+        unsafe fn destroy_pipeline_cache(&self, cache: Box<dyn hal::DynPipelineCache>) {
+            unsafe { hal::DynDevice::destroy_pipeline_cache(&self.inner, cache) }
+        }
+
+        unsafe fn create_query_set(
+            &self,
+            desc: &wgt::QuerySetDescriptor<hal::Label>,
+        ) -> Result<Box<dyn hal::DynQuerySet>, hal::DeviceError> {
+            unsafe { hal::DynDevice::create_query_set(&self.inner, desc) }
+        }
+
+        unsafe fn destroy_query_set(&self, set: Box<dyn hal::DynQuerySet>) {
+            unsafe { hal::DynDevice::destroy_query_set(&self.inner, set) }
+        }
+
+        unsafe fn create_fence(&self) -> Result<Box<dyn hal::DynFence>, hal::DeviceError> {
+            unsafe { hal::DynDevice::create_fence(&self.inner) }
+        }
+
+        unsafe fn destroy_fence(&self, fence: Box<dyn hal::DynFence>) {
+            unsafe { hal::DynDevice::destroy_fence(&self.inner, fence) }
+        }
+
+        unsafe fn get_fence_value(
+            &self,
+            _fence: &dyn hal::DynFence,
+        ) -> Result<hal::FenceValue, hal::DeviceError> {
+            match *self.fence.lock() {
+                FenceBehavior::HoldAt(v) => Ok(v),
+                FenceBehavior::Lost => Err(hal::DeviceError::Lost),
+            }
+        }
+
+        unsafe fn wait(
+            &self,
+            _fence: &dyn hal::DynFence,
+            value: hal::FenceValue,
+            _timeout: Option<Duration>,
+        ) -> Result<bool, hal::DeviceError> {
+            match *self.fence.lock() {
+                FenceBehavior::HoldAt(v) => Ok(v >= value),
+                FenceBehavior::Lost => Err(hal::DeviceError::Lost),
+            }
+        }
+
+        unsafe fn start_graphics_debugger_capture(&self) -> bool {
+            unsafe { hal::DynDevice::start_graphics_debugger_capture(&self.inner) }
+        }
+
+        unsafe fn stop_graphics_debugger_capture(&self) {
+            unsafe { hal::DynDevice::stop_graphics_debugger_capture(&self.inner) }
+        }
+
+        unsafe fn pipeline_cache_get_data(
+            &self,
+            cache: &dyn hal::DynPipelineCache,
+        ) -> Option<Vec<u8>> {
+            unsafe { hal::DynDevice::pipeline_cache_get_data(&self.inner, cache) }
+        }
+
+        unsafe fn create_acceleration_structure(
+            &self,
+            desc: &hal::AccelerationStructureDescriptor,
+        ) -> Result<Box<dyn hal::DynAccelerationStructure>, hal::DeviceError> {
+            unsafe { hal::DynDevice::create_acceleration_structure(&self.inner, desc) }
+        }
+
+        unsafe fn get_acceleration_structure_build_sizes(
+            &self,
+            desc: &hal::GetAccelerationStructureBuildSizesDescriptor<dyn hal::DynBuffer>,
+        ) -> hal::AccelerationStructureBuildSizes {
+            unsafe { hal::DynDevice::get_acceleration_structure_build_sizes(&self.inner, desc) }
+        }
+
+        unsafe fn get_acceleration_structure_device_address(
+            &self,
+            acceleration_structure: &dyn hal::DynAccelerationStructure,
+        ) -> wgt::BufferAddress {
+            unsafe {
+                hal::DynDevice::get_acceleration_structure_device_address(
+                    &self.inner,
+                    acceleration_structure,
+                )
+            }
+        }
+
+        unsafe fn destroy_acceleration_structure(
+            &self,
+            acceleration_structure: Box<dyn hal::DynAccelerationStructure>,
+        ) {
+            unsafe {
+                hal::DynDevice::destroy_acceleration_structure(&self.inner, acceleration_structure)
+            }
+        }
+
+        fn tlas_instance_to_bytes(&self, instance: hal::TlasInstance, to_extend: &mut Vec<u8>) {
+            hal::DynDevice::tlas_instance_to_bytes(&self.inner, instance, to_extend)
+        }
+
+        fn get_internal_counters(&self) -> wgt::HalCounters {
+            hal::DynDevice::get_internal_counters(&self.inner)
+        }
+
+        fn generate_allocator_report(&self) -> Option<wgt::AllocatorReport> {
+            hal::DynDevice::generate_allocator_report(&self.inner)
+        }
+
+        fn check_if_oom(&self) -> Result<(), hal::DeviceError> {
+            hal::DynDevice::check_if_oom(&self.inner)
+        }
+    }
+
+    fn test_device_and_queue() -> (Arc<Device>, Arc<Queue>, Arc<SyncMutex<FenceBehavior>>) {
+        use hal::{Adapter as _, Instance as _};
+
+        let backend_options = wgt::BackendOptions {
+            noop: wgt::NoopBackendOptions::enabled(),
+            ..Default::default()
+        };
+        let instance_desc = wgt::InstanceDescriptor {
+            backends: wgt::Backends::NOOP,
+            flags: wgt::InstanceFlags::empty(),
+            backend_options: backend_options.clone(),
+            ..wgt::InstanceDescriptor::new_without_display_handle()
+        };
+        let mut builder = InstanceBuilder::new("test", instance_desc, None);
+        builder.try_add_hal(hal::api::Noop);
+        let instance = builder.build();
+
+        let hal_instance = unsafe {
+            hal::noop::Context::init(&hal::InstanceDescriptor {
+                name: "test",
+                flags: wgt::InstanceFlags::empty(),
+                memory_budget_thresholds: wgt::MemoryBudgetThresholds::default(),
+                backend_options,
+                telemetry: None,
+                display: None,
+            })
+        }
+        .unwrap();
+        let mut exposed = unsafe { hal_instance.enumerate_adapters(None) };
+        let exposed = exposed.pop().unwrap();
+        let open = unsafe {
+            exposed.adapter.open(
+                wgt::Features::empty(),
+                &wgt::Limits::default(),
+                &Default::default(),
+            )
+        }
+        .unwrap();
+        let adapter = unsafe {
+            instance.create_adapter_from_hal(hal::DynExposedAdapter {
+                adapter: Box::new(exposed.adapter),
+                info: exposed.info,
+                features: exposed.features,
+                capabilities: exposed.capabilities,
+            })
+        };
+
+        let fence = Arc::new(SyncMutex::new(FenceBehavior::HoldAt(0)));
+        let (device, queue) = unsafe {
+            adapter.create_device_and_queue_from_hal(
+                hal::DynOpenDevice {
+                    device: Box::new(FaultyFenceDevice {
+                        inner: open.device,
+                        fence: Arc::clone(&fence),
+                    }),
+                    queue: Box::new(open.queue),
+                },
+                &wgt::DeviceDescriptor::default(),
+            )
+        }
+        .unwrap();
+
+        (device, queue, fence)
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Event {
+        Lost(DeviceLostReason, bool),
+        Mapped(bool),
+        WorkDone,
+    }
+
+    #[test]
+    fn poll_completes_work_when_fence_reports_device_loss() {
+        for poll_type in [
+            wgt::PollType::Wait {
+                submission_index: None,
+                timeout: None,
+            },
+            wgt::PollType::Poll,
+        ] {
+            let (device, queue, fence) = test_device_and_queue();
+            let events = Arc::new(SyncMutex::new(Vec::new()));
+
+            device.set_device_lost_closure({
+                let events = Arc::clone(&events);
+                Box::new(move |reason, message| {
+                    events.lock().push(Event::Lost(reason, !message.is_empty()));
+                })
+            });
+
+            let in_flight = device.create_buffer(&BufferDescriptor {
+                label: None,
+                size: 16,
+                usage: wgt::BufferUsages::MAP_READ | wgt::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let idle = device.create_buffer(&BufferDescriptor {
+                label: None,
+                size: 16,
+                usage: wgt::BufferUsages::MAP_READ | wgt::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mapped_init = device.create_buffer(&BufferDescriptor {
+                label: None,
+                size: 16,
+                usage: wgt::BufferUsages::COPY_SRC,
+                mapped_at_creation: true,
+            });
+            let held_mapping = mapped_init.get_mapped_range(0, None).unwrap();
+
+            queue.write_buffer(in_flight.clone(), 0, &[1, 2, 3, 4]);
+            let submit_index = queue.submit(&[]).unwrap();
+            assert_eq!(submit_index, 1);
+
+            for buf in [&in_flight, &idle] {
+                let events = Arc::clone(&events);
+                buf.map_async(
+                    resource::MapModeFlags::READ,
+                    0,
+                    None,
+                    Some(Box::new(move |res| {
+                        let lost = matches!(res, Err(BufferAccessError::Device(DeviceError::Lost)));
+                        events.lock().push(Event::Mapped(lost));
+                    })),
+                );
+            }
+            queue.on_submitted_work_done({
+                let events = Arc::clone(&events);
+                Box::new(move || events.lock().push(Event::WorkDone))
+            });
+
+            *fence.lock() = FenceBehavior::Lost;
+            let expected_status = match poll_type {
+                wgt::PollType::Wait { .. } => wgt::PollStatus::WaitSucceeded,
+                wgt::PollType::Poll => wgt::PollStatus::Poll,
+            };
+            assert_eq!(device.poll(poll_type).unwrap(), expected_status);
+
+            // Existing host mappings stay usable and do not deadlock during poll.
+            held_mapping.write_slice().copy_from_slice(&[0xAB; 16]);
+            drop(held_mapping);
+
+            assert_eq!(
+                *events.lock(),
+                vec![
+                    Event::Lost(DeviceLostReason::Unknown, true),
+                    Event::Mapped(true),
+                    Event::Mapped(true),
+                    Event::WorkDone,
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn poll_preserves_destroyed_reason_when_fence_fails_after_destroy() {
+        let (device, queue, fence) = test_device_and_queue();
+        let events = Arc::new(SyncMutex::new(Vec::new()));
+
+        device.set_device_lost_closure({
+            let events = Arc::clone(&events);
+            Box::new(move |reason, message| {
+                events.lock().push(Event::Lost(reason, !message.is_empty()));
+            })
+        });
+
+        let in_flight = device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: 16,
+            usage: wgt::BufferUsages::MAP_READ | wgt::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(in_flight.clone(), 0, &[1, 2, 3, 4]);
+        queue.submit(&[]).unwrap();
+
+        in_flight.map_async(
+            resource::MapModeFlags::READ,
+            0,
+            None,
+            Some({
+                let events = Arc::clone(&events);
+                Box::new(move |res| {
+                    let lost = matches!(res, Err(BufferAccessError::Device(DeviceError::Lost)));
+                    events.lock().push(Event::Mapped(lost));
+                })
+            }),
+        );
+        queue.on_submitted_work_done({
+            let events = Arc::clone(&events);
+            Box::new(move || events.lock().push(Event::WorkDone))
+        });
+
+        device.destroy();
+        *fence.lock() = FenceBehavior::Lost;
+        assert_eq!(
+            device
+                .poll(wgt::PollType::Wait {
+                    submission_index: None,
+                    timeout: None,
+                })
+                .unwrap(),
+            wgt::PollStatus::WaitSucceeded
+        );
+
+        assert_eq!(
+            *events.lock(),
+            vec![
+                Event::Mapped(true),
+                Event::WorkDone,
+                Event::Lost(DeviceLostReason::Destroyed, false),
+            ]
+        );
+    }
+}

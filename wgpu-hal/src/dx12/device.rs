@@ -20,16 +20,15 @@ use windows::{
     },
 };
 
-use super::{conv, descriptor, D3D12Lib};
+use super::{conv, descriptor, D3D12Lib, D3DBlob};
 use crate::{
     auxil::{
         self,
-        dxgi::{name::ObjectExt as _, result::HResult as _},
+        dxgi::{borrow_optional_interface_temporarily, name::ObjectExt as _, result::HResult as _},
     },
     dx12::{
-        borrow_optional_interface_temporarily, pipeline_desc::RenderPipelineStateStreamDesc,
-        shader_compilation, suballocation, DCompLib, DynamicStorageBufferOffsets, Event,
-        ShaderCacheKey, ShaderCacheValue,
+        pipeline_desc::RenderPipelineStateStreamDesc, shader_compilation, suballocation, DCompLib,
+        DynamicStorageBufferOffsets, Event, ShaderCacheKey, ShaderCacheValue,
     },
     AccelerationStructureEntries, TlasInstance,
 };
@@ -403,9 +402,7 @@ impl super::Device {
                 shader_model: naga_options.shader_model,
             },
             super::ShaderModuleSource::DxilPassthrough(passthrough) => {
-                return Ok(super::CompiledShader::Precompiled(
-                    passthrough.shader.clone(),
-                ))
+                return Ok(passthrough.shader.as_slice().into())
             }
         };
 
@@ -1463,12 +1460,12 @@ impl crate::Device for super::Device {
             (None, None)
         };
 
-        let blob = self.library.serialize_root_signature(
+        let blob = D3DBlob(self.library.serialize_root_signature(
             Direct3D12::D3D_ROOT_SIGNATURE_VERSION_1_0,
             &parameters,
             &[],
             Direct3D12::D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
-        )?;
+        )?);
 
         let raw = unsafe {
             self.raw

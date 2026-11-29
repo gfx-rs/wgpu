@@ -84,6 +84,10 @@ impl AdapterInterface for CustomAdapter {
         Vec::new()
     }
 
+    fn ray_tracing_invocation_reorder_mode(&self) -> wgpu::RayTracingInvocationReorderMode {
+        wgpu::RayTracingInvocationReorderMode::None
+    }
+
     fn is_surface_supported(&self, _surface: &DispatchSurface) -> bool {
         unimplemented!()
     }
@@ -128,7 +132,15 @@ impl DeviceInterface for CustomDevice {
         unimplemented!()
     }
 
+    fn is_surface_supported(&self, _surface: &DispatchSurface) -> bool {
+        unimplemented!()
+    }
+
     fn adapter_info(&self) -> wgpu::AdapterInfo {
+        unimplemented!()
+    }
+
+    fn queue(&self) -> DispatchQueue {
         unimplemented!()
     }
 
