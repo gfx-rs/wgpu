@@ -276,6 +276,7 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - `Device::poll` now always returns `PollError::CantWait` if called with `PollType::Wait` on the WebGPU backend. By @teoxoy in [#10218](https://github.com/gfx-rs/wgpu/pull/10218).
 - `DownlevelFlags::SHADER_F16_IN_F32` has been removed. It previously blocked broken `quantizeToF16`, `pack2x16float`, and `unpack2x16float` on older llvmpipe / lavapipe. Using wgpu with an up-to-date Mesa version is always recommended. By @szymros in [#10957](https://github.com/gfx-rs/wgpu/pull/10957)
 - Texture copy extents are now correctly validated for subsampled chroma planes. Copying is now supported between a plane of a multi-planar texture and other textures or buffers, in either direction. By @andyleiserson in [#10776](https://github.com/gfx-rs/wgpu/pull/10776).
+- When a device is lost because of a backend error, wgpu-core now logs an error with the location in wgpu-core that reported it, the adapter name, its PCI vendor and device IDs, and the driver name and version. The Vulkan backend also logs the `VkResult` of an error it did not expect. The message passed to the device-lost callback is unchanged. By @matthargett in [#11172](https://github.com/gfx-rs/wgpu/pull/11172).
 
 #### naga
 
@@ -330,6 +331,7 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 #### naga
 
 - Reject unsigned integer arguments to WGSL `sign()` during Naga validation instead of allowing them to reach and panic in the SPIR-V backend. By @notferdon in [#10451](https://github.com/gfx-rs/wgpu/pull/10451).
+- Reject `f64` arguments to the trigonometric, exponential and logarithmic built-in functions (`sin`, `atan2`, `radians`, `exp`, `log`, `pow` and others) during Naga validation (invalid SPIR-V and GLSL). By @cdeil in [#TODO](https://github.com/gfx-rs/wgpu/pull/TODO).
 - Declare `LocalInvocationIndex` only once in SPIR-V mesh shader entry points that don't take `local_invocation_index` as an argument. Previously these shaders were invalid SPIR-V. By @apollo-2006 in [#10497](https://github.com/gfx-rs/wgpu/pull/10497).
 - Fix panics when shader `var<immediate>` size is larger than 256 bytes. By @beicause in [#9725](https://github.com/gfx-rs/wgpu/pull/9725).
 - Fix a panic in the SPIR-V frontend when a subgroup collective operation (e.g. `OpGroupNonUniformUMin`) or `OpGroupNonUniformBallot` used an argument whose value needed to be spilled to a temporary variable, such as when the argument was computed inside a loop. By @nazar-pc in [#9957](https://github.com/gfx-rs/wgpu/issues/9957).
@@ -352,6 +354,7 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - Report a WGSL error instead of panicking when the condition of a `const_assert` is a composite value, such as `const_assert(vec2i());`. By @MilosLord in [#10897](https://github.com/gfx-rs/wgpu/pull/10897).
 - Fix WGSL `continuing` blocks falsely rejecting declarations that shadow variables from the loop body (e.g., `loop { let x = a; continuing { let x = b; } }`) as redefinitions. By @ekarad1um in [#10980](https://github.com/gfx-rs/wgpu/pull/10980).
 - In the MSL backend, fix generated code for `bitcast` of a packed `vec3` struct field. By @IsseW in [#10961](https://github.com/gfx-rs/wgpu/pull/10961).
+- Reject WGSL array value constructors with more than 2047 elements, as required by the WGSL specification. By @sagudev in [#10891](https://github.com/gfx-rs/wgpu/pull/10891).
 
 #### Validation
 
