@@ -180,7 +180,8 @@ bitflags::bitflags!(
         /// (an implementation could, for example, split primitives if they got too large), if this
         /// flag in present only one hit on a primitive may invoke an any-hit shader. This is
         /// recommended if the any-hit shader is expensive, but you cannot use
-        /// [`AccelerationStructureGeometryFlags::OPAQUE`].
+        /// [`AccelerationStructureGeometryFlags::OPAQUE`]. With ray queries, this likewise limits
+        /// each primitive to returning at most one candidate intersection.
         const NO_DUPLICATE_ANY_HIT_INVOCATION = 1 << 1;
     }
 );
