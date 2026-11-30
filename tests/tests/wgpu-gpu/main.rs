@@ -1,4 +1,5 @@
 mod regression {
+    pub mod issue_10199;
     pub mod issue_3349;
     pub mod issue_3457;
     pub mod issue_4024;
@@ -74,6 +75,7 @@ mod shader;
 mod shader_barycentric;
 mod shader_primitive_index;
 mod shader_view_format;
+mod subgroup_ballot_find_bit;
 mod subgroup_operations;
 mod surface_configure_web;
 mod texture_binding;
@@ -144,6 +146,7 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     resolve_query_set_init::all_tests(&mut tests);
     queue_transfer::all_tests(&mut tests);
     ray_tracing::all_tests(&mut tests);
+    regression::issue_10199::all_tests(&mut tests);
     regression::issue_3349::all_tests(&mut tests);
     regression::issue_3457::all_tests(&mut tests);
     regression::issue_4024::all_tests(&mut tests);
@@ -169,6 +172,7 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     shader_barycentric::all_tests(&mut tests);
     shader_view_format::all_tests(&mut tests);
     shader::all_tests(&mut tests);
+    subgroup_ballot_find_bit::all_tests(&mut tests);
     subgroup_operations::all_tests(&mut tests);
     #[cfg(wasm_test)]
     surface_configure_web::all_tests(&mut tests);
