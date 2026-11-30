@@ -1,12 +1,12 @@
 ; SPIR-V
 ; Version: 1.0
 ; Generator: rspirv
-; Bound: 50
+; Bound: 51
 OpCapability Shader
 %1 = OpExtInstImport "GLSL.std.450"
 OpMemoryModel Logical GLSL450
-OpEntryPoint GLCompute %29 "compute" %17 %20 %22 %25 %27
-OpExecutionMode %29 LocalSize 1 1 1
+OpEntryPoint GLCompute %30 "compute" %18 %21 %23 %26 %28
+OpExecutionMode %30 LocalSize 1 1 1
 OpMemberDecorate %5 0 Offset 0
 OpMemberDecorate %5 1 Offset 16
 OpMemberDecorate %7 0 Offset 0
@@ -15,11 +15,11 @@ OpMemberDecorate %7 2 Offset 8
 OpDecorate %9 ArrayStride 4
 OpMemberDecorate %12 0 Offset 0
 OpMemberDecorate %13 0 Offset 0
-OpDecorate %17 BuiltIn GlobalInvocationId
-OpDecorate %20 BuiltIn LocalInvocationId
-OpDecorate %22 BuiltIn LocalInvocationIndex
-OpDecorate %25 BuiltIn WorkgroupId
-OpDecorate %27 BuiltIn NumWorkgroups
+OpDecorate %18 BuiltIn GlobalInvocationId
+OpDecorate %21 BuiltIn LocalInvocationId
+OpDecorate %23 BuiltIn LocalInvocationIndex
+OpDecorate %26 BuiltIn WorkgroupId
+OpDecorate %28 BuiltIn NumWorkgroups
 %2 = OpTypeVoid
 %3 = OpTypeFloat 32
 %4 = OpTypeVector %3 4
@@ -32,49 +32,50 @@ OpDecorate %27 BuiltIn NumWorkgroups
 %11 = OpTypeVector %6 3
 %12 = OpTypeStruct %6
 %13 = OpTypeStruct %6
-%15 = OpTypePointer Workgroup %9
-%14 = OpVariable  %15  Workgroup
-%18 = OpTypePointer Input %11
-%17 = OpVariable  %18  Input
-%20 = OpVariable  %18  Input
-%23 = OpTypePointer Input %6
-%22 = OpVariable  %23  Input
-%25 = OpVariable  %18  Input
-%27 = OpVariable  %18  Input
-%30 = OpTypeFunction %2
-%32 = OpConstantNull  %9
-%33 = OpConstant  %6  0
-%37 = OpConstant  %6  2
-%38 = OpConstant  %6  264
-%40 = OpTypePointer Workgroup %6
-%29 = OpFunction  %2  None %30
-%16 = OpLabel
-%19 = OpLoad  %11  %17
-%21 = OpLoad  %11  %20
-%24 = OpLoad  %6  %22
-%26 = OpLoad  %11  %25
-%28 = OpLoad  %11  %27
-OpBranch %31
-%31 = OpLabel
-%34 = OpIEqual  %8  %24 %33
-OpSelectionMerge %35 None
-OpBranchConditional %34 %36 %35
+%15 = OpTypeArray %6 %10
+%16 = OpTypePointer Workgroup %15
+%14 = OpVariable  %16  Workgroup
+%19 = OpTypePointer Input %11
+%18 = OpVariable  %19  Input
+%21 = OpVariable  %19  Input
+%24 = OpTypePointer Input %6
+%23 = OpVariable  %24  Input
+%26 = OpVariable  %19  Input
+%28 = OpVariable  %19  Input
+%31 = OpTypeFunction %2
+%33 = OpConstantNull  %15
+%34 = OpConstant  %6  0
+%38 = OpConstant  %6  2
+%39 = OpConstant  %6  264
+%41 = OpTypePointer Workgroup %6
+%30 = OpFunction  %2  None %31
+%17 = OpLabel
+%20 = OpLoad  %11  %18
+%22 = OpLoad  %11  %21
+%25 = OpLoad  %6  %23
+%27 = OpLoad  %11  %26
+%29 = OpLoad  %11  %28
+OpBranch %32
+%32 = OpLabel
+%35 = OpIEqual  %8  %25 %34
+OpSelectionMerge %36 None
+OpBranchConditional %35 %37 %36
+%37 = OpLabel
+OpStore %14 %33
+OpBranch %36
 %36 = OpLabel
-OpStore %14 %32
-OpBranch %35
-%35 = OpLabel
-OpControlBarrier %37 %37 %38
-OpBranch %39
-%39 = OpLabel
-%41 = OpCompositeExtract  %6  %19 0
-%42 = OpCompositeExtract  %6  %21 0
-%43 = OpIAdd  %6  %41 %42
-%44 = OpIAdd  %6  %43 %24
-%45 = OpCompositeExtract  %6  %26 0
-%46 = OpIAdd  %6  %44 %45
-%47 = OpCompositeExtract  %6  %28 0
-%48 = OpIAdd  %6  %46 %47
-%49 = OpAccessChain  %40  %14 %33
-OpStore %49 %48
+OpControlBarrier %38 %38 %39
+OpBranch %40
+%40 = OpLabel
+%42 = OpCompositeExtract  %6  %20 0
+%43 = OpCompositeExtract  %6  %22 0
+%44 = OpIAdd  %6  %42 %43
+%45 = OpIAdd  %6  %44 %25
+%46 = OpCompositeExtract  %6  %27 0
+%47 = OpIAdd  %6  %45 %46
+%48 = OpCompositeExtract  %6  %29 0
+%49 = OpIAdd  %6  %47 %48
+%50 = OpAccessChain  %41  %14 %34
+OpStore %50 %49
 OpReturn
 OpFunctionEnd

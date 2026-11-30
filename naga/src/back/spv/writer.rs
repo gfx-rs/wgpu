@@ -56,6 +56,9 @@ impl Function {
                 for internal_var in self.spilled_composites.values() {
                     internal_var.instruction.to_words(sink);
                 }
+                for internal_var in self.layout_temporaries.values() {
+                    internal_var.instruction.to_words(sink);
+                }
             }
             for instruction in block.body.iter() {
                 instruction.to_words(sink);
@@ -100,6 +103,7 @@ impl Writer {
             void_type,
             tuple_of_u32s_ty_id: None,
             lookup_type: crate::FastHashMap::default(),
+            layout: super::LayoutTables::default(),
             lookup_function: crate::FastHashMap::default(),
             lookup_function_type: crate::FastHashMap::default(),
             wrapped_functions: crate::FastHashMap::default(),
@@ -200,6 +204,7 @@ impl Writer {
             debugs: take(&mut self.debugs).reclaim(),
             annotations: take(&mut self.annotations).reclaim(),
             lookup_type: take(&mut self.lookup_type).reclaim(),
+            layout: take(&mut self.layout).reclaim(),
             lookup_function: take(&mut self.lookup_function).reclaim(),
             lookup_function_type: take(&mut self.lookup_function_type).reclaim(),
             wrapped_functions: take(&mut self.wrapped_functions).reclaim(),
@@ -349,6 +354,8 @@ impl Writer {
         self.get_type_id(LookupType::Local(local))
     }
 
+    /// Return an `OpTypePointer` wrapping the exact SPIR-V pointee ID `base` as-is;
+    /// callers with a Naga `Handle<Type>` should use [`Self::get_handle_pointer_type_id`].
     pub(super) fn get_pointer_type_id(&mut self, base: Word, class: spirv::StorageClass) -> Word {
         self.get_type_id(LookupType::Local(LocalType::Pointer { base, class }))
     }
@@ -359,6 +366,7 @@ impl Writer {
         class: spirv::StorageClass,
     ) -> Word {
         let base_id = self.get_handle_type_id(base);
+        let base_id = self.get_memory_type_id(base_id, class);
         self.get_pointer_type_id(base_id, class)
     }
 
@@ -416,16 +424,22 @@ impl Writer {
         id
     }
 
-    /// Return a SPIR-V type for a pointer to `resolution`.
+    /// Return a SPIR-V type for a pointer to `resolution` in `class`.
     ///
-    /// The given `resolution` must be one that we can represent
-    /// either as a `LocalType::Pointer` or `LocalType::LocalPointer`.
+    /// For [`TypeResolution::Handle`], the pointee uses [`Self::get_memory_type_id`]
+    /// (selecting the implicit-layout clone when [`Self::uses_implicit_layout`] holds for
+    /// `class`). For [`TypeResolution::Value`], the pointee must be representable as a
+    /// [`LocalType`] (never a struct or value array, so it never needs layout remapping).
     pub(super) fn get_resolution_pointer_id(
         &mut self,
         resolution: &TypeResolution,
         class: spirv::StorageClass,
     ) -> Word {
         let resolution_type_id = self.get_expression_type_id(resolution);
+        let resolution_type_id = match *resolution {
+            TypeResolution::Handle(_) => self.get_memory_type_id(resolution_type_id, class),
+            TypeResolution::Value(_) => resolution_type_id,
+        };
         self.get_pointer_type_id(resolution_type_id, class)
     }
 
@@ -537,9 +551,11 @@ impl Writer {
             }
             crate::TypeInner::Pointer { base, space } => {
                 let base_type_id = self.get_handle_type_id(base);
+                let class = map_storage_class(space);
+                let base_type_id = self.get_memory_type_id(base_type_id, class);
                 LocalType::Pointer {
                     base: base_type_id,
-                    class: map_storage_class(space),
+                    class,
                 }
             }
             crate::TypeInner::ValuePointer {
@@ -1698,20 +1714,37 @@ impl Writer {
                 }
             }
 
-            let init_word = variable.init.map(|constant| context.cached[constant]);
+            let canonical_type_id = context.get_handle_type_id(variable.ty);
+            let memory_type_id = context
+                .writer
+                .get_memory_type_id(canonical_type_id, spirv::StorageClass::Function);
+            let init_word = match variable.init {
+                Some(constant) => {
+                    if !context.expression_constness.is_const(constant) {
+                        return Err(Error::Override);
+                    }
+                    Some(context.writer.convert_layout_constant(
+                        canonical_type_id,
+                        memory_type_id,
+                        context.cached[constant],
+                    ))
+                }
+                None => None,
+            };
             let pointer_type_id = context
                 .writer
-                .get_handle_pointer_type_id(variable.ty, spirv::StorageClass::Function);
+                .get_pointer_type_id(memory_type_id, spirv::StorageClass::Function);
             let instruction = Instruction::variable(
                 pointer_type_id,
                 id,
                 spirv::StorageClass::Function,
                 init_word.or_else(|| match ir_module.types[variable.ty].inner {
                     crate::TypeInner::RayQuery { .. } | crate::TypeInner::HitObject => None,
-                    _ => {
-                        let type_id = context.get_handle_type_id(variable.ty);
-                        Some(context.writer.write_constant_null(type_id))
+                    _ if memory_type_id != canonical_type_id => {
+                        Some(context.writer.get_constant_null(memory_type_id))
                     }
+                    // Canonical zero-initializers never cross layout boundaries, so skip deduplication and `layout.constants` tracking.
+                    _ => Some(context.writer.write_constant_null(memory_type_id)),
                 }),
             );
 
@@ -2299,6 +2332,7 @@ impl Writer {
         // because some types which map to the same LocalType have different
         // capability requirements. See https://github.com/gfx-rs/wgpu/issues/5569
         self.request_type_capabilities(&ty.inner)?;
+        let mut debug_struct_start = None;
         let id = if let Some(local) = self.localtype_from_inner(&ty.inner) {
             // This type can be represented as a `LocalType`, so check if we've
             // already written an instruction for it. If not, do so now, with
@@ -2329,6 +2363,7 @@ impl Writer {
                     match size.resolve(module.to_ctx())? {
                         crate::proc::IndexableLength::Known(length) => {
                             let length_id = self.get_index_constant(length);
+                            self.layout.record_array(id, type_id, length_id);
                             Instruction::type_array(id, type_id, length_id)
                         }
                         crate::proc::IndexableLength::Dynamic => {
@@ -2352,6 +2387,7 @@ impl Writer {
                     ref members,
                     span: _,
                 } => {
+                    let debug_start = self.debugs.len() as u32;
                     let mut has_runtime_array = false;
                     let mut member_ids = Vec::with_capacity(members.len());
                     for (index, member) in members.iter().enumerate() {
@@ -2372,6 +2408,14 @@ impl Writer {
                     }
                     if has_runtime_array {
                         self.decorate(id, Decoration::Block, &[]);
+                    } else {
+                        // Structs containing a runtime-sized array only live in `StorageBuffer`
+                        // (explicit layout) and are never constructed by value, so only sized
+                        // structs need implicit-layout metadata.
+                        self.layout.record_struct(id, &member_ids);
+                        if self.flags.contains(WriterFlags::DEBUG) {
+                            debug_struct_start = Some(debug_start);
+                        }
                     }
                     Instruction::type_struct(id, member_ids.as_slice())
                 }
@@ -2403,6 +2447,11 @@ impl Writer {
             if let Some(ref name) = ty.name {
                 self.debugs.push(Instruction::name(id, name));
             }
+        }
+        if let Some(debug_start) = debug_struct_start {
+            let debug_len = self.debugs.len() as u32 - debug_start;
+            self.layout
+                .record_struct_debug_range(id, debug_start, debug_len);
         }
 
         Ok(id)
@@ -2813,6 +2862,8 @@ impl Writer {
             }
         }
         let type_id = self.get_type_id(ty);
+        self.layout
+            .record_constant_composite(id, type_id, constituent_ids);
         Instruction::constant_composite(type_id, id, constituent_ids)
             .to_words(&mut self.logical_layout.declarations);
     }
@@ -2823,6 +2874,7 @@ impl Writer {
             return id;
         }
         let id = self.write_constant_null(type_id);
+        self.layout.record_constant_null(id, type_id);
         self.cached_constants.insert(null, id);
         id
     }
@@ -2851,15 +2903,33 @@ impl Writer {
                 self.get_constant_null(type_id)
             }
             crate::Expression::Compose { ty, ref components } => {
-                let component_ids: Vec<_> = crate::proc::flatten_compose(
+                let mut iter = crate::proc::flatten_compose(
                     ty,
                     components,
                     &ir_module.global_expressions,
                     &ir_module.types,
                 )
-                .map(|component| self.constant_ids[component])
-                .collect();
-                self.get_constant_composite(LookupType::Handle(ty), component_ids.as_slice())
+                .map(|component| self.constant_ids[component]);
+                let mut inline = ArrayVec::<Word, 4>::new();
+                loop {
+                    let Some(component_id) = iter.next() else {
+                        break self.get_constant_composite(LookupType::Handle(ty), &inline);
+                    };
+                    if !inline.is_full() {
+                        inline.push(component_id);
+                    } else {
+                        let mut component_ids = core::mem::take(&mut self.temp_list);
+                        component_ids.clear();
+                        component_ids.reserve(components.len());
+                        component_ids.extend_from_slice(&inline);
+                        component_ids.push(component_id);
+                        component_ids.extend(iter);
+                        let id =
+                            self.get_constant_composite(LookupType::Handle(ty), &component_ids);
+                        self.temp_list = component_ids;
+                        break id;
+                    }
+                }
             }
             crate::Expression::Splat { size, value } => {
                 let value_id = self.constant_ids[value];
@@ -2973,10 +3043,12 @@ impl Writer {
             })
             .map(|(handle, var)| {
                 // It's safe to use `var_id` here, not `access_id`, because only
-                // variables in the `Uniform` and `StorageBuffer` address spaces
-                // get wrapped, and we're initializing `WorkGroup` variables.
+                // variables in the `Uniform`, `Storage`, and `Immediate` address spaces
+                // get wrapped, and we're initializing `WorkGroup` and `TaskPayload` variables.
                 let var_id = self.global_variables[handle].var_id;
-                let var_type_id = self.get_handle_type_id(var.ty);
+                let canonical_type_id = self.get_handle_type_id(var.ty);
+                let var_type_id =
+                    self.get_memory_type_id(canonical_type_id, map_storage_class(var.space));
                 let init_word = self.get_constant_null(var_type_id);
                 Instruction::store(var_id, init_word, None)
             })
@@ -3632,12 +3704,17 @@ impl Writer {
             }
         };
 
-        let init_word = global_variable
-            .init
-            .map(|constant| self.constant_ids[constant]);
-        let inner_type_id = self.get_type_id(
+        let canonical_type_id = self.get_type_id(
             substitute_inner_type_lookup.unwrap_or(LookupType::Handle(global_variable.ty)),
         );
+        let inner_type_id = self.get_memory_type_id(canonical_type_id, class);
+        let init_word = global_variable.init.map(|constant| {
+            self.convert_layout_constant(
+                canonical_type_id,
+                inner_type_id,
+                self.constant_ids[constant],
+            )
+        });
 
         // generate the wrapping structure if needed
         let pointer_type_id = if global_needs_wrapper(ir_module, global_variable) {
@@ -3712,7 +3789,7 @@ impl Writer {
             if substitute_inner_type_lookup.is_some() {
                 inner_type_id
             } else {
-                self.get_handle_pointer_type_id(global_variable.ty, class)
+                self.get_pointer_type_id(inner_type_id, class)
             }
         };
 
@@ -3920,6 +3997,8 @@ impl Writer {
                 ));
             }
         }
+
+        self.init_layout_tables(ir_module, mod_info, ep_index, has_ray_query);
 
         // write all types
         for (handle, _) in ir_module.types.iter() {

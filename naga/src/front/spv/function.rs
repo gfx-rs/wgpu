@@ -132,6 +132,8 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
             local_arena: &mut fun.local_variables,
             arguments: &fun.arguments,
             parameter_sampling: &mut parameters_sampling,
+            logical_copy_array_locals: Default::default(),
+            logical_copy_index_locals: Default::default(),
         };
         // Insert the main body whose parent is also himself
         block_ctx.bodies.push(super::Body::with_parent(0));

@@ -209,6 +209,7 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - Support WGSL `bitcast` between `vec2<f16>` and 32-bit scalars, between `vec4<f16>` and `vec2` of 32-bit scalars, between `f16` and `i16`/`u16` (with `wgpu_int16`), and the corresponding SPIR-V `OpBitcast`s. By @DouglasDwyer in [#10613](https://github.com/gfx-rs/wgpu/pull/10613).
 - Support SPIR-V's `OpGroupNonUniformBallotFindLSB`/`MSB` and GLSL's `subgroupBallotFindLSB`/`MSB` with the new `Statement::SubgroupBallotFindBit`. HLSL, MSL, and WGSL output use a polyfill. The GLSL frontend now also accepts `gl_SubgroupSize` and `gl_SubgroupInvocationID`. By @nazar-pc in [#9966](https://github.com/gfx-rs/wgpu/pull/9966).
 - Parse `NonSemantic.DebugPrintf` instructions in SPIR-V shaders. By @evilpie in [#10561](https://github.com/gfx-rs/wgpu/pull/10561).
+- Support importing SPIR-V `OpCopyLogical` between array and struct types with differing memory layouts in the SPIR-V frontend. Resolves [#8742](https://github.com/gfx-rs/wgpu/issues/8742). By @a1x-an in [#11173](https://github.com/gfx-rs/wgpu/pull/11173).
 
 #### Hal
 
@@ -353,6 +354,8 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - In the MSL backend, `subgroupBallot` now keeps lanes 32-63, which were lost on GPUs with 64-wide SIMD groups (AMD GPUs on macOS). By @ErkoRisthein in [#10797](https://github.com/gfx-rs/wgpu/pull/10797).
 - Report a WGSL error instead of panicking when the condition of a `const_assert` is a composite value, such as `const_assert(vec2i());`. By @MilosLord in [#10897](https://github.com/gfx-rs/wgpu/pull/10897).
 - Fix WGSL `continuing` blocks falsely rejecting declarations that shadow variables from the loop body (e.g., `loop { let x = a; continuing { let x = b; } }`) as redefinitions. By @ekarad1um in [#10980](https://github.com/gfx-rs/wgpu/pull/10980).
+- Emit undecorated implicit-layout array and struct types for SPIR-V `Workgroup` and `TaskPayloadWorkgroupEXT` variables, and for `Private` and `Function` variables in SPIR-V 1.5 and later, fixing `VUID-StandaloneSpirv-None-10684` validation failures while preserving explicit buffer layouts. Resolves [#7696](https://github.com/gfx-rs/wgpu/issues/7696). By @a1x-an in [#11173](https://github.com/gfx-rs/wgpu/pull/11173).
+- In the SPIR-V frontend, accept `OpConstantNull` initializers on `Workgroup` variables, preserve `RowMajor` member layout and `BufferBlock` access across deduplicated struct types, and reject aggregate `OpLoad` and `OpCopyLogical` on `RowMajor`-decorated composites. By @a1x-an in [#11173](https://github.com/gfx-rs/wgpu/pull/11173).
 
 #### Validation
 
@@ -409,6 +412,7 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - Polyfill workgroup zero init in mesh and task shaders on AMD's proprietary driver, which fails with `VK_ERROR_INITIALIZATION_FAILED` when they use `OpVariable` initializers. By @apollo-2006 in [#10692](https://github.com/gfx-rs/wgpu/pull/10692).
 - Fix a fence data race between submitting and polling on devices without timeline semaphores. By @JasperDeSutter in [#10960](https://github.com/gfx-rs/wgpu/pull/10960).
 - Fix pass timestamp queries on Vulkan sometimes reporting a duration of almost zero for a render or compute pass, when the GPU was busy with other work. By @kikijiki in [#10837](https://github.com/gfx-rs/wgpu/pull/10837).
+- Re-enable the `VUID-StandaloneSpirv-None-10684` validation check in `wgpu-hal` now that Naga emits implicit-layout types for `Workgroup`, `TaskPayloadWorkgroupEXT`, and SPIR-V 1.5+ `Private`/`Function` variables. By @a1x-an in [#11173](https://github.com/gfx-rs/wgpu/pull/11173).
 
 #### Metal
 

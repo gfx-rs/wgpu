@@ -520,9 +520,11 @@ impl super::Writer {
         let mut binding_index = 0;
         // Write individual members of the vertex
         for (member_id, member) in info.struct_members.iter().enumerate() {
+            let memory_type_id =
+                self.get_memory_type_id(member.ty_id, spirv::StorageClass::Workgroup);
             let val_to_copy_ptr = self.id_gen.next();
             body.push(Instruction::access_chain(
-                self.get_pointer_type_id(member.ty_id, spirv::StorageClass::Workgroup),
+                self.get_pointer_type_id(memory_type_id, spirv::StorageClass::Workgroup),
                 val_to_copy_ptr,
                 array_ptr,
                 &[
@@ -532,11 +534,15 @@ impl super::Writer {
             ));
             let val_to_copy = self.id_gen.next();
             body.push(Instruction::load(
-                member.ty_id,
+                memory_type_id,
                 val_to_copy,
                 val_to_copy_ptr,
                 None,
             ));
+            // Composite vertex/primitive fields (e.g. `@builtin(clip_distances)`) load as
+            // implicit `Workgroup` types; mesh shaders always target SPIR-V 1.4+.
+            let val_to_copy =
+                self.write_copy_logical(memory_type_id, member.ty_id, val_to_copy, &mut body);
             let mut needs_y_flip = false;
             let ptr_to_copy_to = self.id_gen.next();
             // Get a pointer to the struct member to copy
@@ -664,6 +670,8 @@ impl super::Writer {
         // Get pointers to the arrays of data to extract
         let mut get_array_ptr = |bi: crate::BuiltIn, array_type_id: u32| {
             let id = self.id_gen.next();
+            let array_type_id =
+                self.get_memory_type_id(array_type_id, spirv::StorageClass::Workgroup);
             block.body.push(Instruction::access_chain(
                 self.get_pointer_type_id(array_type_id, spirv::StorageClass::Workgroup),
                 id,
