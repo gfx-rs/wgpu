@@ -8,6 +8,7 @@ fn request_device_returns_device_with_core_features_and_limits() {
             noop: NoopBackendOptions::enabled(),
             ..Default::default()
         },
+        flags: InstanceFlags::STRICT_WEBGPU_COMPLIANCE,
         ..InstanceDescriptor::new_without_display_handle()
     });
 
