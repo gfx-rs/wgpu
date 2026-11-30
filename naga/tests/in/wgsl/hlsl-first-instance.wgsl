@@ -12,13 +12,15 @@ fn sum_indices(in: Input) -> u32 {
 @vertex
 fn copy_struct_members(in: Input) -> @builtin(position) vec4<f32> {
     let vertex = in.vertex_index;
+    let vertex_again = in.vertex_index;
     let instance = in.instance_index;
-    return vec4<f32>(f32(vertex), f32(instance), 0.0, 1.0);
+    let instance_again = in.instance_index;
+    return vec4<f32>(f32(vertex), f32(instance), f32(vertex_again), f32(instance_again));
 }
 
 @vertex
 fn pass_struct_to_function(in: Input) -> @builtin(position) vec4<f32> {
-    return vec4<f32>(f32(sum_indices(in)), 0.0, 0.0, 1.0);
+    return vec4<f32>(f32(sum_indices(in)), f32(sum_indices(in)), 0.0, 1.0);
 }
 
 @vertex
@@ -27,6 +29,8 @@ fn copy_parameters(
     @builtin(instance_index) instance_index: u32,
 ) -> @builtin(position) vec4<f32> {
     let vertex = vertex_index;
+    let vertex_again = vertex_index;
     let instance = instance_index;
-    return vec4<f32>(f32(vertex), f32(instance), 0.0, 1.0);
+    let instance_again = instance_index;
+    return vec4<f32>(f32(vertex), f32(instance), f32(vertex_again), f32(instance_again));
 }
