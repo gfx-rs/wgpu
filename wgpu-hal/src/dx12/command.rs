@@ -13,9 +13,8 @@ use super::conv;
 use crate::{
     auxil::{
         self,
-        dxgi::{name::ObjectExt as _, result::HResult as _},
+        dxgi::{borrow_interface_temporarily, name::ObjectExt as _, result::HResult as _},
     },
-    dx12::borrow_interface_temporarily,
     AccelerationStructureEntries, CommandEncoder as _,
 };
 
@@ -377,6 +376,9 @@ impl super::CommandEncoder {
             self.pass.root_elements[root_index as usize] =
                 super::RootElement::SamplerHeapDescriptorTable;
         }
+        if let Some(info) = layout.immediates_info.as_ref() {
+            self.pass.root_elements[info.root_index as usize] = super::RootElement::Immediates;
+        }
         self.pass.layout = layout.clone();
         self.pass.dirty_root_elements = (1 << layout.total_root_elements) - 1;
     }
@@ -612,9 +614,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     },
                 };
                 self.temp.barriers.push(raw);
-            } else if barrier.usage.from == wgt::BufferUses::STORAGE_READ_WRITE
-                || barrier.usage.from == wgt::BufferUses::ACCELERATION_STRUCTURE_QUERY
-            {
+            } else if conv::buffer_usage_needs_uav(barrier.usage.from) {
                 let raw = Direct3D12::D3D12_RESOURCE_BARRIER {
                     Type: Direct3D12::D3D12_RESOURCE_BARRIER_TYPE_UAV,
                     Flags: Direct3D12::D3D12_RESOURCE_BARRIER_FLAG_NONE,
