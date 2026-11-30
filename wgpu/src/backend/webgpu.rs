@@ -3337,7 +3337,7 @@ impl dispatch::ComputePipelineInterface for WebComputePipeline {
         .into()
     }
     fn get_subgroup_size(&self) -> Option<u32> {
-        None // only available on Metal
+        None
     }
 }
 impl Drop for WebComputePipeline {
