@@ -1333,8 +1333,6 @@ impl Adapter {
             &mut desc.required_limits,
         );
 
-        self.apply_default_feature_level(&mut desc.required_features, &mut desc.required_limits);
-
         // Verify all features were exposed by the adapter
         if !self.raw.features.contains(desc.required_features) {
             return Err(RequestDeviceError::UnsupportedFeature(
@@ -1378,6 +1376,8 @@ impl Adapter {
         if let Some(failed) = check_limits(&desc.required_limits, &caps.limits).pop() {
             return Err(RequestDeviceError::LimitsExceeded(failed));
         }
+
+        self.apply_default_feature_level(&mut desc.required_features, &mut desc.required_limits);
 
         normalize_max_resource_per_shader_stage_limits(&mut desc.required_limits);
 
