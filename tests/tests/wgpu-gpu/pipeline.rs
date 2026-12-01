@@ -103,7 +103,8 @@ static COMPUTE_PIPELINE_DEFAULT_LAYOUT_BAD_BGL_INDEX: GpuTestConfiguration =
             );
         });
 
-// Simply test that `ComputePipeline::get_subgroup_size` returns `Some(..)` on Metal and `None` otherwise.
+// Test that `ComputePipeline::get_subgroup_size` returns `Some(..)` exactly when
+// `Features::COMPUTE_PIPELINE_SUBGROUP_SIZE` is enabled.
 // For that we need a basic compute pipeline which makes up most of the code below.
 #[apply(gpu_test!)]
 static COMPUTE_PIPELINE_QUERY_SUBGROUP_SIZE_SIMPLE: GpuTestConfiguration =
@@ -124,11 +125,11 @@ static COMPUTE_PIPELINE_QUERY_SUBGROUP_SIZE_SIMPLE: GpuTestConfiguration =
                             cache: None,
                         });
 
-                if ctx.adapter.get_info().backend == wgpu::Backend::Metal {
-                    assert!(pipeline.get_subgroup_size().is_some())
-                } else {
-                    assert!(pipeline.get_subgroup_size().is_none())
-                }
+                let feature_enabled = ctx
+                    .device
+                    .features()
+                    .contains(wgpu::Features::COMPUTE_PIPELINE_SUBGROUP_SIZE);
+                assert_eq!(pipeline.get_subgroup_size().is_some(), feature_enabled);
             });
         });
 
@@ -141,21 +142,14 @@ static COMPUTE_PIPELINE_QUERY_SUBGROUP_SIZE_VERIFY: GpuTestConfiguration =
         .parameters(
             TestParameters::default()
                 .limits(wgpu::Limits::downlevel_defaults())
-                .features(wgpu::Features::SUBGROUP),
+                .features(
+                    wgpu::Features::SUBGROUP | wgpu::Features::COMPUTE_PIPELINE_SUBGROUP_SIZE,
+                ),
         )
         .run_async(|ctx| async move {
-            if ctx.adapter.get_info().backend != wgpu::Backend::Metal {
-                return; // only works on metal
-            }
+            let device = &ctx.device;
+            let queue = &ctx.queue;
 
-            let (device, queue) = ctx
-                .adapter
-                .request_device(&wgpu::DeviceDescriptor {
-                    required_features: wgpu::Features::SUBGROUP,
-                    ..Default::default()
-                })
-                .await
-                .unwrap();
             let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: None,
                 entries: &[wgpu::BindGroupLayoutEntry {
@@ -199,7 +193,7 @@ static COMPUTE_PIPELINE_QUERY_SUBGROUP_SIZE_VERIFY: GpuTestConfiguration =
 
             let subgroup_size = pipeline
                 .get_subgroup_size()
-                .expect("We should get something on Metal");
+                .expect("COMPUTE_PIPELINE_SUBGROUP_SIZE is enabled");
 
             let out = device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,

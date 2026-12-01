@@ -1250,6 +1250,7 @@ impl super::CapabilitiesQuery {
             | F::BGRA8UNORM_STORAGE
             | F::CLEAR_TEXTURE
             | F::CLIP_DISTANCES
+            | F::COMPUTE_PIPELINE_SUBGROUP_SIZE
             | F::DEPTH32FLOAT_STENCIL8
             | F::EXTERNAL_TEXTURE
             | F::FLOAT32_BLENDABLE

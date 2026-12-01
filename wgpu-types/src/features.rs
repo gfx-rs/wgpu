@@ -903,7 +903,15 @@ features! {
         #[name("wgpu-shader-int64-atomic-all-ops")]
         const SHADER_INT64_ATOMIC_ALL_OPS = 1 << 43;
 
-        // Bit 44 is available.
+        /// Allows querying the subgroup size of a compute pipeline with
+        /// `ComputePipeline::get_subgroup_size`.
+        ///
+        /// Supported platforms:
+        /// - Metal
+        ///
+        /// This is a native only feature.
+        #[name("wgpu-compute-pipeline-subgroup-size")]
+        const COMPUTE_PIPELINE_SUBGROUP_SIZE = 1 << 44;
 
         // Bit 45 is available.
 

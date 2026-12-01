@@ -30,7 +30,8 @@ impl ComputePipeline {
 
     /// Get the subgroup size of the compute pipeline.
     ///
-    /// Returns `None` if the backend cannot determine it. Currently only Metal reports a value, using
+    /// Returns `None` unless [`Features::COMPUTE_PIPELINE_SUBGROUP_SIZE`] is enabled on the device.
+    /// On Metal the value is
     /// [`threadExecutionWidth`](https://developer.apple.com/documentation/metal/mtlcomputepipelinestate/threadexecutionwidth).
     pub fn get_subgroup_size(&self) -> Option<u32> {
         self.inner.get_subgroup_size()
