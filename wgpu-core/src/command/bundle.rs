@@ -550,7 +550,8 @@ impl RenderBundleEncoder {
                 | RenderCommand::EndPipelineStatisticsQuery => {
                     unimplemented!("not supported by a render bundle")
                 }
-                RenderCommand::ExecuteBundle(_)
+                RenderCommand::ResetBundleState
+                | RenderCommand::ExecuteBundle(_)
                 | RenderCommand::SetBlendConstant(_)
                 | RenderCommand::SetStencilReference(_)
                 | RenderCommand::SetViewport { .. }
@@ -1708,7 +1709,8 @@ impl RenderBundle {
                 | Cmd::EndPipelineStatisticsQuery => {
                     unreachable!("query commands are not supported in render bundles")
                 }
-                Cmd::ExecuteBundle(_)
+                Cmd::ResetBundleState
+                | Cmd::ExecuteBundle(_)
                 | Cmd::SetBlendConstant(_)
                 | Cmd::SetStencilReference(_)
                 | Cmd::SetViewport { .. }
