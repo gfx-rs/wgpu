@@ -31,6 +31,42 @@ mod construction;
 mod conversion;
 mod template_list;
 
+/// Interpret the WGSL escape sequences in the body of a string literal,
+/// producing the actual sequence of characters the literal denotes.
+///
+/// The WGSL lexer captures string literal contents verbatim (escapes are *not*
+/// decoded), so a literal such as `"a\nb"` is stored as the four characters
+/// `a`, `\`, `n`, `b`. Most consumers of a string literal — notably the
+/// `debugPrintf` format string — need the *decoded* value (`a`, LF, `b`), so we
+/// decode it here and reject unknown escapes.
+fn unescape_string_literal(s: &str) -> core::result::Result<String, &'static str> {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('\\') => out.push('\\'),
+            Some('"') => out.push('"'),
+            Some('\'') => out.push('\''),
+            Some('0') => out.push('\0'),
+            Some(other) => return Err(unknown_escape(other)),
+            None => return Err("string literal ends with a lone backslash"),
+        }
+    }
+    Ok(out)
+}
+
+/// `&'static str` description for an unrecognized escape character.
+const fn unknown_escape(_c: char) -> &'static str {
+    "invalid escape character in string literal"
+}
+
 /// Resolves the inner type of a given expression.
 ///
 /// Expects a &mut [`ExpressionContext`] and a [`Handle<Expression>`].
@@ -4008,7 +4044,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                     // extract the format string
                     let format_handle = arguments[0];
                     let format = match ctx.ast_expressions[format_handle] {
-                        ast::Expression::String(s) => s.to_string(),
+                        ast::Expression::String(s) => {
+                            let span = ctx.ast_expressions.get_span(format_handle);
+                            unescape_string_literal(s).map_err(|description| {
+                                Box::new(Error::InvalidStringLiteral { span, description })
+                            })?
+                        }
                         _ => {
                             return Err(Box::new(Error::ExpectedStringLiteral {
                                 span: ctx.ast_expressions.get_span(format_handle),

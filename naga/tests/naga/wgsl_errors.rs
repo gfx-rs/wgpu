@@ -6180,6 +6180,37 @@ fn main() {{
     }
 }
 
+#[test]
+fn debug_printf_accepts_escape_sequences() {
+    // The format string is captured verbatim by the lexer, so escape sequences
+    // like `\n`, `\t`, `\\` and `\"` must be decoded when lowering into the IR.
+    // A decoded control character must not break parsing/validation.
+    no_validation_error(
+        r#"enable wgpu_debug_printf;
+
+@compute @workgroup_size(1)
+fn main() {
+    debugPrintf("line1\nline2\t%u\\", 1u);
+}
+"#,
+        Capabilities::DEBUG_PRINTF,
+    );
+}
+
+#[test]
+fn debug_printf_rejects_unknown_escape_sequence() {
+    check_error_matches(
+        r#"enable wgpu_debug_printf;
+
+@compute @workgroup_size(1)
+fn main() {
+    debugPrintf("bad \q escape %u", 1u);
+}
+"#,
+        "invalid escape character in string literal",
+    );
+}
+
 /// Checks that every ray tracing pipeline binding in naga is invalid in other stages.
 #[test]
 fn check_ray_tracing_pipeline_bindings() {
