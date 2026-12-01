@@ -56,7 +56,10 @@ enum Kind {
 const SEQUENCES: &[&[Op]] = &[
     &[Pipeline, Group],
     &[Group, Pipeline],
+    &[Pipeline, Clear, Group],
+    &[Pipeline, Group, Clear, Group],
     &[Group, Clear, Pipeline, Group],
+    &[Pipeline, Clear, Clear, Group],
 ];
 
 fn check(device: &Device, expected_error: Option<&str>, finish: impl FnOnce()) {
