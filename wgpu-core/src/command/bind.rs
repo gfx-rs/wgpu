@@ -328,6 +328,16 @@ impl EntryPayload {
         self.late_buffer_bindings.clear();
         self.late_bindings_effective_count = 0;
     }
+
+    fn clear_group(&mut self) {
+        self.group = None;
+        self.dynamic_offsets.clear();
+        self.late_buffer_bindings
+            .truncate(self.late_bindings_effective_count);
+        for late_binding in self.late_buffer_bindings.iter_mut() {
+            late_binding.bound_size = 0;
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -424,7 +434,7 @@ impl Binder {
     }
 
     pub(super) fn clear_group(&mut self, index: usize) {
-        self.payloads[index].reset();
+        self.payloads[index].clear_group();
         self.manager.clear(index);
     }
 
