@@ -16,7 +16,7 @@ use crate::{
 
 use super::{
     Action, TraceBindGroupDescriptor, TraceComputePipelineDescriptor,
-    TraceGeneralRenderPipelineDescriptor, FILE_NAME,
+    TraceGeneralRenderPipelineDescriptor, FILE_NAME, RECORD_SEPARATOR,
 };
 
 pub(crate) fn new_render_bundle_encoder_descriptor(
@@ -52,14 +52,15 @@ pub trait Trace: Any + Send + Sync {
 
 /// Records a trace into a directory.
 ///
-/// Each action is written to [`FILE_NAME`] on its own line, so a trace that
-/// is cut short (for example, because the traced program crashed) can still be
-/// replayed up to its last complete action. A comment is written as the last line
-/// when the trace is dropped, to show that the file was closed cleanly.
+/// Each action is written to [`FILE_NAME`] followed by a [`RECORD_SEPARATOR`], so a
+/// trace that is cut short (for example, because the traced program crashed) can
+/// still be replayed up to its last complete action. A comment is written as the
+/// last line when the trace is dropped, to show that the file was closed cleanly.
 #[derive(Debug)]
 pub struct DiskTrace {
     path: std::path::PathBuf,
     file: std::fs::File,
+    config: ron::ser::PrettyConfig,
     data_id: usize,
 }
 
@@ -70,6 +71,7 @@ impl DiskTrace {
         Ok(Self {
             path,
             file,
+            config: ron::ser::PrettyConfig::default(),
             data_id: 0,
         })
     }
@@ -99,10 +101,9 @@ impl Trace for DiskTrace {
     where
         for<'a> Action<'a, PointerReferences>: serde::Serialize,
     {
-        // Compact RON never contains a newline, so each action is one line.
-        match ron::ser::to_string(&action) {
+        match ron::ser::to_string_pretty(&action, self.config.clone()) {
             Ok(string) => {
-                let _ = writeln!(self.file, "{string}");
+                let _ = writeln!(self.file, "{string}\n{RECORD_SEPARATOR}");
             }
             Err(e) => {
                 log::warn!("RON serialization failure: {e:?}");

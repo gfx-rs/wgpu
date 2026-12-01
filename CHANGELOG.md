@@ -327,7 +327,7 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - Fix a panic on Metal and DX12, and a Vulkan validation error, when `set_immediates` writes past the immediate size of the current pipeline layout, including layouts with no immediates. Fix a DX12 panic when a pipeline layout has immediates that are never set. By @cwfitzgerald in [#10903](https://github.com/gfx-rs/wgpu/pull/10903).
 - Make `wgpu-core` build with `--no-default-features` by fixing the logic in `wgpu_core::lock`. By @jimblandy in [#10972](https://github.com/gfx-rs/wgpu/pull/10972).
 - Fix the start state of a texture subresource that a pass uses for the first time in a command buffer that already uses other subresources of the same texture. If the pass used the subresource in two ways, the subresource began the submission in the wrong state. By @cwfitzgerald in [#10212](https://github.com/gfx-rs/wgpu/pull/10212).
-- API traces are now written with one action per line, so the player can replay a trace that was cut short (for example, because the traced program crashed) up to its last complete action, instead of failing on the missing closing `]`. Traces recorded in the old format can no longer be played. By @vatsanbalaji-ossagent in [#10831](https://github.com/gfx-rs/wgpu/pull/10831).
+- The trace format has changed and now ends each action with an ASCII record separator character (`0x1E`), so the player can replay a trace that was cut short (for example, because the traced program crashed) up to its last complete action, instead of failing on the missing closing `]`. By @vatsanbalaji-ossagent in [#10831](https://github.com/gfx-rs/wgpu/pull/10831).
 
 #### naga
 

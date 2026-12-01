@@ -136,11 +136,12 @@ cd player
 cargo run --features winit -- <trace_folder_path>
 ```
 
-The trace is written with one action per line, so if the program crashed or
-was interrupted in the midst of recording, the player still replays the trace
-up to the last action that was completely written. A finished trace ends with
-an `// End of trace` comment. Lines starting with `//` are ignored by the player,
-so you can use them to annotate a trace.
+Each action in the trace is followed by an ASCII record separator character
+(`0x1E`) on its own line, so if the program crashed or was interrupted in the
+midst of recording, the player still replays the trace up to the last action
+that was completely written. Keep these separators when editing a trace by hand.
+A finished trace ends with an `// End of trace` comment, and you can use RON
+comments to annotate a trace.
 
 ### Running in Gecko
 
