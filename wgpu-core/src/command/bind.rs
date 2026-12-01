@@ -316,8 +316,8 @@ struct EntryPayload {
     group: Option<Arc<BindGroup>>,
     dynamic_offsets: Vec<wgt::DynamicOffset>,
     late_buffer_bindings: Vec<LateBufferBinding>,
-    /// Since `LateBufferBinding` may contain information about the bindings
-    /// not used by the pipeline, we need to know when to stop validating.
+    /// Since `late_buffer_bindings` may contain information about the bindings not used by the
+    /// pipeline, we need to know when to stop validating.
     late_bindings_effective_count: usize,
 }
 
