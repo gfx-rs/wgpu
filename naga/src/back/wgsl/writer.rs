@@ -22,6 +22,29 @@ use crate::{
 /// Shorthand result used internally by the backend
 type BackendResult = Result<(), Error>;
 
+/// Write `s` to `out` as the body of a WGSL string literal (without the
+/// surrounding quotes), escaping any characters that would otherwise terminate
+/// the literal or be misinterpreted.
+///
+/// The WGSL front-end decodes escape sequences when lowering a `debugPrintf`
+/// format string into the IR, so the IR string may contain literal control
+/// characters (e.g. a real newline). This re-encodes them so the emitted WGSL
+/// round-trips back to the same IR value.
+fn write_escaped_string(out: &mut impl Write, s: &str) -> BackendResult {
+    for c in s.chars() {
+        match c {
+            '"' => out.write_str("\\\"")?,
+            '\\' => out.write_str("\\\\")?,
+            '\n' => out.write_str("\\n")?,
+            '\r' => out.write_str("\\r")?,
+            '\t' => out.write_str("\\t")?,
+            '\0' => out.write_str("\\0")?,
+            _ => write!(out, "{c}")?,
+        }
+    }
+    Ok(())
+}
+
 /// WGSL [attribute](https://gpuweb.github.io/gpuweb/wgsl/#attributes)
 enum Attribute {
     Binding(u32),
@@ -1341,7 +1364,9 @@ impl<W: Write> Writer<W> {
                 ref format,
                 ref arguments,
             } => {
-                write!(self.out, "{level}debugPrintf(\"{}\"", format)?;
+                write!(self.out, "{level}debugPrintf(\"")?;
+                write_escaped_string(&mut self.out, format)?;
+                write!(self.out, "\"")?;
                 for &arg in arguments {
                     write!(self.out, ", ")?;
                     self.write_expr(module, arg, func_ctx)?;
