@@ -33,7 +33,9 @@ CLL = "CLL"
 
 # Usernames
 Healthire = "Healthire"
+Isse = "Isse"
 REASY = "REASY"
+canva = "canva"
 
 [type.rust.extend-identifiers]
 ANDed = "ANDed"

@@ -369,6 +369,9 @@ impl Display for TypeContext<'_> {
                 }
                 write!(out, "{}", super::ray::metal_intersector_ty())
             }
+            crate::TypeInner::HitObject => {
+                unimplemented!("metal does not support ray tracing invocation reordering")
+            }
             crate::TypeInner::BindingArray { base, .. } => {
                 let base_inner = &self.gctx.types[base].inner;
                 let base_tyname = Self {
@@ -630,6 +633,55 @@ impl crate::Scalar {
     }
 }
 
+/// Returns `true` if `binding` is the depth that a fragment shader writes.
+const fn is_frag_depth(binding: Option<&crate::Binding>) -> bool {
+    matches!(
+        binding,
+        Some(crate::Binding::BuiltIn(crate::BuiltIn::FragDepth))
+    )
+}
+
+/// Returns `true` if the depth that a fragment shader writes is the only thing that
+/// `entry_point` returns.
+fn only_writes_frag_depth(module: &crate::ir::Module, entry_point: &crate::ir::EntryPoint) -> bool {
+    entry_point
+        .function
+        .result
+        .as_ref()
+        .is_some_and(|result| match module.types[result.ty].inner {
+            crate::TypeInner::Struct { ref members, .. } if result.binding.is_none() => members
+                .iter()
+                .all(|member| is_frag_depth(member.binding.as_ref())),
+            _ => is_frag_depth(result.binding.as_ref()),
+        })
+}
+
+/// Returns `true` if the depth that `entry_point` writes must be discarded.
+///
+/// MSL has no way to specify that depth is unchanged, and it does not allow functions that
+/// force early fragment tests to output depth. Discarding the depth has the same effect
+/// as either of those, and keeps early depth tests enabled.
+fn discards_frag_depth(entry_point: &crate::ir::EntryPoint) -> bool {
+    entry_point.stage == crate::ShaderStage::Fragment
+        && matches!(
+            entry_point.early_depth_test,
+            Some(
+                crate::EarlyDepthTest::Force
+                    | crate::EarlyDepthTest::Allow {
+                        conservative: crate::ConservativeDepth::Unchanged
+                    }
+            )
+        )
+}
+
+/// Returns `true` if `entry_point` has nothing to return once its depth is discarded.
+fn only_writes_discarded_depth(
+    module: &crate::ir::Module,
+    entry_point: &crate::ir::EntryPoint,
+) -> bool {
+    discards_frag_depth(entry_point) && only_writes_frag_depth(module, entry_point)
+}
+
 const fn separate(need_separator: bool) -> &'static str {
     if need_separator {
         ","
@@ -737,6 +789,7 @@ impl crate::Type {
             | Ti::Sampler { .. }
             | Ti::AccelerationStructure { .. }
             | Ti::RayQuery { .. }
+            | Ti::HitObject
             | Ti::BindingArray { .. } => false,
         }
     }
@@ -2151,6 +2204,72 @@ impl<W: Write> Writer<W> {
         Ok(())
     }
 
+    /// Write a polyfill for [`Statement::SubgroupBallotFindBit`], since MSL has no
+    /// built-in for it: a chain of ternaries over the already-evaluated ballot
+    /// `words` (`words[0..4]` is `x, y, z, w`). `priority` counts up from 0 (the
+    /// lowest-priority word, used as the fallback base case) to 3 (the
+    /// highest-priority word, checked first: `x` for LSB, `w` for MSB), each
+    /// overriding the lower-priority result when that word has any bit set.
+    ///
+    /// [`Statement::SubgroupBallotFindBit`]: crate::Statement::SubgroupBallotFindBit
+    fn put_ballot_find_bit(
+        &mut self,
+        words: &[String; 4],
+        order: crate::BallotFindBitOrder,
+        priority: u32,
+    ) -> BackendResult {
+        let (word_index, base) = match (order, priority) {
+            (crate::BallotFindBitOrder::Lsb, 0) => (3, 96),
+            (crate::BallotFindBitOrder::Lsb, 1) => (2, 64),
+            (crate::BallotFindBitOrder::Lsb, 2) => (1, 32),
+            (crate::BallotFindBitOrder::Lsb, 3) => (0, 0),
+            (crate::BallotFindBitOrder::Msb, 0) => (0, 0),
+            (crate::BallotFindBitOrder::Msb, 1) => (1, 32),
+            (crate::BallotFindBitOrder::Msb, 2) => (2, 64),
+            (crate::BallotFindBitOrder::Msb, 3) => (3, 96),
+            (_, _) => unreachable!(),
+        };
+        let word = &words[word_index];
+
+        if priority == 0 {
+            self.put_ballot_find_bit_value(order, word, base)?;
+        } else {
+            write!(self.out, "({word} != 0u ? ")?;
+            self.put_ballot_find_bit_value(order, word, base)?;
+            write!(self.out, " : ")?;
+            self.put_ballot_find_bit(words, order, priority - 1)?;
+            write!(self.out, ")")?;
+        }
+        Ok(())
+    }
+
+    /// Write the least/most significant set bit of an already-evaluated `u32`
+    /// ballot word, offset by that word's base invocation index. Mirrors the
+    /// `Mf::FirstTrailingBit`/`Mf::FirstLeadingBit` formulas above, specialized
+    /// for a known-unsigned 32-bit scalar. Used by [`Self::put_ballot_find_bit`].
+    fn put_ballot_find_bit_value(
+        &mut self,
+        order: crate::BallotFindBitOrder,
+        word: &str,
+        base: u32,
+    ) -> BackendResult {
+        match order {
+            crate::BallotFindBitOrder::Lsb => {
+                write!(self.out, "((({NAMESPACE}::ctz({word}) + 1) % 33) - 1)")?;
+            }
+            crate::BallotFindBitOrder::Msb => {
+                write!(
+                    self.out,
+                    "{NAMESPACE}::select(31 - {NAMESPACE}::clz({word}), uint(-1), {word} == 0)"
+                )?;
+            }
+        }
+        if base != 0 {
+            write!(self.out, " + {base}u")?;
+        }
+        Ok(())
+    }
+
     /// Emit code for the expression `expr_handle`.
     ///
     /// The `is_scoped` argument is true if the surrounding operators have the
@@ -2995,60 +3114,40 @@ impl<W: Write> Writer<W> {
                     }
                 }
             }
-            crate::Expression::As {
-                expr,
-                kind,
-                convert,
-            } => match *context.resolve_type(expr) {
+            crate::Expression::As { expr, target } => match *context.resolve_type(expr) {
                 crate::TypeInner::Scalar(src) | crate::TypeInner::Vector { scalar: src, .. } => {
                     if src.kind == crate::ScalarKind::Float
-                        && (kind == crate::ScalarKind::Sint || kind == crate::ScalarKind::Uint)
-                        && convert.is_some()
+                        && (target.kind == crate::ScalarKind::Sint
+                            || target.kind == crate::ScalarKind::Uint)
                     {
                         // Use helper functions for float to int casts in order to avoid
                         // undefined behaviour when value is out of range for the target
                         // type.
-                        let fun_name = match (kind, convert) {
-                            (crate::ScalarKind::Sint, Some(4)) => F2I32_FUNCTION,
-                            (crate::ScalarKind::Uint, Some(4)) => F2U32_FUNCTION,
-                            (crate::ScalarKind::Sint, Some(8)) => F2I64_FUNCTION,
-                            (crate::ScalarKind::Uint, Some(8)) => F2U64_FUNCTION,
+                        let fun_name = match (target.kind, target.width) {
+                            (crate::ScalarKind::Sint, 4) => F2I32_FUNCTION,
+                            (crate::ScalarKind::Uint, 4) => F2U32_FUNCTION,
+                            (crate::ScalarKind::Sint, 8) => F2I64_FUNCTION,
+                            (crate::ScalarKind::Uint, 8) => F2U64_FUNCTION,
                             _ => unreachable!(),
                         };
                         write!(self.out, "{fun_name}(")?;
                         self.put_expression(expr, context, true)?;
                         write!(self.out, ")")?;
                     } else {
-                        let target_scalar = crate::Scalar {
-                            kind,
-                            width: convert.unwrap_or(src.width),
-                        };
-                        let op = match convert {
-                            Some(_) => "static_cast",
-                            None => "as_type",
-                        };
-                        write!(self.out, "{op}<")?;
+                        write!(self.out, "static_cast<")?;
                         match *context.resolve_type(expr) {
                             crate::TypeInner::Vector { size, .. } => {
-                                put_numeric_type(&mut self.out, target_scalar, &[size])?
+                                put_numeric_type(&mut self.out, target, &[size])?
                             }
-                            _ => put_numeric_type(&mut self.out, target_scalar, &[])?,
+                            _ => put_numeric_type(&mut self.out, target, &[])?,
                         };
                         write!(self.out, ">(")?;
                         self.put_expression(expr, context, true)?;
                         write!(self.out, ")")?;
                     }
                 }
-                crate::TypeInner::Matrix {
-                    columns,
-                    rows,
-                    scalar,
-                } => {
-                    let target_scalar = crate::Scalar {
-                        kind,
-                        width: convert.unwrap_or(scalar.width),
-                    };
-                    put_numeric_type(&mut self.out, target_scalar, &[rows, columns])?;
+                crate::TypeInner::Matrix { columns, rows, .. } => {
+                    put_numeric_type(&mut self.out, target, &[rows, columns])?;
                     write!(self.out, "(")?;
                     self.put_expression(expr, context, true)?;
                     write!(self.out, ")")?;
@@ -3059,6 +3158,30 @@ impl<W: Write> Writer<W> {
                     )))
                 }
             },
+            crate::Expression::Bitcast { expr, ty } => {
+                write!(self.out, "as_type<")?;
+                match context.module.types[ty].inner {
+                    crate::TypeInner::Scalar(scalar) => {
+                        put_numeric_type(&mut self.out, scalar, &[])?
+                    }
+                    crate::TypeInner::Vector { size, scalar } => {
+                        put_numeric_type(&mut self.out, scalar, &[size])?
+                    }
+                    ref other => {
+                        return Err(Error::GenericValidation(format!(
+                            "Unsupported type for Bitcast: {other:?}"
+                        )))
+                    }
+                }
+                write!(self.out, ">(")?;
+                self.put_wrapped_expression_for_packed_vec3_access(
+                    expr,
+                    context,
+                    true,
+                    &Self::put_expression,
+                )?;
+                write!(self.out, ")")?;
+            }
             // These have no inline form, so they are only ever read through
             // the temporary the statement that produced them stored them in,
             // which one of the two tables above names. The one place that is
@@ -3090,7 +3213,8 @@ impl<W: Write> Writer<W> {
                     write!(self.out, ")")?;
                 }
             }
-            crate::Expression::RayQueryVertexPositions { .. } => {
+            crate::Expression::RayQueryVertexPositions { .. }
+            | crate::Expression::HitObjectQuery { .. } => {
                 unimplemented!()
             }
             crate::Expression::RayQueryGetIntersection { query, committed } => {
@@ -3661,6 +3785,15 @@ impl<W: Write> Writer<W> {
         result_struct: Option<&str>,
         context: &ExpressionContext,
     ) -> BackendResult {
+        let entry_point = match context.origin {
+            FunctionOrigin::EntryPoint(index) => Some(&context.module.entry_points[index as usize]),
+            FunctionOrigin::Handle(_) => None,
+        };
+        if entry_point.is_some_and(|ep| only_writes_discarded_depth(context.module, ep)) {
+            writeln!(self.out, "{level}return;")?;
+            return Ok(());
+        }
+
         match result_struct {
             Some(struct_name) => {
                 let mut has_point_size = false;
@@ -3683,6 +3816,12 @@ impl<W: Write> Writer<W> {
                                 if !context.pipeline_options.allow_and_force_point_size {
                                     continue;
                                 }
+                            }
+
+                            if entry_point.is_some_and(discards_frag_depth)
+                                && is_frag_depth(member.binding.as_ref())
+                            {
+                                continue;
                             }
 
                             let comma = if is_first { "" } else { "," };
@@ -4435,16 +4574,18 @@ impl<W: Write> Writer<W> {
                 crate::Statement::SubgroupBallot { result, predicate } => {
                     write!(self.out, "{level}")?;
                     self.write_result_assignment(result, &context.expression)?;
+                    // `simd_ballot` holds one bit per lane, and SIMD groups can be 64 lanes wide
+                    // (AMD GPUs). Lanes 32..63 go in the second component, as WGSL expects.
                     write!(
                         self.out,
-                        "{NAMESPACE}::uint4((uint64_t){NAMESPACE}::simd_ballot("
+                        "{NAMESPACE}::uint4(as_type<{NAMESPACE}::uint2>((uint64_t){NAMESPACE}::simd_ballot("
                     )?;
                     if let Some(predicate) = predicate {
                         self.put_expression(predicate, &context.expression, true)?;
                     } else {
                         write!(self.out, "true")?;
                     }
-                    writeln!(self.out, "), 0, 0, 0);")?;
+                    writeln!(self.out, ")), 0, 0);")?;
                 }
                 crate::Statement::SubgroupCollectiveOperation {
                     op,
@@ -4565,6 +4706,30 @@ impl<W: Write> Writer<W> {
                     }
                     writeln!(self.out, ");")?;
                 }
+                crate::Statement::SubgroupBallotFindBit {
+                    order,
+                    argument,
+                    result,
+                } => {
+                    // Evaluate each ballot word once into a local, rather
+                    // than repeatedly writing `argument.x`/`.y`/`.z`/`.w` in
+                    // the ternary chain below.
+                    const COMPONENTS: [char; 4] = ['x', 'y', 'z', 'w'];
+                    let mut words: [String; 4] = core::array::from_fn(|_| String::new());
+                    for (word, &component) in words.iter_mut().zip(&COMPONENTS) {
+                        write!(self.out, "{level}uint ")?;
+                        let name = self.namer.call("");
+                        write!(self.out, "{name} = ")?;
+                        self.put_expression(argument, &context.expression, true)?;
+                        writeln!(self.out, ".{component};")?;
+                        *word = name;
+                    }
+
+                    write!(self.out, "{level}")?;
+                    self.write_result_assignment(result, &context.expression)?;
+                    self.put_ballot_find_bit(&words, order, 3)?;
+                    writeln!(self.out, ";")?;
+                }
                 crate::Statement::CooperativeStore { target, ref data } => {
                     write!(self.out, "{level}simdgroup_store(")?;
                     self.put_expression(target, &context.expression, true)?;
@@ -4587,7 +4752,9 @@ impl<W: Write> Writer<W> {
                     }
                     writeln!(self.out, ");")?;
                 }
-                crate::Statement::RayPipelineFunction(_) => unreachable!(),
+                crate::Statement::RayPipelineFunction(_) | crate::Statement::HitObject { .. } => {
+                    unreachable!()
+                }
                 crate::Statement::DebugPrintf {
                     ref format,
                     ref arguments,
@@ -6122,9 +6289,11 @@ template <typename A>
                     "{type_name} {DIV_FUNCTION}({type_name} lhs, {type_name} rhs) {{"
                 )?;
                 let level = back::Level(1);
-                // Sub-32-bit types need typed literal wrappers (e.g. `short(1)`)
-                // to avoid ambiguous metal::select overloads. For >= 32-bit,
-                // bare literals like `1`, `-1`, `0` are unambiguous.
+                // The literal operands of `metal::select` must have the same
+                // scalar type as `rhs`, otherwise the call is ambiguous.
+                // Sub-32-bit types need typed literal wrappers (e.g.
+                // `short(1)`), and 64-bit types need suffixed literals (e.g.
+                // `1L` / `1uL`). Bare `1` / `1u` are only correct for 32-bit.
                 let (lp, rp) = if scalar.width < 4 {
                     (format!("{type_name}("), ")".to_string())
                 } else {
@@ -6132,10 +6301,10 @@ template <typename A>
                 };
                 match scalar.kind {
                     crate::ScalarKind::Sint => {
-                        let min_val = match scalar.width {
-                            2 => crate::Literal::I16(i16::MIN),
-                            4 => crate::Literal::I32(i32::MIN),
-                            8 => crate::Literal::I64(i64::MIN),
+                        let (min_val, suffix) = match scalar.width {
+                            2 => (crate::Literal::I16(i16::MIN), ""),
+                            4 => (crate::Literal::I32(i32::MIN), ""),
+                            8 => (crate::Literal::I64(i64::MIN), "L"),
                             _ => {
                                 return Err(Error::GenericValidation(format!(
                                     "Unexpected width for scalar {scalar:?}"
@@ -6144,13 +6313,20 @@ template <typename A>
                         };
                         write!(
                             self.out,
-                            "{level}return lhs / metal::select(rhs, {lp}1{rp}, (lhs == "
+                            "{level}return lhs / metal::select(rhs, {lp}1{suffix}{rp}, (lhs == "
                         )?;
                         self.put_literal(min_val)?;
-                        writeln!(self.out, " & rhs == {lp}-1{rp}) | (rhs == {lp}0{rp}));")?
+                        writeln!(
+                            self.out,
+                            " & rhs == {lp}-1{suffix}{rp}) | (rhs == {lp}0{suffix}{rp}));"
+                        )?
                     }
                     crate::ScalarKind::Uint => {
-                        let suffix = if scalar.width < 4 { "" } else { "u" };
+                        let suffix = match scalar.width {
+                            8 => "uL",
+                            4 => "u",
+                            _ => "",
+                        };
                         writeln!(
                             self.out,
                             "{level}return lhs / metal::select(rhs, {lp}1{suffix}{rp}, rhs == {lp}0{suffix}{rp});"
@@ -6212,6 +6388,9 @@ template <typename A>
                     "{type_name} {MOD_FUNCTION}({type_name} lhs, {type_name} rhs) {{"
                 )?;
                 let level = back::Level(1);
+                // See the corresponding comment in the `Divide` arm above:
+                // `metal::select` literal operands must match `rhs`'s scalar
+                // type exactly to avoid overload ambiguity.
                 let (lp, rp) = if scalar.width < 4 {
                     (format!("{type_name}("), ")".to_string())
                 } else {
@@ -6219,10 +6398,10 @@ template <typename A>
                 };
                 match scalar.kind {
                     crate::ScalarKind::Sint => {
-                        let min_val = match scalar.width {
-                            2 => crate::Literal::I16(i16::MIN),
-                            4 => crate::Literal::I32(i32::MIN),
-                            8 => crate::Literal::I64(i64::MIN),
+                        let (min_val, suffix) = match scalar.width {
+                            2 => (crate::Literal::I16(i16::MIN), ""),
+                            4 => (crate::Literal::I32(i32::MIN), ""),
+                            8 => (crate::Literal::I64(i64::MIN), "L"),
                             _ => {
                                 return Err(Error::GenericValidation(format!(
                                     "Unexpected width for scalar {scalar:?}"
@@ -6231,14 +6410,21 @@ template <typename A>
                         };
                         write!(
                             self.out,
-                            "{level}{rhs_type_name} divisor = metal::select(rhs, {lp}1{rp}, (lhs == "
+                            "{level}{rhs_type_name} divisor = metal::select(rhs, {lp}1{suffix}{rp}, (lhs == "
                         )?;
                         self.put_literal(min_val)?;
-                        writeln!(self.out, " & rhs == {lp}-1{rp}) | (rhs == {lp}0{rp}));")?;
+                        writeln!(
+                            self.out,
+                            " & rhs == {lp}-1{suffix}{rp}) | (rhs == {lp}0{suffix}{rp}));"
+                        )?;
                         writeln!(self.out, "{level}return lhs - (lhs / divisor) * divisor;")?
                     }
                     crate::ScalarKind::Uint => {
-                        let suffix = if scalar.width < 4 { "" } else { "u" };
+                        let suffix = match scalar.width {
+                            8 => "uL",
+                            4 => "u",
+                            _ => "",
+                        };
                         writeln!(
                             self.out,
                             "{level}return lhs % metal::select(rhs, {lp}1{suffix}{rp}, rhs == {lp}0{suffix}{rp});"
@@ -6388,8 +6574,7 @@ template <typename A>
         module: &crate::Module,
         func_ctx: &back::FunctionCtx,
         expr: Handle<crate::Expression>,
-        kind: crate::ScalarKind,
-        convert: Option<crate::Bytes>,
+        dst_scalar: crate::Scalar,
     ) -> BackendResult {
         // Avoid undefined behaviour when casting from a float to integer
         // when the value is out of range for the target type. Additionally
@@ -6402,13 +6587,9 @@ template <typename A>
         //   truncate(X) and also exactly representable in the original
         //   floating point type.
         let src_ty = func_ctx.resolve_type(expr, &module.types);
-        let Some(width) = convert else {
-            return Ok(());
-        };
         let Some((vector_size, src_scalar)) = src_ty.vector_size_and_scalar() else {
             return Ok(());
         };
-        let dst_scalar = crate::Scalar { kind, width };
         if src_scalar.kind != crate::ScalarKind::Float
             || (dst_scalar.kind != crate::ScalarKind::Sint
                 && dst_scalar.kind != crate::ScalarKind::Uint)
@@ -6905,12 +7086,8 @@ template <typename A>
                 } => {
                     self.write_wrapped_math_function(module, func_ctx, fun, arg, arg1, arg2, arg3)?;
                 }
-                crate::Expression::As {
-                    expr,
-                    kind,
-                    convert,
-                } => {
-                    self.write_wrapped_cast(module, func_ctx, expr, kind, convert)?;
+                crate::Expression::As { expr, target } => {
+                    self.write_wrapped_cast(module, func_ctx, expr, target)?;
                 }
                 crate::Expression::ImageLoad {
                     image,
@@ -7523,7 +7700,10 @@ template <typename A>
             let stage_out_name = self.namer.call(&format!("{fun_name}Output"));
             let result_member_name = self.namer.call("member");
             let result_type_name = match fun.result {
-                Some(ref result) if ep.stage != crate::ShaderStage::Task => {
+                Some(ref result)
+                    if ep.stage != crate::ShaderStage::Task
+                        && !only_writes_discarded_depth(module, ep) =>
+                {
                     let mut result_members = Vec::new();
                     if let crate::TypeInner::Struct { ref members, .. } =
                         module.types[result.ty].inner
@@ -7564,6 +7744,10 @@ template <typename A>
                             }
                         }
 
+                        if discards_frag_depth(ep) && is_frag_depth(Some(binding)) {
+                            continue;
+                        }
+
                         let array_len = match module.types[ty].inner {
                             crate::TypeInner::Array {
                                 size: crate::ArraySize::Constant(size),
@@ -7571,7 +7755,16 @@ template <typename A>
                             } => Some(size),
                             _ => None,
                         };
-                        let resolved = options.resolve_local_binding(binding, out_mode)?;
+                        let resolved = match (
+                            options.resolve_local_binding(binding, out_mode)?,
+                            ep.early_depth_test,
+                        ) {
+                            (
+                                super::ResolvedBinding::BuiltIn(crate::BuiltIn::FragDepth),
+                                Some(crate::EarlyDepthTest::Allow { conservative }),
+                            ) => super::ResolvedBinding::ConservativeDepth(conservative),
+                            (resolved, _) => resolved,
+                        };
                         write!(self.out, "{}{} {}", back::INDENT, ty_name, name)?;
                         resolved.try_fmt(&mut self.out)?;
                         if let Some(array_len) = array_len {
@@ -7656,6 +7849,17 @@ template <typename A>
                     self.out,
                     "[[max_total_threads_per_threadgroup({total_threads})]] "
                 )?;
+            }
+
+            if ep.stage == crate::ShaderStage::Fragment
+                && ep.early_depth_test == Some(crate::EarlyDepthTest::Force)
+            {
+                if options.lang_version < (1, 2) {
+                    return Err(Error::UnsupportedAttribute(
+                        "early_fragment_tests".to_string(),
+                    ));
+                }
+                write!(self.out, "[[early_fragment_tests]] ")?;
             }
 
             // Write the entry point function's name, and begin its argument list.

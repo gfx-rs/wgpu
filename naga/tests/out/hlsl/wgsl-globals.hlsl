@@ -95,6 +95,7 @@ void test_msl_packed_vec3_()
     float3 l0_ = data.v3_;
     float2 l1_ = data.v3_.zx;
     test_msl_packed_vec3_as_arg(data.v3_);
+    uint3 bc = asuint(data.v3_);
     float3 mvm0_ = mul(ZeroValuefloat3x3(), data.v3_);
     float3 mvm1_ = mul(data.v3_, ZeroValuefloat3x3());
     float3 svm0_ = (data.v3_ * 2.0);
@@ -112,8 +113,12 @@ uint NagaBufferLength(ByteAddressBuffer buffer)
 [numthreads(1, 1, 1)]
 void main(uint local_invocation_index : SV_GroupIndex)
 {
+    [loop]
+    for (uint zero_flat_index = local_invocation_index; zero_flat_index < 10u; zero_flat_index += 1u) {
+        uint zero_index = zero_flat_index;
+        wg[zero_index] = (float)0;
+    }
     if (local_invocation_index == 0) {
-        wg = (float[10])0;
         at_1 = (uint)0;
     }
     GroupMemoryBarrierWithGroupSync();
