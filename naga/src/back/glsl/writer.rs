@@ -1259,7 +1259,7 @@ impl<'a, W: Write> Writer<'a, W> {
 
         // Write the function name and open parentheses for the argument list
         if let back::FunctionType::Function(handle) = ctx.ty {
-            write!(self.out, " {}(", &self.names[&NameKey::Function(handle)])?;
+            write!(self.out, " {}(", self.names[&NameKey::Function(handle)])?;
         } else {
             write!(self.out, " main(")?;
         }
