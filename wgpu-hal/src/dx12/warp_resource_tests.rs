@@ -284,7 +284,10 @@ fn assert_native_rejection<T: core::fmt::Debug>(
         let message = panic
             .downcast_ref::<alloc::string::String>()
             .expect("formatted DXGI panic");
-        assert!(message.starts_with(description), "{message}");
+        let error = message
+            .strip_prefix(description)
+            .expect("resource creation panic");
+        assert!(!error.starts_with(" Device lost ("), "{message}");
     }
 }
 
