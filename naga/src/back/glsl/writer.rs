@@ -133,8 +133,6 @@ impl<'a, W: Write> Writer<'a, W> {
         // We use `writeln!(self.out)` throughout the write to add newlines
         // to make the output more readable
 
-        let es = self.options.version.is_es();
-
         // Write the version (It must be the first thing or it isn't a valid glsl output)
         writeln!(self.out, "#version {}", self.options.version)?;
         // Write all the needed extensions
@@ -144,6 +142,8 @@ impl<'a, W: Write> Writer<'a, W> {
         // extensions to appear before being used, even though extensions are part of the
         // preprocessor not the processor ¯\_(ツ)_/¯
         self.features.write(self.options, &mut self.out)?;
+
+        let es = self.options.version.is_es();
 
         // glsl es requires a precision to be specified for floats and ints
         // TODO: Should this be user configurable?
@@ -203,8 +203,7 @@ impl<'a, W: Write> Writer<'a, W> {
 
         if self.entry_point.stage == ShaderStage::Vertex && self.options.version.is_webgl() {
             if let Some(multiview) = self.multiview.as_ref() {
-                writeln!(self.out, "layout(num_views = {multiview}) in;")?;
-                writeln!(self.out)?;
+                writeln!(self.out, "layout(num_views = {multiview}) in;\n")?;
             }
         }
 
@@ -264,13 +263,12 @@ impl<'a, W: Write> Writer<'a, W> {
                             (FREXP_FUNCTION, "frexp", other_type_name)
                         };
 
-                    writeln!(self.out)?;
                     if !self.options.version.supports_frexp_function()
                         && matches!(type_key, &crate::PredeclaredType::FrexpResult { .. })
                     {
                         writeln!(
                             self.out,
-                            "{struct_name} {defined_func_name}({arg_type_name} arg) {{
+                            "\n{struct_name} {defined_func_name}({arg_type_name} arg) {{
     {other_type_name} other = arg == {arg_type_name}(0) ? {other_type_name}(0) : {other_type_name}({arg_type_name}(1) + log2(arg));
     {arg_type_name} fract = arg * exp2({arg_type_name}(-other));
     return {struct_name}(fract, other);
@@ -279,7 +277,7 @@ impl<'a, W: Write> Writer<'a, W> {
                     } else {
                         writeln!(
                             self.out,
-                            "{struct_name} {defined_func_name}({arg_type_name} arg) {{
+                            "\n{struct_name} {defined_func_name}({arg_type_name} arg) {{
     {other_type_name} other;
     {arg_type_name} fract = {called_func_name}(arg, other);
     return {struct_name}(fract, other);
@@ -362,12 +360,11 @@ impl<'a, W: Write> Writer<'a, W> {
                             write!(self.out, "binding = {binding}")?;
                         }
                         if let Some((format, _)) = storage_format_access {
+                            if layout_binding.is_some() {
+                                write!(self.out, ",")?;
+                            }
                             let format_str = glsl_storage_format(format)?;
-                            let separator = match layout_binding {
-                                Some(_) => ",",
-                                None => "",
-                            };
-                            write!(self.out, "{separator}{format_str}")?;
+                            write!(self.out, "{format_str}")?;
                         }
                         write!(self.out, ") ")?;
                     }
@@ -389,10 +386,9 @@ impl<'a, W: Write> Writer<'a, W> {
                     // Finally write the name and end the global with a `;`
                     // The leading space is important
                     let global_name = self.get_global_name(handle, global);
-                    writeln!(self.out, " {global_name};")?;
-                    writeln!(self.out)?;
-
+                    let _ = writeln!(self.out, " {global_name};");
                     self.reflection_names_globals.insert(handle, global_name);
+                    writeln!(self.out)?;
                 }
                 // glsl has no concept of samplers so we just ignore it
                 TypeInner::Sampler { .. } => continue,
@@ -498,14 +494,17 @@ impl<'a, W: Write> Writer<'a, W> {
                 size: None,
                 scalar,
                 space: _,
-            } => write!(self.out, "{}", glsl_scalar(scalar)?.full)?,
+            } => self.out.write_str(glsl_scalar(scalar)?.full)?,
             // Vectors are just `gvecN` where `g` is the scalar prefix and `N` is the vector size
             TypeInner::Vector { size, scalar }
             | TypeInner::ValuePointer {
                 size: Some(size),
                 scalar,
                 space: _,
-            } => write!(self.out, "{}vec{}", glsl_scalar(scalar)?.prefix, size as u8)?,
+            } => {
+                self.out.write_str(glsl_scalar(scalar)?.prefix)?;
+                write!(self.out, "vec{}", size as u8)?;
+            }
             // Matrices are written with `gmatMxN` where `g` is the scalar prefix (only floats and
             // doubles are allowed), `M` is the columns count and `N` is the rows count
             //
@@ -515,13 +514,10 @@ impl<'a, W: Write> Writer<'a, W> {
                 columns,
                 rows,
                 scalar,
-            } => write!(
-                self.out,
-                "{}mat{}x{}",
-                glsl_scalar(scalar)?.prefix,
-                columns as u8,
-                rows as u8
-            )?,
+            } => {
+                self.out.write_str(glsl_scalar(scalar)?.prefix)?;
+                write!(self.out, "mat{}x{}", columns as u8, rows as u8)?;
+            }
             // GLSL arrays are written as `type name[size]`
             // Here we only write the size of the array i.e. `[size]`
             // Base `type` and `name` should be written outside
@@ -720,33 +716,24 @@ impl<'a, W: Write> Writer<'a, W> {
         }
 
         match global.space {
-            crate::AddressSpace::Private => {
+            crate::AddressSpace::Private
+            | crate::AddressSpace::WorkGroup
+            | crate::AddressSpace::Immediate => {
                 self.write_simple_global(handle, global)?;
             }
-            crate::AddressSpace::WorkGroup => {
-                self.write_simple_global(handle, global)?;
-            }
-            crate::AddressSpace::Immediate => {
-                self.write_simple_global(handle, global)?;
-            }
-            crate::AddressSpace::Uniform => {
-                self.write_interface_block(handle, global)?;
-            }
-            crate::AddressSpace::Storage { .. } => {
-                self.write_interface_block(handle, global)?;
-            }
-            crate::AddressSpace::TaskPayload => {
+            crate::AddressSpace::Uniform
+            | crate::AddressSpace::Storage { .. }
+            | crate::AddressSpace::TaskPayload => {
                 self.write_interface_block(handle, global)?;
             }
             // A global variable in the `Function` address space is a
             // contradiction in terms.
-            crate::AddressSpace::Function => unreachable!(),
+            crate::AddressSpace::Function
             // Textures and samplers are handled directly in `Writer::write`.
-            crate::AddressSpace::Handle => unreachable!(),
+            | crate::AddressSpace::Handle
             // ray tracing pipelines unsupported
-            crate::AddressSpace::RayPayload | crate::AddressSpace::IncomingRayPayload => {
-                unreachable!()
-            }
+            | crate::AddressSpace::RayPayload
+            | crate::AddressSpace::IncomingRayPayload => unreachable!(),
         }
 
         Ok(())
@@ -804,8 +791,9 @@ impl<'a, W: Write> Writer<'a, W> {
             self.block_id.generate(),
             self.entry_point.stage,
         );
-        write!(self.out, "{block_name} ")?;
+        write!(self.out, "{block_name}")?;
         self.reflection_names_globals.insert(handle, block_name);
+        write!(self.out, " ")?;
 
         match self.module.types[global.ty].inner {
             TypeInner::Struct { ref members, .. }
@@ -1196,7 +1184,7 @@ impl<'a, W: Write> Writer<'a, W> {
         }
 
         // Write the input/output qualifier.
-        write!(self.out, "{} ", if output { "out" } else { "in" })?;
+        self.out.write_str(if output { "out " } else { "in " })?;
 
         // Write the type
         // `write_type` adds no leading or trailing spaces
@@ -1270,83 +1258,79 @@ impl<'a, W: Write> Writer<'a, W> {
         }
 
         // Write the function name and open parentheses for the argument list
-        let function_name = match ctx.ty {
-            back::FunctionType::Function(handle) => &self.names[&NameKey::Function(handle)],
-            back::FunctionType::EntryPoint(_) => "main",
-        };
-        write!(self.out, " {function_name}(")?;
+        if let back::FunctionType::Function(handle) = ctx.ty {
+            write!(self.out, " {}(", &self.names[&NameKey::Function(handle)])?;
+        } else {
+            write!(self.out, " main(")?;
+        }
 
         // Write the comma separated argument list
         //
         // We need access to `Self` here so we use the reference passed to the closure as an
         // argument instead of capturing as that would cause a borrow checker error
-        let arguments = match ctx.ty {
-            back::FunctionType::EntryPoint(_) => &[][..],
-            back::FunctionType::Function(_) => &func.arguments,
-        };
-        let arguments: Vec<_> = arguments
-            .iter()
-            .enumerate()
-            .filter(|&(_, arg)| match self.module.types[arg.ty].inner {
-                TypeInner::Sampler { .. } => false,
-                _ => true,
-            })
-            .collect();
-        self.write_slice(&arguments, |this, _, &(i, arg)| {
-            // Write the argument type
-            match this.module.types[arg.ty].inner {
-                // We treat images separately because they might require
-                // writing the storage format
-                TypeInner::Image {
-                    dim,
-                    arrayed,
-                    class,
-                } => {
-                    // Write the storage format if needed
-                    if let TypeInner::Image {
-                        class: crate::ImageClass::Storage { format, .. },
-                        ..
-                    } = this.module.types[arg.ty].inner
-                    {
-                        write!(this.out, "layout({}) ", glsl_storage_format(format)?)?;
+        if matches!(ctx.ty, back::FunctionType::Function(_)) {
+            let arguments = func.arguments.iter().enumerate().filter(|&(_, arg)| {
+                match self.module.types[arg.ty].inner {
+                    TypeInner::Sampler { .. } => false,
+                    _ => true,
+                }
+            });
+            self.write_slice(arguments, |this, (i, arg)| {
+                // Write the argument type
+                match this.module.types[arg.ty].inner {
+                    // We treat images separately because they might require
+                    // writing the storage format
+                    TypeInner::Image {
+                        dim,
+                        arrayed,
+                        class,
+                    } => {
+                        // Write the storage format if needed
+                        if let TypeInner::Image {
+                            class: crate::ImageClass::Storage { format, .. },
+                            ..
+                        } = this.module.types[arg.ty].inner
+                        {
+                            write!(this.out, "layout({}) ", glsl_storage_format(format)?)?;
+                        }
+
+                        // write the type
+                        //
+                        // This is way we need the leading space because `write_image_type` doesn't add
+                        // any spaces at the beginning or end
+                        this.write_image_type(dim, arrayed, class)?;
                     }
+                    TypeInner::Pointer { base, .. } => {
+                        // write parameter qualifiers
+                        write!(this.out, "inout ")?;
+                        this.write_type(base)?;
+                    }
+                    // All other types are written by `write_type`
+                    _ => {
+                        this.write_type(arg.ty)?;
+                    }
+                }
 
-                    // write the type
-                    //
-                    // This is way we need the leading space because `write_image_type` doesn't add
-                    // any spaces at the beginning or end
-                    this.write_image_type(dim, arrayed, class)?;
-                }
-                TypeInner::Pointer { base, .. } => {
-                    // write parameter qualifiers
-                    write!(this.out, "inout ")?;
-                    this.write_type(base)?;
-                }
-                // All other types are written by `write_type`
-                _ => {
-                    this.write_type(arg.ty)?;
-                }
-            }
+                // Write the argument name
+                // The leading space is important
+                write!(this.out, " {}", this.names[&ctx.argument_key(i as u32)])?;
 
-            // Write the argument name
-            // The leading space is important
-            write!(this.out, " {}", this.names[&ctx.argument_key(i as u32)])?;
-
-            // Write array size
-            match this.module.types[arg.ty].inner {
-                TypeInner::Array { base, size, .. } => {
-                    this.write_array_size(base, size)?;
-                }
-                TypeInner::Pointer { base, .. } => {
-                    if let TypeInner::Array { base, size, .. } = this.module.types[base].inner {
+                // Write array size
+                match this.module.types[arg.ty].inner {
+                    TypeInner::Array { base, size, .. } => {
                         this.write_array_size(base, size)?;
                     }
+                    TypeInner::Pointer { base, .. } => {
+                        if let TypeInner::Array { base, size, .. } = this.module.types[base].inner {
+                            this.write_array_size(base, size)?;
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
-            }
 
-            Ok(())
-        })?;
+                Ok(())
+            })?;
+        }
 
         // Close the parentheses and open braces to start the function body
         writeln!(self.out, ") {{")?;
@@ -1364,23 +1348,23 @@ impl<'a, W: Write> Writer<'a, W> {
                 write!(self.out, "{}", back::INDENT)?;
                 self.write_type(arg.ty)?;
                 let name = &self.names[&NameKey::EntryPointArgument(ep_index, index as u32)];
-                write!(self.out, " {name}")?;
+                write!(self.out, " ")?;
+                self.out.write_str(name)?;
                 write!(self.out, " = ")?;
                 match self.module.types[arg.ty].inner {
                     TypeInner::Struct { ref members, .. } => {
                         self.write_type(arg.ty)?;
                         write!(self.out, "(")?;
-                        for (index, member) in members.iter().enumerate() {
+                        self.write_slice(members.iter(), |this, member| {
                             let varying_name = VaryingName {
                                 binding: member.binding.as_ref().unwrap(),
                                 stage,
-                                options: VaryingOptions::from_writer_options(self.options, false),
+                                options: VaryingOptions::from_writer_options(this.options, false),
                             };
-                            if index != 0 {
-                                write!(self.out, ", ")?;
-                            }
-                            write!(self.out, "{varying_name}")?;
-                        }
+                            write!(this.out, "{varying_name}")?;
+
+                            Ok(())
+                        })?;
                         writeln!(self.out, ");")?;
                     }
                     _ => {
@@ -1485,17 +1469,17 @@ impl<'a, W: Write> Writer<'a, W> {
     /// # Notes
     /// - Adds no newlines or leading/trailing whitespace
     /// - The last element won't have a trailing `,`
-    fn write_slice<T, F: FnMut(&mut Self, u32, &T) -> BackendResult>(
+    fn write_slice<I: Iterator, F: FnMut(&mut Self, I::Item) -> BackendResult>(
         &mut self,
-        data: &[T],
+        data: I,
         mut f: F,
     ) -> BackendResult {
         // Loop through `data` invoking `f` for each element
-        for (index, item) in data.iter().enumerate() {
+        for (index, item) in data.enumerate() {
             if index != 0 {
                 write!(self.out, ", ")?;
             }
-            f(self, index as u32, item)?;
+            f(self, item)?;
         }
 
         Ok(())
@@ -1531,8 +1515,7 @@ impl<'a, W: Write> Writer<'a, W> {
         write!(self.out, "(")?;
 
         // Cycle through all the components of the vector
-        for index in 0..size {
-            let component = back::COMPONENTS[index];
+        for component in &back::COMPONENTS[..size] {
             // Write the addition to the previous product
             // This will print an extra '+' at the beginning but that is fine in glsl
             write!(self.out, " + ")?;
@@ -1679,11 +1662,11 @@ impl<'a, W: Write> Writer<'a, W> {
             // We could also just print the statements but this is more readable and maps more
             // closely to the IR
             Statement::Block(ref block) => {
-                write!(self.out, "{level}")?;
-                writeln!(self.out, "{{")?;
+                writeln!(self.out, "{level}{{")?;
+                // Increase the indentation to help with readability
+                let l2 = level.next();
                 for sta in block.iter() {
-                    // Increase the indentation to help with readability
-                    self.write_stmt(sta, ctx, level.next())?
+                    self.write_stmt(sta, ctx, l2)?
                 }
                 writeln!(self.out, "{level}}}")?
             }
@@ -1700,14 +1683,14 @@ impl<'a, W: Write> Writer<'a, W> {
                 ref accept,
                 ref reject,
             } => {
-                write!(self.out, "{level}")?;
-                write!(self.out, "if (")?;
+                write!(self.out, "{level}if (")?;
                 self.write_expr(condition, ctx)?;
                 writeln!(self.out, ") {{")?;
 
+                // Increase indentation to help with readability
+                let l2 = level.next();
                 for sta in accept {
-                    // Increase indentation to help with readability
-                    self.write_stmt(sta, ctx, level.next())?;
+                    self.write_stmt(sta, ctx, l2)?;
                 }
 
                 // If there are no statements in the reject block we skip writing it
@@ -1716,8 +1699,7 @@ impl<'a, W: Write> Writer<'a, W> {
                     writeln!(self.out, "{level}}} else {{")?;
 
                     for sta in reject {
-                        // Increase indentation to help with readability
-                        self.write_stmt(sta, ctx, level.next())?;
+                        self.write_stmt(sta, ctx, l2)?;
                     }
                 }
 
@@ -1790,8 +1772,7 @@ impl<'a, W: Write> Writer<'a, W> {
                     }
                 } else {
                     // Start the switch
-                    write!(self.out, "{level}")?;
-                    write!(self.out, "switch(")?;
+                    write!(self.out, "{level}switch(")?;
                     self.write_expr(selector, ctx)?;
                     writeln!(self.out, ") {{")?;
 
@@ -1814,13 +1795,15 @@ impl<'a, W: Write> Writer<'a, W> {
                             writeln!(self.out)?;
                         }
 
+                        let l3 = l2.next();
+
                         for sta in case.body.iter() {
-                            self.write_stmt(sta, ctx, l2.next())?;
+                            self.write_stmt(sta, ctx, l3)?;
                         }
 
                         if !case.fall_through && case.body.last().is_none_or(|s| !s.is_terminator())
                         {
-                            writeln!(self.out, "{}break;", l2.next())?;
+                            writeln!(self.out, "{l3}break;")?;
                         }
 
                         if write_block_braces {
@@ -1849,8 +1832,10 @@ impl<'a, W: Write> Writer<'a, W> {
                 self.continue_ctx.enter_loop();
                 if !continuing.is_empty() || break_if.is_some() {
                     let gate_name = self.namer.call("loop_init");
-                    writeln!(self.out, "{level}bool {gate_name} = true;")?;
-                    writeln!(self.out, "{level}while(true) {{")?;
+                    writeln!(
+                        self.out,
+                        "{level}bool {gate_name} = true;\n{level}while(true) {{"
+                    )?;
                     let l2 = level.next();
                     let l3 = l2.next();
                     writeln!(self.out, "{l2}if (!{gate_name}) {{")?;
@@ -1877,17 +1862,13 @@ impl<'a, W: Write> Writer<'a, W> {
             }
             // Break, continue and return as written as in C
             // `break;`
-            Statement::Break => {
-                write!(self.out, "{level}")?;
-                writeln!(self.out, "break;")?
-            }
+            Statement::Break => writeln!(self.out, "{level}break;")?,
             // `continue;`
             Statement::Continue => {
                 // Sometimes we must render a `Continue` statement as a `break`.
                 // See the docs for the `back::continue_forward` module.
                 if let Some(variable) = self.continue_ctx.continue_encountered() {
-                    writeln!(self.out, "{level}{variable} = true;",)?;
-                    writeln!(self.out, "{level}break;")?
+                    writeln!(self.out, "{level}{variable} = true;\n{level}break;")?
                 } else {
                     writeln!(self.out, "{level}continue;")?
                 }
@@ -1912,20 +1893,18 @@ impl<'a, W: Write> Writer<'a, W> {
                             let value = value.unwrap();
                             match self.module.types[result.ty].inner {
                                 TypeInner::Struct { ref members, .. } => {
-                                    let temp_struct_name = match ctx.expressions[value] {
+                                    let temp_struct = match ctx.expressions[value] {
                                         crate::Expression::Compose { .. } => {
-                                            let return_struct = "_tmp_return";
                                             write!(
                                                 self.out,
-                                                "{ty} {return_struct} = ",
+                                                "{ty} _tmp_return = ",
                                                 ty = self.names[&NameKey::Type(result.ty)],
                                             )?;
                                             self.write_expr(value, ctx)?;
-                                            writeln!(self.out, ";")?;
-                                            write!(self.out, "{level}")?;
-                                            Some(return_struct)
+                                            write!(self.out, ";\n{level}")?;
+                                            true
                                         }
-                                        _ => None,
+                                        _ => false,
                                     };
 
                                     for (index, member) in members.iter().enumerate() {
@@ -1946,8 +1925,8 @@ impl<'a, W: Write> Writer<'a, W> {
                                         };
                                         write!(self.out, "{varying_name} = ")?;
 
-                                        if let Some(struct_name) = temp_struct_name {
-                                            write!(self.out, "{struct_name}")?;
+                                        if temp_struct {
+                                            write!(self.out, "_tmp_return")?;
                                         } else {
                                             self.write_expr(value, ctx)?;
                                         }
@@ -1955,11 +1934,10 @@ impl<'a, W: Write> Writer<'a, W> {
                                         // Write field name
                                         writeln!(
                                             self.out,
-                                            ".{};",
+                                            ".{};\n{level}",
                                             self.names
                                                 [&NameKey::StructMember(result.ty, index as u32)]
                                         )?;
-                                        write!(self.out, "{level}")?;
                                     }
                                 }
                                 _ => {
@@ -1973,8 +1951,7 @@ impl<'a, W: Write> Writer<'a, W> {
                                     };
                                     write!(self.out, "{name} = ")?;
                                     self.write_expr(value, ctx)?;
-                                    writeln!(self.out, ";")?;
-                                    write!(self.out, "{level}")?;
+                                    write!(self.out, ";\n{level}")?;
                                 }
                             }
                         }
@@ -1987,11 +1964,10 @@ impl<'a, W: Write> Writer<'a, W> {
                                 .writer_flags
                                 .contains(WriterFlags::ADJUST_COORDINATE_SPACE)
                         {
-                            writeln!(
+                            write!(
                                 self.out,
-                                "gl_Position.yz = vec2(-gl_Position.y, gl_Position.z * 2.0 - gl_Position.w);",
+                                "gl_Position.yz = vec2(-gl_Position.y, gl_Position.z * 2.0 - gl_Position.w);\n{level}",
                             )?;
-                            write!(self.out, "{level}")?;
                         }
 
                         if is_vertex_stage
@@ -2001,8 +1977,7 @@ impl<'a, W: Write> Writer<'a, W> {
                                 .contains(WriterFlags::FORCE_POINT_SIZE)
                             && !has_point_size
                         {
-                            writeln!(self.out, "gl_PointSize = 1.0;")?;
-                            write!(self.out, "{level}")?;
+                            write!(self.out, "gl_PointSize = 1.0;\n{level}")?;
                         }
                         writeln!(self.out, "return;")?;
                     }
@@ -2043,8 +2018,8 @@ impl<'a, W: Write> Writer<'a, W> {
                 // This is done in `Emit` by never emitting a variable name for pointer variables
                 self.write_control_barrier(crate::Barrier::WORK_GROUP, level)?;
 
-                let result_name = Baked(result).to_string();
                 write!(self.out, "{level}")?;
+                let result_name = Baked(result).to_string();
                 // Expressions cannot have side effects, so just writing the expression here is fine.
                 self.write_named_expr(pointer, result_name, result, ctx)?;
 
@@ -2068,30 +2043,26 @@ impl<'a, W: Write> Writer<'a, W> {
             } => {
                 write!(self.out, "{level}")?;
                 if let Some(expr) = result {
-                    let name = Baked(expr).to_string();
                     let result = self.module.functions[function].result.as_ref().unwrap();
                     self.write_type(result.ty)?;
-                    write!(self.out, " {name}")?;
+                    let name = Baked(expr).to_string();
+                    let _ = write!(self.out, " {name}");
                     if let TypeInner::Array { base, size, .. } = self.module.types[result.ty].inner
                     {
                         self.write_array_size(base, size)?
                     }
-                    write!(self.out, " = ")?;
+                    let _ = write!(self.out, " = ");
                     self.named_expressions.insert(expr, name);
                 }
                 write!(self.out, "{}(", self.names[&NameKey::Function(function)])?;
-                let arguments: Vec<_> = arguments
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, arg)| {
-                        let arg_ty = self.module.functions[function].arguments[i].ty;
-                        match self.module.types[arg_ty].inner {
-                            TypeInner::Sampler { .. } => None,
-                            _ => Some(*arg),
-                        }
-                    })
-                    .collect();
-                self.write_slice(&arguments, |this, _, arg| this.write_expr(*arg, ctx))?;
+                let arguments = arguments.iter().enumerate().filter_map(|(i, arg)| {
+                    let arg_ty = self.module.functions[function].arguments[i].ty;
+                    match self.module.types[arg_ty].inner {
+                        TypeInner::Sampler { .. } => None,
+                        _ => Some(*arg),
+                    }
+                });
+                self.write_slice(arguments, |this, arg| this.write_expr(arg, ctx))?;
                 writeln!(self.out, ");")?
             }
             Statement::Atomic {
@@ -2109,8 +2080,10 @@ impl<'a, W: Write> Writer<'a, W> {
                         let result_handle = result.expect("CompareExchange must have a result");
                         let res_name = Baked(result_handle).to_string();
                         self.write_type(ctx.info[result_handle].ty.handle().unwrap())?;
-                        write!(self.out, " {res_name};")?;
-                        write!(self.out, " {res_name}.old_value = atomicCompSwap(")?;
+                        write!(
+                            self.out,
+                            " {res_name}; {res_name}.old_value = atomicCompSwap("
+                        )?;
                         self.write_expr(pointer, ctx)?;
                         write!(self.out, ", ")?;
                         self.write_expr(compare_expr, ctx)?;
@@ -2122,14 +2095,14 @@ impl<'a, W: Write> Writer<'a, W> {
                             self.out,
                             "{level}{res_name}.exchanged = ({res_name}.old_value == "
                         )?;
+                        self.named_expressions.insert(result_handle, res_name);
                         self.write_expr(compare_expr, ctx)?;
                         writeln!(self.out, ");")?;
-                        self.named_expressions.insert(result_handle, res_name);
                     }
                     _ => {
                         if let Some(result) = result {
-                            let res_name = Baked(result).to_string();
                             self.write_type(ctx.info[result].ty.handle().unwrap())?;
+                            let res_name = Baked(result).to_string();
                             write!(self.out, " {res_name} = ")?;
                             self.named_expressions.insert(result, res_name);
                         }
@@ -2163,9 +2136,9 @@ impl<'a, W: Write> Writer<'a, W> {
             Statement::RayQuery { .. } => unreachable!(),
             Statement::SubgroupBallot { result, predicate } => {
                 write!(self.out, "{level}")?;
-                let res_name = Baked(result).to_string();
                 let res_ty = ctx.info[result].ty.inner_with(&self.module.types);
                 self.write_value_type(res_ty)?;
+                let res_name = Baked(result).to_string();
                 write!(self.out, " {res_name} = ")?;
                 self.named_expressions.insert(result, res_name);
 
@@ -2183,9 +2156,9 @@ impl<'a, W: Write> Writer<'a, W> {
                 result,
             } => {
                 write!(self.out, "{level}")?;
-                let res_name = Baked(result).to_string();
                 let res_ty = ctx.info[result].ty.inner_with(&self.module.types);
                 self.write_value_type(res_ty)?;
+                let res_name = Baked(result).to_string();
                 write!(self.out, " {res_name} = ")?;
                 self.named_expressions.insert(result, res_name);
 
@@ -2240,9 +2213,9 @@ impl<'a, W: Write> Writer<'a, W> {
                 result,
             } => {
                 write!(self.out, "{level}")?;
-                let res_name = Baked(result).to_string();
                 let res_ty = ctx.info[result].ty.inner_with(&self.module.types);
                 self.write_value_type(res_ty)?;
+                let res_name = Baked(result).to_string();
                 write!(self.out, " {res_name} = ")?;
                 self.named_expressions.insert(result, res_name);
 
@@ -2302,9 +2275,9 @@ impl<'a, W: Write> Writer<'a, W> {
                 result,
             } => {
                 write!(self.out, "{level}")?;
-                let res_name = Baked(result).to_string();
                 let res_ty = ctx.info[result].ty.inner_with(&self.module.types);
                 self.write_value_type(res_ty)?;
+                let res_name = Baked(result).to_string();
                 write!(self.out, " {res_name} = ")?;
                 self.named_expressions.insert(result, res_name);
 
@@ -2319,9 +2292,10 @@ impl<'a, W: Write> Writer<'a, W> {
                 self.write_expr(argument, ctx)?;
                 writeln!(self.out, ");")?;
             }
-            Statement::CooperativeStore { .. } => unimplemented!(),
-            Statement::RayPipelineFunction(_) | Statement::HitObject { .. } => unimplemented!(),
-            Statement::DebugPrintf { .. } => unimplemented!(),
+            Statement::CooperativeStore { .. }
+            | Statement::RayPipelineFunction(_)
+            | Statement::HitObject { .. }
+            | Statement::DebugPrintf { .. } => unimplemented!(),
         }
 
         Ok(())
@@ -2346,7 +2320,7 @@ impl<'a, W: Write> Writer<'a, W> {
             expr,
             arena,
             |expr| &self.info[expr],
-            |writer, expr| writer.write_const_expr(expr, arena),
+            |writer, &expr| writer.write_const_expr(expr, arena),
         )
     }
 
@@ -2377,7 +2351,7 @@ impl<'a, W: Write> Writer<'a, W> {
     ) -> BackendResult
     where
         I: Fn(Handle<crate::Expression>) -> &'w proc::TypeResolution,
-        E: Fn(&mut Self, Handle<crate::Expression>) -> BackendResult,
+        E: Fn(&mut Self, &Handle<crate::Expression>) -> BackendResult,
     {
         use crate::Expression;
 
@@ -2432,12 +2406,7 @@ impl<'a, W: Write> Writer<'a, W> {
                 }
 
                 write!(self.out, "(")?;
-                for (index, component) in components.iter().enumerate() {
-                    if index != 0 {
-                        write!(self.out, ", ")?;
-                    }
-                    write_expression(self, *component)?;
-                }
+                self.write_slice(components.iter(), write_expression)?;
                 write!(self.out, ")")?
             }
             // `Splat` needs to actually write down a vector, it's not always inferred in GLSL.
@@ -2445,7 +2414,7 @@ impl<'a, W: Write> Writer<'a, W> {
                 let resolved = info(expr).inner_with(&self.module.types);
                 self.write_value_type(resolved)?;
                 write!(self.out, "(")?;
-                write_expression(self, value)?;
+                write_expression(self, &value)?;
                 write!(self.out, ")")?
             }
             _ => {
@@ -2483,7 +2452,7 @@ impl<'a, W: Write> Writer<'a, W> {
                     expr,
                     ctx.expressions,
                     |expr| &ctx.info[expr].ty,
-                    |writer, expr| writer.write_expr(expr, ctx),
+                    |writer, &expr| writer.write_expr(expr, ctx),
                 )?;
             }
             Expression::Override(_) => return Err(Error::Override),
@@ -2609,23 +2578,26 @@ impl<'a, W: Write> Writer<'a, W> {
                     } => (dim, class, arrayed),
                     _ => unreachable!(),
                 };
-                let mut err = None;
                 if dim == crate::ImageDimension::Cube {
                     if offset.is_some() {
-                        err = Some("gsamplerCube[Array][Shadow] doesn't support texture sampling with offsets");
+                        return Err(Error::Custom(
+                            "gsamplerCube[Array][Shadow] doesn't support texture sampling with offsets"
+                                .to_owned()
+                        ));
                     }
                     if arrayed
                         && matches!(class, crate::ImageClass::Depth { .. })
                         && matches!(level, crate::SampleLevel::Gradient { .. })
                     {
-                        err = Some("samplerCubeArrayShadow don't support textureGrad");
+                        return Err(Error::Custom(
+                            "samplerCubeArrayShadow don't support textureGrad".to_owned(),
+                        ));
                     }
                 }
                 if gather.is_some() && level != crate::SampleLevel::Zero {
-                    err = Some("textureGather doesn't support LOD parameters");
-                }
-                if let Some(err) = err {
-                    return Err(Error::Custom(String::from(err)));
+                    return Err(Error::Custom(
+                        "textureGather doesn't support LOD parameters".to_owned(),
+                    ));
                 }
 
                 // `textureLod[Offset]` on `sampler2DArrayShadow` and `samplerCubeShadow` does not exist in GLSL,
@@ -2638,19 +2610,26 @@ impl<'a, W: Write> Writer<'a, W> {
                     && !self.features.contains(Features::TEXTURE_SHADOW_LOD);
 
                 // Write the function to be used depending on the sample level
-                let fun_name = match level {
-                    crate::SampleLevel::Zero if gather.is_some() => "textureGather",
-                    crate::SampleLevel::Zero if workaround_lod_with_grad => "textureGrad",
-                    crate::SampleLevel::Auto | crate::SampleLevel::Bias(_) => "texture",
-                    crate::SampleLevel::Zero | crate::SampleLevel::Exact(_) => "textureLod",
-                    crate::SampleLevel::Gradient { .. } => "textureGrad",
+                let _ = match level {
+                    crate::SampleLevel::Zero if gather.is_some() => {
+                        write!(self.out, "textureGather")
+                    }
+                    crate::SampleLevel::Zero if workaround_lod_with_grad => {
+                        write!(self.out, "textureGrad")
+                    }
+                    crate::SampleLevel::Auto | crate::SampleLevel::Bias(_) => {
+                        write!(self.out, "texture")
+                    }
+                    crate::SampleLevel::Zero | crate::SampleLevel::Exact(_) => {
+                        write!(self.out, "textureLod")
+                    }
+                    crate::SampleLevel::Gradient { .. } => write!(self.out, "textureGrad"),
                 };
-                let offset_name = match offset {
-                    Some(_) => "Offset",
-                    None => "",
-                };
+                if offset.is_some() {
+                    write!(self.out, "Offset")?;
+                }
 
-                write!(self.out, "{fun_name}{offset_name}(")?;
+                write!(self.out, "(")?;
 
                 // Write the image that will be used
                 self.write_expr(image, ctx)?;
@@ -2835,17 +2814,18 @@ impl<'a, W: Write> Writer<'a, W> {
                         }
                     }
                     crate::ImageQuery::NumLevels => {
-                        write!(self.out, "textureQueryLevels(",)?;
+                        write!(self.out, "textureQueryLevels(")?;
                         self.write_expr(image, ctx)?;
-                        write!(self.out, ")",)?;
+                        write!(self.out, ")")?;
                     }
                     crate::ImageQuery::NumLayers => {
-                        let fun_name = match class {
-                            ImageClass::Sampled { .. } | ImageClass::Depth { .. } => "textureSize",
-                            ImageClass::Storage { .. } => "imageSize",
+                        match class {
+                            ImageClass::Sampled { .. } | ImageClass::Depth { .. } => {
+                                write!(self.out, "textureSize(")?
+                            }
+                            ImageClass::Storage { .. } => write!(self.out, "imageSize(")?,
                             ImageClass::External => unimplemented!(),
                         };
-                        write!(self.out, "{fun_name}(")?;
                         self.write_expr(image, ctx)?;
                         // All textureSize calls requires an lod argument
                         // except for multisampled samplers
@@ -2858,16 +2838,15 @@ impl<'a, W: Write> Writer<'a, W> {
                         }
                     }
                     crate::ImageQuery::NumSamples => {
-                        let fun_name = match class {
+                        match class {
                             ImageClass::Sampled { .. } | ImageClass::Depth { .. } => {
-                                "textureSamples"
+                                write!(self.out, "textureSamples(")?
                             }
-                            ImageClass::Storage { .. } => "imageSamples",
+                            ImageClass::Storage { .. } => write!(self.out, "imageSamples(")?,
                             ImageClass::External => unimplemented!(),
                         };
-                        write!(self.out, "{fun_name}(")?;
                         self.write_expr(image, ctx)?;
-                        write!(self.out, ")",)?;
+                        write!(self.out, ")")?;
                     }
                 }
 
@@ -2955,20 +2934,18 @@ impl<'a, W: Write> Writer<'a, W> {
 
                 match function {
                     BinaryOperation::VectorCompare => {
-                        let op_str = match op {
-                            Bo::Less => "lessThan(",
-                            Bo::LessEqual => "lessThanEqual(",
-                            Bo::Greater => "greaterThan(",
-                            Bo::GreaterEqual => "greaterThanEqual(",
-                            Bo::Equal => "equal(",
-                            Bo::NotEqual => "notEqual(",
+                        let _ = match op {
+                            Bo::Less => write!(self.out, "lessThan("),
+                            Bo::LessEqual => write!(self.out, "lessThanEqual("),
+                            Bo::Greater => write!(self.out, "greaterThan("),
+                            Bo::GreaterEqual => write!(self.out, "greaterThanEqual("),
+                            Bo::Equal => write!(self.out, "equal("),
+                            Bo::NotEqual => write!(self.out, "notEqual("),
                             _ => unreachable!(),
                         };
-                        write!(self.out, "{op_str}")?;
                         self.write_expr(left, ctx)?;
                         write!(self.out, ", ")?;
                         self.write_expr(right, ctx)?;
-                        write!(self.out, ")")?;
                     }
                     BinaryOperation::VectorComponentWise => {
                         self.write_value_type(left_inner)?;
@@ -2985,15 +2962,16 @@ impl<'a, W: Write> Writer<'a, W> {
                             }
 
                             self.write_expr(left, ctx)?;
-                            write!(self.out, ".{}", back::COMPONENTS[i])?;
-
-                            write!(self.out, " {} ", back::binary_operation_str(op))?;
+                            write!(
+                                self.out,
+                                ".{} {} ",
+                                back::COMPONENTS[i],
+                                back::binary_operation_str(op)
+                            )?;
 
                             self.write_expr(right, ctx)?;
                             write!(self.out, ".{}", back::COMPONENTS[i])?;
                         }
-
-                        write!(self.out, ")")?;
                     }
                     // Signed/unsigned integer `%` with a negative operand is handled by
                     // `BinaryOperation::ModuloInt` below. Remaining TODO: the degenerate
@@ -3008,12 +2986,10 @@ impl<'a, W: Write> Writer<'a, W> {
                         write!(self.out, " - ")?;
                         self.write_expr(right, ctx)?;
                         write!(self.out, " * ")?;
-                        write!(self.out, "trunc(")?;
+                        write!(self.out, " * trunc(")?;
                         self.write_expr(left, ctx)?;
                         write!(self.out, " / ")?;
                         self.write_expr(right, ctx)?;
-                        write!(self.out, ")")?;
-
                         write!(self.out, ")")?;
                     }
                     BinaryOperation::ModuloInt => {
@@ -3031,7 +3007,7 @@ impl<'a, W: Write> Writer<'a, W> {
                         self.write_expr(left, ctx)?;
                         write!(self.out, " / ")?;
                         self.write_expr(right, ctx)?;
-                        write!(self.out, "))")?;
+                        write!(self.out, ")")?;
                     }
                     BinaryOperation::Other => {
                         write!(self.out, "(")?;
@@ -3039,10 +3015,9 @@ impl<'a, W: Write> Writer<'a, W> {
                         self.write_expr(left, ctx)?;
                         write!(self.out, " {} ", back::binary_operation_str(op))?;
                         self.write_expr(right, ctx)?;
-
-                        write!(self.out, ")")?;
                     }
                 }
+                write!(self.out, ")")?;
             }
             // `Select` is written as `condition ? accept : reject`
             // We wrap everything in parentheses to avoid precedence issues
@@ -3077,7 +3052,6 @@ impl<'a, W: Write> Writer<'a, W> {
                         self.write_expr(accept, ctx)?;
                         write!(self.out, ", ")?;
                         self.write_expr(condition, ctx)?;
-                        write!(self.out, ")")?;
                     } else {
                         // No integer `mix` before GLSL 4.50 / ES 3.10.
                         self.write_value_type(result_ty)?;
@@ -3095,8 +3069,6 @@ impl<'a, W: Write> Writer<'a, W> {
                             self.write_expr(reject, ctx)?;
                             write!(self.out, ".{}", back::COMPONENTS[i])?;
                         }
-
-                        write!(self.out, ")")?;
                     }
                 } else {
                     write!(self.out, "(")?;
@@ -3105,32 +3077,31 @@ impl<'a, W: Write> Writer<'a, W> {
                     self.write_expr(accept, ctx)?;
                     write!(self.out, " : ")?;
                     self.write_expr(reject, ctx)?;
-                    write!(self.out, ")")?;
                 }
+                write!(self.out, ")")?;
             }
             // `Derivative` is a function call to a glsl provided function
             Expression::Derivative { axis, ctrl, expr } => {
                 use crate::{DerivativeAxis as Axis, DerivativeControl as Ctrl};
-                let fun_name = if self.options.version.supports_derivative_control() {
+                let _ = if self.options.version.supports_derivative_control() {
                     match (axis, ctrl) {
-                        (Axis::X, Ctrl::Coarse) => "dFdxCoarse",
-                        (Axis::X, Ctrl::Fine) => "dFdxFine",
-                        (Axis::X, Ctrl::None) => "dFdx",
-                        (Axis::Y, Ctrl::Coarse) => "dFdyCoarse",
-                        (Axis::Y, Ctrl::Fine) => "dFdyFine",
-                        (Axis::Y, Ctrl::None) => "dFdy",
-                        (Axis::Width, Ctrl::Coarse) => "fwidthCoarse",
-                        (Axis::Width, Ctrl::Fine) => "fwidthFine",
-                        (Axis::Width, Ctrl::None) => "fwidth",
+                        (Axis::X, Ctrl::Coarse) => write!(self.out, "dFdxCoarse("),
+                        (Axis::X, Ctrl::Fine) => write!(self.out, "dFdxFine("),
+                        (Axis::X, Ctrl::None) => write!(self.out, "dFdx("),
+                        (Axis::Y, Ctrl::Coarse) => write!(self.out, "dFdyCoarse("),
+                        (Axis::Y, Ctrl::Fine) => write!(self.out, "dFdyFine("),
+                        (Axis::Y, Ctrl::None) => write!(self.out, "dFdy("),
+                        (Axis::Width, Ctrl::Coarse) => write!(self.out, "fwidthCoarse("),
+                        (Axis::Width, Ctrl::Fine) => write!(self.out, "fwidthFine("),
+                        (Axis::Width, Ctrl::None) => write!(self.out, "fwidth("),
                     }
                 } else {
                     match axis {
-                        Axis::X => "dFdx",
-                        Axis::Y => "dFdy",
-                        Axis::Width => "fwidth",
+                        Axis::X => write!(self.out, "dFdx("),
+                        Axis::Y => write!(self.out, "dFdy("),
+                        Axis::Width => write!(self.out, "fwidth("),
                     }
                 };
-                write!(self.out, "{fun_name}(")?;
                 self.write_expr(expr, ctx)?;
                 write!(self.out, ")")?
             }
@@ -3159,16 +3130,15 @@ impl<'a, W: Write> Writer<'a, W> {
             } => {
                 use crate::MathFunction as Mf;
 
+                let ty = ctx.resolve_type(arg, &self.module.types);
+
                 let fun_name = match fun {
                     // comparison
                     Mf::Abs => "abs",
                     Mf::Min => "min",
                     Mf::Max => "max",
                     Mf::Clamp => {
-                        let scalar_kind = ctx
-                            .resolve_type(arg, &self.module.types)
-                            .scalar_kind()
-                            .unwrap();
+                        let scalar_kind = ty.scalar_kind().unwrap();
                         match scalar_kind {
                             crate::ScalarKind::Float => "clamp",
                             // Clamp is undefined if min > max. In practice this means it can use a median-of-three
@@ -3192,7 +3162,7 @@ impl<'a, W: Write> Writer<'a, W> {
 
                         self.write_expr(arg, ctx)?;
 
-                        match *ctx.resolve_type(arg, &self.module.types) {
+                        match *ty {
                             TypeInner::Vector { size, .. } => write!(
                                 self.out,
                                 ", vec{}(0.0), vec{0}(1.0)",
@@ -3239,7 +3209,7 @@ impl<'a, W: Write> Writer<'a, W> {
                     Mf::Log2 => "log2",
                     Mf::Pow => "pow",
                     // geometry
-                    Mf::Dot => match *ctx.resolve_type(arg, &self.module.types) {
+                    Mf::Dot => match *ty {
                         TypeInner::Vector {
                             scalar:
                                 crate::Scalar {
@@ -3275,9 +3245,8 @@ impl<'a, W: Write> Writer<'a, W> {
                             // baked, but which don't hurt either.
                             write!(self.out, "bitfieldExtract({conversion}(")?;
                             self.write_expr(arg, ctx)?;
-                            write!(self.out, "), {}, 8)", i * 8)?;
+                            write!(self.out, "), {}, 8) * bitfieldExtract({conversion}(", i * 8)?;
 
-                            write!(self.out, " * bitfieldExtract({conversion}(")?;
                             self.write_expr(arg1, ctx)?;
                             write!(self.out, "), {}, 8)", i * 8)?;
 
@@ -3331,7 +3300,7 @@ impl<'a, W: Write> Writer<'a, W> {
                     Mf::Inverse => "inverse",
                     Mf::Transpose => "transpose",
                     Mf::Determinant => "determinant",
-                    Mf::QuantizeToF16 => match *ctx.resolve_type(arg, &self.module.types) {
+                    Mf::QuantizeToF16 => match *ty {
                         TypeInner::Scalar { .. } => {
                             write!(self.out, "unpackHalf2x16(packHalf2x16(vec2(")?;
                             self.write_expr(arg, ctx)?;
@@ -3375,7 +3344,7 @@ impl<'a, W: Write> Writer<'a, W> {
                     },
                     // bits
                     Mf::CountTrailingZeros => {
-                        match *ctx.resolve_type(arg, &self.module.types) {
+                        match *ty {
                             TypeInner::Vector { size, scalar, .. } => {
                                 let s = common::vector_size_str(size);
                                 if let crate::ScalarKind::Uint = scalar.kind {
@@ -3405,7 +3374,7 @@ impl<'a, W: Write> Writer<'a, W> {
                     }
                     Mf::CountLeadingZeros => {
                         if self.options.version.supports_integer_functions() {
-                            match *ctx.resolve_type(arg, &self.module.types) {
+                            match *ty {
                                 TypeInner::Vector { size, scalar } => {
                                     let s = common::vector_size_str(size);
 
@@ -3436,7 +3405,7 @@ impl<'a, W: Write> Writer<'a, W> {
                                 _ => unreachable!(),
                             };
                         } else {
-                            match *ctx.resolve_type(arg, &self.module.types) {
+                            match *ty {
                                 TypeInner::Vector { size, scalar } => {
                                     let s = common::vector_size_str(size);
 
@@ -3492,11 +3461,7 @@ impl<'a, W: Write> Writer<'a, W> {
                         // bitfieldExtract(x, o, c)
                         //
                         // extract_bits(e, min(offset, w), min(count, w - min(offset, w))))
-                        let scalar_bits = ctx
-                            .resolve_type(arg, &self.module.types)
-                            .scalar_width()
-                            .unwrap()
-                            * 8;
+                        let scalar_bits = ty.scalar_width().unwrap() * 8;
 
                         write!(self.out, "bitfieldExtract(")?;
                         self.write_expr(arg, ctx)?;
@@ -3512,11 +3477,7 @@ impl<'a, W: Write> Writer<'a, W> {
                     }
                     Mf::InsertBits => {
                         // InsertBits has the same considerations as ExtractBits above
-                        let scalar_bits = ctx
-                            .resolve_type(arg, &self.module.types)
-                            .scalar_width()
-                            .unwrap()
-                            * 8;
+                        let scalar_bits = ty.scalar_width().unwrap() * 8;
 
                         write!(self.out, "bitfieldInsert(")?;
                         self.write_expr(arg, ctx)?;
@@ -3681,12 +3642,11 @@ impl<'a, W: Write> Writer<'a, W> {
                         }
                     }
                     fun @ (Mf::Unpack4xI8 | Mf::Unpack4xU8) => {
-                        let sign_prefix = match fun {
-                            Mf::Unpack4xI8 => 'i',
-                            Mf::Unpack4xU8 => 'u',
+                        let _ = match fun {
+                            Mf::Unpack4xI8 => write!(self.out, "ivec4("),
+                            Mf::Unpack4xU8 => write!(self.out, "uvec4("),
                             _ => unreachable!(),
                         };
-                        write!(self.out, "{sign_prefix}vec4(")?;
                         for i in 0..4 {
                             write!(self.out, "bitfieldExtract(")?;
                             // Since bitfieldExtract only sign extends if the value is signed, this
@@ -3714,20 +3674,13 @@ impl<'a, W: Write> Writer<'a, W> {
                 let extract_bits = fun == Mf::ExtractBits;
                 let insert_bits = fun == Mf::InsertBits;
 
-                // Some GLSL functions always return signed integers (like findMSB),
-                // so they need to be cast to uint if the argument is also an uint.
-                let ret_might_need_int_to_uint = matches!(
-                    fun,
-                    Mf::FirstTrailingBit | Mf::FirstLeadingBit | Mf::CountOneBits | Mf::Abs
-                );
-
                 // Some GLSL functions only accept signed integers (like abs),
                 // so they need their argument cast from uint to int.
                 let arg_might_need_uint_to_int = matches!(fun, Mf::Abs);
 
                 // Check if the argument is an unsigned integer and return the vector size
                 // in case it's a vector
-                let maybe_uint_size = match *ctx.resolve_type(arg, &self.module.types) {
+                let maybe_uint_size = match *ty {
                     TypeInner::Scalar(crate::Scalar {
                         kind: crate::ScalarKind::Uint,
                         ..
@@ -3742,6 +3695,13 @@ impl<'a, W: Write> Writer<'a, W> {
                     } => Some(Some(size)),
                     _ => None,
                 };
+
+                // Some GLSL functions always return signed integers (like findMSB),
+                // so they need to be cast to uint if the argument is also an uint.
+                let ret_might_need_int_to_uint = matches!(
+                    fun,
+                    Mf::FirstTrailingBit | Mf::FirstLeadingBit | Mf::CountOneBits | Mf::Abs
+                );
 
                 // Cast to uint if the function needs it
                 if ret_might_need_int_to_uint {
@@ -4659,12 +4619,11 @@ impl<'a, W: Write> Writer<'a, W> {
         match self.module.types[ty].inner {
             // All these types map directly to GL uniforms.
             TypeInner::Scalar { .. } | TypeInner::Vector { .. } | TypeInner::Matrix { .. } => {
-                // Build the full name, by combining all current segments.
-                let name: String = segments.iter().map(String::as_str).collect();
                 items.push(ImmediateItem {
-                    access_path: name,
                     offset: *offset,
                     ty: (&self.module.types[ty].inner).try_into().unwrap(),
+                    // Build the full name, by combining all current segments.
+                    access_path: segments.iter().map(String::as_str).collect(),
                     size_bytes: layout.size,
                 });
                 *offset += layout.size;
