@@ -349,6 +349,7 @@ By @alextechcc in [#8014](https://github.com/gfx-rs/wgpu/pull/8014).
 - Raise a type error, rather than panic, for some cases of an invalid `select` argument type in WGSL constant evaluation. By @ErichDonGubler in [#10350](https://github.com/gfx-rs/wgpu/pull/10350).
 - Fix `sign` returning unexpected values for floating-point arguments in the HLSL backend. By @ErichDonGubler in [#10434](https://github.com/gfx-rs/wgpu/pull/10434).
 - Fix invalid MSL generated for `textureSampleGrad` with 3D and cube textures, which emitted `metal::gradient2d` for every texture dimension. By @ErichDonGubler in [#10573](https://github.com/gfx-rs/wgpu/pull/10573).
+- Reject function calls that pass a pointer to a struct member or array element during Naga validation, as WGSL requires without `unrestricted_pointer_parameters`, instead of letting them reach and panic in the SPIR-V backend. Backends that support such arguments can opt in with the new `naga::valid::Capabilities::DERIVED_POINTER_ARGUMENTS`. By @mvanhorn in [#11091](https://github.com/gfx-rs/wgpu/pull/11091).
 
 #### DX12
 

@@ -1,1 +1,2 @@
+capabilities = "DERIVED_POINTER_ARGUMENTS"
 targets = "METAL | GLSL | HLSL | WGSL"

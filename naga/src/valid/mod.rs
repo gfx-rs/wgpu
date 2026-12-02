@@ -229,6 +229,16 @@ bitflags::bitflags! {
         /// Only useful together with [`Capabilities::RAY_TRACING_PIPELINE`], since
         /// hit objects exist only in ray tracing pipeline stages.
         const RAY_TRACING_INVOCATION_REORDER = 1 << 46;
+        /// Support for passing a pointer to a struct member or array element
+        /// as a function call argument.
+        ///
+        /// Without this capability, each pointer argument to a function call
+        /// must have the same memory view as its root identifier, as WGSL
+        /// requires without the [`unrestricted_pointer_parameters`] language
+        /// extension.
+        ///
+        /// [`unrestricted_pointer_parameters`]: https://www.w3.org/TR/WGSL/#language_extension-unrestricted_pointer_parameters
+        const DERIVED_POINTER_ARGUMENTS = 1 << 47;
 
         // Free flag slot at 1 << 28
     }

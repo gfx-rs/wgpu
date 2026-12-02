@@ -2214,6 +2214,59 @@ fn invalid_functions() {
     );
 }
 
+/// Without `unrestricted_pointer_parameters`, a pointer argument must have the
+/// same memory view as its root identifier.
+///
+/// <https://github.com/gfx-rs/wgpu/issues/6875>
+/// <https://github.com/gfx-rs/wgpu/issues/4540>
+#[test]
+fn derived_pointer_call_argument() {
+    check_validation! {
+        "
+        struct S { a: f32, b: array<f32, 4> }
+        fn take(p: ptr<function, f32>) {}
+        fn f() { var s: S; take(&s.a); }
+        ",
+        "
+        struct S { a: f32, b: array<f32, 4> }
+        fn take(p: ptr<function, f32>) {}
+        fn f() { var s: S; let i = 2; take(&s.b[i]); }
+        ",
+        "
+        struct S { a: f32 }
+        fn take(p: ptr<function, f32>) {}
+        fn f(s: ptr<function, S>) { let p = &(*s).a; take(p); }
+        ":
+        Err(naga::valid::ValidationError::Function {
+            source: naga::valid::FunctionError::InvalidCall {
+                error: naga::valid::CallError::DerivedPointerArgument { index: 0, .. },
+                ..
+            },
+            ..
+        })
+    }
+
+    no_validation_error(
+        "
+        struct S { a: f32 }
+        fn take(p: ptr<function, f32>) {}
+        fn take_value(x: f32) {}
+        fn forward(p: ptr<function, f32>) { take(p); }
+        fn f() { var x: f32; var s: S; take(&x); forward(&x); take_value(s.a); }
+        ",
+        naga::valid::Capabilities::default(),
+    );
+
+    no_validation_error(
+        "
+        struct S { a: f32, b: array<f32, 4> }
+        fn take(p: ptr<function, f32>) {}
+        fn f() { var s: S; let i = 2; take(&s.a); take(&s.b[i]); }
+        ",
+        naga::valid::Capabilities::DERIVED_POINTER_ARGUMENTS,
+    );
+}
+
 /// Regression test for <https://github.com/gfx-rs/wgpu/issues/10046>.
 ///
 /// Loading a value whose type contains an atomic, even nested inside a
@@ -2304,7 +2357,8 @@ fn pointer_type_equivalence() {
                f(pv);
             }
         "#:
-        Ok(_)
+        Ok(_),
+        naga::valid::Capabilities::DERIVED_POINTER_ARGUMENTS
     }
 }
 

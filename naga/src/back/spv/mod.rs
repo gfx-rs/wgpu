@@ -1239,5 +1239,6 @@ pub fn supported_capabilities() -> crate::valid::Capabilities {
         | Caps::MEMORY_DECORATION_COHERENT
         | Caps::MEMORY_DECORATION_VOLATILE
         | Caps::LINEAR_INTERPOLATION
+        // No DERIVED_POINTER_ARGUMENTS
         | Caps::DEBUG_PRINTF
 }
