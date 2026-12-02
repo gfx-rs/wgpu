@@ -42,6 +42,12 @@ Bottom level categories:
 
 ## Unreleased
 
+### Added/New Features
+
+#### DX12
+
+- Support `Features::MULTISAMPLE_ARRAY` on DX12.
+
 ## v30.0.2 (2026-11-12)
 
 ### Bug Fixes

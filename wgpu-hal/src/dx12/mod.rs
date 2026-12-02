@@ -93,7 +93,7 @@ mod types;
 mod view;
 
 use alloc::{borrow::ToOwned as _, string::String, sync::Arc, vec::Vec};
-use core::{ffi, fmt, mem, ops::Deref, sync::atomic::AtomicU64};
+use core::{ffi, fmt, mem, num::NonZeroU32, ops::Deref, sync::atomic::AtomicU64};
 
 use arrayvec::ArrayVec;
 use hashbrown::HashMap;
@@ -1142,6 +1142,24 @@ impl Texture {
         }
     }
 
+    /// Whether one `D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES` barrier transitions exactly the
+    /// subresources in `range`.
+    fn is_all_subresources(&self, range: &wgt::ImageSubresourceRange) -> bool {
+        // Other planes of the resource may be owned by other textures.
+        let has_plane_override = self.plane_slice_override.is_some();
+        // These formats are stored as `D24_UNORM_S8_UINT` with a plane the texture does not
+        // expose. That plane is never transitioned, so `ALL_SUBRESOURCES` would state the wrong
+        // `StateBefore` for it. `is_full_resource` doesn't catch this, since it only knows about
+        // the WebGPU format's aspects, not the extra D3D12 plane.
+        let has_hidden_plane = matches!(
+            self.format,
+            wgt::TextureFormat::Stencil8 | wgt::TextureFormat::Depth24Plus
+        );
+        !has_plane_override
+            && !has_hidden_plane
+            && range.is_full_resource(self.format, self.mip_level_count, self.array_layer_count())
+    }
+
     /// see <https://learn.microsoft.com/en-us/windows/win32/direct3d12/subresources#plane-slice>
     fn calc_subresource(&self, mip_level: u32, array_layer: u32, plane: u32) -> u32 {
         mip_level + (array_layer + plane * self.array_layer_count()) * self.mip_level_count
@@ -1171,12 +1189,22 @@ pub struct TextureView {
     dimension: wgt::TextureViewDimension,
     texture: Direct3D12::ID3D12Resource,
     subresource_index: u32,
+    layers: NonZeroU32,
+    texture_mip_level_count: u32,
     mip_slice: u32,
     handle_srv: Option<descriptor::Handle>,
     handle_uav: Option<descriptor::Handle>,
     handle_rtv: Option<descriptor::Handle>,
     handle_dsv_ro: Option<descriptor::Handle>,
     handle_dsv_rw: Option<descriptor::Handle>,
+}
+
+impl TextureView {
+    /// The subresource of the view's `layer`th layer, matching the layout used by
+    /// [`Texture::calc_subresource`].
+    fn layer_subresource(&self, layer: u32) -> u32 {
+        self.subresource_index + layer * self.texture_mip_level_count
+    }
 }
 
 impl crate::DynTextureView for TextureView {}

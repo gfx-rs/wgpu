@@ -735,6 +735,8 @@ impl super::Adapter {
                 && shader_model >= naga::back::hlsl::ShaderModel::V6_1,
         );
 
+        features.set(wgt::Features::MULTISAMPLE_ARRAY, true);
+
         // TODO: Determine if IPresentationManager is supported
         let presentation_timer = auxil::dxgi::time::PresentationTimer::new_dxgi();
 

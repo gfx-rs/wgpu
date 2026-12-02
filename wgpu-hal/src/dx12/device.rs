@@ -637,6 +637,11 @@ impl crate::Device for super::Device {
                 desc.range.base_array_layer,
                 view_desc.plane_slice(),
             ),
+            layers: NonZeroU32::new(
+                desc.range.layer_range(texture.array_layer_count()).len() as u32
+            )
+            .expect("Unexpected zero layer count"),
+            texture_mip_level_count: texture.mip_level_count,
             mip_slice: desc.range.base_mip_level,
             handle_srv: if desc.usage.intersects(wgt::TextureUses::RESOURCE) {
                 match unsafe { view_desc.to_srv() } {

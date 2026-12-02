@@ -533,17 +533,16 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
                 let tex_mip_level_count = barrier.texture.mip_level_count;
                 let tex_array_layer_count = barrier.texture.array_layer_count();
+                let plane_override = barrier.texture.plane_slice_override();
 
-                if barrier.range.is_full_resource(
-                    barrier.texture.format,
-                    tex_mip_level_count,
-                    tex_array_layer_count,
-                ) {
+                if barrier.texture.is_all_subresources(&barrier.range) {
                     // Only one barrier if it affects the whole image.
                     self.temp.barriers.push(raw);
                 } else {
                     // Selected texture aspect is relevant if the texture format has both depth _and_ stencil aspects.
-                    let planes = if barrier.texture.format.is_combined_depth_stencil_format() {
+                    let planes = if let Some(plane) = plane_override {
+                        plane..plane + 1
+                    } else if barrier.texture.format.is_combined_depth_stencil_format() {
                         match barrier.range.aspect {
                             wgt::TextureAspect::All => 0..2,
                             wgt::TextureAspect::DepthOnly => 0..1,
@@ -561,7 +560,6 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     } else {
                         match barrier.texture.format {
                             wgt::TextureFormat::Stencil8 => 1..2,
-                            wgt::TextureFormat::Depth24Plus => 0..2, // TODO: investigate why tests fail if we set this to 0..1
                             _ => 0..1,
                         }
                     };
@@ -973,14 +971,19 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     unsafe { list.ClearRenderTargetView(*rtv, &value, None) };
                 }
                 if let Some(ref target) = cat.resolve_target {
-                    self.pass.resolves.push(super::PassResolve {
-                        src: (
-                            cat.target.view.texture.clone(),
-                            cat.target.view.subresource_index,
-                        ),
-                        dst: (target.view.texture.clone(), target.view.subresource_index),
-                        format: target.view.raw_format,
-                    });
+                    for layer in 0..cat.target.view.layers.get() {
+                        self.pass.resolves.push(super::PassResolve {
+                            src: (
+                                cat.target.view.texture.clone(),
+                                cat.target.view.layer_subresource(layer),
+                            ),
+                            dst: (
+                                target.view.texture.clone(),
+                                target.view.layer_subresource(layer),
+                            ),
+                            format: target.view.raw_format,
+                        });
+                    }
                 }
             }
         }
