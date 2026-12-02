@@ -1,3 +1,4 @@
+mod adapter;
 mod binding_arrays;
 mod buffer;
 mod buffer_mapping;
@@ -10,6 +11,7 @@ mod experimental;
 mod external_texture;
 mod immediates;
 mod instance;
+mod late_binding_size;
 mod mesh_shader;
 mod overrides;
 mod ray_tracing_invocation_reorder;
