@@ -856,5 +856,5 @@ pub fn supported_capabilities() -> crate::valid::Capabilities {
         // No MEMORY_DECORATION_VOLATILE
         | Caps::MEMORY_DECORATION_COHERENT
         | Caps::LINEAR_INTERPOLATION
-        | Caps::DERIVED_POINTER_ARGUMENTS
+    // No UNRESTRICTED_POINTER_PARAMETERS
 }

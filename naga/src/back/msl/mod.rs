@@ -892,7 +892,7 @@ pub fn supported_capabilities() -> crate::valid::Capabilities {
         | Caps::MEMORY_DECORATION_COHERENT
         | Caps::LINEAR_INTERPOLATION
         | Caps::DEBUG_PRINTF
-        | Caps::DERIVED_POINTER_ARGUMENTS
+        | Caps::UNRESTRICTED_POINTER_PARAMETERS
 }
 
 #[test]

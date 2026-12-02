@@ -408,7 +408,7 @@ impl super::Validator {
             // parameter, not to a member or element of it.
             if !self
                 .capabilities
-                .contains(super::Capabilities::DERIVED_POINTER_ARGUMENTS)
+                .contains(super::Capabilities::UNRESTRICTED_POINTER_PARAMETERS)
                 && context.types[arg.ty].inner.pointer_space().is_some()
                 && matches!(
                     context.expressions[expr],
@@ -2249,6 +2249,13 @@ impl super::Validator {
         for (index, argument) in fun.arguments.iter().enumerate() {
             match module.types[argument.ty].inner.pointer_space() {
                 Some(crate::AddressSpace::Private | crate::AddressSpace::Function) | None => {}
+                Some(
+                    crate::AddressSpace::WorkGroup
+                    | crate::AddressSpace::Storage { .. }
+                    | crate::AddressSpace::Uniform,
+                ) if self
+                    .capabilities
+                    .contains(super::Capabilities::UNRESTRICTED_POINTER_PARAMETERS) => {}
                 Some(other) => {
                     return Err(FunctionError::InvalidArgumentPointerSpace {
                         index,

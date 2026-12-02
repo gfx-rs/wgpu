@@ -1,2 +1,2 @@
-capabilities = "DERIVED_POINTER_ARGUMENTS"
-targets = "METAL | GLSL | HLSL | WGSL"
+capabilities = "UNRESTRICTED_POINTER_PARAMETERS"
+targets = "METAL | GLSL | WGSL"

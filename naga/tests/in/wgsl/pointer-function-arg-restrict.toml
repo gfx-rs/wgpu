@@ -1,4 +1,4 @@
-capabilities = "DERIVED_POINTER_ARGUMENTS"
+capabilities = "UNRESTRICTED_POINTER_PARAMETERS"
 targets = "METAL"
 
 [bounds_check_policies]

@@ -879,6 +879,12 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
                     ImplementedLanguageExtension::Packed4x8IntegerDotProduct => {
                         crate::WgslLanguageFeatures::Packed4x8IntegerDotProduct
                     }
+                    // `wgpu-core` validation does not enable
+                    // `Capabilities::UNRESTRICTED_POINTER_PARAMETERS` yet
+                    // because the SPIR-V and HLSL backends do not support it.
+                    ImplementedLanguageExtension::UnrestrictedPointerParameters => {
+                        crate::WgslLanguageFeatures::empty()
+                    }
                     ImplementedLanguageExtension::PointerCompositeAccess => {
                         crate::WgslLanguageFeatures::PointerCompositeAccess
                     }

@@ -2263,7 +2263,64 @@ fn derived_pointer_call_argument() {
         fn take(p: ptr<function, f32>) {}
         fn f() { var s: S; let i = 2; take(&s.a); take(&s.b[i]); }
         ",
-        naga::valid::Capabilities::DERIVED_POINTER_ARGUMENTS,
+        naga::valid::Capabilities::UNRESTRICTED_POINTER_PARAMETERS,
+    );
+}
+
+/// Without `unrestricted_pointer_parameters`, pointer parameters are limited to
+/// the `function` and `private` address spaces; with it, `workgroup`,
+/// `storage`, and `uniform` pointer parameters are also permitted.
+#[test]
+fn unrestricted_pointer_parameters_address_space() {
+    let workgroup_shader = "
+        requires unrestricted_pointer_parameters;
+        var<workgroup> w: f32;
+        fn take(p: ptr<workgroup, f32>) -> f32 { return *p; }
+        @compute @workgroup_size(1)
+        fn main() { _ = take(&w); }
+    ";
+    assert!(matches!(
+        validation_error(workgroup_shader, naga::valid::Capabilities::default()),
+        Err(naga::valid::ValidationError::Function {
+            source: naga::valid::FunctionError::InvalidArgumentPointerSpace {
+                index: 0,
+                space: naga::AddressSpace::WorkGroup,
+                ..
+            },
+            ..
+        })
+    ));
+    no_validation_error(
+        workgroup_shader,
+        naga::valid::Capabilities::UNRESTRICTED_POINTER_PARAMETERS,
+    );
+
+    let storage_and_uniform_shader = "
+        requires unrestricted_pointer_parameters;
+        @group(0) @binding(0) var<storage, read_write> s: array<f32>;
+        @group(0) @binding(1) var<uniform> u: f32;
+        fn take_storage(p: ptr<storage, array<f32>, read_write>) -> f32 { return (*p)[0]; }
+        fn take_uniform(p: ptr<uniform, f32>) -> f32 { return *p; }
+        @compute @workgroup_size(1)
+        fn main() { _ = take_storage(&s) + take_uniform(&u); }
+    ";
+    assert!(matches!(
+        validation_error(
+            storage_and_uniform_shader,
+            naga::valid::Capabilities::default(),
+        ),
+        Err(naga::valid::ValidationError::Function {
+            source: naga::valid::FunctionError::InvalidArgumentPointerSpace {
+                index: 0,
+                space: naga::AddressSpace::Storage { .. },
+                ..
+            },
+            ..
+        })
+    ));
+    no_validation_error(
+        storage_and_uniform_shader,
+        naga::valid::Capabilities::UNRESTRICTED_POINTER_PARAMETERS,
     );
 }
 
@@ -2358,7 +2415,7 @@ fn pointer_type_equivalence() {
             }
         "#:
         Ok(_),
-        naga::valid::Capabilities::DERIVED_POINTER_ARGUMENTS
+        naga::valid::Capabilities::UNRESTRICTED_POINTER_PARAMETERS
     }
 }
 
