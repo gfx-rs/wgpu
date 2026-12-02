@@ -49,13 +49,12 @@ void main(uint index : SV_GroupIndex)
     uint count_1 = (uint)0;
     bool c = (bool)0;
     uint local_7 = (uint)0;
+    uint2 loop_bound = (4294967295u).xx;
+    uint2 loop_bound_1 = (4294967295u).xx;
     uint zero_init_index = (uint)0;
 
     zero_init_index = index;
-    uint2 loop_bound = uint2(4294967295u, 4294967295u);
     while(true) {
-        if (all(loop_bound == uint2(0u, 0u))) { break; }
-        loop_bound -= uint2(loop_bound.y == 0u, 1u);
         uint _e2 = zero_init_index;
         if ((_e2 >= 64u)) {
             break;
@@ -89,44 +88,48 @@ void main(uint index : SV_GroupIndex)
     do {
         i_1 = int(0);
         local_4 = false;
-        uint2 loop_bound_1 = uint2(4294967295u, 4294967295u);
         bool loop_init = true;
         while(true) {
-            if (all(loop_bound_1 == uint2(0u, 0u))) { break; }
-            loop_bound_1 -= uint2(loop_bound_1.y == 0u, 1u);
             if (!loop_init) {
-                int _e53 = i_1;
-                i_1 = asint(asuint(_e53) + asuint(int(1)));
+                int _e65 = i_1;
+                i_1 = asint(asuint(_e65) + asuint(int(1)));
             }
             loop_init = false;
-            int _e43 = i_1;
-            if ((_e43 < int(64))) {
+            {
+                uint2 _e45 = loop_bound;
+                loop_bound = (_e45 - uint2(((_e45.y == 0u) ? 1u : 0u), 1u));
+                if (all((_e45 == (0u).xx))) {
+                    break;
+                }
+            }
+            int _e55 = i_1;
+            if ((_e55 < int(64))) {
             } else {
                 break;
             }
             {
-                int _e47 = i_1;
-                uint _e49 = wg[min(uint(_e47), 63u)];
-                if ((_e49 == _e41)) {
-                    int _e51 = i_1;
-                    local_3 = _e51;
+                int _e59 = i_1;
+                uint _e61 = wg[min(uint(_e59), 63u)];
+                if ((_e61 == _e41)) {
+                    int _e63 = i_1;
+                    local_3 = _e63;
                     local_4 = true;
                     break;
                 }
             }
         }
-        bool _e56 = local_4;
-        if (_e56) {
+        bool _e68 = local_4;
+        if (_e68) {
             break;
         }
         local_3 = int(-1);
     } while(false);
-    int _e58 = local_3;
-    arr.Store(4, asuint(uint(_e58)));
+    int _e70 = local_3;
+    arr.Store(4, asuint(uint(_e70)));
     do {
         local_6 = false;
-        uint _e64 = asuint(arr.Load(12));
-        switch(_e64) {
+        uint _e76 = asuint(arr.Load(12));
+        switch(_e76) {
             case 0u: {
                 local_5 = 10u;
                 local_6 = true;
@@ -142,62 +145,66 @@ void main(uint index : SV_GroupIndex)
                 break;
             }
         }
-        bool _e66 = local_6;
-        if (_e66) {
+        bool _e78 = local_6;
+        if (_e78) {
             break;
         }
         local_5 = 20u;
     } while(false);
-    uint _e68 = local_5;
-    arr.Store(8, asuint(_e68));
-    uint2 loop_bound_2 = uint2(4294967295u, 4294967295u);
+    uint _e80 = local_5;
+    arr.Store(8, asuint(_e80));
     bool loop_init_1 = true;
     while(true) {
-        if (all(loop_bound_2 == uint2(0u, 0u))) { break; }
-        loop_bound_2 -= uint2(loop_bound_2.y == 0u, 1u);
         if (!loop_init_1) {
-            uint _e91 = i;
-            i = (_e91 + 1u);
+            uint _e115 = i;
+            i = (_e115 + 1u);
         }
         loop_init_1 = false;
-        uint _e70 = i;
-        if ((_e70 < 2u)) {
+        {
+            uint2 _e84 = loop_bound_1;
+            loop_bound_1 = (_e84 - uint2(((_e84.y == 0u) ? 1u : 0u), 1u));
+            if (all((_e84 == (0u).xx))) {
+                break;
+            }
+        }
+        uint _e94 = i;
+        if ((_e94 < 2u)) {
         } else {
             break;
         }
         {
-            uint _e74 = i;
+            uint _e98 = i;
             count = ZeroValueuint();
             count_1 = ZeroValueuint();
             count = 1u;
-            uint _e77 = local[min(uint(_e74), 1u)];
-            uint _e78 = count;
-            local[min(uint(_e74), 1u)] = (_e77 + _e78);
-            uint _e80 = count;
-            count = (_e80 + 1u);
+            uint _e101 = local[min(uint(_e98), 1u)];
+            uint _e102 = count;
+            local[min(uint(_e98), 1u)] = (_e101 + _e102);
+            uint _e104 = count;
+            count = (_e104 + 1u);
             count_1 = 1u;
-            uint _e84 = local[min(uint(_e74), 1u)];
-            uint _e85 = count_1;
-            local[min(uint(_e74), 1u)] = (_e84 + _e85);
-            uint _e87 = count_1;
-            count_1 = (_e87 + 1u);
+            uint _e108 = local[min(uint(_e98), 1u)];
+            uint _e109 = count_1;
+            local[min(uint(_e98), 1u)] = (_e108 + _e109);
+            uint _e111 = count_1;
+            count_1 = (_e111 + 1u);
         }
     }
     private_arr[1] = 7u;
     c = (index == 0u);
-    bool _e100 = c;
+    bool _e124 = c;
     do {
-        if (_e100) {
+        if (_e124) {
             break;
         }
         arr.Store(16, asuint(5u));
     } while(false);
-    uint _e104 = local[0];
-    uint _e107 = private_arr[1];
-    uint _e110 = whole;
-    local_7 = _e110;
-    uint _e112 = local_7;
-    arr.Store(20, asuint(((_e104 + _e107) + _e112)));
+    uint _e128 = local[0];
+    uint _e131 = private_arr[1];
+    uint _e134 = whole;
+    local_7 = _e134;
+    uint _e136 = local_7;
+    arr.Store(20, asuint(((_e128 + _e131) + _e136)));
     return;
 }
 
@@ -214,44 +221,49 @@ float4 frag(FragmentInput_frag fragmentinput_frag) : SV_Target0
     uint i_2 = (uint)0;
     float local_8 = (float)0;
     bool local_9 = (bool)0;
+    uint2 loop_bound_2 = (4294967295u).xx;
 
     do {
         i_2 = 0u;
         local_9 = false;
-        uint2 loop_bound_3 = uint2(4294967295u, 4294967295u);
         bool loop_init_2 = true;
         while(true) {
-            if (all(loop_bound_3 == uint2(0u, 0u))) { break; }
-            loop_bound_3 -= uint2(loop_bound_3.y == 0u, 1u);
             if (!loop_init_2) {
-                uint _e14 = i_2;
-                i_2 = (_e14 + 1u);
+                uint _e26 = i_2;
+                i_2 = (_e26 + 1u);
             }
             loop_init_2 = false;
-            uint _e2 = i_2;
-            if ((_e2 < ((NagaBufferLength(lut) - 0) / 4))) {
+            {
+                uint2 _e3 = loop_bound_2;
+                loop_bound_2 = (_e3 - uint2(((_e3.y == 0u) ? 1u : 0u), 1u));
+                if (all((_e3 == (0u).xx))) {
+                    break;
+                }
+            }
+            uint _e14 = i_2;
+            if ((_e14 < ((NagaBufferLength(lut) - 0) / 4))) {
             } else {
                 break;
             }
             {
-                uint _e5 = i_2;
-                float _e7 = asfloat(lut.Load(_e5*4));
-                if ((_e7 > 0.0)) {
-                    uint _e10 = i_2;
-                    float _e12 = asfloat(lut.Load(_e10*4));
-                    local_8 = _e12;
+                uint _e17 = i_2;
+                float _e19 = asfloat(lut.Load(_e17*4));
+                if ((_e19 > 0.0)) {
+                    uint _e22 = i_2;
+                    float _e24 = asfloat(lut.Load(_e22*4));
+                    local_8 = _e24;
                     local_9 = true;
                     break;
                 }
             }
         }
-        bool _e17 = local_9;
-        if (_e17) {
+        bool _e29 = local_9;
+        if (_e29) {
             break;
         }
         local_8 = 0.0;
     } while(false);
     float v_4 = local_8;
-    float4 _e23 = t.Sample(s, uv);
-    return (_e23 * v_4);
+    float4 _e35 = t.Sample(s, uv);
+    return (_e35 * v_4);
 }
