@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   # Runs on `trunk` to save the build caches that pull requests read
-  # and to upload the coverage baseline.
+  # and to upload the coverage baseline. Jobs skip scheduled runs in forks.
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
@@ -69,6 +69,7 @@ concurrency:
 
 jobs:
   check:
+    if: &not-scheduled-in-fork github.event_name != 'schedule' || github.repository_owner == 'gfx-rs'
     # runtime is normally 2-8 minutes
     #
     # currently high due to documentation time problems on mac.
@@ -384,6 +385,7 @@ jobs:
   #
   # We don't test all platforms, just ones with different dependency stacks.
   check-wgpu-msrv:
+    if: *not-scheduled-in-fork
     # runtime is normally 1-3 minutes
     timeout-minutes: 10
 
@@ -467,6 +469,7 @@ jobs:
   #
   # We don't test all platforms, just ones with different dependency stacks.
   check-core-msrv:
+    if: *not-scheduled-in-fork
     # runtime is normally 1-3 minutes
     timeout-minutes: 10
 
@@ -544,6 +547,7 @@ jobs:
   # with `-Zdirect-minimal-versions` which lowers all dependencies from the workspace packages
   # to non-workspace packages to their minimum allowed version.
   check-minimal-versions:
+    if: *not-scheduled-in-fork
     # runtime is normally 2 minutes
     timeout-minutes: 10
 
@@ -593,6 +597,7 @@ jobs:
           cargo check --all-targets --all-features
 
   wasm-test:
+    if: *not-scheduled-in-fork
     # runtime is normally 6-8 minutes
     timeout-minutes: 20
 
@@ -634,6 +639,7 @@ jobs:
           cargo xtask test-wasm
 
   gpu-test:
+    if: *not-scheduled-in-fork
     # runtime is normally 5-15 minutes
     timeout-minutes: 30
 
@@ -831,7 +837,7 @@ jobs:
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
         # Mergify draft pull requests re-run the tests of already-reported
         # pull requests, so their coverage is not uploaded.
-        if: steps.coverage.outcome == 'success' && !startsWith(github.head_ref, 'mergify/merge-queue/')
+        if: steps.coverage.outcome == 'success' && !startsWith(github.head_ref, 'mergify/merge-queue/') && github.repository_owner == 'gfx-rs'
         with:
           files: lcov.info
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -841,6 +847,7 @@ jobs:
   # ones, or when its tests fail only by timing out.
   # https://github.com/gfx-rs/wgpu/issues/9248
   gpu-test-windows-attempt-1:
+    if: *not-scheduled-in-fork
     timeout-minutes: 30
 
     strategy:
@@ -886,7 +893,7 @@ jobs:
   # has always had.
   gpu-test-windows:
     needs: [gpu-test-windows-attempt-1, gpu-test-windows-attempt-2]
-    if: always()
+    if: always() && (github.event_name != 'schedule' || github.repository_owner == 'gfx-rs')
 
     timeout-minutes: 2
 
@@ -913,6 +920,7 @@ jobs:
           exit 1
 
   doctest:
+    if: *not-scheduled-in-fork
     # runtime is normally 2 minutes
     timeout-minutes: 10
 
@@ -948,6 +956,7 @@ jobs:
           cargo --locked test --doc
 
   miri:
+    if: *not-scheduled-in-fork
     # runtime is normally 2 minutes
     timeout-minutes: 10
 
@@ -988,6 +997,7 @@ jobs:
           cargo miri test --package=wgpu --no-default-features -- write_only
 
   fmt:
+    if: *not-scheduled-in-fork
     # runtime is normally 15 seconds
     timeout-minutes: 2
 
@@ -1036,6 +1046,7 @@ jobs:
         uses: crate-ci/typos@276087d9a4f06398b3e04825487805e2d7375888 # v1.52.2
 
   check-cts-runner:
+    if: *not-scheduled-in-fork
     # runtime is normally 2 minutes
     timeout-minutes: 10
 
@@ -1079,6 +1090,7 @@ jobs:
   #
   # This job is not required to pass for PRs to be merged.
   cargo-deny-check-advisories:
+    if: *not-scheduled-in-fork
     # runtime is normally 1 minute
     timeout-minutes: 5
 
@@ -1100,6 +1112,7 @@ jobs:
           rust-version: ${{ env.REPO_MSRV }}
 
   cargo-deny-check-rest:
+    if: *not-scheduled-in-fork
     # runtime is normally 1 minute
     timeout-minutes: 5
 
@@ -1121,6 +1134,7 @@ jobs:
           rust-version: ${{ env.REPO_MSRV }}
 
   zizmor:
+    if: *not-scheduled-in-fork
     name: "Zizmor"
     # GitHub-hosted, because the token of this job has a write permission.
     runs-on: ubuntu-26.04
