@@ -1,6 +1,6 @@
 error: << operation overflowed
-  ┌─ wgsl:1:16
+  ┌─ wgsl:3:16
   │
-1 │ const N: i32 = 1i << 31;
+3 │ const N: i32 = 1i << 31;
   │                ^^^^^^^^ see msg
 

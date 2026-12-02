@@ -1,6 +1,6 @@
 error: must be a const-expression that resolves to a `bool`
-  ┌─ wgsl:2:18
+  ┌─ wgsl:4:18
   │
-2 │     const_assert vec2(true, false);
+4 │     const_assert vec2(true, false);
   │                  ^^^^^^^^^^^^^^^^^ must resolve to `bool`
 
