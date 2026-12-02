@@ -1305,15 +1305,17 @@ impl Adapter {
             .contains(wgt::Features::CORE_FEATURES_AND_LIMITS)
         {
             *features |= wgt::Features::CORE_FEATURES_AND_LIMITS;
-            let mut default_limits = wgt::Limits::defaults();
+            // Apply default limits if strict WebGPU compliance is enabled.
+            // Sometimes it is useful to have lower limits than the default ones for testing.
             if self
                 .instance
                 .flags
                 .contains(InstanceFlags::STRICT_WEBGPU_COMPLIANCE)
             {
+                let mut default_limits = wgt::Limits::defaults();
                 default_limits.zero_native_only();
+                *limits = default_limits.or_better_values_from(limits);
             }
-            *limits = default_limits.or_better_values_from(limits);
         } else {
             // here we should apply compatibility mode default limits
             // but we do not implement compatibility yet: https://github.com/gfx-rs/wgpu/issues/8124
