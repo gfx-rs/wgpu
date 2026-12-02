@@ -4,11 +4,7 @@ use gpu_allocator::{d3d12::AllocationCreateDesc, MemoryLocation};
 use wgpu_sync::Mutex;
 use windows::Win32::Graphics::{Direct3D12, Dxgi};
 
-use crate::{
-    auxil::dxgi::result::HResult as _,
-    dx12::conv,
-    AllocationSizes,
-};
+use crate::{auxil::dxgi::result::HResult as _, dx12::conv, AllocationSizes};
 
 #[derive(Debug)]
 pub(crate) enum AllocationType {
@@ -225,7 +221,9 @@ impl<'a> DeviceAllocationContext<'a> {
             if let Err(error) = result {
                 drop(resource);
                 self.release_failed(allocation);
-                return Err(Err::<(), _>(error).into_device_result("SetName").unwrap_err());
+                return Err(Err::<(), _>(error)
+                    .into_device_result("SetName")
+                    .unwrap_err());
             }
         }
 
@@ -255,7 +253,9 @@ impl<'a> DeviceAllocationContext<'a> {
             if let Err(error) = result {
                 drop(resource);
                 self.release_failed(allocation);
-                return Err(Err::<(), _>(error).into_device_result("SetName").unwrap_err());
+                return Err(Err::<(), _>(error)
+                    .into_device_result("SetName")
+                    .unwrap_err());
             }
         }
 
@@ -285,7 +285,9 @@ impl<'a> DeviceAllocationContext<'a> {
             if let Err(error) = result {
                 drop(resource);
                 self.release_failed(allocation);
-                return Err(Err::<(), _>(error).into_device_result("SetName").unwrap_err());
+                return Err(Err::<(), _>(error)
+                    .into_device_result("SetName")
+                    .unwrap_err());
             }
         }
 
@@ -752,6 +754,36 @@ mod tests {
             core::convert::identity,
         );
         assert!(matches!(result, Err(crate::DeviceError::OutOfMemory)));
+    }
+
+    #[test]
+    fn error_conversion_panics_after_rollback() {
+        let dropped = Cell::new(false);
+        let rolled_back = Cell::new(false);
+        let panic = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
+            let _ = finish_resource_creation(
+                42,
+                Some(Resource(&dropped)),
+                Err(crate::DeviceError::OutOfMemory),
+                |allocation| {
+                    assert!(dropped.get());
+                    assert_eq!(allocation, 42);
+                    rolled_back.set(true);
+                    Ok(())
+                },
+                |error| {
+                    assert!(rolled_back.get());
+                    std::panic::panic_any(error)
+                },
+            );
+        }))
+        .expect_err("error conversion must panic");
+        assert!(matches!(
+            panic.downcast_ref::<crate::DeviceError>(),
+            Some(crate::DeviceError::OutOfMemory)
+        ));
+        assert!(dropped.get());
+        assert!(rolled_back.get());
     }
 }
 

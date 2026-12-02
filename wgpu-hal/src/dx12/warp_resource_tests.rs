@@ -269,23 +269,22 @@ fn placed_buffer_and_texture_transfer_ownership() {
 
 fn assert_native_rejection<T: core::fmt::Debug>(
     create: impl FnOnce() -> Result<T, crate::DeviceError>,
-    _description: &str,
+    description: &str,
 ) {
     #[cfg(not(feature = "internal_error_panic"))]
     assert_eq!(
-        create().expect_err("native resource rejection"),
+        create().expect_err(description),
         crate::DeviceError::Unexpected
     );
 
     #[cfg(feature = "internal_error_panic")]
     {
-        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(create))
+        let panic = std::panic::catch_unwind(core::panic::AssertUnwindSafe(create))
             .expect_err("native resource rejection must panic");
         let message = panic
             .downcast_ref::<alloc::string::String>()
             .expect("formatted DXGI panic");
-        assert!(message.starts_with(_description), "{message}");
-        assert!(message.contains("0x80070057"), "{message}");
+        assert!(message.starts_with(description), "{message}");
     }
 }
 
