@@ -699,6 +699,13 @@ impl ComputePipeline {
     }
 
     pub fn get_subgroup_size(self: &Arc<Self>) -> Option<u32> {
+        if !self
+            .device
+            .features
+            .contains(wgt::Features::COMPUTE_PIPELINE_SUBGROUP_SIZE)
+        {
+            return None;
+        }
         self.raw()
             .ok()
             .and_then(hal::DynComputePipeline::get_subgroup_size)

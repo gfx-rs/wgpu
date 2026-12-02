@@ -6,7 +6,8 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
     vec.extend([
         COMPUTE_PIPELINE_DEFAULT_LAYOUT_BAD_MODULE,
         COMPUTE_PIPELINE_DEFAULT_LAYOUT_BAD_BGL_INDEX,
-        COMPUTE_PIPELINE_QUERY_SUBGROUP_SIZE_SIMPLE,
+        COMPUTE_PIPELINE_QUERY_SUBGROUP_SIZE_ENABLED,
+        COMPUTE_PIPELINE_QUERY_SUBGROUP_SIZE_DISABLED,
         COMPUTE_PIPELINE_QUERY_SUBGROUP_SIZE_VERIFY,
         RENDER_PIPELINE_DEFAULT_LAYOUT_BAD_MODULE,
         RENDER_PIPELINE_DEFAULT_LAYOUT_BAD_BGL_INDEX,
@@ -103,33 +104,48 @@ static COMPUTE_PIPELINE_DEFAULT_LAYOUT_BAD_BGL_INDEX: GpuTestConfiguration =
             );
         });
 
-// Test that `ComputePipeline::get_subgroup_size` returns `Some(..)` exactly when
-// `Features::COMPUTE_PIPELINE_SUBGROUP_SIZE` is enabled.
-// For that we need a basic compute pipeline which makes up most of the code below.
+fn create_trivial_compute_pipeline(ctx: &wgpu_test::TestingContext) -> wgpu::ComputePipeline {
+    let module = ctx.device.create_shader_module(TRIVIAL_COMPUTE_SHADER_DESC);
+    ctx.device
+        .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("compute pipeline"),
+            layout: None,
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        })
+}
+
 #[apply(gpu_test!)]
-static COMPUTE_PIPELINE_QUERY_SUBGROUP_SIZE_SIMPLE: GpuTestConfiguration =
+static COMPUTE_PIPELINE_QUERY_SUBGROUP_SIZE_ENABLED: GpuTestConfiguration =
     GpuTestConfiguration::new()
-        .parameters(TestParameters::default().test_features_limits())
+        .parameters(
+            TestParameters::default()
+                .downlevel_flags(wgpu::DownlevelFlags::COMPUTE_SHADERS)
+                .limits(wgpu::Limits::downlevel_defaults())
+                .features(wgpu::Features::COMPUTE_PIPELINE_SUBGROUP_SIZE),
+        )
         .run_sync(|ctx| {
             valid(&ctx.device, || {
-                let module = ctx.device.create_shader_module(TRIVIAL_COMPUTE_SHADER_DESC);
+                let pipeline = create_trivial_compute_pipeline(&ctx);
+                assert!(pipeline.get_subgroup_size().is_some());
+            });
+        });
 
-                let pipeline =
-                    ctx.device
-                        .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                            label: Some("compute pipeline"),
-                            layout: None,
-                            module: &module,
-                            entry_point: Some("main"),
-                            compilation_options: Default::default(),
-                            cache: None,
-                        });
-
-                let feature_enabled = ctx
-                    .device
-                    .features()
-                    .contains(wgpu::Features::COMPUTE_PIPELINE_SUBGROUP_SIZE);
-                assert_eq!(pipeline.get_subgroup_size().is_some(), feature_enabled);
+#[apply(gpu_test!)]
+static COMPUTE_PIPELINE_QUERY_SUBGROUP_SIZE_DISABLED: GpuTestConfiguration =
+    GpuTestConfiguration::new()
+        .parameters(
+            TestParameters::default()
+                .downlevel_flags(wgpu::DownlevelFlags::COMPUTE_SHADERS)
+                .limits(wgpu::Limits::downlevel_defaults())
+                .enable_noop(),
+        )
+        .run_sync(|ctx| {
+            valid(&ctx.device, || {
+                let pipeline = create_trivial_compute_pipeline(&ctx);
+                assert_eq!(pipeline.get_subgroup_size(), None);
             });
         });
 
