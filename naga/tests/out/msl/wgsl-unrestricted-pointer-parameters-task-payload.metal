@@ -57,10 +57,7 @@ metal::uint3 _ts_main(
 ) {
     uint zero_init_index = {};
     zero_init_index = local_invocation_index;
-    uint2 loop_bound = uint2(4294967295u);
     while(true) {
-        if (metal::all(loop_bound == uint2(0u))) { break; }
-        loop_bound -= uint2(loop_bound.y == 0u, 1u);
         uint _e9 = zero_init_index;
         if (_e9 >= 2u) {
             break;
@@ -116,10 +113,7 @@ void _ms_main(
 ) {
     uint zero_init_index_1 = {};
     zero_init_index_1 = local_invocation_index_1;
-    uint2 loop_bound_1 = uint2(4294967295u);
     while(true) {
-        if (metal::all(loop_bound_1 == uint2(0u))) { break; }
-        loop_bound_1 -= uint2(loop_bound_1.y == 0u, 1u);
         uint _e69 = zero_init_index_1;
         if (_e69 >= 3u) {
             break;

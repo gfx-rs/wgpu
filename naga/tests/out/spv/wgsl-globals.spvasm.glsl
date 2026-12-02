@@ -76,11 +76,22 @@ void _60()
 
 void main()
 {
-    float _113 = 1.0;
-    bool _115 = true;
+    float _118 = 1.0;
+    bool _120 = true;
+    uint _122 = 0u;
+    _122 = gl_LocalInvocationIndex;
+    for (;;)
+    {
+        if (_122 >= 10u)
+        {
+            break;
+        }
+        _29[_122] = 0.0;
+        _122++;
+        continue;
+    }
     if (gl_LocalInvocationIndex == 0u)
     {
-        _29 = float[](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         _31 = 0u;
     }
     barrier();
