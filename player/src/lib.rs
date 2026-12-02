@@ -24,6 +24,40 @@ use wgc::{
     id::PointerId,
 };
 
+/// Parse the actions of a `trace.ron` file.
+///
+/// Each action is followed by a [`trace::RECORD_SEPARATOR`]. Records that only
+/// contain whitespace and `//` comments are ignored. If the last action can't be
+/// parsed, it is assumed to have been cut short (for example, because the traced
+/// program crashed while writing it), and is skipped with a warning.
+pub fn parse_trace(content: &str) -> Vec<trace::Action<'_, PointerReferences>> {
+    let mut records = Vec::new();
+    let mut line = 1;
+    for record in content.split(trace::RECORD_SEPARATOR) {
+        let is_blank = record
+            .lines()
+            .map(str::trim)
+            .all(|line| line.is_empty() || line.starts_with("//"));
+        if !is_blank {
+            let leading = &record[..record.len() - record.trim_start().len()];
+            records.push((line + leading.matches('\n').count(), record));
+        }
+        line += record.matches('\n').count();
+    }
+
+    let mut actions = Vec::with_capacity(records.len());
+    for (index, &(line, record)) in records.iter().enumerate() {
+        match ron::de::from_str(record) {
+            Ok(action) => actions.push(action),
+            Err(e) if index + 1 == records.len() => {
+                log::warn!("Skipping the incomplete last action of the trace (line {line}): {e}");
+            }
+            Err(e) => panic!("Failed to parse the action at line {line} of the trace: {e}"),
+        }
+    }
+    actions
+}
+
 #[derive(Debug)]
 pub struct Player {
     pipeline_layouts: HashMap<
