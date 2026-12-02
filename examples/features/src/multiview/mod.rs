@@ -1,23 +1,207 @@
-//! Renders different content to different layers of an array texture using multiview,
-//! a feature commonly used for VR rendering.
+//! Renders a rotating cube from two eye positions using multiview, so each draw call covers
+//! both eyes, as a VR renderer would. Each eye is rendered to its own layer of an array texture,
+//! then both layers are shown side by side in the window.
+//!
+//! A strip on the floor runs straight ahead from between the eyes. Each eye sees it toward the
+//! inside of its view, which shows that each eye is displayed on its own side.
 
-use std::{num::NonZero, time::Instant};
+use std::{f32::consts, num::NonZero, ops::Range};
 
-use wgpu::util::TextureBlitter;
+use bytemuck::{Pod, Zeroable};
+use web_time::Instant;
+use wgpu::util::DeviceExt;
 
-const TEXTURE_SIZE: u32 = 512;
+const VIEW_MASK: u32 = 0b11;
+const VIEW_COUNT: u32 = 2;
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const INTERPUPILLARY_DISTANCE: f32 = 0.3;
+const ROTATION_SPEED: f32 = 0.5;
+const CUBE_CENTER: glam::Vec3 = glam::Vec3::new(0.0, 0.0, 1.25);
+const HEAD: glam::Vec3 = glam::Vec3::new(2.1, -7.0, 5.45);
+const FLOOR_STRIP_LENGTH: f32 = 20.0;
+const FAR_PLANE: f32 = 50.0;
+const FLOOR_STRIP_WIDTH: f32 = 0.04;
 
-// Change this to demonstrate non-contiguous multiview functionality
-const LAYER_MASK: u32 = 0b11;
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Vertex {
+    _pos: [f32; 4],
+    _color: [f32; 3],
+}
 
-const NUM_LAYERS: u32 = 32 - LAYER_MASK.leading_zeros();
+fn vertex(pos: [i8; 3], color: [f32; 3]) -> Vertex {
+    Vertex {
+        _pos: [pos[0] as f32, pos[1] as f32, pos[2] as f32, 1.0],
+        _color: color,
+    }
+}
+
+fn create_vertices() -> (Vec<Vertex>, Vec<u16>) {
+    // Each face's corners are all different colors, and so are the three faces meeting at each
+    // cube corner, so the gradients show every face's shape.
+    const RED: [f32; 3] = [1.0, 0.25, 0.25];
+    const GREEN: [f32; 3] = [0.25, 1.0, 0.25];
+    const BLUE: [f32; 3] = [0.35, 0.45, 1.0];
+    const YELLOW: [f32; 3] = [1.0, 0.9, 0.25];
+
+    let vertex_data = [
+        // top (0, 0, 1)
+        vertex([-1, -1, 1], RED),
+        vertex([1, -1, 1], BLUE),
+        vertex([1, 1, 1], YELLOW),
+        vertex([-1, 1, 1], GREEN),
+        // bottom (0, 0, -1)
+        vertex([-1, 1, -1], GREEN),
+        vertex([1, 1, -1], YELLOW),
+        vertex([1, -1, -1], BLUE),
+        vertex([-1, -1, -1], RED),
+        // right (1, 0, 0)
+        vertex([1, -1, -1], GREEN),
+        vertex([1, 1, -1], BLUE),
+        vertex([1, 1, 1], RED),
+        vertex([1, -1, 1], YELLOW),
+        // left (-1, 0, 0)
+        vertex([-1, -1, 1], YELLOW),
+        vertex([-1, 1, 1], RED),
+        vertex([-1, 1, -1], BLUE),
+        vertex([-1, -1, -1], GREEN),
+        // front (0, 1, 0)
+        vertex([1, 1, -1], RED),
+        vertex([-1, 1, -1], YELLOW),
+        vertex([-1, 1, 1], BLUE),
+        vertex([1, 1, 1], GREEN),
+        // back (0, -1, 0)
+        vertex([1, -1, 1], GREEN),
+        vertex([-1, -1, 1], BLUE),
+        vertex([-1, -1, -1], YELLOW),
+        vertex([1, -1, -1], RED),
+    ];
+
+    let index_data: &[u16] = &[
+        0, 1, 2, 2, 3, 0, // top
+        4, 5, 6, 6, 7, 4, // bottom
+        8, 9, 10, 10, 11, 8, // right
+        12, 13, 14, 14, 15, 12, // left
+        16, 17, 18, 18, 19, 16, // front
+        20, 21, 22, 22, 23, 20, // back
+    ];
+
+    (vertex_data.to_vec(), index_data.to_vec())
+}
+
+/// A strip on the floor from directly below the head, pointing straight ahead. The corners are
+/// counter-clockwise seen from above.
+fn create_floor_strip() -> [Vertex; 4] {
+    const BLACK: [f32; 3] = [0.0, 0.0, 0.0];
+    let ahead = (CUBE_CENTER - HEAD).with_z(0.0).normalize();
+    let half_width = ahead.cross(glam::Vec3::Z) * (FLOOR_STRIP_WIDTH / 2.0);
+    let start = HEAD.with_z(0.0);
+    let end = start + ahead * FLOOR_STRIP_LENGTH;
+    [
+        start - half_width,
+        start + half_width,
+        end + half_width,
+        end - half_width,
+    ]
+    .map(|p| Vertex {
+        _pos: p.extend(1.0).to_array(),
+        _color: BLACK,
+    })
+}
+
+struct EyeTargets {
+    color_view: wgpu::TextureView,
+    depth_view: wgpu::TextureView,
+    present_bind_group: wgpu::BindGroup,
+    aspect_ratio: f32,
+}
+
+impl EyeTargets {
+    fn new(
+        config: &wgpu::SurfaceConfiguration,
+        device: &wgpu::Device,
+        present_layout: &wgpu::BindGroupLayout,
+    ) -> Self {
+        let size = wgpu::Extent3d {
+            width: (config.width / 2).max(1),
+            height: config.height.max(1),
+            depth_or_array_layers: VIEW_COUNT,
+        };
+        let array_view_desc = wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        };
+
+        let color = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Eye Color"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: config.view_formats[0],
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let color_view = color.create_view(&array_view_desc);
+
+        let depth = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Eye Depth"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let depth_view = depth.create_view(&array_view_desc);
+
+        let present_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Present"),
+            layout: present_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&color_view),
+            }],
+        });
+
+        Self {
+            color_view,
+            depth_view,
+            present_bind_group,
+            aspect_ratio: size.width as f32 / size.height as f32,
+        }
+    }
+
+    fn eye_view_projections(&self) -> [glam::Mat4; VIEW_COUNT as usize] {
+        let projection =
+            glam::Mat4::perspective_rh(consts::FRAC_PI_4, self.aspect_ratio, 1.0, FAR_PLANE);
+        let right = (CUBE_CENTER - HEAD).cross(glam::Vec3::Z).normalize();
+
+        [-0.5, 0.5].map(|side| {
+            // Both eyes look in the same direction, as they do in a headset.
+            let offset = right * (side * INTERPUPILLARY_DISTANCE);
+            let view = glam::Mat4::look_at_rh(HEAD + offset, CUBE_CENTER + offset, glam::Vec3::Z);
+            projection * view
+        })
+    }
+}
 
 pub struct Example {
+    vertex_buf: wgpu::Buffer,
+    index_buf: wgpu::Buffer,
+    cube_indices: Range<u32>,
+    floor_indices: Range<u32>,
+    view_proj_buf: wgpu::Buffer,
+    view_proj_bind_group: wgpu::BindGroup,
+    cube_model_buf: wgpu::Buffer,
+    cube_model_bind_group: wgpu::BindGroup,
+    floor_model_bind_group: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
-    entire_texture_view: wgpu::TextureView,
-    views: Vec<wgpu::TextureView>,
-    start_time: Instant,
-    blitter: TextureBlitter,
+    present_pipeline: wgpu::RenderPipeline,
+    present_layout: wgpu::BindGroupLayout,
+    eyes: EyeTargets,
+    start_time: Option<Instant>,
 }
 
 impl crate::framework::Example for Example {
@@ -27,153 +211,238 @@ impl crate::framework::Example for Example {
         device: &wgpu::Device,
         _queue: &wgpu::Queue,
     ) -> Self {
-        let shader_src = include_str!("shader.wgsl");
+        let (mut vertex_data, mut index_data) = create_vertices();
+        let cube_indices = 0..index_data.len() as u32;
+        let floor_base = vertex_data.len() as u16;
+        vertex_data.extend(create_floor_strip());
+        index_data.extend([0, 1, 2, 2, 3, 0].map(|i| floor_base + i));
+        let floor_indices = cube_indices.end..index_data.len() as u32;
 
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: None,
-            source: wgpu::ShaderSource::Wgsl(shader_src.into()),
+        let vertex_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Vertex Buffer"),
+            contents: bytemuck::cast_slice(&vertex_data),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let index_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Index Buffer"),
+            contents: bytemuck::cast_slice(&index_data),
+            usage: wgpu::BufferUsages::INDEX,
         });
 
+        let view_proj_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Eye View Projections"),
+            size: size_of::<[glam::Mat4; VIEW_COUNT as usize]>() as wgpu::BufferAddress,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let cube_model_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Cube Model"),
+            size: size_of::<glam::Mat4>() as wgpu::BufferAddress,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let floor_model_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Floor Model"),
+            contents: bytemuck::bytes_of(&glam::Mat4::IDENTITY),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+
+        let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
+
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: None,
+            label: Some("Scene"),
+            layout: None,
             vertex: wgpu::VertexState {
-                buffers: &[],
                 module: &shader,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Vertex>() as wgpu::BufferAddress,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x3],
+                })],
             },
-            primitive: wgpu::PrimitiveState::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba8Unorm,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &[Some(config.view_formats[0].into())],
             }),
-            multiview_mask: NonZero::new(LAYER_MASK),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
             multisample: Default::default(),
-            layout: None,
-            depth_stencil: None,
+            multiview_mask: NonZero::new(VIEW_MASK),
             cache: None,
         });
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width: TEXTURE_SIZE,
-                height: TEXTURE_SIZE,
-                depth_or_array_layers: NUM_LAYERS,
+
+        let uniform_bind_group = |label, group, buffer: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &pipeline.get_bind_group_layout(group),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buffer.as_entire_binding(),
+                }],
+            })
+        };
+        let view_proj_bind_group = uniform_bind_group("Eye View Projections", 0, &view_proj_buf);
+        let cube_model_bind_group = uniform_bind_group("Cube Model", 1, &cube_model_buf);
+        let floor_model_bind_group = uniform_bind_group("Floor Model", 1, &floor_model_buf);
+
+        let present_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Present"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_present"),
+                compilation_options: Default::default(),
+                buffers: &[],
             },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::COPY_SRC
-                | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_present"),
+                compilation_options: Default::default(),
+                targets: &[Some(config.view_formats[0].into())],
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
         });
-        let entire_texture_view = texture.create_view(&wgpu::TextureViewDescriptor {
-            label: None,
-            format: Some(wgpu::TextureFormat::Rgba8Unorm),
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            usage: Some(wgpu::TextureUsages::RENDER_ATTACHMENT),
-            aspect: wgpu::TextureAspect::All,
-            base_mip_level: 0,
-            mip_level_count: None,
-            base_array_layer: 0,
-            array_layer_count: Some(NUM_LAYERS),
-        });
-        let mut views = Vec::new();
-        for i in 0..NUM_LAYERS {
-            views.push(texture.create_view(&wgpu::TextureViewDescriptor {
-                label: None,
-                format: Some(wgpu::TextureFormat::Rgba8Unorm),
-                dimension: Some(wgpu::TextureViewDimension::D2),
-                usage: Some(wgpu::TextureUsages::TEXTURE_BINDING),
-                aspect: wgpu::TextureAspect::All,
-                base_mip_level: 0,
-                mip_level_count: None,
-                base_array_layer: i,
-                array_layer_count: Some(1),
-            }));
-        }
-        let blitter = wgpu::util::TextureBlitter::new(device, config.format);
+        let present_layout = present_pipeline.get_bind_group_layout(0);
+
+        let eyes = EyeTargets::new(config, device, &present_layout);
+
         Self {
+            vertex_buf,
+            index_buf,
+            cube_indices,
+            floor_indices,
+            view_proj_buf,
+            view_proj_bind_group,
+            cube_model_buf,
+            cube_model_bind_group,
+            floor_model_bind_group,
             pipeline,
-            entire_texture_view,
-            views,
-            blitter,
-            start_time: Instant::now(),
+            present_pipeline,
+            present_layout,
+            eyes,
+            start_time: None,
         }
-    }
-
-    fn render(&mut self, view: &wgpu::TextureView, device: &wgpu::Device, queue: &wgpu::Queue) {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        {
-            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.entire_texture_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.02,
-                            g: 0.02,
-                            b: 0.02,
-                            a: 1.0,
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: NonZero::new(LAYER_MASK),
-            });
-            rpass.set_pipeline(&self.pipeline);
-            rpass.draw(0..6, 0..1);
-        }
-
-        let layer = (Instant::now() - self.start_time).as_secs() % NUM_LAYERS as u64;
-        self.blitter
-            .copy(device, &mut encoder, &self.views[layer as usize], view);
-        queue.submit(Some(encoder.finish()));
-    }
-
-    fn required_downlevel_capabilities() -> wgpu::DownlevelCapabilities {
-        Default::default()
     }
 
     fn required_features() -> wgpu::Features {
         wgpu::Features::MULTIVIEW
-            | if !(LAYER_MASK + 1).is_power_of_two() {
-                wgpu::Features::SELECTIVE_MULTIVIEW
-            } else {
-                wgpu::Features::empty()
-            }
     }
 
     fn required_limits() -> wgpu::Limits {
         wgpu::Limits {
-            max_multiview_view_count: NUM_LAYERS,
+            max_multiview_view_count: VIEW_COUNT,
             ..Default::default()
         }
     }
 
     fn resize(
         &mut self,
-        _config: &wgpu::SurfaceConfiguration,
-        _device: &wgpu::Device,
+        config: &wgpu::SurfaceConfiguration,
+        device: &wgpu::Device,
         _queue: &wgpu::Queue,
     ) {
-        // empty
+        self.eyes = EyeTargets::new(config, device, &self.present_layout);
     }
-    fn update(&mut self, _event: winit::event::WindowEvent) {
-        // empty
+
+    fn update(&mut self, _event: winit::event::WindowEvent) {}
+
+    fn render(&mut self, view: &wgpu::TextureView, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let start_time = *self.start_time.get_or_insert_with(Instant::now);
+        let angle = start_time.elapsed().as_secs_f32() * ROTATION_SPEED;
+        queue.write_buffer(
+            &self.view_proj_buf,
+            0,
+            bytemuck::cast_slice(&self.eyes.eye_view_projections()),
+        );
+        queue.write_buffer(
+            &self.cube_model_buf,
+            0,
+            bytemuck::bytes_of(
+                &(glam::Mat4::from_translation(CUBE_CENTER) * glam::Mat4::from_rotation_z(angle)),
+            ),
+        );
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Eyes"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.eyes.color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.1,
+                            g: 0.2,
+                            b: 0.3,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.eyes.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: NonZero::new(VIEW_MASK),
+            });
+            rpass.set_pipeline(&self.pipeline);
+            rpass.set_bind_group(0, &self.view_proj_bind_group, &[]);
+            rpass.set_index_buffer(self.index_buf.slice(..), wgpu::IndexFormat::Uint16);
+            rpass.set_vertex_buffer(0, self.vertex_buf.slice(..));
+
+            rpass.set_bind_group(1, &self.cube_model_bind_group, &[]);
+            rpass.draw_indexed(self.cube_indices.clone(), 0, 0..1);
+
+            rpass.set_bind_group(1, &self.floor_model_bind_group, &[]);
+            rpass.draw_indexed(self.floor_indices.clone(), 0, 0..1);
+        }
+        {
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Present"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            rpass.set_pipeline(&self.present_pipeline);
+            rpass.set_bind_group(0, &self.eyes.present_bind_group, &[]);
+            rpass.draw(0..3, 0..1);
+        }
+
+        queue.submit(Some(encoder.finish()));
     }
 }
 
