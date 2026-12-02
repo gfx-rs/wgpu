@@ -790,8 +790,6 @@ features! {
 
         // Shader:
 
-        // Bit 32 is available.
-
         /// Enables 64-bit floating point types in SPIR-V shaders.
         ///
         /// Note: even when supported by GPU hardware, 64-bit floating point operations are
