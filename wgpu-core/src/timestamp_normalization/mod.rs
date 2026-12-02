@@ -32,7 +32,7 @@ use core::num::NonZeroU64;
 use alloc::{boxed::Box, string::String, sync::Arc};
 
 use hashbrown::HashMap;
-use scopeguard::ScopeGuard;
+use scopeguard::{guard, ScopeGuard};
 
 use crate::{
     device::{Device, DeviceError},
@@ -270,14 +270,14 @@ impl TimestampNormalizer {
 
         unsafe {
             let Some(ref state) = &self.state else {
-                return Ok(ScopeGuard::with_strategy(
+                return Ok(guard(
                     TimestampNormalizationBindGroup { raw: None },
                     destroy_fn,
                 ));
             };
 
             if !buffer_usages.contains(wgt::BufferUsages::QUERY_RESOLVE) {
-                return Ok(ScopeGuard::with_strategy(
+                return Ok(guard(
                     TimestampNormalizationBindGroup { raw: None },
                     destroy_fn,
                 ));
@@ -318,7 +318,7 @@ impl TimestampNormalizer {
                 })
                 .map_err(|e| device.handle_hal_error(e))?;
 
-            Ok(ScopeGuard::with_strategy(
+            Ok(guard(
                 TimestampNormalizationBindGroup { raw: Some(bg) },
                 destroy_fn,
             ))
