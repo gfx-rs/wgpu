@@ -33,6 +33,11 @@ Commands:
                                 is already checked out.
     --release                   Build and run in release mode
     --llvm-cov                  Run with LLVM code coverage
+    --build-only                Check out the CTS and build `cts_runner`, but do not
+                                run tests.
+    --bin <path>                Run this `cts_runner` binary and do not build one.
+    --shard <index>/<count>     Run only one of `count` equal parts of the tests.
+                                `index` starts at 1. Applied after `--filter`.
     --backend <backend>         Specify the backend (metal, dx12, or vulkan). Used
                                 to evaluate `fails-if` conditions in the test list.
     --filter <regex>            Filter tests by selector using a regex pattern.

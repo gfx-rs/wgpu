@@ -63,6 +63,17 @@ enum PrintOutputWhen {
     Always,
 }
 
+/// Parses `<index>/<count>`, where `index` starts at 1.
+fn parse_shard(shard: &str) -> anyhow::Result<(usize, usize)> {
+    let parsed = shard.split_once('/').and_then(|(index, count)| {
+        let (index, count) = (index.parse().ok()?, count.parse().ok()?);
+        (1..=count).contains(&index).then_some((index, count))
+    });
+    parsed.with_context(|| {
+        format!("`{shard}` is not a valid `--shard` value; expected `<index>/<count>`")
+    })
+}
+
 pub fn run_cts(
     shell: Shell,
     mut args: Arguments,
@@ -71,6 +82,12 @@ pub fn run_cts(
     let skip_checkout = args.contains("--skip-checkout");
     let llvm_cov = args.contains("--llvm-cov");
     let release = args.contains("--release");
+    let build_only = args.contains("--build-only");
+    let prebuilt_bin = args.opt_value_from_str::<_, std::path::PathBuf>("--bin")?;
+    let shard = args
+        .opt_value_from_str::<_, String>("--shard")?
+        .map(|shard| parse_shard(&shard))
+        .transpose()?;
 
     // This is used in the Vulkan hal to waive pre-existing validation
     // errors in the CTS, until they can be fixed.
@@ -238,6 +255,16 @@ pub fn run_cts(
         }
     }
 
+    if let Some((index, count)) = shard {
+        tests = tests.into_iter().skip(index - 1).step_by(count).collect();
+        log::info!("Shard {index}/{count} selected {} tests", tests.len());
+    }
+
+    let prebuilt_bin = prebuilt_bin
+        .map(std::path::absolute)
+        .transpose()
+        .context("Failed to get path to `--bin`")?;
+
     let wgpu_cargo_toml = std::path::absolute(shell.current_dir().join("Cargo.toml"))
         .context("Failed to get path to `Cargo.toml`")?;
 
@@ -393,16 +420,25 @@ pub fn run_cts(
         vec![].into_iter()
     };
 
-    let build_output = shell
-        .cmd("cargo")
-        .envs(env_vars.clone())
-        .args(["build", "--message-format", "json-render-diagnostics"])
-        .args(&cargo_opts)
-        .read()
-        .context("Failed to build `cts_runner`")?;
+    let bin = if let Some(bin) = prebuilt_bin {
+        bin
+    } else {
+        let build_output = shell
+            .cmd("cargo")
+            .envs(env_vars.clone())
+            .args(["build", "--message-format", "json-render-diagnostics"])
+            .args(&cargo_opts)
+            .read()
+            .context("Failed to build `cts_runner`")?;
 
-    let bin = parse_binary_from_cargo_json(&build_output)
-        .context("Failed to identify executable from cargo build output")?;
+        parse_binary_from_cargo_json(&build_output)
+            .context("Failed to identify executable from cargo build output")?
+            .into()
+    };
+
+    if build_only {
+        return Ok(());
+    }
 
     let cts_bin = &["./tools/run_deno", "--verbose"];
 
