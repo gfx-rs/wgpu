@@ -5,8 +5,9 @@ Each backend calls `run` on the module it is given, a [`Cow`] the caller may
 pass borrowed or owned, and the module's [`ModuleInfo`]. The caller decides
 which entry points the module contains, must replace its overrides with
 constants first, for example with
-[`process_overrides`](crate::back::pipeline_constants::process_overrides), and
-must have validated it.
+[`process_overrides`](crate::back::pipeline_constants::process_overrides)
+(except for the WGSL backend, which writes overrides), and must have validated
+it.
 
 A pass that changes a borrowed module works on a copy; an owned module is
 changed in place. A pass may leave unused items, forward references among a
@@ -34,7 +35,7 @@ The passes are:
   their loads to assemble the value from the words.
 */
 #![cfg_attr(
-    not(any(glsl_out, hlsl_out, msl_out, spv_out)),
+    not(any(glsl_out, hlsl_out, msl_out, spv_out, wgsl_out)),
     allow(
         dead_code,
         reason = "shared helpers can be dead if none of the enabled backends need it"
@@ -76,7 +77,7 @@ pub enum PassError {
 
 /// Options for the IR passes a backend runs before writing a module.
 ///
-/// The SPIR-V, HLSL, MSL and GLSL backends' `Options` each hold one.
+/// The SPIR-V, HLSL, MSL, GLSL and WGSL backends' `Options` each hold one.
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 #[cfg_attr(feature = "serialize", derive(serde::Serialize))]
 #[cfg_attr(feature = "deserialize", derive(serde::Deserialize))]
