@@ -5,6 +5,24 @@ use hashbrown::{HashMap, HashSet};
 
 const POOL_MIN_SETS: u32 = 64;
 const POOL_MAX_SETS: u32 = 512;
+const LARGE_UPDATE_AFTER_BIND_DESCRIPTOR_THRESHOLD: u32 = 256;
+const LARGE_UPDATE_AFTER_BIND_MIN_SETS: u32 = 4;
+const LARGE_UPDATE_AFTER_BIND_MAX_SETS: u32 = 32;
+
+fn pool_set_bounds(key: &BucketKey) -> (u32, u32) {
+    // Large `UPDATE_AFTER_BIND` (bindless) descriptor sets allocate hundreds or
+    // thousands of descriptors per set. Keeping their pool capacity smaller
+    // (4..=32 sets instead of 64..=512) significantly reduces descriptor pool
+    // memory usage and allows fragmented bindless pools to drain and reset faster.
+    if key.update_after_bind && key.counts.total() > LARGE_UPDATE_AFTER_BIND_DESCRIPTOR_THRESHOLD {
+        (
+            LARGE_UPDATE_AFTER_BIND_MIN_SETS,
+            LARGE_UPDATE_AFTER_BIND_MAX_SETS,
+        )
+    } else {
+        (POOL_MIN_SETS, POOL_MAX_SETS)
+    }
+}
 
 /// The dynamic counts are tracked separately since dynamic textures/buffers
 /// have distinct descriptor types compared to their non-dynamic counterparts.
@@ -60,6 +78,8 @@ struct Pool {
     /// having free capacity, making `alloc` skip it until the pool is empty
     /// again and can be reset.
     fragmented: bool,
+    /// Number of allocations served since the pool was created or last reset.
+    allocs_since_reset: u32,
 }
 
 /// Keeps track of all pools created with this bucket's [`BucketKey`].
@@ -126,7 +146,8 @@ impl DescriptorAllocator {
                 let mut bucket = Bucket::default();
                 // Create at least 1 pool upfront instead of doing this when
                 // creating the first bind group.
-                bucket.create_pool(device, vacant_entry.key(), POOL_MIN_SETS)?;
+                let (min_sets, _) = pool_set_bounds(vacant_entry.key());
+                bucket.create_pool(device, vacant_entry.key(), min_sets)?;
                 vacant_entry.insert(bucket)
             }
         };
@@ -173,7 +194,6 @@ impl DescriptorAllocator {
 
         let key = layout.bucket_key();
         let bucket = self.buckets.get_mut(&key).unwrap();
-        let capacity_hint = bucket.allocated_sets;
 
         // Prefer smaller/older/fuller pools for new allocations to prevent
         // fragmentation and possibly fragmentation of hardware resources
@@ -186,7 +206,18 @@ impl DescriptorAllocator {
         let (raw, pool_index) = loop {
             let index = match candidate {
                 Some(index) => index,
-                None => bucket.create_pool(device, &key, capacity_hint)?.0,
+                None => {
+                    // Avoid growing to oversized pools when falling back from
+                    // driver pool fragmentation; smaller pools reduce memory
+                    // pressure and drain/reset faster.
+                    let (min_sets, _) = pool_set_bounds(&key);
+                    let capacity_hint = if bucket.pools.iter().any(|pool| pool.fragmented) {
+                        min_sets
+                    } else {
+                        bucket.allocated_sets
+                    };
+                    bucket.create_pool(device, &key, capacity_hint)?.0
+                }
             };
             let created_pool = candidate.is_none();
 
@@ -239,6 +270,7 @@ impl DescriptorAllocator {
                             )
                         };
                         if reset_result.is_ok() {
+                            bucket.pools[index].allocs_since_reset = 0;
                             match unsafe { device.allocate_descriptor_sets(&vk_info) } {
                                 Ok(sets) => break (sets[0], index),
                                 Err(
@@ -268,6 +300,7 @@ impl DescriptorAllocator {
 
         let pool = &mut bucket.pools[pool_index];
         pool.available -= 1;
+        pool.allocs_since_reset = pool.allocs_since_reset.saturating_add(1);
         bucket.available_sets -= 1;
         bucket.allocated_sets += 1;
         if update_after_bind {
@@ -301,17 +334,23 @@ impl DescriptorAllocator {
 
         if !pool.fragmented {
             bucket.available_sets += 1;
-        } else if pool.available == pool.capacity {
-            // A fragmented pool's free sets are unusable until it is reset, so
-            // they do not count towards `available_sets`.
-            // On Mali, freeing sets does not make such a pool usable again;
-            // resetting it is what does, and that is only safe once no sets are live.
+        }
+        // Reset completely empty pools when fragmented, or proactively after a
+        // full capacity's worth of allocation churn so drivers with internal
+        // pool fragmentation (e.g. Mali) stay defragmented without hitting
+        // allocation failures or recreating pools.
+        if pool.available == pool.capacity
+            && (pool.fragmented || pool.allocs_since_reset >= pool.capacity)
+        {
             let reset_result = unsafe {
                 device.reset_descriptor_pool(pool.raw, vk::DescriptorPoolResetFlags::empty())
             };
             if reset_result.is_ok() {
-                pool.fragmented = false;
-                bucket.available_sets += pool.capacity;
+                if pool.fragmented {
+                    pool.fragmented = false;
+                    bucket.available_sets += pool.capacity;
+                }
+                pool.allocs_since_reset = 0;
             }
         }
         bucket.allocated_sets -= 1;
@@ -321,8 +360,9 @@ impl DescriptorAllocator {
 
         // Do not immediately destroy empty pools since they might have
         // been recently created.
-        // Destroy a pool only if it's empty and we have 1/4th its capacity
-        // in other pools.
+        // Destroy a pool only if it's empty and we have sufficient headroom
+        // in other pools (keeping 1 standby pool for small pools so ping-pong
+        // resets do not repeatedly recreate Vulkan pools).
         // Note that this logic will never destroy the last pool.
         let last = bucket.pools.last().unwrap();
         let last_available = last.available;
@@ -330,8 +370,13 @@ impl DescriptorAllocator {
         // Only a non-fragmented pool contributes its capacity to
         // `available_sets`.
         let last_contribution = if last.fragmented { 0 } else { last_capacity };
+        let keep_headroom = if last_capacity <= 16 {
+            last_capacity
+        } else {
+            last_capacity / 4
+        };
         if last_available == last_capacity
-            && bucket.available_sets - last_contribution > last_capacity / 4
+            && bucket.available_sets - last_contribution > keep_headroom
         {
             let pool = bucket.pools.pop().unwrap();
             unsafe { device.destroy_descriptor_pool(pool.raw, None) };
@@ -376,9 +421,8 @@ fn create_descriptor_pool(
     ];
 
     // bounded doubling growth strategy
-    let mut capacity = capacity_hint
-        .clamp(POOL_MIN_SETS, POOL_MAX_SETS)
-        .next_power_of_two();
+    let (min_sets, max_sets) = pool_set_bounds(key);
+    let mut capacity = capacity_hint.clamp(min_sets, max_sets).next_power_of_two();
 
     // Lower capacity to avoid overflowing `count * capacity` calculations
     // below. The resulting `capacity` might not be a power of 2 but that's
@@ -425,5 +469,6 @@ fn create_descriptor_pool(
         capacity,
         available: capacity,
         fragmented: false,
+        allocs_since_reset: 0,
     })
 }
