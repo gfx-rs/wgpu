@@ -1932,7 +1932,7 @@ impl<'a, W: Write> Writer<'a, W> {
                                         }
 
                                         // Write field name
-                                        writeln!(
+                                        write!(
                                             self.out,
                                             ".{};\n{level}",
                                             self.names
