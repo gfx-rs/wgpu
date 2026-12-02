@@ -534,7 +534,24 @@ fn write_output_wgsl(
 
     println!("generating WGSL");
 
-    let string = wgsl::write_string(module, info, params.into()).expect("WGSL write failed");
+    let string =
+        wgsl::write_string(Cow::Borrowed(module), info, &params.into()).expect("WGSL write failed");
+
+    if !params.unrestricted_pointer_parameters {
+        let output_module = naga::front::wgsl::parse_str(&string).unwrap_or_else(|err| {
+            panic!(
+                "WGSL output does not parse:\n{}",
+                err.emit_to_string(&string)
+            )
+        });
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&output_module)
+        .expect("WGSL output does not validate");
+        crate::inline::assert_no_unrestricted_pointer_parameters(&output_module);
+    }
 
     input.write_output_file("wgsl", "wgsl", string, DIR_OUT);
 }
