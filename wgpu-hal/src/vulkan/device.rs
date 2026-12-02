@@ -901,8 +901,8 @@ impl super::Device {
             return None;
         }
 
-        // `None` if `Instance::from_raw` on Vulkan 1.1+ omitted the promoted
-        // `VK_KHR_get_physical_device_properties2` instance extension.
+        // `adapter.rs` enables `VK_EXT_memory_budget` without checking whether the instance
+        // loaded `VK_KHR_get_physical_device_properties2` (e.g. on Vulkan 1.1+ without the KHR extension).
         let get_physical_device_properties = self
             .shared
             .instance
@@ -929,9 +929,10 @@ impl super::Device {
     }
 
     /// Applies `valid_ash_memory_types` and `for_resource_creation` budget checks, returning
-    /// `Err(OutOfMemory)` if no compatible type fits within the budget. [`gpu_allocator`] callers
-    /// must write the returned mask back to `requirements.memory_type_bits` so types with unknown
-    /// flags and over-budget `CpuToGpu` heaps stay masked out.
+    /// `Err(OutOfMemory)` when the selected type (or every compatible `CpuToGpu` type) exceeds the
+    /// budget. [`gpu_allocator`] callers must write the returned mask back to
+    /// `requirements.memory_type_bits` so types with unknown flags and over-budget `CpuToGpu`
+    /// heaps stay masked out.
     fn allocation_memory_type_bits(
         &self,
         location: gpu_allocator::MemoryLocation,
@@ -951,23 +952,24 @@ impl super::Device {
             return Ok(allowed);
         };
 
-        let available = memory_properties.budgeted_memory_type_bits(
+        match memory_properties.budgeted_memory_type_bits(
             location,
             allowed,
             requirements.size,
             threshold,
-        );
-        if available == 0 {
-            log::warn!(
-                "No compatible {location:?} memory type is within the {threshold}% allocation budget\n\
-                Request: {requirements:?}\n\
-                Allowed types: {allowed:#x}, heap usage: {:?}, heap budgets: {:?}",
-                memory_properties.heap_usage(),
-                memory_properties.heap_budget(),
-            );
-            Err(crate::DeviceError::OutOfMemory)
-        } else {
-            Ok(available)
+        ) {
+            None => Ok(allowed),
+            Some(0) => {
+                log::warn!(
+                    "No compatible {location:?} memory type is within the {threshold}% allocation budget\n\
+                    Request: {requirements:?}\n\
+                    Allowed types: {allowed:#x}, heap usage: {:?}, heap budgets: {:?}",
+                    memory_properties.heap_usage(),
+                    memory_properties.heap_budget(),
+                );
+                Err(crate::DeviceError::OutOfMemory)
+            }
+            Some(available) => Ok(available),
         }
     }
 }
@@ -3120,16 +3122,10 @@ impl crate::Device for super::Device {
             return Ok(());
         };
 
-        if let Some(location) =
-            memory_properties.exhausted_device_loss_location(self.valid_ash_memory_types, threshold)
+        if memory_properties
+            .exhausted_device_loss_location(self.valid_ash_memory_types, threshold)
+            .is_some()
         {
-            log::warn!(
-                "Device memory usage exceeded the {threshold}% device-loss budget for {location:?} allocations\n\
-                Valid types: {:#x}, heap usage: {:?}, heap budgets: {:?}",
-                self.valid_ash_memory_types,
-                memory_properties.heap_usage(),
-                memory_properties.heap_budget(),
-            );
             return Err(crate::DeviceError::OutOfMemory);
         }
 
