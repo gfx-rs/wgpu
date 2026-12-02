@@ -386,9 +386,8 @@ impl<'a, W: Write> Writer<'a, W> {
                     // Finally write the name and end the global with a `;`
                     // The leading space is important
                     let global_name = self.get_global_name(handle, global);
-                    let _ = writeln!(self.out, " {global_name};");
+                    let _ = writeln!(self.out, " {global_name};\n");
                     self.reflection_names_globals.insert(handle, global_name);
-                    writeln!(self.out)?;
                 }
                 // glsl has no concept of samplers so we just ignore it
                 TypeInner::Sampler { .. } => continue,
@@ -728,10 +727,10 @@ impl<'a, W: Write> Writer<'a, W> {
             }
             // A global variable in the `Function` address space is a
             // contradiction in terms.
-            crate::AddressSpace::Function
             // Textures and samplers are handled directly in `Writer::write`.
-            | crate::AddressSpace::Handle
             // ray tracing pipelines unsupported
+            crate::AddressSpace::Function
+            | crate::AddressSpace::Handle
             | crate::AddressSpace::RayPayload
             | crate::AddressSpace::IncomingRayPayload => unreachable!(),
         }
@@ -1275,7 +1274,7 @@ impl<'a, W: Write> Writer<'a, W> {
                     _ => true,
                 }
             });
-            self.write_slice(arguments, |this, (i, arg)| {
+            self.write_commas(arguments, |this, (i, arg)| {
                 // Write the argument type
                 match this.module.types[arg.ty].inner {
                     // We treat images separately because they might require
@@ -1355,7 +1354,7 @@ impl<'a, W: Write> Writer<'a, W> {
                     TypeInner::Struct { ref members, .. } => {
                         self.write_type(arg.ty)?;
                         write!(self.out, "(")?;
-                        self.write_slice(members.iter(), |this, member| {
+                        self.write_commas(members.iter(), |this, member| {
                             let varying_name = VaryingName {
                                 binding: member.binding.as_ref().unwrap(),
                                 stage,
@@ -1469,7 +1468,7 @@ impl<'a, W: Write> Writer<'a, W> {
     /// # Notes
     /// - Adds no newlines or leading/trailing whitespace
     /// - The last element won't have a trailing `,`
-    fn write_slice<I: Iterator, F: FnMut(&mut Self, I::Item) -> BackendResult>(
+    fn write_commas<I: Iterator, F: FnMut(&mut Self, I::Item) -> BackendResult>(
         &mut self,
         data: I,
         mut f: F,
@@ -2062,7 +2061,7 @@ impl<'a, W: Write> Writer<'a, W> {
                         _ => Some(*arg),
                     }
                 });
-                self.write_slice(arguments, |this, arg| this.write_expr(arg, ctx))?;
+                self.write_commas(arguments, |this, arg| this.write_expr(arg, ctx))?;
                 writeln!(self.out, ");")?
             }
             Statement::Atomic {
@@ -2406,7 +2405,7 @@ impl<'a, W: Write> Writer<'a, W> {
                 }
 
                 write!(self.out, "(")?;
-                self.write_slice(components.iter(), write_expression)?;
+                self.write_commas(components.iter(), write_expression)?;
                 write!(self.out, ")")?
             }
             // `Splat` needs to actually write down a vector, it's not always inferred in GLSL.
@@ -2610,20 +2609,20 @@ impl<'a, W: Write> Writer<'a, W> {
                     && !self.features.contains(Features::TEXTURE_SHADOW_LOD);
 
                 // Write the function to be used depending on the sample level
-                let _ = match level {
+                match level {
                     crate::SampleLevel::Zero if gather.is_some() => {
-                        write!(self.out, "textureGather")
+                        write!(self.out, "textureGather")?
                     }
                     crate::SampleLevel::Zero if workaround_lod_with_grad => {
-                        write!(self.out, "textureGrad")
+                        write!(self.out, "textureGrad")?
                     }
                     crate::SampleLevel::Auto | crate::SampleLevel::Bias(_) => {
-                        write!(self.out, "texture")
+                        write!(self.out, "texture")?
                     }
                     crate::SampleLevel::Zero | crate::SampleLevel::Exact(_) => {
-                        write!(self.out, "textureLod")
+                        write!(self.out, "textureLod")?
                     }
-                    crate::SampleLevel::Gradient { .. } => write!(self.out, "textureGrad"),
+                    crate::SampleLevel::Gradient { .. } => write!(self.out, "textureGrad")?,
                 };
                 if offset.is_some() {
                     write!(self.out, "Offset")?;
@@ -2934,13 +2933,13 @@ impl<'a, W: Write> Writer<'a, W> {
 
                 match function {
                     BinaryOperation::VectorCompare => {
-                        let _ = match op {
-                            Bo::Less => write!(self.out, "lessThan("),
-                            Bo::LessEqual => write!(self.out, "lessThanEqual("),
-                            Bo::Greater => write!(self.out, "greaterThan("),
-                            Bo::GreaterEqual => write!(self.out, "greaterThanEqual("),
-                            Bo::Equal => write!(self.out, "equal("),
-                            Bo::NotEqual => write!(self.out, "notEqual("),
+                        match op {
+                            Bo::Less => write!(self.out, "lessThan(")?,
+                            Bo::LessEqual => write!(self.out, "lessThanEqual(")?,
+                            Bo::Greater => write!(self.out, "greaterThan(")?,
+                            Bo::GreaterEqual => write!(self.out, "greaterThanEqual(")?,
+                            Bo::Equal => write!(self.out, "equal(")?,
+                            Bo::NotEqual => write!(self.out, "notEqual(")?,
                             _ => unreachable!(),
                         };
                         self.write_expr(left, ctx)?;
