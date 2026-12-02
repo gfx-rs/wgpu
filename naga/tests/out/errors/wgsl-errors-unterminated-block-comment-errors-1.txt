@@ -1,6 +1,6 @@
 error: unterminated block comment
-  ┌─ wgsl:1:1
+  ┌─ wgsl:3:1
   │
-1 │ /* unterminated
+3 │ /* unterminated
   │ ^^^^^^^^^^^^^^^ must be closed with `*/`
 

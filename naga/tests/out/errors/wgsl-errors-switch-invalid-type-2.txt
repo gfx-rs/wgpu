@@ -1,6 +1,6 @@
 error: invalid `switch` selector
-  ┌─ wgsl:2:12
+  ┌─ wgsl:4:12
   │
-2 │     switch y {
+4 │     switch y {
   │            ^ `switch` selector must be a scalar integer
 

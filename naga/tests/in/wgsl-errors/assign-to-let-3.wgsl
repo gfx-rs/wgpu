@@ -1,3 +1,5 @@
+// Assigning to a member of a `let` struct.
+
         struct S { a: i32 }
 
         fn f() {
