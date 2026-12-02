@@ -2985,7 +2985,6 @@ impl<'a, W: Write> Writer<'a, W> {
                         self.write_expr(left, ctx)?;
                         write!(self.out, " - ")?;
                         self.write_expr(right, ctx)?;
-                        write!(self.out, " * ")?;
                         write!(self.out, " * trunc(")?;
                         self.write_expr(left, ctx)?;
                         write!(self.out, " / ")?;
