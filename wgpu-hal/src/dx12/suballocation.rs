@@ -5,7 +5,7 @@ use wgpu_sync::Mutex;
 use windows::Win32::Graphics::{Direct3D12, Dxgi};
 
 use crate::{
-    auxil::dxgi::{name::ObjectExt as _, result::HResult as _},
+    auxil::dxgi::result::HResult as _,
     dx12::conv,
     AllocationSizes,
 };
@@ -61,24 +61,25 @@ impl Allocation {
     }
 }
 
-fn finish_resource_creation<R, A>(
+fn finish_resource_creation<R, A, E>(
     allocation: A,
     resource: Option<R>,
-    result: Result<(), crate::DeviceError>,
+    result: Result<(), E>,
     rollback: impl FnOnce(A) -> Result<(), crate::DeviceError>,
+    convert_error: impl FnOnce(E) -> crate::DeviceError,
 ) -> Result<(R, A), crate::DeviceError> {
     let error = match (result, resource) {
         (Ok(()), Some(resource)) => return Ok((resource, allocation)),
         (Err(error), resource) => {
             drop(resource);
-            error
+            Some(error)
         }
-        (Ok(()), None) => crate::DeviceError::Unexpected,
+        (Ok(()), None) => None,
     };
     if let Err(rollback_error) = rollback(allocation) {
         log::error!("Failed to release the allocation of a failed resource: {rollback_error}");
     }
-    Err(error)
+    Err(error.map_or(crate::DeviceError::Unexpected, convert_error))
 }
 
 #[derive(Clone)]
@@ -182,17 +183,12 @@ impl<'a> From<&'a super::CommandEncoder> for DeviceAllocationContext<'a> {
 
 impl<'a> DeviceAllocationContext<'a> {
     /// Returns `allocation` to its allocator after its resource failed to be created.
-    fn release_failed(
-        &self,
-        allocation: Allocation,
-        error: crate::DeviceError,
-    ) -> crate::DeviceError {
+    fn release_failed(&self, allocation: Allocation) {
         if let AllocationInner::Placed { inner } = allocation.inner {
             if let Err(free_error) = self.mem_allocator.inner.lock().free(inner) {
                 log::error!("Failed to release the allocation of a failed resource: {free_error}");
             }
         }
-        error
     }
 
     ///////////////////////
@@ -224,9 +220,12 @@ impl<'a> DeviceAllocationContext<'a> {
         };
 
         if let Some(label) = desc.label {
-            if let Err(error) = resource.set_name(label) {
+            let name = windows::core::HSTRING::from(label);
+            let result = unsafe { resource.SetName(&name) };
+            if let Err(error) = result {
                 drop(resource);
-                return Err(self.release_failed(allocation, error));
+                self.release_failed(allocation);
+                return Err(Err::<(), _>(error).into_device_result("SetName").unwrap_err());
             }
         }
 
@@ -251,9 +250,12 @@ impl<'a> DeviceAllocationContext<'a> {
         };
 
         if let Some(label) = desc.label {
-            if let Err(error) = resource.set_name(label) {
+            let name = windows::core::HSTRING::from(label);
+            let result = unsafe { resource.SetName(&name) };
+            if let Err(error) = result {
                 drop(resource);
-                return Err(self.release_failed(allocation, error));
+                self.release_failed(allocation);
+                return Err(Err::<(), _>(error).into_device_result("SetName").unwrap_err());
             }
         }
 
@@ -278,9 +280,12 @@ impl<'a> DeviceAllocationContext<'a> {
         };
 
         if let Some(label) = desc.label {
-            if let Err(error) = resource.set_name(label) {
+            let name = windows::core::HSTRING::from(label);
+            let result = unsafe { resource.SetName(&name) };
+            if let Err(error) = result {
                 drop(resource);
-                return Err(self.release_failed(allocation, error));
+                self.release_failed(allocation);
+                return Err(Err::<(), _>(error).into_device_result("SetName").unwrap_err());
             }
         }
 
@@ -353,12 +358,19 @@ impl<'a> DeviceAllocationContext<'a> {
                 None,
                 &mut resource,
             )
-        }
-        .into_device_result("Placed buffer creation");
+        };
 
-        finish_resource_creation(allocation, resource, result, |allocation| {
-            allocator.free(allocation).map_err(Into::into)
-        })
+        finish_resource_creation(
+            allocation,
+            resource,
+            result,
+            |allocation| allocator.free(allocation).map_err(Into::into),
+            |error| {
+                Err::<(), _>(error)
+                    .into_device_result("Placed buffer creation")
+                    .unwrap_err()
+            },
+        )
         .map(|(resource, allocation)| {
             (
                 resource,
@@ -397,12 +409,19 @@ impl<'a> DeviceAllocationContext<'a> {
                 None, // clear value
                 &mut resource,
             )
-        }
-        .into_device_result("Placed texture creation");
+        };
 
-        finish_resource_creation(allocation, resource, result, |allocation| {
-            allocator.free(allocation).map_err(Into::into)
-        })
+        finish_resource_creation(
+            allocation,
+            resource,
+            result,
+            |allocation| allocator.free(allocation).map_err(Into::into),
+            |error| {
+                Err::<(), _>(error)
+                    .into_device_result("Placed texture creation")
+                    .unwrap_err()
+            },
+        )
         .map(|(resource, allocation)| {
             (
                 resource,
@@ -441,12 +460,19 @@ impl<'a> DeviceAllocationContext<'a> {
                 None,
                 &mut resource,
             )
-        }
-        .into_device_result("Placed acceleration structure creation");
+        };
 
-        finish_resource_creation(allocation, resource, result, |allocation| {
-            allocator.free(allocation).map_err(Into::into)
-        })
+        finish_resource_creation(
+            allocation,
+            resource,
+            result,
+            |allocation| allocator.free(allocation).map_err(Into::into),
+            |error| {
+                Err::<(), _>(error)
+                    .into_device_result("Placed acceleration structure creation")
+                    .unwrap_err()
+            },
+        )
         .map(|(resource, allocation)| {
             (
                 resource,
@@ -685,6 +711,7 @@ mod tests {
                 rolled_back.set(true);
                 Ok(())
             },
+            core::convert::identity,
         );
         assert!(matches!(result, Err(crate::DeviceError::OutOfMemory)));
         assert!(rolled_back.get());
@@ -693,24 +720,37 @@ mod tests {
     #[test]
     fn null_resource_rolls_back_and_success_keeps_the_allocation() {
         let rolled_back = Cell::new(false);
-        let result = finish_resource_creation(42, None::<()>, Ok(()), |_| {
-            rolled_back.set(true);
-            Ok(())
-        });
+        let result = finish_resource_creation(
+            42,
+            None::<()>,
+            Ok(()),
+            |_| {
+                rolled_back.set(true);
+                Ok(())
+            },
+            core::convert::identity,
+        );
         assert!(matches!(result, Err(crate::DeviceError::Unexpected)));
         assert!(rolled_back.get());
-        let result = finish_resource_creation(42, Some(17), Ok(()), |_| {
-            panic!("success must not roll back")
-        });
+        let result = finish_resource_creation(
+            42,
+            Some(17),
+            Ok(()),
+            |_| panic!("success must not roll back"),
+            core::convert::identity,
+        );
         assert!(matches!(result, Ok((17, 42))));
     }
 
     #[test]
     fn failed_rollback_keeps_the_creation_error() {
-        let result =
-            finish_resource_creation(42, None::<()>, Err(crate::DeviceError::OutOfMemory), |_| {
-                Err(crate::DeviceError::Unexpected)
-            });
+        let result = finish_resource_creation(
+            42,
+            None::<()>,
+            Err(crate::DeviceError::OutOfMemory),
+            |_| Err(crate::DeviceError::Unexpected),
+            core::convert::identity,
+        );
         assert!(matches!(result, Err(crate::DeviceError::OutOfMemory)));
     }
 }

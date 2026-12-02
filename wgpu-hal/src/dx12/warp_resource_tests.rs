@@ -267,6 +267,28 @@ fn placed_buffer_and_texture_transfer_ownership() {
     assert_clean(&fixture);
 }
 
+fn assert_native_rejection<T: core::fmt::Debug>(
+    create: impl FnOnce() -> Result<T, crate::DeviceError>,
+    _description: &str,
+) {
+    #[cfg(not(feature = "internal_error_panic"))]
+    assert_eq!(
+        create().expect_err("native resource rejection"),
+        crate::DeviceError::Unexpected
+    );
+
+    #[cfg(feature = "internal_error_panic")]
+    {
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(create))
+            .expect_err("native resource rejection must panic");
+        let message = panic
+            .downcast_ref::<alloc::string::String>()
+            .expect("formatted DXGI panic");
+        assert!(message.starts_with(_description), "{message}");
+        assert!(message.contains("0x80070057"), "{message}");
+    }
+}
+
 #[test]
 fn placed_native_rejection_releases_the_reservation() {
     let fixture = Fixture::new();
@@ -274,24 +296,26 @@ fn placed_native_rejection_releases_the_reservation() {
     let desc = texture_desc(D3D12_TEXTURE_LAYOUT_ROW_MAJOR);
 
     for _ in 0..3 {
-        let error = context
-            .create_texture(&texture(), desc)
-            .expect_err("row-major texture");
-        assert_eq!(error, crate::DeviceError::Unexpected);
+        assert_native_rejection(
+            || context.create_texture(&texture(), desc),
+            "Placed texture creation failed:",
+        );
         assert_clean(&fixture);
     }
 
-    let error = context
-        .create_acceleration_structure(
-            &crate::AccelerationStructureDescriptor {
-                label: None,
-                size: 64 * 1024,
-                format: crate::AccelerationStructureFormat::TopLevel,
-                allow_compaction: false,
-            },
-            desc,
-        )
-        .expect_err("texture desc is not an acceleration structure");
-    assert_eq!(error, crate::DeviceError::Unexpected);
+    assert_native_rejection(
+        || {
+            context.create_acceleration_structure(
+                &crate::AccelerationStructureDescriptor {
+                    label: None,
+                    size: 64 * 1024,
+                    format: crate::AccelerationStructureFormat::TopLevel,
+                    allow_compaction: false,
+                },
+                desc,
+            )
+        },
+        "Placed acceleration structure creation failed:",
+    );
     assert_clean(&fixture);
 }
