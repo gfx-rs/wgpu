@@ -6,6 +6,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         SCISSOR_TEST_EMPTY_RECT,
         SCISSOR_TEST_EMPTY_RECT_WITH_OFFSET,
         SCISSOR_TEST_CUSTOM_RECT,
+        SCISSOR_TEST_MSAA_RESOLVE,
     ]);
 }
 
@@ -184,4 +185,66 @@ static SCISSOR_TEST_CUSTOM_RECT: GpuTestConfiguration =
             expected_result,
         )
         .await;
+    });
+
+// A scissor rect clips draws, not the resolve: the whole multisampled attachment must be
+// resolved even when the pass ends with a small scissor rect.
+#[apply(gpu_test!)]
+static SCISSOR_TEST_MSAA_RESOLVE: GpuTestConfiguration =
+    GpuTestConfiguration::new().run_async(|ctx| async move {
+        let size = wgpu::Extent3d {
+            width: TEXTURE_WIDTH,
+            height: TEXTURE_HEIGHT,
+            depth_or_array_layers: 1,
+        };
+        let texture = |sample_count, usage| {
+            ctx.device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size,
+                mip_level_count: 1,
+                sample_count,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage,
+                texture_binding_view_dimension: None,
+                view_formats: &[],
+            })
+        };
+        let multisampled = texture(4, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let resolved = texture(
+            1,
+            wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
+        let multisampled_view = multisampled.create_view(&Default::default());
+        let resolved_view = resolved.create_view(&Default::default());
+
+        let readback_buffer = image::ReadbackBuffers::new(&ctx.device, &resolved);
+        let mut encoder = ctx
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        {
+            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Renderpass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &multisampled_view,
+                    depth_slice: None,
+                    resolve_target: Some(&resolved_view),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                        store: wgpu::StoreOp::Discard,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            render_pass.set_scissor_rect(0, 0, 1, 1);
+        }
+        readback_buffer.copy_from(&ctx.device, &mut encoder, &resolved);
+        ctx.queue.submit(Some(encoder.finish()));
+
+        readback_buffer
+            .assert_buffer_contents(&ctx, &[255; BUFFER_SIZE])
+            .await;
     });
