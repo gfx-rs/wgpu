@@ -1,6 +1,6 @@
 //! Renders a rotating cube from two eye positions using multiview, so each draw call covers
 //! both eyes, as a VR renderer would. Each eye is rendered to its own layer of an array texture,
-//! then both layers are shown side by side in the window.
+//! then both layers are shown side by side in the window. Pass `msaa` to enable multisampling.
 //!
 //! A strip on the floor runs straight ahead from between the eyes. Each eye sees it toward the
 //! inside of its view, which shows that each eye is displayed on its own side.
@@ -109,7 +109,22 @@ fn create_floor_strip() -> [Vertex; 4] {
     })
 }
 
+fn max_sample_count(flags: wgpu::TextureFormatFeatureFlags) -> u32 {
+    if flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X16) {
+        16
+    } else if flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X8) {
+        8
+    } else if flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4) {
+        4
+    } else if flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X2) {
+        2
+    } else {
+        1
+    }
+}
+
 struct EyeTargets {
+    msaa_view: Option<wgpu::TextureView>,
     color_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
     present_bind_group: wgpu::BindGroup,
@@ -121,6 +136,7 @@ impl EyeTargets {
         config: &wgpu::SurfaceConfiguration,
         device: &wgpu::Device,
         present_layout: &wgpu::BindGroupLayout,
+        sample_count: u32,
     ) -> Self {
         let size = wgpu::Extent3d {
             width: (config.width / 2).max(1),
@@ -144,11 +160,26 @@ impl EyeTargets {
         });
         let color_view = color.create_view(&array_view_desc);
 
+        let msaa_view = (sample_count > 1).then(|| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("Eye Color Multisampled"),
+                    size,
+                    mip_level_count: 1,
+                    sample_count,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: config.view_formats[0],
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&array_view_desc)
+        });
+
         let depth = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Eye Depth"),
             size,
             mip_level_count: 1,
-            sample_count: 1,
+            sample_count,
             dimension: wgpu::TextureDimension::D2,
             format: DEPTH_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -166,6 +197,7 @@ impl EyeTargets {
         });
 
         Self {
+            msaa_view,
             color_view,
             depth_view,
             present_bind_group,
@@ -187,7 +219,8 @@ impl EyeTargets {
     }
 }
 
-pub struct Example {
+pub struct Example<const MSAA: bool> {
+    sample_count: u32,
     vertex_buf: wgpu::Buffer,
     index_buf: wgpu::Buffer,
     cube_indices: Range<u32>,
@@ -204,13 +237,24 @@ pub struct Example {
     start_time: Option<Instant>,
 }
 
-impl crate::framework::Example for Example {
+impl<const MSAA: bool> crate::framework::Example for Example<MSAA> {
     fn init(
         config: &wgpu::SurfaceConfiguration,
-        _adapter: &wgpu::Adapter,
+        adapter: &wgpu::Adapter,
         device: &wgpu::Device,
         _queue: &wgpu::Queue,
     ) -> Self {
+        let sample_count = if MSAA {
+            let color_flags = adapter
+                .get_texture_format_features(config.view_formats[0])
+                .flags;
+            let depth_flags = adapter.get_texture_format_features(DEPTH_FORMAT).flags;
+            max_sample_count(color_flags & depth_flags)
+        } else {
+            1
+        };
+        log::info!("Using sample count {sample_count}");
+
         let (mut vertex_data, mut index_data) = create_vertices();
         let cube_indices = 0..index_data.len() as u32;
         let floor_base = vertex_data.len() as u16;
@@ -279,7 +323,10 @@ impl crate::framework::Example for Example {
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
-            multisample: Default::default(),
+            multisample: wgpu::MultisampleState {
+                count: sample_count,
+                ..Default::default()
+            },
             multiview_mask: NonZero::new(VIEW_MASK),
             cache: None,
         });
@@ -321,9 +368,10 @@ impl crate::framework::Example for Example {
         });
         let present_layout = present_pipeline.get_bind_group_layout(0);
 
-        let eyes = EyeTargets::new(config, device, &present_layout);
+        let eyes = EyeTargets::new(config, device, &present_layout, sample_count);
 
         Self {
+            sample_count,
             vertex_buf,
             index_buf,
             cube_indices,
@@ -341,8 +389,20 @@ impl crate::framework::Example for Example {
         }
     }
 
+    fn optional_features() -> wgpu::Features {
+        if MSAA {
+            wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+        } else {
+            wgpu::Features::empty()
+        }
+    }
+
     fn required_features() -> wgpu::Features {
-        wgpu::Features::MULTIVIEW
+        if MSAA {
+            wgpu::Features::MULTIVIEW | wgpu::Features::MULTISAMPLE_ARRAY
+        } else {
+            wgpu::Features::MULTIVIEW
+        }
     }
 
     fn required_limits() -> wgpu::Limits {
@@ -358,7 +418,7 @@ impl crate::framework::Example for Example {
         device: &wgpu::Device,
         _queue: &wgpu::Queue,
     ) {
-        self.eyes = EyeTargets::new(config, device, &self.present_layout);
+        self.eyes = EyeTargets::new(config, device, &self.present_layout, self.sample_count);
     }
 
     fn update(&mut self, _event: winit::event::WindowEvent) {}
@@ -379,14 +439,23 @@ impl crate::framework::Example for Example {
             ),
         );
 
+        let (color_view, resolve_target, color_store) = match &self.eyes.msaa_view {
+            Some(msaa_view) => (
+                msaa_view,
+                Some(&self.eyes.color_view),
+                wgpu::StoreOp::Discard,
+            ),
+            None => (&self.eyes.color_view, None, wgpu::StoreOp::Store),
+        };
+
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         {
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Eyes"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.eyes.color_view,
+                    view: color_view,
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
                             r: 0.1,
@@ -394,7 +463,7 @@ impl crate::framework::Example for Example {
                             b: 0.3,
                             a: 1.0,
                         }),
-                        store: wgpu::StoreOp::Store,
+                        store: color_store,
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -447,5 +516,9 @@ impl crate::framework::Example for Example {
 }
 
 pub fn main() {
-    crate::framework::run::<Example>("multiview");
+    if std::env::args().nth(2).as_deref() == Some("msaa") {
+        crate::framework::run::<Example<true>>("multiview-msaa");
+    } else {
+        crate::framework::run::<Example<false>>("multiview");
+    }
 }
