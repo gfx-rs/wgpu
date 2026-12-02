@@ -150,7 +150,8 @@ is produced by the validator from a given `wgsl` snippet.
 To test a parse error message, add a shader to `naga/tests/in/wgsl-errors`.
 The snapshot test fails if the shader parses successfully, and writes the
 rendered error to `naga/tests/out/errors`. Tests that generate many shaders
-in a loop, or that check validation errors, stay in `wgsl_errors.rs`.
+in a loop, depend on invisible or control characters, or check validation
+errors stay in `wgsl_errors.rs`.
 
 ## `player` Tests
 

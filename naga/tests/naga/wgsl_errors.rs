@@ -4,6 +4,10 @@
 //! the validator and the frontend both raise an error, and it is easier to
 //! have both tests in one place. In other cases, it might be more appropriate
 //! for the validator tests to be in the `validation` test suite.
+//!
+//! A test that checks the rendered error for a single, fixed WGSL source
+//! should usually be a snapshot in `naga/tests/in/wgsl-errors` instead.
+//! See `docs/testing.md`.
 
 #![cfg(feature = "wgsl-in")]
 
@@ -193,6 +197,34 @@ fn recursion_depth_template() {
  = note: Parser recursion limit exceeded
 
 "#,
+    );
+}
+
+#[test]
+fn reject_utf8_bom() {
+    check(
+        "\u{FEFF}fn main() {}",
+        r#"error: expected global item (`struct`, `const`, `var`, `alias`, `fn`, `diagnostic`, `enable`, `requires`, `;`) or the end of the file, found "\u{feff}"
+  ┌─ wgsl:1:1
+  │
+1 │ ﻿fn main() {}
+  │  expected global item (`struct`, `const`, `var`, `alias`, `fn`, `diagnostic`, `enable`, `requires`, `;`) or the end of the file
+
+"#,
+    );
+}
+
+#[test]
+fn source_with_control_char() {
+    check(
+        "\x07",
+        "error: expected global item (`struct`, `const`, `var`, `alias`, `fn`, `diagnostic`, `enable`, `requires`, `;`) or the end of the file, found \"\\u{7}\"
+  ┌─ wgsl:1:1
+  │
+1 │ �
+  │ ^ expected global item (`struct`, `const`, `var`, `alias`, `fn`, `diagnostic`, `enable`, `requires`, `;`) or the end of the file
+
+",
     );
 }
 
