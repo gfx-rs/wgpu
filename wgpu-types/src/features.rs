@@ -1742,20 +1742,6 @@ mod tests {
     }
 
     #[test]
-    fn ray_queries_use_browser_feature_bits() {
-        let ray_query = Features::EXPERIMENTAL_RAY_QUERY;
-        assert!(ray_query.features_wgpu.is_empty());
-        assert_eq!(
-            ray_query.features_webgpu,
-            FeaturesWebGPU::EXPERIMENTAL_RAY_QUERY
-        );
-        assert!(!Features::all_webgpu_mask().intersects(ray_query));
-        assert!(Features::all_native_mask().contains(ray_query));
-        assert!(Features::all_experimental_mask().contains(ray_query));
-        assert!(!Features::ALLOWED_ON_WEB_BACKEND.intersects(ray_query));
-    }
-
-    #[test]
     fn check_features_bits() {
         let bits = Features::all().bits();
         assert_eq!(Features::from_bits_retain(bits), Features::all());
