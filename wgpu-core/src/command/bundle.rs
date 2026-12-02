@@ -1020,10 +1020,7 @@ fn set_pipeline(
 
     state.pipeline = Some(pipeline.clone());
 
-    if state
-        .binder
-        .change_pipeline_layout(pipeline.layout()?, &pipeline.late_sized_buffer_groups)
-    {
+    if state.binder.change_pipeline_layout(pipeline.layout()?) {
         state.immediate_state.immediates_dirty = true;
     }
 
@@ -1901,7 +1898,8 @@ impl State {
     fn is_ready(&mut self, family: DrawCommandFamily) -> Result<(), DrawError> {
         if let Some(pipeline) = self.pipeline.as_ref() {
             self.binder.check_compatibility(pipeline.as_ref())?;
-            self.binder.check_late_buffer_bindings()?;
+            self.binder
+                .check_late_buffer_bindings(&pipeline.late_sized_buffer_groups)?;
 
             self.vertex.validate(pipeline.as_ref(), &self.binder)?;
 

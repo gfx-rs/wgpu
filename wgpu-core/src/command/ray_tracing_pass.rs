@@ -339,7 +339,9 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
     fn is_ready(&self) -> Result<(), TraceRayError> {
         if let Some(pipeline) = self.pipeline.as_ref() {
             self.pass.binder.check_compatibility(pipeline.as_ref())?;
-            self.pass.binder.check_late_buffer_bindings()?;
+            self.pass
+                .binder
+                .check_late_buffer_bindings(&pipeline.late_sized_buffer_groups)?;
             if !self
                 .pass
                 .immediate_state
@@ -887,11 +889,7 @@ fn set_pipeline(
 
     // Rebind resources
     let pipeline_layout = pipeline.layout()?;
-    pass::change_pipeline_layout::<RayTracingPassErrorInner>(
-        &mut state.pass,
-        pipeline_layout,
-        &pipeline.late_sized_buffer_groups,
-    )
+    pass::change_pipeline_layout::<RayTracingPassErrorInner>(&mut state.pass, pipeline_layout)
 }
 
 fn trace_rays(

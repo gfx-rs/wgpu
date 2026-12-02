@@ -304,39 +304,16 @@ pub enum BinderError {
     },
 }
 
-#[derive(Debug)]
-struct LateBufferBinding {
-    binding_index: u32,
-    shader_expect_size: wgt::BufferAddress,
-    bound_size: wgt::BufferAddress,
-}
-
 #[derive(Debug, Default)]
 struct EntryPayload {
     group: Option<Arc<BindGroup>>,
     dynamic_offsets: Vec<wgt::DynamicOffset>,
-    late_buffer_bindings: Vec<LateBufferBinding>,
-    /// Since `late_buffer_bindings` may contain information about the bindings not used by the
-    /// pipeline, we need to know when to stop validating.
-    late_bindings_effective_count: usize,
 }
 
 impl EntryPayload {
     fn reset(&mut self) {
         self.group = None;
         self.dynamic_offsets.clear();
-        self.late_buffer_bindings.clear();
-        self.late_bindings_effective_count = 0;
-    }
-
-    fn clear_group(&mut self) {
-        self.group = None;
-        self.dynamic_offsets.clear();
-        self.late_buffer_bindings
-            .truncate(self.late_bindings_effective_count);
-        for late_binding in self.late_buffer_bindings.iter_mut() {
-            late_binding.bound_size = 0;
-        }
     }
 }
 
@@ -365,13 +342,7 @@ impl Binder {
 
     /// Returns `true` if the pipeline layout has been changed, i.e. if the
     /// new PL was not the same as the old PL.
-    pub(super) fn change_pipeline_layout<'a>(
-        &'a mut self,
-        new: &Arc<PipelineLayout>,
-        late_sized_buffer_groups: &[LateSizedBufferGroup],
-    ) -> bool {
-        self.update_late_buffer_bindings(late_sized_buffer_groups);
-
+    pub(super) fn change_pipeline_layout<'a>(&'a mut self, new: &Arc<PipelineLayout>) -> bool {
         if let Some(old) = self.pipeline_layout.as_ref() {
             if old.is_equal(new) {
                 return false;
@@ -403,38 +374,11 @@ impl Binder {
         payload.dynamic_offsets.clear();
         payload.dynamic_offsets.extend_from_slice(offsets);
 
-        // Fill out the actual binding sizes for buffers,
-        // whose layout doesn't specify `min_binding_size`.
-
-        // Update entries that already exist as the pipeline was bound before the group
-        // was bound.
-        for (late_binding, late_info) in payload
-            .late_buffer_bindings
-            .iter_mut()
-            .zip(bind_group.late_buffer_binding_infos.iter())
-        {
-            late_binding.binding_index = late_info.binding_index;
-            late_binding.bound_size = late_info.size.get();
-        }
-
-        // Add new entries for the bindings that were not known when the pipeline was bound.
-        if bind_group.late_buffer_binding_infos.len() > payload.late_buffer_bindings.len() {
-            for late_info in
-                bind_group.late_buffer_binding_infos[payload.late_buffer_bindings.len()..].iter()
-            {
-                payload.late_buffer_bindings.push(LateBufferBinding {
-                    binding_index: late_info.binding_index,
-                    shader_expect_size: 0,
-                    bound_size: late_info.size.get(),
-                });
-            }
-        }
-
         self.manager.assign(index, bind_group.layout.clone());
     }
 
     pub(super) fn clear_group(&mut self, index: usize) {
-        self.payloads[index].clear_group();
+        self.payloads[index].reset();
         self.manager.clear(index);
     }
 
@@ -503,57 +447,39 @@ impl Binder {
         })
     }
 
-    /// Scan active buffer bindings corresponding to layouts without `min_binding_size` specified.
+    /// Check buffer bindings whose layouts don't specify `min_binding_size` against the sizes
+    /// the pipeline's shaders expect.
+    ///
+    /// Call this only after [`Self::check_compatibility`] succeeds, so the bound layouts match
+    /// the pipeline's and the bindings line up with `late_sized_buffer_groups`.
     pub(super) fn check_late_buffer_bindings(
         &self,
+        late_sized_buffer_groups: &[LateSizedBufferGroup],
     ) -> Result<(), LateMinBufferBindingSizeMismatch> {
-        for group_index in self.manager.list_active() {
-            let payload = &self.payloads[group_index];
-            for late_binding in
-                &payload.late_buffer_bindings[..payload.late_bindings_effective_count]
+        for (group_index, (payload, late_group)) in self
+            .payloads
+            .iter()
+            .zip(late_sized_buffer_groups)
+            .enumerate()
+        {
+            let Some(bind_group) = payload.group.as_ref() else {
+                continue;
+            };
+            for (late_info, &shader_size) in bind_group
+                .late_buffer_binding_infos
+                .iter()
+                .zip(&late_group.shader_sizes)
             {
-                if late_binding.bound_size < late_binding.shader_expect_size {
+                if late_info.size.get() < shader_size {
                     return Err(LateMinBufferBindingSizeMismatch {
                         group_index: group_index as u32,
-                        binding_index: late_binding.binding_index,
-                        shader_size: late_binding.shader_expect_size,
-                        bound_size: late_binding.bound_size,
+                        binding_index: late_info.binding_index,
+                        shader_size,
+                        bound_size: late_info.size.get(),
                     });
                 }
             }
         }
         Ok(())
-    }
-
-    /// This must be called even when a new pipeline has the same layout
-    /// as the previous one, because different pipelines can have different
-    /// shader-expected buffer sizes even with identical layouts.
-    fn update_late_buffer_bindings(&mut self, late_sized_buffer_groups: &[LateSizedBufferGroup]) {
-        for (payload, late_group) in self.payloads.iter_mut().zip(late_sized_buffer_groups) {
-            payload.late_bindings_effective_count = late_group.shader_sizes.len();
-
-            // Update entries that already exist as the bind group was bound before the pipeline
-            // was bound.
-            for (late_binding, &shader_expect_size) in payload
-                .late_buffer_bindings
-                .iter_mut()
-                .zip(late_group.shader_sizes.iter())
-            {
-                late_binding.shader_expect_size = shader_expect_size;
-            }
-
-            // Add new entries for the bindings that were not known when the bind group was bound.
-            if late_group.shader_sizes.len() > payload.late_buffer_bindings.len() {
-                for &shader_expect_size in
-                    late_group.shader_sizes[payload.late_buffer_bindings.len()..].iter()
-                {
-                    payload.late_buffer_bindings.push(LateBufferBinding {
-                        binding_index: 0,
-                        shader_expect_size,
-                        bound_size: 0,
-                    });
-                }
-            }
-        }
     }
 }
