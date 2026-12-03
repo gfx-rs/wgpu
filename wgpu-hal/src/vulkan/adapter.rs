@@ -438,7 +438,9 @@ impl PhysicalDeviceFeatures {
                     downlevel_flags.contains(wgt::DownlevelFlags::FRAGMENT_WRITABLE_STORAGE),
                 )
                 //.shader_image_gather_extended(
-                //.shader_storage_image_extended_formats(
+                .shader_storage_image_extended_formats(
+                    private_caps.shader_storage_image_extended_formats,
+                )
                 .shader_uniform_buffer_array_dynamic_indexing(
                     requested_features.contains(wgt::Features::BUFFER_BINDING_ARRAY),
                 )
@@ -2720,6 +2722,10 @@ impl super::Instance {
                 || phd_capabilities.supports_extension(ext::load_store_op_none::NAME),
             incremental_present: phd_capabilities
                 .supports_extension(khr::incremental_present::NAME),
+            shader_storage_image_extended_formats: phd_features
+                .core
+                .shader_storage_image_extended_formats
+                != 0,
         };
         let capabilities = crate::Capabilities {
             limits: phd_capabilities.to_wgpu_limits(),
@@ -2984,8 +2990,11 @@ impl super::Adapter {
                 spv::Capability::Image1D,
                 spv::Capability::ImageQuery,
                 spv::Capability::DerivativeControl,
-                spv::Capability::StorageImageExtendedFormats,
             ];
+
+            if self.private_caps.shader_storage_image_extended_formats {
+                capabilities.push(spv::Capability::StorageImageExtendedFormats);
+            }
 
             if self
                 .downlevel_flags

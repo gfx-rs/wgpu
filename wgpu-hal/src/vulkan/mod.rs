@@ -557,6 +557,8 @@ struct PrivateCapabilities {
 
     /// True if `VK_KHR_incremental_present` is enabled on the device.
     incremental_present: bool,
+
+    shader_storage_image_extended_formats: bool,
 }
 
 bitflags::bitflags!(
