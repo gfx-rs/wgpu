@@ -145,6 +145,8 @@ pub enum BinderError {
         #[source]
         inner: crate::error::MultiError,
     },
+    #[error(transparent)]
+    BindingSizeTooSmall(#[from] LateMinBufferBindingSizeMismatch),
 }
 
 #[derive(Debug, Default)]
@@ -299,9 +301,12 @@ impl Binder {
         self.list_valid_with_start(0)
     }
 
+    /// Check that the bound groups match the pipeline's layout, and that buffer bindings whose
+    /// layouts don't specify `min_binding_size` are as large as the pipeline's shaders expect.
     pub(super) fn check_compatibility<T: Labeled>(
         &self,
         pipeline: &T,
+        late_sized_buffer_groups: &[LateSizedBufferGroup],
     ) -> Result<(), Box<BinderError>> {
         for (index, payload) in self.payloads.iter().enumerate() {
             let Some(expected_bgl) = self.expected_layout(index) else {
@@ -323,40 +328,23 @@ impl Binder {
                     inner,
                 })
             })?;
-        }
-        Ok(())
-    }
 
-    /// Check buffer bindings whose layouts don't specify `min_binding_size` against the sizes
-    /// the pipeline's shaders expect.
-    ///
-    /// Call this only after [`Self::check_compatibility`] succeeds, so the bound layouts match
-    /// the pipeline's and the bindings line up with `late_sized_buffer_groups`.
-    pub(super) fn check_late_buffer_bindings(
-        &self,
-        late_sized_buffer_groups: &[LateSizedBufferGroup],
-    ) -> Result<(), LateMinBufferBindingSizeMismatch> {
-        for (group_index, (payload, late_group)) in self
-            .payloads
-            .iter()
-            .zip(late_sized_buffer_groups)
-            .enumerate()
-        {
-            let Some(bind_group) = payload.group.as_ref() else {
-                continue;
-            };
-            for (late_info, &shader_size) in bind_group
-                .late_buffer_binding_infos
-                .iter()
-                .zip(&late_group.shader_sizes)
+            // The layouts match, so both lists come from the same layout entries.
+            let shader_sizes = &late_sized_buffer_groups[index].shader_sizes;
+            assert_eq!(group.late_buffer_binding_infos.len(), shader_sizes.len());
+            for (late_info, &shader_size) in
+                group.late_buffer_binding_infos.iter().zip(shader_sizes)
             {
                 if late_info.size.get() < shader_size {
-                    return Err(LateMinBufferBindingSizeMismatch {
-                        group_index: group_index as u32,
-                        binding_index: late_info.binding_index,
-                        shader_size,
-                        bound_size: late_info.size.get(),
-                    });
+                    return Err(Box::new(
+                        LateMinBufferBindingSizeMismatch {
+                            group_index: index as u32,
+                            binding_index: late_info.binding_index,
+                            shader_size,
+                            bound_size: late_info.size.get(),
+                        }
+                        .into(),
+                    ));
                 }
             }
         }
