@@ -10,7 +10,7 @@ use wgt::{
 
 use crate::{
     api_log,
-    binding_model::{BindError, BindGroup, ImmediateUploadError, LateMinBufferBindingSizeMismatch},
+    binding_model::{BindError, BindGroup, ImmediateUploadError},
     command::{
         bind::{Binder, BinderError},
         memory_init::{fixup_discarded_surfaces, SurfacesInDiscardState},
@@ -199,8 +199,7 @@ pub enum TraceRayError {
     InvalidDimensionSize { current: [u32; 3], limit: [u32; 3] },
     #[error("The total count of rays invocations ({current:?}) must be less or equal to {limit}")]
     TooManyTotal { current: u32, limit: u32 },
-    #[error(transparent)]
-    BindingSizeTooSmall(#[from] LateMinBufferBindingSizeMismatch),
+
     #[error("Not all immediate data required by the pipeline has been set via set_immediates (missing byte ranges: {missing})")]
     MissingImmediateData {
         missing: naga::valid::ImmediateSlots,
@@ -338,8 +337,9 @@ struct State<'scope, 'snatch_guard, 'cmd_enc> {
 impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
     fn is_ready(&self) -> Result<(), TraceRayError> {
         if let Some(pipeline) = self.pipeline.as_ref() {
-            self.pass.binder.check_compatibility(pipeline.as_ref())?;
-            self.pass.binder.check_late_buffer_bindings()?;
+            self.pass
+                .binder
+                .check_compatibility(pipeline.as_ref(), &pipeline.late_sized_buffer_groups)?;
             if !self
                 .pass
                 .immediate_state
@@ -887,11 +887,7 @@ fn set_pipeline(
 
     // Rebind resources
     let pipeline_layout = pipeline.layout()?;
-    pass::change_pipeline_layout::<RayTracingPassErrorInner>(
-        &mut state.pass,
-        pipeline_layout,
-        &pipeline.late_sized_buffer_groups,
-    )
+    pass::change_pipeline_layout::<RayTracingPassErrorInner>(&mut state.pass, pipeline_layout)
 }
 
 fn trace_rays(

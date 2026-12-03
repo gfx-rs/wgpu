@@ -670,8 +670,9 @@ struct State<'scope, 'snatch_guard, 'cmd_enc> {
 impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
     fn is_ready(&self, family: DrawCommandFamily) -> Result<(), DrawError> {
         if let Some(pipeline) = self.pipeline.as_ref() {
-            self.pass.binder.check_compatibility(pipeline.as_ref())?;
-            self.pass.binder.check_late_buffer_bindings()?;
+            self.pass
+                .binder
+                .check_compatibility(pipeline.as_ref(), &pipeline.late_sized_buffer_groups)?;
 
             if self.blend_constant == OptionalState::Required {
                 return Err(DrawError::MissingBlendConstant);
@@ -2802,11 +2803,7 @@ fn set_pipeline(
     }
 
     // Rebind resource
-    pass::change_pipeline_layout::<RenderPassErrorInner>(
-        &mut state.pass,
-        pipeline.layout()?,
-        &pipeline.late_sized_buffer_groups,
-    )?;
+    pass::change_pipeline_layout::<RenderPassErrorInner>(&mut state.pass, pipeline.layout()?)?;
 
     // Update vertex buffer limits.
     state.vertex.update_limits(&pipeline.vertex_steps);
