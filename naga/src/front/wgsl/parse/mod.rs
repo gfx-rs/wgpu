@@ -2240,7 +2240,12 @@ impl Parser {
 
         match binding {
             None => Ok(()),
-            Some((_, attr_spans)) => Err(Box::new(Error::ResourceBindingOnNonVariable(attr_spans))),
+            Some((_, [group_span, binding_span])) => {
+                Err(Box::new(Error::ResourceBindingOnNonVariable {
+                    group_span,
+                    binding_span,
+                }))
+            }
         }
     }
 
