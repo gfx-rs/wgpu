@@ -9,7 +9,7 @@ use core::{convert::Infallible, fmt, str};
 
 use crate::{
     api_log,
-    binding_model::{BindError, BindGroup, ImmediateUploadError, LateMinBufferBindingSizeMismatch},
+    binding_model::{BindError, BindGroup, ImmediateUploadError},
     command::{
         bind::{Binder, BinderError},
         compute_command::ArcComputeCommand,
@@ -143,8 +143,7 @@ pub enum DispatchError {
         "Each current dispatch group size dimension ({current:?}) must be less or equal to {limit}"
     )]
     InvalidGroupSize { current: [u32; 3], limit: u32 },
-    #[error(transparent)]
-    BindingSizeTooSmall(#[from] LateMinBufferBindingSizeMismatch),
+
     #[error("Not all immediate data required by the pipeline has been set via set_immediates (missing byte ranges: {missing})")]
     MissingImmediateData {
         missing: naga::valid::ImmediateSlots,
@@ -285,10 +284,9 @@ struct State<'scope, 'snatch_guard, 'cmd_enc> {
 impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
     fn is_ready(&self) -> Result<(), DispatchError> {
         if let Some(pipeline) = self.pipeline.as_ref() {
-            self.pass.binder.check_compatibility(pipeline.as_ref())?;
             self.pass
                 .binder
-                .check_late_buffer_bindings(&pipeline.late_sized_buffer_groups)?;
+                .check_compatibility(pipeline.as_ref(), &pipeline.late_sized_buffer_groups)?;
             if !self
                 .pass
                 .immediate_state
