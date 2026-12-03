@@ -3380,6 +3380,9 @@ impl dispatch::ComputePipelineInterface for WebComputePipeline {
         }
         .into()
     }
+    fn get_subgroup_size(&self) -> Option<u32> {
+        None
+    }
 }
 impl Drop for WebComputePipeline {
     fn drop(&mut self) {
