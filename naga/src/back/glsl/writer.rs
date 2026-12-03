@@ -386,7 +386,7 @@ impl<'a, W: Write> Writer<'a, W> {
                     // Finally write the name and end the global with a `;`
                     // The leading space is important
                     let global_name = self.get_global_name(handle, global);
-                    let _ = writeln!(self.out, " {global_name};\n");
+                    writeln!(self.out, " {global_name};\n")?;
                     self.reflection_names_globals.insert(handle, global_name);
                 }
                 // glsl has no concept of samplers so we just ignore it
@@ -2045,12 +2045,12 @@ impl<'a, W: Write> Writer<'a, W> {
                     let result = self.module.functions[function].result.as_ref().unwrap();
                     self.write_type(result.ty)?;
                     let name = Baked(expr).to_string();
-                    let _ = write!(self.out, " {name}");
+                    write!(self.out, " {name}")?;
                     if let TypeInner::Array { base, size, .. } = self.module.types[result.ty].inner
                     {
                         self.write_array_size(base, size)?
                     }
-                    let _ = write!(self.out, " = ");
+                    write!(self.out, " = ")?;
                     self.named_expressions.insert(expr, name);
                 }
                 write!(self.out, "{}(", self.names[&NameKey::Function(function)])?;
@@ -3081,23 +3081,23 @@ impl<'a, W: Write> Writer<'a, W> {
             // `Derivative` is a function call to a glsl provided function
             Expression::Derivative { axis, ctrl, expr } => {
                 use crate::{DerivativeAxis as Axis, DerivativeControl as Ctrl};
-                let _ = if self.options.version.supports_derivative_control() {
+                if self.options.version.supports_derivative_control() {
                     match (axis, ctrl) {
-                        (Axis::X, Ctrl::Coarse) => write!(self.out, "dFdxCoarse("),
-                        (Axis::X, Ctrl::Fine) => write!(self.out, "dFdxFine("),
-                        (Axis::X, Ctrl::None) => write!(self.out, "dFdx("),
-                        (Axis::Y, Ctrl::Coarse) => write!(self.out, "dFdyCoarse("),
-                        (Axis::Y, Ctrl::Fine) => write!(self.out, "dFdyFine("),
-                        (Axis::Y, Ctrl::None) => write!(self.out, "dFdy("),
-                        (Axis::Width, Ctrl::Coarse) => write!(self.out, "fwidthCoarse("),
-                        (Axis::Width, Ctrl::Fine) => write!(self.out, "fwidthFine("),
-                        (Axis::Width, Ctrl::None) => write!(self.out, "fwidth("),
+                        (Axis::X, Ctrl::Coarse) => write!(self.out, "dFdxCoarse(")?,
+                        (Axis::X, Ctrl::Fine) => write!(self.out, "dFdxFine(")?,
+                        (Axis::X, Ctrl::None) => write!(self.out, "dFdx(")?,
+                        (Axis::Y, Ctrl::Coarse) => write!(self.out, "dFdyCoarse(")?,
+                        (Axis::Y, Ctrl::Fine) => write!(self.out, "dFdyFine(")?,
+                        (Axis::Y, Ctrl::None) => write!(self.out, "dFdy(")?,
+                        (Axis::Width, Ctrl::Coarse) => write!(self.out, "fwidthCoarse(")?,
+                        (Axis::Width, Ctrl::Fine) => write!(self.out, "fwidthFine(")?,
+                        (Axis::Width, Ctrl::None) => write!(self.out, "fwidth(")?,
                     }
                 } else {
                     match axis {
-                        Axis::X => write!(self.out, "dFdx("),
-                        Axis::Y => write!(self.out, "dFdy("),
-                        Axis::Width => write!(self.out, "fwidth("),
+                        Axis::X => write!(self.out, "dFdx(")?,
+                        Axis::Y => write!(self.out, "dFdy(")?,
+                        Axis::Width => write!(self.out, "fwidth(")?,
                     }
                 };
                 self.write_expr(expr, ctx)?;
@@ -3640,9 +3640,9 @@ impl<'a, W: Write> Writer<'a, W> {
                         }
                     }
                     fun @ (Mf::Unpack4xI8 | Mf::Unpack4xU8) => {
-                        let _ = match fun {
-                            Mf::Unpack4xI8 => write!(self.out, "ivec4("),
-                            Mf::Unpack4xU8 => write!(self.out, "uvec4("),
+                        match fun {
+                            Mf::Unpack4xI8 => write!(self.out, "ivec4(")?,
+                            Mf::Unpack4xU8 => write!(self.out, "uvec4(")?,
                             _ => unreachable!(),
                         };
                         for i in 0..4 {
