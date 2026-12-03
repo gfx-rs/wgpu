@@ -3297,18 +3297,28 @@ impl super::Adapter {
             unsafe { raw_device.get_device_queue(family_index, queue_index) }
         };
 
+        let mut pipeline_cache_validation_key =
+            self.phd_capabilities.properties.pipeline_cache_uuid;
         let driver_version = self
             .phd_capabilities
             .properties
             .driver_version
             .to_be_bytes();
-        #[rustfmt::skip]
-        let pipeline_cache_validation_key = [
-            driver_version[0], driver_version[1], driver_version[2], driver_version[3],
-            0, 0, 0, 0,
-            0, 0, 0, 0,
-            0, 0, 0, 0,
-        ];
+        for (dst, src) in pipeline_cache_validation_key[..4]
+            .iter_mut()
+            .zip(driver_version)
+        {
+            *dst ^= src;
+        }
+        if let Some(driver) = self.phd_capabilities.driver {
+            let driver_id = driver.driver_id.as_raw().to_be_bytes();
+            for (dst, src) in pipeline_cache_validation_key[4..8]
+                .iter_mut()
+                .zip(driver_id)
+            {
+                *dst ^= src;
+            }
+        }
 
         let drop_guard = crate::DropGuard::from_option(drop_callback);
 
