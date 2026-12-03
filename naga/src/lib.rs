@@ -37,8 +37,6 @@ use naga::back::glsl;
 let mut glsl_source = String::new();
 glsl::Writer::new(
     &mut glsl_source,
-    &module,
-    &module_info,
     &glsl::Options::default(),
     &glsl::PipelineOptions {
         entry_point: "main_fs".into(),
@@ -46,7 +44,7 @@ glsl::Writer::new(
         multiview: None,
     },
     naga::proc::BoundsCheckPolicies::default(),
-)?.write()?;
+).write(std::borrow::Cow::Borrowed(&module), &module_info)?;
 
 assert_eq!(glsl_source, "\
 #version 310 es
@@ -116,6 +114,7 @@ pub mod compact;
 pub mod diagnostic_filter;
 pub mod error;
 pub mod front;
+pub mod inline;
 pub mod ir;
 pub mod keywords;
 mod non_max_u32;
