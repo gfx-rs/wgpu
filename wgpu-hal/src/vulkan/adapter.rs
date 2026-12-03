@@ -464,7 +464,11 @@ impl PhysicalDeviceFeatures {
                 .shader_clip_distance(requested_features.contains(wgt::Features::CLIP_DISTANCES))
                 //.shader_cull_distance(requested_features.contains(wgt::Features::SHADER_CULL_DISTANCE))
                 .shader_float64(requested_features.contains(wgt::Features::SHADER_F64))
-                .shader_int64(requested_features.contains(wgt::Features::SHADER_INT64))
+                .shader_int64(
+                    requested_features.intersects(
+                        wgt::Features::SHADER_INT64 | wgt::Features::TEXTURE_INT64_ATOMIC,
+                    ),
+                )
                 .shader_int16(requested_features.contains(wgt::Features::SHADER_I16))
                 //.shader_resource_residency(requested_features.contains(wgt::Features::SHADER_RESOURCE_RESIDENCY))
                 .geometry_shader(requested_features.contains(wgt::Features::PRIMITIVE_INDEX))
@@ -539,7 +543,8 @@ impl PhysicalDeviceFeatures {
                 Some(
                     vk::PhysicalDeviceTextureCompressionASTCHDRFeaturesEXT::default()
                         .texture_compression_astc_hdr(
-                            requested_features.contains(wgt::Features::TEXTURE_COMPRESSION_ASTC_HDR),
+                            requested_features
+                                .contains(wgt::Features::TEXTURE_COMPRESSION_ASTC_HDR),
                         ),
                 )
             } else {
@@ -928,12 +933,18 @@ impl PhysicalDeviceFeatures {
         }
 
         if let Some(ref shader_image_atomic_int64) = self.shader_image_atomic_int64 {
+            let r64_atomic = supports_format(
+                instance,
+                phd,
+                vk::Format::R64_UINT,
+                vk::ImageTiling::OPTIMAL,
+                vk::FormatFeatureFlags::STORAGE_IMAGE_ATOMIC,
+            );
             features.set(
                 F::TEXTURE_INT64_ATOMIC,
-                shader_image_atomic_int64
-                    .shader_image_int64_atomics(true)
-                    .shader_image_int64_atomics
-                    != 0,
+                self.core.shader_int64 != 0
+                    && shader_image_atomic_int64.shader_image_int64_atomics != 0
+                    && r64_atomic,
             );
         }
 
@@ -3112,7 +3123,9 @@ impl super::Adapter {
                 capabilities.push(spv::Capability::RayQueryKHR);
             }
 
-            if features.contains(wgt::Features::SHADER_INT64) {
+            if features
+                .intersects(wgt::Features::SHADER_INT64 | wgt::Features::TEXTURE_INT64_ATOMIC)
+            {
                 capabilities.push(spv::Capability::Int64);
             }
 
