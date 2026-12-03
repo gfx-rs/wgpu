@@ -401,14 +401,7 @@ pub fn map_texture_usage_to_barrier(
         access |= vk::AccessFlags::SHADER_WRITE;
     }
 
-    if usage == wgt::TextureUses::UNINITIALIZED || usage == wgt::TextureUses::PRESENT {
-        (
-            vk::PipelineStageFlags::TOP_OF_PIPE,
-            vk::AccessFlags::empty(),
-        )
-    } else {
-        (stages, access)
-    }
+    (stages, access)
 }
 
 pub fn map_vk_image_usage(usage: vk::ImageUsageFlags) -> wgt::TextureUses {
@@ -1347,6 +1340,24 @@ mod tests {
                 | vk::AccessFlags::COLOR_ATTACHMENT_READ
                 | vk::AccessFlags::COLOR_ATTACHMENT_WRITE
         );
+    }
+
+    #[test]
+    fn non_access_texture_usages_produce_empty_barrier() {
+        for usage in [
+            wgt::TextureUses::UNINITIALIZED,
+            wgt::TextureUses::PRESENT,
+            wgt::TextureUses::TRANSIENT,
+        ] {
+            let (stages, access) = map_texture_usage_to_barrier(
+                usage,
+                vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE,
+                false,
+                wgt::Features::empty(),
+            );
+            assert_eq!(stages, vk::PipelineStageFlags::empty());
+            assert_eq!(access, vk::AccessFlags::empty());
+        }
     }
 
     #[test]

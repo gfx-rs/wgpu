@@ -368,6 +368,12 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }
 
         if !vk_barriers.is_empty() {
+            if src_stages.is_empty() {
+                src_stages = vk::PipelineStageFlags::TOP_OF_PIPE;
+            }
+            if dst_stages.is_empty() {
+                dst_stages = vk::PipelineStageFlags::BOTTOM_OF_PIPE;
+            }
             unsafe {
                 self.device.raw.cmd_pipeline_barrier(
                     self.active,
