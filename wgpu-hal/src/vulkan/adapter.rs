@@ -3261,13 +3261,13 @@ impl super::Adapter {
             dxgi_interop: wgpu_sync::OnceCell::new(),
         });
 
-        let relay_semaphores = super::RelaySemaphores::new(&shared)?;
+        let relay_semaphore = super::RelaySemaphore::new(&shared)?;
 
         let queue = super::Queue {
             raw: raw_queue,
             device: Arc::clone(&shared),
             family_index,
-            relay_semaphores: Mutex::new(relay_semaphores),
+            relay_semaphore: Mutex::new(relay_semaphore),
             signal_semaphores: Mutex::new(SemaphoreList::new(SemaphoreListMode::Signal)),
             wait_semaphores: Mutex::new(SemaphoreList::new(SemaphoreListMode::Wait)),
             next_submit_chain: Mutex::new(None),
