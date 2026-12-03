@@ -221,7 +221,7 @@ impl super::Validator {
                 )?;
             }
 
-            Self::validate_block_handles(body, expressions, functions)?;
+            Self::validate_block_handles(body, expressions, functions, function_handle)?;
 
             if let Some(handle) = *diagnostic_filter_leaf {
                 handle.check_valid_for(diagnostic_filters)?;
@@ -695,8 +695,11 @@ impl super::Validator {
         block: &crate::Block,
         expressions: &Arena<crate::Expression>,
         functions: &Arena<crate::Function>,
+        // The handle of the current function or `None` if it's an entry point
+        current_function: Option<Handle<crate::Function>>,
     ) -> Result<(), InvalidHandleError> {
-        let validate_block = |block| Self::validate_block_handles(block, expressions, functions);
+        let validate_block =
+            |block| Self::validate_block_handles(block, expressions, functions, current_function);
         let validate_expr = |handle| Self::validate_expression_handle(handle, expressions);
         let validate_expr_opt = |handle_opt| {
             if let Some(handle) = handle_opt {
@@ -822,6 +825,9 @@ impl super::Validator {
                 result,
             } => {
                 Self::validate_function_handle(function, functions)?;
+                if let Some(handle) = current_function {
+                    handle.check_dep(function)?;
+                }
                 for arg in arguments.iter().copied() {
                     validate_expr(arg)?;
                 }
