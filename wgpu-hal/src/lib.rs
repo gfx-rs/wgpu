@@ -684,7 +684,7 @@ pub trait Api: Clone + fmt::Debug + Sized + WasmNotSendSync + 'static {
     type PipelineLayout: DynPipelineLayout;
     type ShaderModule: DynShaderModule;
     type RenderPipeline: DynRenderPipeline;
-    type ComputePipeline: DynComputePipeline;
+    type ComputePipeline: DynComputePipeline + ComputePipeline;
     type RayTracingPipeline: DynRayTracingPipeline;
     type PipelineCache: DynPipelineCache;
 
@@ -1417,6 +1417,11 @@ pub trait Queue: WasmNotSendSync {
     unsafe fn get_timestamp_period(&self) -> f32;
 }
 
+pub trait ComputePipeline {
+    /// Returns the subgroup size this pipeline executes with, or `None` if the backend cannot determine it.
+    fn get_subgroup_size(&self) -> Option<u32>;
+}
+
 /// Encoder and allocation pool for `CommandBuffer`s.
 ///
 /// A `CommandEncoder` not only constructs `CommandBuffer`s but also
@@ -1657,6 +1662,7 @@ pub trait CommandEncoder: WasmNotSendSync + fmt::Debug {
     /// # Safety
     ///
     /// - `offset_bytes` must be a multiple of 4.
+    /// - `data` must not be empty.
     /// - The range of immediates written must be valid for the pipeline layout at draw time.
     unsafe fn set_immediates(
         &mut self,

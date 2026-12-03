@@ -30,7 +30,7 @@ mod webgpu_impl {
     //!
     //! Bitmask feature encoding is not defined by the WebGPU specification, and the values
     //! are subject to change.
-    #![allow(missing_docs)]
+    #![allow(missing_docs, reason = "these constants are internal encoding details")]
 
     #[doc(hidden)]
     pub const WEBGPU_FEATURE_CORE_FEATURES_AND_LIMITS: u64 = 1 << 0;
@@ -943,7 +943,15 @@ features! {
         #[name("wgpu-shader-int64-atomic-all-ops")]
         const SHADER_INT64_ATOMIC_ALL_OPS = 1 << 43;
 
-        // Bit 44 is available.
+        /// Allows querying the subgroup size of a compute pipeline with
+        /// `ComputePipeline::get_subgroup_size`.
+        ///
+        /// Supported platforms:
+        /// - Metal
+        ///
+        /// This is a native only feature.
+        #[name("wgpu-compute-pipeline-subgroup-size")]
+        const COMPUTE_PIPELINE_SUBGROUP_SIZE = 1 << 44;
 
         // Bit 45 is available.
 

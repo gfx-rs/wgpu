@@ -89,7 +89,7 @@ Testing, examples, and `::from_env()` methods use a standardized set of environm
 
 See the [documentation](https://docs.rs/wgpu/latest/wgpu/index.html?search=env) for more environment variables.
 
-When running the CTS, use the variables `DENO_WEBGPU_ADAPTER_NAME`, `DENO_WEBGPU_BACKEND`, `DENO_WEBGPU_POWER_PREFERENCE`, `DENO_WEBGPU_DX12_COMPILER`, and `DENO_WEBGPU_STRICT_COMPLIANCE`.
+When running the CTS, use the variables `DENO_WEBGPU_ADAPTER_NAME`, `DENO_WEBGPU_BACKEND`, `DENO_WEBGPU_POWER_PREFERENCE`, `DENO_WEBGPU_DX12_COMPILER`, `DENO_WEBGPU_DX12_AGILITY_SDK_PATH`, `DENO_WEBGPU_DX12_AGILITY_SDK_VERSION`, `DENO_WEBGPU_DX12_AGILITY_SDK_REQUIRE`, and `DENO_WEBGPU_STRICT_COMPLIANCE`.
 
 ## Repo Overview
 
@@ -162,6 +162,10 @@ Exactly which WGSL features `wgpu` supports depends on how you are using it:
 - When running in a web browser with `wgpu`'s `"webgl"` feature enabled,
   `wgpu` uses Naga to translate WGSL programs into GLSL.
   This uses the same version of Naga as if you were running `wgpu` as native code.
+
+## Infrastructure Sponsors
+
+<a href="https://www.blacksmith.sh"><img width="100%" src="docs/blacksmith-powered.webp" alt="CI powered by Blacksmith"></a>
 
 [webgpu spec]: https://www.w3.org/TR/webgpu/
 [wgsl spec]: https://gpuweb.github.io/gpuweb/wgsl/
