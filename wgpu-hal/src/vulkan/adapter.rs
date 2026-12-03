@@ -533,10 +533,14 @@ impl PhysicalDeviceFeatures {
             } else {
                 None
             },
-            astc_hdr: if enabled_extensions.contains(&ext::texture_compression_astc_hdr::NAME) {
+            astc_hdr: if device_api_version >= vk::API_VERSION_1_3
+                || enabled_extensions.contains(&ext::texture_compression_astc_hdr::NAME)
+            {
                 Some(
                     vk::PhysicalDeviceTextureCompressionASTCHDRFeaturesEXT::default()
-                        .texture_compression_astc_hdr(true),
+                        .texture_compression_astc_hdr(
+                            requested_features.contains(wgt::Features::TEXTURE_COMPRESSION_ASTC_HDR),
+                        ),
                 )
             } else {
                 None
@@ -1528,6 +1532,10 @@ impl PhysicalDeviceProperties {
             if requested_features.contains(wgt::Features::DEBUG_PRINTF) {
                 extensions.push(khr::shader_non_semantic_info::NAME);
             }
+
+            if requested_features.contains(wgt::Features::TEXTURE_COMPRESSION_ASTC_HDR) {
+                extensions.push(ext::texture_compression_astc_hdr::NAME);
+            }
         }
 
         // Optional `VK_KHR_swapchain_mutable_format`
@@ -1627,11 +1635,6 @@ impl PhysicalDeviceProperties {
         // Require `VK_KHR_portability_subset` on macOS/iOS
         #[cfg(target_vendor = "apple")]
         extensions.push(khr::portability_subset::NAME);
-
-        // Require `VK_EXT_texture_compression_astc_hdr` if the associated feature was requested
-        if requested_features.contains(wgt::Features::TEXTURE_COMPRESSION_ASTC_HDR) {
-            extensions.push(ext::texture_compression_astc_hdr::NAME);
-        }
 
         // Require `VK_KHR_shader_atomic_int64` if the associated feature was requested
         if requested_features.intersects(
@@ -2284,16 +2287,19 @@ impl super::InstanceShared {
                 features2 = features2.push_next(next);
             }
 
-            if capabilities.supports_extension(ext::descriptor_indexing::NAME) {
+            if capabilities.device_api_version >= vk::API_VERSION_1_2
+                || capabilities.supports_extension(ext::descriptor_indexing::NAME)
+            {
                 let next = features
                     .descriptor_indexing
                     .insert(vk::PhysicalDeviceDescriptorIndexingFeaturesEXT::default());
                 features2 = features2.push_next(next);
             }
 
-            // `VK_KHR_timeline_semaphore` is promoted to 1.2, but has no
-            // changes, so we can keep using the extension unconditionally.
-            if capabilities.supports_extension(khr::timeline_semaphore::NAME) {
+            // `VK_KHR_timeline_semaphore` is promoted to 1.2
+            if capabilities.device_api_version >= vk::API_VERSION_1_2
+                || capabilities.supports_extension(khr::timeline_semaphore::NAME)
+            {
                 let next = features
                     .timeline_semaphore
                     .insert(vk::PhysicalDeviceTimelineSemaphoreFeaturesKHR::default());
@@ -2323,7 +2329,9 @@ impl super::InstanceShared {
                     .insert(vk::PhysicalDeviceShaderAtomicFloatFeaturesEXT::default());
                 features2 = features2.push_next(next);
             }
-            if capabilities.supports_extension(ext::image_robustness::NAME) {
+            if capabilities.device_api_version >= vk::API_VERSION_1_3
+                || capabilities.supports_extension(ext::image_robustness::NAME)
+            {
                 let next = features
                     .image_robustness
                     .insert(vk::PhysicalDeviceImageRobustnessFeaturesEXT::default());
@@ -2335,7 +2343,9 @@ impl super::InstanceShared {
                     .insert(vk::PhysicalDeviceRobustness2FeaturesEXT::default());
                 features2 = features2.push_next(next);
             }
-            if capabilities.supports_extension(ext::texture_compression_astc_hdr::NAME) {
+            if capabilities.device_api_version >= vk::API_VERSION_1_3
+                || capabilities.supports_extension(ext::texture_compression_astc_hdr::NAME)
+            {
                 let next = features
                     .astc_hdr
                     .insert(vk::PhysicalDeviceTextureCompressionASTCHDRFeaturesEXT::default());
@@ -2352,7 +2362,9 @@ impl super::InstanceShared {
                 features2 = features2.push_next(next);
             }
 
-            if capabilities.supports_extension(khr::_16bit_storage::NAME) {
+            if capabilities.device_api_version >= vk::API_VERSION_1_1
+                || capabilities.supports_extension(khr::_16bit_storage::NAME)
+            {
                 let next = features
                     ._16bit_storage
                     .insert(vk::PhysicalDevice16BitStorageFeaturesKHR::default());
@@ -2671,12 +2683,9 @@ impl super::Instance {
             timeline_semaphores: phd_capabilities.properties.vendor_id != db::verisilicon::VENDOR
                 && !phd_capabilities.is_driver(vk::DriverId::IMAGINATION_PROPRIETARY)
                 && !workarounds.contains(super::Workarounds::DISABLE_TIMELINE_SEMAPHORES)
-                && match phd_features.timeline_semaphore {
-                    Some(features) => features.timeline_semaphore == vk::TRUE,
-                    None => phd_features
-                        .timeline_semaphore
-                        .is_some_and(|ext| ext.timeline_semaphore != 0),
-                },
+                && phd_features
+                    .timeline_semaphore
+                    .is_some_and(|ext| ext.timeline_semaphore != 0),
             texture_d24: supports_format(
                 &self.shared.raw,
                 phd,
@@ -2708,11 +2717,8 @@ impl super::Instance {
             //TODO: make configurable
             robust_buffer_access: phd_features.core.robust_buffer_access != 0,
             robust_image_access: phd_features
-                .robustness2
-                .is_some_and(|f| f.robust_image_access2 != 0)
-                || phd_features
-                    .image_robustness
-                    .is_some_and(|ext| ext.robust_image_access != 0),
+                .image_robustness
+                .is_some_and(|ext| ext.robust_image_access != 0),
             robust_buffer_access2: has_robust_buffer_access2,
             robust_image_access2: phd_features
                 .robustness2
@@ -3237,7 +3243,9 @@ impl super::Adapter {
                     } else {
                         naga::proc::BoundsCheckPolicy::Restrict
                     },
-                    image_load: if self.private_caps.robust_image_access {
+                    image_load: if self.private_caps.robust_image_access
+                        || self.private_caps.robust_image_access2
+                    {
                         naga::proc::BoundsCheckPolicy::Unchecked
                     } else {
                         naga::proc::BoundsCheckPolicy::Restrict
