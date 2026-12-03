@@ -3579,14 +3579,23 @@ impl crate::Adapter for super::Adapter {
         let format_aspect = crate::FormatAspects::from(format);
         let limits = self.phd_capabilities.properties.limits;
 
-        let sample_flags = if format_aspect.contains(crate::FormatAspects::DEPTH) {
-            limits
-                .framebuffer_depth_sample_counts
-                .min(limits.sampled_image_depth_sample_counts)
-        } else if format_aspect.contains(crate::FormatAspects::STENCIL) {
-            limits
-                .framebuffer_stencil_sample_counts
-                .min(limits.sampled_image_stencil_sample_counts)
+        let sample_flags = if format_aspect
+            .intersects(crate::FormatAspects::DEPTH | crate::FormatAspects::STENCIL)
+        {
+            let mut counts = vk::SampleCountFlags::TYPE_1
+                | vk::SampleCountFlags::TYPE_2
+                | vk::SampleCountFlags::TYPE_4
+                | vk::SampleCountFlags::TYPE_8
+                | vk::SampleCountFlags::TYPE_16;
+            if format_aspect.contains(crate::FormatAspects::DEPTH) {
+                counts &= limits.framebuffer_depth_sample_counts
+                    & limits.sampled_image_depth_sample_counts;
+            }
+            if format_aspect.contains(crate::FormatAspects::STENCIL) {
+                counts &= limits.framebuffer_stencil_sample_counts
+                    & limits.sampled_image_stencil_sample_counts;
+            }
+            counts
         } else {
             let first_aspect = format_aspect
                 .iter()
@@ -3599,11 +3608,13 @@ impl crate::Adapter for super::Adapter {
             assert_ne!(first_aspect, wgt::TextureAspect::StencilOnly);
 
             match format.sample_type(Some(first_aspect), None).unwrap() {
-                wgt::TextureSampleType::Float { .. } => limits
-                    .framebuffer_color_sample_counts
-                    .min(limits.sampled_image_color_sample_counts),
+                wgt::TextureSampleType::Float { .. } => {
+                    limits.framebuffer_color_sample_counts
+                        & limits.sampled_image_color_sample_counts
+                }
                 wgt::TextureSampleType::Sint | wgt::TextureSampleType::Uint => {
-                    limits.sampled_image_integer_sample_counts
+                    limits.framebuffer_color_sample_counts
+                        & limits.sampled_image_integer_sample_counts
                 }
                 _ => unreachable!(),
             }
