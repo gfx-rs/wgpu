@@ -127,7 +127,8 @@ impl super::CommandEncoder {
                     .layers(extent.depth_or_array_layers)
                     .attachments(attachment_views);
 
-                let raw = unsafe { self.device.raw.create_framebuffer(&vk_info, None).unwrap() };
+                let raw = unsafe { self.device.raw.create_framebuffer(&vk_info, None) }
+                    .map_err(super::map_host_device_oom_err)?;
                 *e.insert(raw)
             }
         })
@@ -245,6 +246,9 @@ impl crate::CommandEncoder for super::CommandEncoder {
         // Delete framebuffers from the framebuffer cache
         for (_, framebuffer) in self.framebuffers.drain() {
             unsafe { self.device.raw.destroy_framebuffer(framebuffer, None) };
+        }
+        for (_, view) in self.temp_texture_views.drain() {
+            unsafe { self.device.raw.destroy_image_view(view.raw, None) };
         }
         let _ = unsafe {
             self.device
@@ -932,7 +936,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     base: cat.target.make_attachment_key(cat.ops),
                     resolve: cat.resolve_target.as_ref().map(|target| {
                         target.make_attachment_key(
-                            crate::AttachmentOps::LOAD_CLEAR | crate::AttachmentOps::STORE,
+                            crate::AttachmentOps::LOAD_DONT_CARE | crate::AttachmentOps::STORE,
                         )
                     }),
                 };
@@ -979,9 +983,9 @@ impl crate::CommandEncoder for super::CommandEncoder {
             max_depth: 1.0,
         }];
 
-        let raw_pass = self.device.make_render_pass(rp_key).unwrap();
+        let raw_pass = self.device.make_render_pass(rp_key)?;
         fb_key.raw_pass = raw_pass;
-        let raw_framebuffer = self.make_framebuffer(fb_key).unwrap();
+        let raw_framebuffer = self.make_framebuffer(fb_key)?;
 
         let vk_info = vk::RenderPassBeginInfo::default()
             .render_pass(raw_pass)
