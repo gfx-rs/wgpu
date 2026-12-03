@@ -1769,6 +1769,9 @@ impl dispatch::InstanceInterface for ContextWebGpu {
                     "immediate_address_space" => {
                         Some(crate::WgslLanguageFeatures::ImmediateAddressSpace)
                     }
+                    "texture_and_sampler_let" => {
+                        Some(crate::WgslLanguageFeatures::TextureAndSamplerLet)
+                    }
                     _ => None,
                 })
                 .for_each(|wlf| {
@@ -1903,6 +1906,10 @@ impl dispatch::AdapterInterface for WebAdapter {
 
     fn cooperative_matrix_properties(&self) -> Vec<wgt::CooperativeMatrixProperties> {
         Vec::new()
+    }
+
+    fn ray_tracing_invocation_reorder_mode(&self) -> wgt::RayTracingInvocationReorderMode {
+        wgt::RayTracingInvocationReorderMode::None
     }
 }
 impl Drop for WebAdapter {
@@ -2047,6 +2054,11 @@ impl dispatch::DeviceInterface for WebDevice {
             .limits
             .get_or_init(|| map_wgt_limits(self.inner.limits()))
             .clone()
+    }
+
+    fn is_surface_supported(&self, _surface: &dispatch::DispatchSurface) -> bool {
+        // All surfaces are inherently supported.
+        true
     }
 
     fn adapter_info(&self) -> crate::AdapterInfo {
@@ -3371,6 +3383,9 @@ impl dispatch::ComputePipelineInterface for WebComputePipeline {
         }
         .into()
     }
+    fn get_subgroup_size(&self) -> Option<u32> {
+        None
+    }
 }
 impl Drop for WebComputePipeline {
     fn drop(&mut self) {
@@ -4610,11 +4625,14 @@ impl dispatch::SurfaceInterface for WebSurface {
             }
             cs @ (wgt::SurfaceColorSpace::ExtendedSrgbLinear
             | wgt::SurfaceColorSpace::Bt2100Pq
-            | wgt::SurfaceColorSpace::Bt2100Hlg) => {
+            | wgt::SurfaceColorSpace::Bt2100Hlg
+            | wgt::SurfaceColorSpace::PassThrough) => {
                 // Not representable on a WebGPU canvas: `ExtendedSrgbLinear`
                 // needs a linear-transfer canvas (WebGPU has none), and
                 // `Bt2100Pq`/`Bt2100Hlg` need PQ/HLG canvas signaling (browsers expose
-                // none). `get_capabilities` never advertises these, but an app
+                // none). `PassThrough` requires control over canvas color interpretation,
+                // which WebGPU does not expose.
+                // `get_capabilities` never advertises these, but an app
                 // may still request one without checking; record the failure and
                 // report the surface as lost (as for a rejected `configure`)
                 // rather than panicking, since there is no `catch_unwind` on

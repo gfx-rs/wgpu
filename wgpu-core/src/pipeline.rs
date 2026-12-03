@@ -697,6 +697,19 @@ impl ComputePipeline {
         };
         bgl
     }
+
+    pub fn get_subgroup_size(self: &Arc<Self>) -> Option<u32> {
+        if !self
+            .device
+            .features
+            .contains(wgt::Features::COMPUTE_PIPELINE_SUBGROUP_SIZE)
+        {
+            return None;
+        }
+        self.raw()
+            .ok()
+            .and_then(hal::DynComputePipeline::get_subgroup_size)
+    }
 }
 
 #[derive(Clone, Debug, Error)]
@@ -1054,7 +1067,7 @@ pub enum ColorStateError {
         factor: wgt::BlendFactor,
         target: u32,
     },
-    #[error("The {which} blend factor {factor:?} is not valid because the shader output does have an alpha channel.")]
+    #[error("The {which} blend factor {factor:?} is not valid because the shader output does not have an alpha channel.")]
     InvalidAlphaBlend {
         which: &'static str,
         factor: wgt::BlendFactor,

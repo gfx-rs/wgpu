@@ -131,6 +131,11 @@ impl Device {
         self.inner.limits()
     }
 
+    /// Returns whether this adapter may present to the passed surface.
+    pub fn is_surface_supported(&self, surface: &Surface<'_>) -> bool {
+        self.inner.is_surface_supported(&surface.inner)
+    }
+
     /// Get info about the adapter that this device was created from.
     pub fn adapter_info(&self) -> AdapterInfo {
         self.inner.adapter_info()
@@ -973,6 +978,11 @@ impl Device {
 #[cfg(wgpu_core)]
 impl Device {
     /// Create a new device of wgpu from a wgpu-core device.
+    ///
+    /// Error scopes, the [uncaptured error handler](Device::on_uncaptured_error)
+    /// and the single [device lost callback](Device::set_device_lost_callback)
+    /// belong to the wgpu-core device, so they are shared with every other user
+    /// of `core_device`.
     ///
     /// # Arguments
     ///

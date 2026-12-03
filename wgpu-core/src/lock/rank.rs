@@ -108,6 +108,7 @@ define_lock_ranks! {
     // Non-leaf ranks, in topological order.
     rank INSTANCE_DEVICES "InstanceDevices" followed by {
         DEVICE_SNATCHABLE_LOCK,
+        DEVICE_COMMAND_INDICES,
         QUEUE_PENDING_WRITES,
         DEVICE_TRACKERS,
         QUEUE_LIFE_TRACKER,
@@ -124,6 +125,7 @@ define_lock_ranks! {
     // We do not expect all of these to be exercised in CI.
     rank SURFACE_PRESENTATION "Surface::presentation" followed by {
         DEVICE_SNATCHABLE_LOCK,
+        DEVICE_COMMAND_INDICES,
         QUEUE_PENDING_WRITES,
         DEVICE_TRACKERS,
         QUEUE_LIFE_TRACKER,
@@ -201,6 +203,7 @@ define_lock_ranks! {
         BUFFER_BIND_GROUPS,
         BUFFER_INITIALIZATION_STATUS,
         DEVICE_DEFERRED_DESTROY,
+        QUERY_SET_INITIALIZED_SLOTS,
         TEXTURE_BIND_GROUPS,
         TEXTURE_CLEAR_MODE,
         TEXTURE_INITIALIZATION_STATUS,

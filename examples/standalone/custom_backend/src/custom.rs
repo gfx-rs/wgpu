@@ -84,6 +84,10 @@ impl AdapterInterface for CustomAdapter {
         Vec::new()
     }
 
+    fn ray_tracing_invocation_reorder_mode(&self) -> wgpu::RayTracingInvocationReorderMode {
+        wgpu::RayTracingInvocationReorderMode::None
+    }
+
     fn is_surface_supported(&self, _surface: &DispatchSurface) -> bool {
         unimplemented!()
     }
@@ -125,6 +129,10 @@ impl DeviceInterface for CustomDevice {
     }
 
     fn limits(&self) -> wgpu::Limits {
+        unimplemented!()
+    }
+
+    fn is_surface_supported(&self, _surface: &DispatchSurface) -> bool {
         unimplemented!()
     }
 
@@ -402,6 +410,9 @@ pub struct CustomComputePipeline(pub Counter);
 
 impl ComputePipelineInterface for CustomComputePipeline {
     fn get_bind_group_layout(&self, _index: u32) -> wgpu::custom::DispatchBindGroupLayout {
+        unimplemented!()
+    }
+    fn get_subgroup_size(&self) -> Option<u32> {
         unimplemented!()
     }
 }

@@ -226,7 +226,7 @@ mod compat {
                 let (must_set, must_rebind) = match (&mut e.expected, new_expected_bgl) {
                     (None, None) => (false, false),
                     (None, Some(_)) => (true, true),
-                    (Some(_), None) => (true, false),
+                    (Some(_), None) => (true, true),
                     (Some(old_expected_bgl), Some(new_expected_bgl)) => {
                         let is_different = !old_expected_bgl.is_equal(new_expected_bgl);
                         (is_different, is_different)
@@ -316,8 +316,8 @@ struct EntryPayload {
     group: Option<Arc<BindGroup>>,
     dynamic_offsets: Vec<wgt::DynamicOffset>,
     late_buffer_bindings: Vec<LateBufferBinding>,
-    /// Since `LateBufferBinding` may contain information about the bindings
-    /// not used by the pipeline, we need to know when to stop validating.
+    /// Since `late_buffer_bindings` may contain information about the bindings not used by the
+    /// pipeline, we need to know when to stop validating.
     late_bindings_effective_count: usize,
 }
 
@@ -327,6 +327,16 @@ impl EntryPayload {
         self.dynamic_offsets.clear();
         self.late_buffer_bindings.clear();
         self.late_bindings_effective_count = 0;
+    }
+
+    fn clear_group(&mut self) {
+        self.group = None;
+        self.dynamic_offsets.clear();
+        self.late_buffer_bindings
+            .truncate(self.late_bindings_effective_count);
+        for late_binding in self.late_buffer_bindings.iter_mut() {
+            late_binding.bound_size = 0;
+        }
     }
 }
 
@@ -424,7 +434,7 @@ impl Binder {
     }
 
     pub(super) fn clear_group(&mut self, index: usize) {
-        self.payloads[index].reset();
+        self.payloads[index].clear_group();
         self.manager.clear(index);
     }
 
