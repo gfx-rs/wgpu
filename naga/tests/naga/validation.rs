@@ -2221,14 +2221,14 @@ fn call_statement_rejects_forward_and_recursive_calls() {
     let mut forward = Module::default();
     let caller = forward.functions.append(Function::default(), span);
     let callee = forward.functions.append(Function::default(), span);
-    forward.functions[caller].body.push(
-        ir::Statement::Call {
-            function: callee,
-            arguments: Vec::new(),
-            result: None,
-        },
-        span,
-    );
+    let nested = ir::Block::from_vec(vec![ir::Statement::Call {
+        function: callee,
+        arguments: Vec::new(),
+        result: None,
+    }]);
+    forward.functions[caller]
+        .body
+        .push(ir::Statement::Block(nested), span);
 
     let mut validator = valid::Validator::new(ValidationFlags::all(), Capabilities::all());
     for module in [&self_rec, &forward] {
