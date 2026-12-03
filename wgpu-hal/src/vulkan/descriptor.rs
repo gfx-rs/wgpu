@@ -14,7 +14,9 @@ fn pool_set_bounds(key: &BucketKey) -> (u32, u32) {
     // thousands of descriptors per set. Keeping their pool capacity smaller
     // (4..=32 sets instead of 64..=512) significantly reduces descriptor pool
     // memory usage and allows fragmented bindless pools to drain and reset faster.
-    if key.update_after_bind && key.counts.total() > LARGE_UPDATE_AFTER_BIND_DESCRIPTOR_THRESHOLD {
+    if key.update_after_bind
+        && key.counts.total() > u64::from(LARGE_UPDATE_AFTER_BIND_DESCRIPTOR_THRESHOLD)
+    {
         (
             LARGE_UPDATE_AFTER_BIND_MIN_SETS,
             LARGE_UPDATE_AFTER_BIND_MAX_SETS,
@@ -31,7 +33,7 @@ fn should_destroy_last_pool(
     last_fragmented: bool,
     available_sets: u32,
 ) -> bool {
-    if last_available != last_capacity {
+    if pool_count <= 1 || last_available != last_capacity {
         return false;
     }
     // Keep 1 standby pool for small pools so ping-pong resets do not
@@ -59,15 +61,15 @@ pub struct DescriptorCounts {
 }
 
 impl DescriptorCounts {
-    fn total(&self) -> u32 {
-        self.sampler
-            + self.sampled_image
-            + self.storage_image
-            + self.uniform_buffer
-            + self.uniform_buffer_dynamic
-            + self.storage_buffer
-            + self.storage_buffer_dynamic
-            + self.acceleration_structure
+    fn total(&self) -> u64 {
+        u64::from(self.sampler)
+            + u64::from(self.sampled_image)
+            + u64::from(self.storage_image)
+            + u64::from(self.uniform_buffer)
+            + u64::from(self.uniform_buffer_dynamic)
+            + u64::from(self.storage_buffer)
+            + u64::from(self.storage_buffer_dynamic)
+            + u64::from(self.acceleration_structure)
     }
 }
 
@@ -205,9 +207,10 @@ impl DescriptorAllocator {
         let total_descriptors = layout.desc_count.total();
 
         if update_after_bind
-            && self.max_update_after_bind_descriptors_in_all_pools
-                - self.update_after_bind_descriptors_in_all_pools
-                < total_descriptors
+            && u64::from(
+                self.max_update_after_bind_descriptors_in_all_pools
+                    - self.update_after_bind_descriptors_in_all_pools,
+            ) < total_descriptors
         {
             return Err(crate::DeviceError::OutOfMemory);
         }
@@ -284,22 +287,48 @@ impl DescriptorAllocator {
                     // pool that has no live sets.
                     let pool = &bucket.pools[index];
                     if pool.available == pool.capacity {
-                        let reset_result = unsafe {
+                        unsafe {
                             device.reset_descriptor_pool(
                                 pool.raw,
                                 vk::DescriptorPoolResetFlags::empty(),
                             )
-                        };
-                        if reset_result.is_ok() {
-                            bucket.pools[index].allocs_since_reset = 0;
-                            match unsafe { device.allocate_descriptor_sets(&vk_info) } {
-                                Ok(sets) => break (sets[0], index),
-                                Err(
-                                    vk::Result::ERROR_FRAGMENTED_POOL
-                                    | vk::Result::ERROR_OUT_OF_POOL_MEMORY,
-                                ) => {}
-                                Err(err) => return Err(super::map_host_device_oom_err(err)),
+                        }
+                        .map_err(super::map_host_device_oom_err)?;
+                        bucket.pools[index].allocs_since_reset = 0;
+                        match unsafe { device.allocate_descriptor_sets(&vk_info) } {
+                            Ok(sets) => break (sets[0], index),
+                            Err(
+                                vk::Result::ERROR_FRAGMENTED_POOL
+                                | vk::Result::ERROR_OUT_OF_POOL_MEMORY,
+                            ) => {
+                                // Replacing the empty pool in-place avoids stranding an empty
+                                // fragmented pool (which `free` would never visit again).
+                                let (min_sets, _) = pool_set_bounds(&key);
+                                let new_pool = create_descriptor_pool(device, &key, min_sets)?;
+                                let old_pool =
+                                    core::mem::replace(&mut bucket.pools[index], new_pool);
+                                bucket.available_sets = bucket.available_sets - old_pool.capacity
+                                    + bucket.pools[index].capacity;
+                                unsafe { device.destroy_descriptor_pool(old_pool.raw, None) };
+
+                                let retry_info = vk::DescriptorSetAllocateInfo::default()
+                                    .descriptor_pool(bucket.pools[index].raw)
+                                    .set_layouts(core::slice::from_ref(&layout.raw));
+                                match unsafe { device.allocate_descriptor_sets(&retry_info) } {
+                                    Ok(sets) => break (sets[0], index),
+                                    Err(
+                                        vk::Result::ERROR_FRAGMENTED_POOL
+                                        | vk::Result::ERROR_OUT_OF_POOL_MEMORY,
+                                    ) => {
+                                        log::error!(
+                                            "descriptor set allocation from a replacement pool failed unexpectedly"
+                                        );
+                                        return Err(crate::DeviceError::OutOfMemory);
+                                    }
+                                    Err(err) => return Err(super::map_host_device_oom_err(err)),
+                                }
                             }
+                            Err(err) => return Err(super::map_host_device_oom_err(err)),
                         }
                     }
 
@@ -326,7 +355,7 @@ impl DescriptorAllocator {
         bucket.available_sets -= 1;
         bucket.allocated_sets += 1;
         if update_after_bind {
-            self.update_after_bind_descriptors_in_all_pools += total_descriptors;
+            self.update_after_bind_descriptors_in_all_pools += total_descriptors as u32;
         }
 
         Ok(DescriptorSet {
@@ -387,22 +416,24 @@ impl DescriptorAllocator {
         }
         bucket.allocated_sets -= 1;
         if set.bucket_key.update_after_bind {
-            self.update_after_bind_descriptors_in_all_pools -= set.bucket_key.counts.total();
+            self.update_after_bind_descriptors_in_all_pools -= set.bucket_key.counts.total() as u32;
         }
 
         // Do not immediately destroy empty pools since they might have
         // been recently created.
-        // Destroy a pool only if it's empty and we have sufficient headroom
-        // in other pools. Note that this logic will never destroy the last pool.
-        let last = bucket.pools.last().unwrap();
-        let last_contribution = if last.fragmented { 0 } else { last.capacity };
-        if should_destroy_last_pool(
-            bucket.pools.len(),
-            last.available,
-            last.capacity,
-            last.fragmented,
-            bucket.available_sets,
-        ) {
+        // Destroy trailing empty pools only if we have sufficient headroom
+        // in remaining pools. Note that this logic will never destroy the last pool.
+        while let Some(last) = bucket.pools.last() {
+            let last_contribution = if last.fragmented { 0 } else { last.capacity };
+            if !should_destroy_last_pool(
+                bucket.pools.len(),
+                last.available,
+                last.capacity,
+                last.fragmented,
+                bucket.available_sets,
+            ) {
+                break;
+            }
             let pool = bucket.pools.pop().unwrap();
             unsafe { device.destroy_descriptor_pool(pool.raw, None) };
             bucket.available_sets -= last_contribution;
@@ -558,5 +589,28 @@ mod tests {
         assert!(!should_destroy_last_pool(1, 64, 64, false, 64));
         // Non-empty pool is never destroyed.
         assert!(!should_destroy_last_pool(3, 7, 8, false, 15));
+
+        // Multiple trailing empty pools shrink all the way down to standby bounds.
+        let mut small_pools = alloc::vec![4_u32, 4, 8, 16, 32];
+        let mut available: u32 = small_pools.iter().sum();
+        while let Some(&cap) = small_pools.last() {
+            if !should_destroy_last_pool(small_pools.len(), cap, cap, false, available) {
+                break;
+            }
+            small_pools.pop();
+            available -= cap;
+        }
+        assert_eq!(small_pools, [4, 4]);
+        assert_eq!(available, 8);
+    }
+
+    #[test]
+    fn descriptor_counts_total_does_not_overflow() {
+        let counts = DescriptorCounts {
+            sampler: u32::MAX,
+            sampled_image: u32::MAX,
+            ..Default::default()
+        };
+        assert_eq!(counts.total(), u64::from(u32::MAX) * 2);
     }
 }
