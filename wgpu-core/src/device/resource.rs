@@ -2197,6 +2197,9 @@ impl Device {
 
         let raw_texture = unsafe { self.raw().create_texture(&hal_desc) }
             .map_err(|e| self.handle_hal_error_with_nonfatal_oom(e))?;
+        let raw_texture = guard(raw_texture, |raw_texture| unsafe {
+            self.raw().destroy_texture(raw_texture);
+        });
 
         let clear_mode = if hal_usage
             .contains(wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_WRITE)
@@ -2218,6 +2221,7 @@ impl Device {
             );
 
             let clear_views = resource::ClearViews::new(
+                self.raw(),
                 clear_label,
                 usage,
                 desc.format,
@@ -2238,7 +2242,9 @@ impl Device {
 
         let texture = Texture::new(
             self,
-            resource::TextureInner::Native { raw: raw_texture },
+            resource::TextureInner::Native {
+                raw: ScopeGuard::into_inner(raw_texture),
+            },
             hal_usage,
             desc,
             format_features,
