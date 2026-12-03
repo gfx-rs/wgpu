@@ -104,8 +104,8 @@ pub enum VaryingError {
         absent_blend_src = if *present_blend_src == 0 { 1 } else { 0 },
     )]
     IncompleteBlendSrcUsage { present_blend_src: u32 },
-    #[error("Structure using `@blend_src` may not specify `@location` on any other members. Found a binding at `@location({location})`.")]
-    InvalidBlendSrcWithOtherBindings { location: u32 },
+    #[error("`@blend_src` structure must have only the two `@blend_src` members.")]
+    InvalidNonBlendSrcMember,
     #[error("Both `@blend_src` structure members must have the same type. `blend_src(0)` has type {blend_src_0_type:?} and `blend_src(1)` has type {blend_src_1_type:?}.")]
     BlendSrcOutputTypeMismatch {
         blend_src_0_type: Handle<crate::Type>,

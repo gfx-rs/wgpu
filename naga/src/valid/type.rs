@@ -673,7 +673,7 @@ impl super::Validator {
                 }
 
                 let mut blend_src_types = [None, None];
-                let mut non_blend_src_location = None;
+                let mut has_non_blend_src_member = false;
 
                 let mut ti = TypeInfo::new(
                     TypeFlags::DATA
@@ -743,12 +743,7 @@ impl super::Validator {
                                 ));
                             }
                         }
-                        Some(ir::Binding::Location {
-                            location,
-                            blend_src: None,
-                            ..
-                        }) => non_blend_src_location = Some(location),
-                        _ => {}
+                        _ => has_non_blend_src_member = true,
                     }
 
                     if member.offset < min_offset {
@@ -837,11 +832,9 @@ impl super::Validator {
                 match blend_src_types {
                     [None, None] => {}
                     [Some(ty0), Some(ty1)] => {
-                        if let Some(location) = non_blend_src_location {
-                            // If `@blend_src` members are present, then `@location`
-                            // may only be used for those members.
+                        if has_non_blend_src_member {
                             return Err(TypeError::InvalidBlendSrc(
-                                super::VaryingError::InvalidBlendSrcWithOtherBindings { location },
+                                super::VaryingError::InvalidNonBlendSrcMember,
                             ));
                         }
                         let ty0_inner = &gctx.types[ty0].inner;

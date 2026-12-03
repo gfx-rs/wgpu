@@ -2068,15 +2068,15 @@ fn type_mismatch_in_composite_constructor() {
             var a = array<vec2<u32>, 2>(1u, 2u);
         }
         ",
-        r#"error: expected `vec2<u32>`, found `u32`
+        "error: expected `vec2<u32>`, found `u32`
   ┌─ wgsl:3:21
   │
 3 │             var a = array<vec2<u32>, 2>(1u, 2u);
   │                     ^^^^^^^^^^^^^^^^^^^ ^^ this expression has type `u32`
-  │                     │                    
+  │                     │\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
   │                     a value of type `vec2<u32>` is required here
 
-"#,
+",
     );
 
     check(
@@ -2598,13 +2598,12 @@ fn invalid_blend_src() {
         Capabilities::DUAL_SOURCE_BLENDING
     }
 
-    // Two attributes, only one has blend_src
+    // Only one blend_src
     check_validation! {
         "
         enable dual_source_blending;
         struct FragmentOutput {
             @location(0) @blend_src(0) output0: vec4<f32>,
-            @location(1) output1: vec4<f32>,
         }
         @fragment
         fn main() -> FragmentOutput { return FragmentOutput(vec4(0.0), vec4(1.0)); }
@@ -2705,14 +2704,14 @@ fn invalid_blend_src() {
         Capabilities::DUAL_SOURCE_BLENDING
     }
 
-    // First member has @location(1) without @blend_src, followed by two @blend_src members.
+    // Extra non-@blend_src member.
     check_validation! {
         "
         enable dual_source_blending;
         struct FragmentOutput {
-            @location(1) output0: vec4<f32>,
-            @location(0) @blend_src(0) output1: vec4<f32>,
-            @location(0) @blend_src(1) output2: vec4<f32>,
+            @location(0) @blend_src(0) output0: vec4<f32>,
+            @location(0) @blend_src(1) output1: vec4<f32>,
+            output2: vec4<f32>,
         }
         @fragment
         fn main() -> FragmentOutput { return FragmentOutput(vec4(0.0), vec4(1.0), vec4(2.0)); }
@@ -2720,7 +2719,7 @@ fn invalid_blend_src() {
         Err(
             ValidationError::Type {
                 source: TypeError::InvalidBlendSrc(
-                    VaryingError::InvalidBlendSrcWithOtherBindings { location: 1 }
+                    VaryingError::InvalidNonBlendSrcMember
                 ),
                 ..
             },
