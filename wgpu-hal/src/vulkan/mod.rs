@@ -878,6 +878,12 @@ impl BufferMemoryBacking {
             Self::VulkanMemory { size, .. } => *size,
         }
     }
+    fn is_dedicated(&self) -> bool {
+        match self {
+            Self::Managed(m) => m.is_dedicated(),
+            Self::VulkanMemory { .. } => true,
+        }
+    }
 }
 /// Describes who owns a [`Buffer`]'s `vk::Buffer` handle and its backing memory,
 /// and therefore what cleanup is required when the buffer is destroyed.

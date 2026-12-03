@@ -256,13 +256,37 @@ impl super::DeviceShared {
         };
         let allocation = allocation.lock();
         let mask = self.private_caps.non_coherent_map_mask;
+        let memory = allocation.memory();
+        let alloc_offset = allocation.offset();
+        let alloc_size = allocation.size();
+        let is_dedicated = allocation.is_dedicated();
         Some(ranges.map(move |range| {
+            let (offset, size) =
+                align_non_coherent_range(alloc_offset, alloc_size, is_dedicated, range, mask);
             vk::MappedMemoryRange::default()
-                .memory(allocation.memory())
-                .offset((allocation.offset() + range.start) & !mask)
-                .size((range.end - range.start + mask) & !mask)
+                .memory(memory)
+                .offset(offset)
+                .size(size)
         }))
     }
+}
+
+fn align_non_coherent_range(
+    alloc_offset: u64,
+    alloc_size: u64,
+    is_dedicated: bool,
+    range: crate::MemoryRange,
+    mask: u64,
+) -> (u64, u64) {
+    let start = (alloc_offset + range.start) & !mask;
+    let end = (alloc_offset + range.end + mask) & !mask;
+    let alloc_end = alloc_offset + alloc_size;
+    let size = if is_dedicated && end >= alloc_end && (alloc_end & mask) != 0 {
+        vk::WHOLE_SIZE
+    } else {
+        end - start
+    };
+    (start, size)
 }
 
 struct CompiledStage {
@@ -3360,4 +3384,31 @@ impl super::DeviceShared {
 struct ImageWithoutMemory {
     raw: vk::Image,
     requirements: vk::MemoryRequirements,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_coherent_range_alignment() {
+        let mask = 63;
+        assert_eq!(
+            align_non_coherent_range(32, 1024, false, 0..64, mask),
+            (0, 128)
+        );
+        assert_eq!(
+            align_non_coherent_range(0, 1024, false, 64..128, mask),
+            (64, 64)
+        );
+        assert_eq!(align_non_coherent_range(0, 16, false, 0..16, mask), (0, 64));
+        assert_eq!(
+            align_non_coherent_range(0, 100, true, 64..100, mask),
+            (64, vk::WHOLE_SIZE)
+        );
+        assert_eq!(
+            align_non_coherent_range(0, 128, true, 64..128, mask),
+            (64, 64)
+        );
+    }
 }
