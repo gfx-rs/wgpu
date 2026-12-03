@@ -2652,12 +2652,37 @@ impl BlockContext<'_> {
 
             expr_handle = match self.ir_function.expressions[expr_handle] {
                 crate::Expression::Access { base, index } => {
-                    is_non_uniform_binding_array |=
-                        self.is_nonuniform_binding_array_access(base, index);
+                    let mut guarded_index = GuardedIndex::Expression(index);
+                    guarded_index
+                        .try_resolve_to_constant(&self.ir_function.expressions, self.ir_module);
+                    if matches!(guarded_index, GuardedIndex::Expression(_)) {
+                        if let crate::Expression::GlobalVariable(var_handle) =
+                            self.ir_function.expressions[base]
+                        {
+                            if matches!(
+                                self.ir_module.types
+                                    [self.ir_module.global_variables[var_handle].ty]
+                                    .inner,
+                                crate::TypeInner::BindingArray { .. }
+                            ) {
+                                let is_non_uniform =
+                                    self.fun_info[index].uniformity.non_uniform_result.is_some();
+                                is_non_uniform_binding_array |= is_non_uniform;
+                                self.writer.require_binding_array_indexing_capability(
+                                    self.ir_module,
+                                    var_handle,
+                                    is_non_uniform,
+                                )?;
+                            }
+                        }
+                    }
 
-                    let index = GuardedIndex::Expression(index);
-                    let index_id =
-                        self.write_access_chain_index(base, index, &mut accumulated_checks, block)?;
+                    let index_id = self.write_access_chain_index(
+                        base,
+                        guarded_index,
+                        &mut accumulated_checks,
+                        block,
+                    )?;
                     self.temp_list.push(index_id);
 
                     base
@@ -2781,8 +2806,8 @@ impl BlockContext<'_> {
         Ok(expr_pointer)
     }
 
-    fn is_nonuniform_binding_array_access(
-        &mut self,
+    pub(super) fn is_nonuniform_binding_array_access(
+        &self,
         base: Handle<crate::Expression>,
         index: Handle<crate::Expression>,
     ) -> bool {
@@ -2799,6 +2824,18 @@ impl BlockContext<'_> {
         };
 
         self.fun_info[index].uniformity.non_uniform_result.is_some()
+    }
+
+    pub(super) fn is_nonuniform_binding_array_element(
+        &self,
+        expr_handle: Handle<crate::Expression>,
+    ) -> bool {
+        match self.ir_function.expressions[expr_handle] {
+            crate::Expression::Access { base, index } => {
+                self.is_nonuniform_binding_array_access(base, index)
+            }
+            _ => false,
+        }
     }
 
     /// Compute a single index operand to an `OpAccessChain` instruction.

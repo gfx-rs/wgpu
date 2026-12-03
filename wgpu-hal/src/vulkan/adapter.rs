@@ -449,11 +449,10 @@ impl PhysicalDeviceFeatures {
                 .shader_sampled_image_array_dynamic_indexing(
                     requested_features.contains(wgt::Features::TEXTURE_BINDING_ARRAY),
                 )
-                .shader_storage_buffer_array_dynamic_indexing(requested_features.contains(
+                .shader_storage_image_array_dynamic_indexing(requested_features.contains(
                     wgt::Features::TEXTURE_BINDING_ARRAY
                         | wgt::Features::STORAGE_RESOURCE_BINDING_ARRAY,
                 ))
-                //.shader_storage_image_array_dynamic_indexing(
                 .shader_clip_distance(requested_features.contains(wgt::Features::CLIP_DISTANCES))
                 //.shader_cull_distance(requested_features.contains(wgt::Features::SHADER_CULL_DISTANCE))
                 .shader_float64(requested_features.contains(wgt::Features::SHADER_F64))
@@ -955,14 +954,19 @@ impl PhysicalDeviceFeatures {
             // As such, we enable all features as a whole, rather individually.
             let supports_descriptor_indexing =
                 // Sampled Images
-                descriptor_indexing.shader_sampled_image_array_non_uniform_indexing != 0
+                self.core.shader_sampled_image_array_dynamic_indexing != 0
+                    && descriptor_indexing.shader_sampled_image_array_non_uniform_indexing != 0
                     && descriptor_indexing.descriptor_binding_sampled_image_update_after_bind != 0
                     // Storage Images
+                    && self.core.shader_storage_image_array_dynamic_indexing != 0
                     && descriptor_indexing.shader_storage_image_array_non_uniform_indexing != 0
                     && descriptor_indexing.descriptor_binding_storage_image_update_after_bind != 0
                     // Storage Buffers
+                    && self.core.shader_storage_buffer_array_dynamic_indexing != 0
                     && descriptor_indexing.shader_storage_buffer_array_non_uniform_indexing != 0
-                    && descriptor_indexing.descriptor_binding_storage_buffer_update_after_bind != 0;
+                    && descriptor_indexing.descriptor_binding_storage_buffer_update_after_bind != 0
+                    // Uniform Buffers
+                    && self.core.shader_uniform_buffer_array_dynamic_indexing != 0;
 
             let descriptor_indexing_features = F::BUFFER_BINDING_ARRAY
                 | F::TEXTURE_BINDING_ARRAY
@@ -3015,12 +3019,37 @@ impl super::Adapter {
                 capabilities.push(spv::Capability::GroupNonUniformQuad);
             }
 
-            if features.intersects(
-                wgt::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING
-                    | wgt::Features::STORAGE_TEXTURE_ARRAY_NON_UNIFORM_INDEXING
-                    | wgt::Features::UNIFORM_BUFFER_BINDING_ARRAYS,
+            if features.contains(wgt::Features::BUFFER_BINDING_ARRAY) {
+                capabilities.push(spv::Capability::UniformBufferArrayDynamicIndexing);
+            }
+            if features.contains(
+                wgt::Features::BUFFER_BINDING_ARRAY | wgt::Features::STORAGE_RESOURCE_BINDING_ARRAY,
+            ) {
+                capabilities.push(spv::Capability::StorageBufferArrayDynamicIndexing);
+            }
+            if features.contains(wgt::Features::TEXTURE_BINDING_ARRAY) {
+                capabilities.push(spv::Capability::SampledImageArrayDynamicIndexing);
+            }
+            if features.contains(
+                wgt::Features::TEXTURE_BINDING_ARRAY
+                    | wgt::Features::STORAGE_RESOURCE_BINDING_ARRAY,
+            ) {
+                capabilities.push(spv::Capability::StorageImageArrayDynamicIndexing);
+            }
+            if features.contains(
+                wgt::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING,
             ) {
                 capabilities.push(spv::Capability::ShaderNonUniform);
+                capabilities.push(spv::Capability::SampledImageArrayNonUniformIndexing);
+                capabilities.push(spv::Capability::StorageBufferArrayNonUniformIndexing);
+            }
+            if features.contains(wgt::Features::STORAGE_TEXTURE_ARRAY_NON_UNIFORM_INDEXING) {
+                capabilities.push(spv::Capability::ShaderNonUniform);
+                capabilities.push(spv::Capability::StorageImageArrayNonUniformIndexing);
+            }
+            if features.contains(wgt::Features::UNIFORM_BUFFER_BINDING_ARRAYS) {
+                capabilities.push(spv::Capability::ShaderNonUniform);
+                capabilities.push(spv::Capability::UniformBufferArrayNonUniformIndexing);
             }
             if features.contains(wgt::Features::BGRA8UNORM_STORAGE) {
                 capabilities.push(spv::Capability::StorageImageWriteWithoutFormat);

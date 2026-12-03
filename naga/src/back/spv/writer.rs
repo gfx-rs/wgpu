@@ -3681,7 +3681,9 @@ impl Writer {
             // a runtime-sized or binding array.
             // Runtime-sized arrays were decorated when iterating through struct content.
             // Now binding arrays require Block decorating.
-            if let crate::AddressSpace::Storage { .. } = global_variable.space {
+            if let crate::AddressSpace::Storage { .. } | crate::AddressSpace::Uniform =
+                global_variable.space
+            {
                 match ir_module.types[global_variable.ty].inner {
                     crate::TypeInner::BindingArray { base, .. } => {
                         let ty = &ir_module.types[base];
@@ -3712,6 +3714,21 @@ impl Writer {
             if substitute_inner_type_lookup.is_some() {
                 inner_type_id
             } else {
+                if matches!(
+                    ir_module.types[global_variable.ty].inner,
+                    crate::TypeInner::BindingArray {
+                        size: crate::ArraySize::Dynamic,
+                        ..
+                    }
+                ) {
+                    self.require_any(
+                        "runtime-sized binding array",
+                        &[spirv::Capability::RuntimeDescriptorArray],
+                    )?;
+                    if self.lang_version() < (1, 5) {
+                        self.use_extension("SPV_EXT_descriptor_indexing");
+                    }
+                }
                 self.get_handle_pointer_type_id(global_variable.ty, class)
             }
         };
@@ -4091,8 +4108,62 @@ impl Writer {
 
     pub fn decorate_non_uniform_binding_array_access(&mut self, id: Word) -> Result<(), Error> {
         self.require_any("NonUniformEXT", &[spirv::Capability::ShaderNonUniform])?;
-        self.use_extension("SPV_EXT_descriptor_indexing");
+        if self.lang_version() < (1, 5) {
+            self.use_extension("SPV_EXT_descriptor_indexing");
+        }
         self.decorate(id, spirv::Decoration::NonUniform, &[]);
+        Ok(())
+    }
+
+    pub(super) fn require_binding_array_indexing_capability(
+        &mut self,
+        ir_module: &crate::Module,
+        var_handle: Handle<crate::GlobalVariable>,
+        is_non_uniform: bool,
+    ) -> Result<(), Error> {
+        let gvar = &ir_module.global_variables[var_handle];
+        let crate::TypeInner::BindingArray { base, .. } = ir_module.types[gvar.ty].inner else {
+            return Ok(());
+        };
+        let cap = match gvar.space {
+            crate::AddressSpace::Storage { .. } => Some(if is_non_uniform {
+                spirv::Capability::StorageBufferArrayNonUniformIndexing
+            } else {
+                spirv::Capability::StorageBufferArrayDynamicIndexing
+            }),
+            crate::AddressSpace::Uniform => Some(if is_non_uniform {
+                spirv::Capability::UniformBufferArrayNonUniformIndexing
+            } else {
+                spirv::Capability::UniformBufferArrayDynamicIndexing
+            }),
+            crate::AddressSpace::Handle => match ir_module.types[base].inner {
+                crate::TypeInner::Image {
+                    class: crate::ImageClass::Storage { .. },
+                    ..
+                } => Some(if is_non_uniform {
+                    spirv::Capability::StorageImageArrayNonUniformIndexing
+                } else {
+                    spirv::Capability::StorageImageArrayDynamicIndexing
+                }),
+                crate::TypeInner::Image {
+                    class: crate::ImageClass::Sampled { .. } | crate::ImageClass::Depth { .. },
+                    ..
+                }
+                | crate::TypeInner::Sampler { .. } => Some(if is_non_uniform {
+                    spirv::Capability::SampledImageArrayNonUniformIndexing
+                } else {
+                    spirv::Capability::SampledImageArrayDynamicIndexing
+                }),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(cap) = cap {
+            self.require_any("binding array indexing", &[cap])?;
+            if is_non_uniform && self.lang_version() < (1, 5) {
+                self.use_extension("SPV_EXT_descriptor_indexing");
+            }
+        }
         Ok(())
     }
 

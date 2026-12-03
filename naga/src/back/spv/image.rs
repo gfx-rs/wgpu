@@ -978,6 +978,12 @@ impl BlockContext<'_> {
             image_id,
             sampler_id,
         ));
+        if self.is_nonuniform_binding_array_element(image)
+            || self.is_nonuniform_binding_array_element(sampler)
+        {
+            self.writer
+                .decorate_non_uniform_binding_array_access(sampled_image_id)?;
+        }
         let id = self.gen_id();
 
         let depth_id = depth_ref.map(|handle| self.cached[handle]);
