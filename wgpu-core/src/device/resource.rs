@@ -4072,7 +4072,7 @@ impl Device {
             external_textures: &hal_external_textures,
         };
         let raw = unsafe { self.raw().create_bind_group(&hal_desc) }
-            .map_err(|e| self.handle_hal_error(e))?;
+            .map_err(|e| self.handle_hal_error_with_nonfatal_oom(e))?;
 
         // Every layout entry has a descriptor entry by now, so every late-sized binding has a size.
         let late_buffer_binding_sizes = layout
