@@ -359,6 +359,7 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - Fix WGSL `continuing` blocks falsely rejecting declarations that shadow variables from the loop body (e.g., `loop { let x = a; continuing { let x = b; } }`) as redefinitions. By @ekarad1um in [#10980](https://github.com/gfx-rs/wgpu/pull/10980).
 - In the MSL backend, fix generated code for `bitcast` of a packed `vec3` struct field. By @IsseW in [#10961](https://github.com/gfx-rs/wgpu/pull/10961).
 - Reject WGSL array value constructors with more than 2047 elements, as required by the WGSL specification. By @sagudev in [#10891](https://github.com/gfx-rs/wgpu/pull/10891).
+- Fix invalid SPIR-V for `textureLoad` with unsigned coordinates under the `Restrict` image bounds check policy, which wgpu's Vulkan backend uses on devices without robust image access. By @ilyas-mallah in [#11197](https://github.com/gfx-rs/wgpu/pull/11197).
 
 #### Validation
 
