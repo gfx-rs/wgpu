@@ -364,7 +364,7 @@ impl<'a, W: Write> Writer<'a, W> {
                                 write!(self.out, ",")?;
                             }
                             let format_str = glsl_storage_format(format)?;
-                            write!(self.out, "{format_str}")?;
+                            self.out.write_str(format_str)?;
                         }
                         write!(self.out, ") ")?;
                     }
@@ -551,7 +551,7 @@ impl<'a, W: Write> Writer<'a, W> {
             TypeInner::Struct { .. } => {
                 // Get the struct name
                 let name = &self.names[&NameKey::Type(ty)];
-                write!(self.out, "{name}")?;
+                self.out.write_str(name)?;
                 Ok(())
             }
             // glsl array has the size separated from the base type
@@ -790,7 +790,7 @@ impl<'a, W: Write> Writer<'a, W> {
             self.block_id.generate(),
             self.entry_point.stage,
         );
-        write!(self.out, "{block_name}")?;
+        self.out.write_str(&block_name)?;
         self.reflection_names_globals.insert(handle, block_name);
         write!(self.out, " ")?;
 
@@ -1017,7 +1017,9 @@ impl<'a, W: Write> Writer<'a, W> {
                 "_immediates_binding_{}",
                 shader_stage_to_str(self.entry_point.stage)
             )?,
-            (&None, _) => write!(self.out, "{}", self.names[&NameKey::GlobalVariable(handle)])?,
+            (&None, _) => self
+                .out
+                .write_str(&self.names[&NameKey::GlobalVariable(handle)])?,
         }
 
         Ok(())
@@ -1344,7 +1346,7 @@ impl<'a, W: Write> Writer<'a, W> {
         if let back::FunctionType::EntryPoint(ep_index) = ctx.ty {
             let stage = self.module.entry_points[ep_index as usize].stage;
             for (index, arg) in func.arguments.iter().enumerate() {
-                write!(self.out, "{}", back::INDENT)?;
+                self.out.write_str(back::INDENT)?;
                 self.write_type(arg.ty)?;
                 let name = &self.names[&NameKey::EntryPointArgument(ep_index, index as u32)];
                 write!(self.out, " ")?;
@@ -1385,7 +1387,7 @@ impl<'a, W: Write> Writer<'a, W> {
         for (handle, local) in func.local_variables.iter() {
             // Write indentation (only for readability) and the type
             // `write_type` adds no trailing space
-            write!(self.out, "{}", back::INDENT)?;
+            self.out.write_str(back::INDENT)?;
             self.write_type(local.ty)?;
 
             // Write the local name
@@ -1556,7 +1558,7 @@ impl<'a, W: Write> Writer<'a, W> {
 
         for (idx, member) in members.iter().enumerate() {
             // The indentation is only for readability
-            write!(self.out, "{}", back::INDENT)?;
+            self.out.write_str(back::INDENT)?;
 
             match self.module.types[member.ty].inner {
                 TypeInner::Array {
@@ -2389,7 +2391,8 @@ impl<'a, W: Write> Writer<'a, W> {
             Expression::Constant(handle) => {
                 let constant = &self.module.constants[handle];
                 if constant.name.is_some() {
-                    write!(self.out, "{}", self.names[&NameKey::Constant(handle)])?;
+                    self.out
+                        .write_str(&self.names[&NameKey::Constant(handle)])?;
                 } else {
                     self.write_const_expr(constant.init, &self.module.global_expressions)?;
                 }
@@ -2437,7 +2440,7 @@ impl<'a, W: Write> Writer<'a, W> {
         use crate::Expression;
 
         if let Some(name) = self.named_expressions.get(&expr) {
-            write!(self.out, "{name}")?;
+            self.out.write_str(name)?;
             return Ok(());
         }
 
@@ -2514,7 +2517,7 @@ impl<'a, W: Write> Writer<'a, W> {
             }
             // Function arguments are written as the argument name
             Expression::FunctionArgument(pos) => {
-                write!(self.out, "{}", self.names[&ctx.argument_key(pos)])?
+                self.out.write_str(&self.names[&ctx.argument_key(pos)])?
             }
             // Global variables need some special work for their name but
             // `get_global_name` does the work for us
@@ -2524,7 +2527,7 @@ impl<'a, W: Write> Writer<'a, W> {
             }
             // A local is written as it's name
             Expression::LocalVariable(handle) => {
-                write!(self.out, "{}", self.names[&ctx.name_key(handle)])?
+                self.out.write_str(&self.names[&ctx.name_key(handle)])?
             }
             // glsl has no pointers so there's no load operation, just write the pointer expression
             Expression::Load { pointer } => {
@@ -3781,7 +3784,7 @@ impl<'a, W: Write> Writer<'a, W> {
                     TypeInner::Vector { size, .. } => {
                         write!(self.out, "{}vec{}", scalar.prefix, size as u8)?
                     }
-                    _ => write!(self.out, "{}", scalar.full)?,
+                    _ => self.out.write_str(scalar.full)?,
                 }
 
                 write!(self.out, "(")?;
@@ -4369,7 +4372,7 @@ impl<'a, W: Write> Writer<'a, W> {
             proc::TypeResolution::Handle(ty_handle) => match self.module.types[ty_handle].inner {
                 TypeInner::Struct { .. } => {
                     let ty_name = &self.names[&NameKey::Type(ty_handle)];
-                    write!(self.out, "{ty_name}")?;
+                    self.out.write_str(ty_name)?;
                 }
                 _ => {
                     self.write_type(ty_handle)?;
