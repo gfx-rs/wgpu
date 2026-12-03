@@ -418,6 +418,54 @@ fn validate_spv_words(words: &[u32], target_env: &str) {
 
 #[cfg_attr(miri, ignore)]
 #[test]
+fn demote_to_helper_invocation() {
+    let source = r#"
+        @fragment
+        fn main(@location(0) cond: f32) -> @location(0) vec4<f32> {
+            var out = vec4<f32>(1.0);
+            if cond < 0.0 {
+                discard;
+                out = vec4<f32>(0.5);
+            }
+            return out;
+        }
+    "#;
+
+    let opts_16 = naga::back::spv::Options {
+        lang_version: (1, 6),
+        ..Default::default()
+    };
+    let (words_16, caps_16, dis_16) = compile_spv(source, &opts_16);
+    assert!(caps_16.contains(&Ca::DemoteToHelperInvocation));
+    assert!(dis_16.contains("OpDemoteToHelperInvocation"));
+    assert!(!dis_16.contains("OpKill"));
+    assert!(!dis_16.contains("SPV_EXT_demote_to_helper_invocation"));
+    validate_spv_words(&words_16, "vulkan1.3");
+
+    let opts_10 = naga::back::spv::Options {
+        lang_version: (1, 0),
+        ..Default::default()
+    };
+    let (words_10, caps_10, dis_10) = compile_spv(source, &opts_10);
+    assert!(caps_10.contains(&Ca::DemoteToHelperInvocation));
+    assert!(dis_10.contains("OpDemoteToHelperInvocation"));
+    assert!(dis_10.contains("SPV_EXT_demote_to_helper_invocation"));
+    validate_spv_words(&words_10, "vulkan1.0");
+
+    let opts_fallback = naga::back::spv::Options {
+        lang_version: (1, 0),
+        capabilities: Some([Ca::Shader].into_iter().collect()),
+        ..Default::default()
+    };
+    let (words_fb, caps_fb, dis_fb) = compile_spv(source, &opts_fallback);
+    assert!(!caps_fb.contains(&Ca::DemoteToHelperInvocation));
+    assert!(dis_fb.contains("OpKill"));
+    assert!(!dis_fb.contains("OpDemoteToHelperInvocation"));
+    validate_spv_words(&words_fb, "vulkan1.0");
+}
+
+#[cfg_attr(miri, ignore)]
+#[test]
 fn binding_array_indexing_capabilities_and_non_uniform() {
     let source = r#"
         enable wgpu_binding_array;

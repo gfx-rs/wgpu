@@ -1323,6 +1323,10 @@ impl super::Instruction {
         Self::new(Op::Kill)
     }
 
+    pub(super) const fn demote_to_helper_invocation() -> Self {
+        Self::new(Op::DemoteToHelperInvocation)
+    }
+
     pub(super) const fn return_void() -> Self {
         Self::new(Op::Return)
     }

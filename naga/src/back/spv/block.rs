@@ -3923,8 +3923,20 @@ impl BlockContext<'_> {
                     return Ok(BlockExitDisposition::Discarded);
                 }
                 Statement::Kill => {
-                    self.function.consume(block, Instruction::kill());
-                    return Ok(BlockExitDisposition::Discarded);
+                    if self
+                        .writer
+                        .require_all(&[spirv::Capability::DemoteToHelperInvocation])
+                        .is_ok()
+                    {
+                        if self.writer.lang_version() < (1, 6) {
+                            self.writer
+                                .use_extension("SPV_EXT_demote_to_helper_invocation");
+                        }
+                        block.body.push(Instruction::demote_to_helper_invocation());
+                    } else {
+                        self.function.consume(block, Instruction::kill());
+                        return Ok(BlockExitDisposition::Discarded);
+                    }
                 }
                 Statement::ControlBarrier(flags) => {
                     self.writer.write_control_barrier(flags, &mut block.body);

@@ -242,6 +242,9 @@ pub struct PhysicalDeviceFeatures {
     vulkan_memory_model: Option<vk::PhysicalDeviceVulkanMemoryModelFeaturesKHR<'static>>,
 
     shader_draw_parameters: Option<vk::PhysicalDeviceShaderDrawParametersFeatures<'static>>,
+
+    shader_demote_to_helper_invocation:
+        Option<vk::PhysicalDeviceShaderDemoteToHelperInvocationFeatures<'static>>,
 }
 
 impl PhysicalDeviceFeatures {
@@ -334,6 +337,9 @@ impl PhysicalDeviceFeatures {
             info = info.push_next(feature);
         }
         if let Some(ref mut feature) = self.shader_draw_parameters {
+            info = info.push_next(feature);
+        }
+        if let Some(ref mut feature) = self.shader_demote_to_helper_invocation {
             info = info.push_next(feature);
         }
         info
@@ -758,6 +764,18 @@ impl PhysicalDeviceFeatures {
                 Some(
                     vk::PhysicalDeviceShaderDrawParametersFeatures::default()
                         .shader_draw_parameters(needed),
+                )
+            } else {
+                None
+            },
+            shader_demote_to_helper_invocation: if device_api_version >= vk::API_VERSION_1_3
+                || enabled_extensions.contains(&ext::shader_demote_to_helper_invocation::NAME)
+            {
+                Some(
+                    vk::PhysicalDeviceShaderDemoteToHelperInvocationFeatures::default()
+                        .shader_demote_to_helper_invocation(
+                            private_caps.shader_demote_to_helper_invocation,
+                        ),
                 )
             } else {
                 None
@@ -1472,6 +1490,10 @@ impl PhysicalDeviceProperties {
             // Optional `VK_KHR_shader_integer_dot_product`
             if self.supports_extension(khr::shader_integer_dot_product::NAME) {
                 extensions.push(khr::shader_integer_dot_product::NAME);
+            }
+
+            if self.supports_extension(ext::shader_demote_to_helper_invocation::NAME) {
+                extensions.push(ext::shader_demote_to_helper_invocation::NAME);
             }
 
             // Optional `VK_KHR_dynamic_rendering`.
@@ -2404,6 +2426,15 @@ impl super::InstanceShared {
                 features2 = features2.push_next(next);
             }
 
+            if capabilities.device_api_version >= vk::API_VERSION_1_3
+                || capabilities.supports_extension(ext::shader_demote_to_helper_invocation::NAME)
+            {
+                let next = features
+                    .shader_demote_to_helper_invocation
+                    .insert(vk::PhysicalDeviceShaderDemoteToHelperInvocationFeatures::default());
+                features2 = features2.push_next(next);
+            }
+
             if capabilities.supports_extension(khr::fragment_shader_barycentric::NAME) {
                 let next = features
                     .shader_barycentrics
@@ -2726,6 +2757,9 @@ impl super::Instance {
                 .core
                 .shader_storage_image_extended_formats
                 != 0,
+            shader_demote_to_helper_invocation: phd_features
+                .shader_demote_to_helper_invocation
+                .is_some_and(|ext| ext.shader_demote_to_helper_invocation != 0),
         };
         let capabilities = crate::Capabilities {
             limits: phd_capabilities.to_wgpu_limits(),
@@ -2994,6 +3028,10 @@ impl super::Adapter {
 
             if self.private_caps.shader_storage_image_extended_formats {
                 capabilities.push(spv::Capability::StorageImageExtendedFormats);
+            }
+
+            if self.private_caps.shader_demote_to_helper_invocation {
+                capabilities.push(spv::Capability::DemoteToHelperInvocation);
             }
 
             if self

@@ -559,6 +559,7 @@ struct PrivateCapabilities {
     incremental_present: bool,
 
     shader_storage_image_extended_formats: bool,
+    shader_demote_to_helper_invocation: bool,
 }
 
 bitflags::bitflags!(
