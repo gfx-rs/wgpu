@@ -36,7 +36,7 @@ use crate::{
 /// at draw time as opposed to initialization time.
 #[derive(Debug, Default)]
 pub(crate) struct LateSizedBufferGroup {
-    // The order has to match `BindGroup::late_buffer_binding_sizes`.
+    /// Shader-required sizes of `BindGroupLayout::late_sized_bindings`, in the same order.
     pub(crate) shader_sizes: Vec<wgt::BufferAddress>,
 }
 
