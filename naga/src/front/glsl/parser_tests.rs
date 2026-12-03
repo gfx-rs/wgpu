@@ -866,67 +866,76 @@ fn function_call_order_and_recursion() {
     use crate::valid::{Capabilities, ValidationFlags, Validator};
 
     let mut frontend = Frontend::default();
+    let options = Options::from(ShaderStage::Compute);
+    let mut validator = Validator::new(ValidationFlags::all(), Capabilities::all());
 
-    // Caller prototype declared before callee definition (`void` return).
-    let void_proto = frontend
-        .parse(
-            &Options::from(ShaderStage::Compute),
-            r#"
+    let cases = [
+        // Forward `void` prototype and unused prototype (`function_calls` stays `0..0`).
+        r#"
         #version 450
+        void unused();
         void caller();
         void callee() {}
         void caller() { callee(); }
         void main() { caller(); }
         "#,
-        )
-        .expect("valid forward void prototype should parse");
-    Validator::new(ValidationFlags::all(), Capabilities::all())
-        .validate(&void_proto)
-        .expect("reordered void prototype module should validate");
-
-    // Diamond call DAG with value-returning prototypes, nested control-flow calls
-    // (`if`, `switch`, `for`, nested block), global initializer call, and `main` prototype.
-    let diamond = frontend
-        .parse(
-            &Options::from(ShaderStage::Compute),
-            r#"
+        // Diamond call DAG with value-returning prototypes, nested control-flow calls
+        // (`if`/`else`, `switch`, `for`), global initializer call, and `main` prototype.
+        r#"
         #version 450
         void main();
-        int a(int x);
+        int a(int x, int y);
         int b(int x);
         int c(int x);
-        int g = a(2);
+        int g = a(2, 1);
         int d(int x) { return x + 1; }
         int b(int x) {
             if (x > 0) {
                 switch (x) {
-                    case 1:
-                        return d(x);
-                    default:
-                        break;
+                    case 1: return d(x);
+                    default: break;
                 }
+            } else {
+                return d(0);
             }
             return 0;
         }
         int c(int x) {
             int acc = 0;
             for (int i = 0; i < 2; i = d(i)) {
-                {
-                    acc += d(i);
-                }
+                acc += d(i);
             }
             return acc;
         }
-        int a(int x) { return b(x) + c(x); }
-        void main() {
-            int r = a(g);
-        }
+        int a(int x, int y) { return b(x) + c(y); }
+        void main() { int r = a(g, 1); }
         "#,
-        )
-        .expect("valid diamond prototype DAG should parse");
-    Validator::new(ValidationFlags::all(), Capabilities::all())
-        .validate(&diamond)
-        .expect("reordered diamond prototype module should validate");
+        // Builtin override (`FunctionKind::Macro` -> `Call`) inside a reordered call
+        // chain with distinct overloads of `helper` on opposite ends.
+        r#"
+        #version 450
+        float helper(float x);
+        float helper(float x, float y);
+        float sin(float x) { return helper(x, 1.0); }
+        float helper(float x) { return sin(x); }
+        float helper(float x, float y) { return x + y; }
+        void main() { float v = helper(2.0); }
+        "#,
+    ];
+
+    for source in cases {
+        let module = frontend
+            .parse(&options, source)
+            .expect("valid forward prototype shader should parse");
+        validator
+            .validate(&module)
+            .expect("reordered module should validate");
+        for (handle, fun) in module.functions.iter() {
+            let header = &source[module.functions.get_span(handle)];
+            let (head, _) = header.split_once('(').unwrap();
+            assert_eq!(head.split_whitespace().next_back(), fun.name.as_deref());
+        }
+    }
 
     // An unreachable call after `return` is culled from `fun.body` by `Block::cull`,
     // while its `Expression::CallResult` stays in `fun.expressions` and must still
@@ -934,7 +943,7 @@ fn function_call_order_and_recursion() {
     // `CallResult` unvisited (`FunctionError::UnvisitedExpression`).
     let culled_forward = frontend
         .parse(
-            &Options::from(ShaderStage::Compute),
+            &options,
             r#"
         #version 450
         int caller();
@@ -949,12 +958,13 @@ fn function_call_order_and_recursion() {
         .validate(&culled_forward)
         .expect("culled forward call module should validate");
 
-    // Static recursion (GLSL §6.1.1): lowering order in `for` header vs body,
-    // unreachable calls after `return` (`void` and value-returning), reachable and
-    // unreachable mutual recursion, and recursive `main`.
+    // Static recursion (GLSL §6.1.1): acyclic caller into a cycle (`main -> a -> a`) with
+    // `for`-header vs body lowering order, culled call after `return`, mutual recursion
+    // across overloads after an acyclic function, unreachable mutual recursion, and `main`.
     let recursive_cases = [
         (
-            "#version 450\nvoid a(int x);\nvoid a(int x) { for (int i = 0; i < 1; a(1)) { a(2); } }\nvoid main() { a(0); }\n",
+            "#version 450\nvoid main();\nvoid a(int x);\n\
+             void a(int x) { for (int i = 0; i < 1; a(1)) { a(2); } }\nvoid main() { a(0); }\n",
             "Recursive call to 'a'",
             "a(1)",
         ),
@@ -964,17 +974,14 @@ fn function_call_order_and_recursion() {
             "a()",
         ),
         (
-            "#version 450\nint a(int x);\nint a(int x) { return 1; return a(2); }\nvoid main() { int r = a(0); }\n",
-            "Recursive call to 'a'",
-            "a(2)",
+            "#version 450\nvoid ok() {}\nint f(int x);\nint f(float x) { return f(1); }\n\
+             int f(int x) { return f(1.0); }\nvoid main() { ok(); }\n",
+            "Recursive call to 'f'",
+            "f(1)",
         ),
         (
-            "#version 450\nint b(int x);\nint a(int x) { return b(1); }\nint b(int x) { return a(2); }\nvoid main() { int r = a(0); }\n",
-            "Recursive call to 'b'",
-            "b(1)",
-        ),
-        (
-            "#version 450\nvoid b(int x);\nvoid a(int x) { b(1); }\nvoid b(int x) { a(2); }\nvoid main() {}\n",
+            "#version 450\nvoid b(int x);\nvoid a(int x) { b(1); }\n\
+             void b(int x) { a(2); }\nvoid main() {}\n",
             "Recursive call to 'b'",
             "b(1)",
         ),
@@ -990,7 +997,7 @@ fn function_call_order_and_recursion() {
         let start = source.rfind(expected_call).unwrap();
         let expected_span = Span::new(start as u32, (start + expected_call.len()) as u32);
         let errs = frontend
-            .parse(&Options::from(ShaderStage::Compute), source)
+            .parse(&options, source)
             .expect_err("recursive GLSL shader should be rejected");
         assert_eq!(
             errs,
