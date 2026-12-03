@@ -7,14 +7,14 @@ struct _9
     float _m1;
 };
 
-struct _26
+struct _24
 {
     vec2 _m0;
     vec2 _m1;
     vec2 _m2;
 };
 
-struct _27
+struct _25
 {
     vec2 _m0;
     vec2 _m1;
@@ -22,87 +22,88 @@ struct _27
     vec2 _m3;
 };
 
-layout(set = 0, binding = 1, std430) buffer _36_35
+layout(set = 0, binding = 1, std430) buffer _34_33
 {
     _9 _m0;
-} _35;
+} _33;
 
-layout(set = 0, binding = 2, std430) readonly buffer _39_38
+layout(set = 0, binding = 2, std430) readonly buffer _37_36
 {
     vec2 _m0[];
-} _38;
+} _36;
 
-layout(set = 0, binding = 3, std140) uniform _42_41
+layout(set = 0, binding = 3, std140) uniform _40_39
 {
     vec4 _m0[20];
-} _41;
+} _39;
 
-layout(set = 0, binding = 4, std140) uniform _45_44
+layout(set = 0, binding = 4, std140) uniform _43_42
 {
     vec3 _m0;
-} _44;
+} _42;
 
-layout(set = 0, binding = 5, std140) uniform _48_47
+layout(set = 0, binding = 5, std140) uniform _46_45
 {
-    _26 _m0;
-} _47;
+    _24 _m0;
+} _45;
 
-layout(set = 0, binding = 6, std140) uniform _51_50
+layout(set = 0, binding = 6, std140) uniform _49_48
 {
     mat2x4 _m0[2][2];
-} _50;
+} _48;
 
-layout(set = 0, binding = 7, std140) uniform _54_53
+layout(set = 0, binding = 7, std140) uniform _52_51
 {
-    _27 _m0[2][2];
-} _53;
+    _25 _m0[2][2];
+} _51;
 
-shared float _31[10];
-shared uint _33;
+shared float _29[10];
+shared uint _31;
 
-void _58(vec3 _57)
+void _56(vec3 _55)
 {
 }
 
-void _62()
+void _60()
 {
-    int _73 = 1;
-    _35._m0._m0 = vec3(1.0);
-    _35._m0._m0.x = 1.0;
-    _35._m0._m0.x = 2.0;
-    _35._m0._m0[_73] = 3.0;
-    _58(_35._m0._m0);
-}
-
-mat4x2 _99(_27 _101)
-{
-    return mat4x2(_101._m0, _101._m1, _101._m2, _101._m3);
-}
-
-mat3x2 _108(_26 _110)
-{
-    return mat3x2(_110._m0, _110._m1, _110._m2);
+    int _71 = 1;
+    _33._m0._m0 = vec3(1.0);
+    _33._m0._m0.x = 1.0;
+    _33._m0._m0.x = 2.0;
+    _33._m0._m0[_71] = 3.0;
+    _56(_33._m0._m0);
 }
 
 void main()
 {
-    float _134 = 1.0;
-    bool _136 = true;
+    float _118 = 1.0;
+    bool _120 = true;
+    uint _122 = 0u;
+    _122 = gl_LocalInvocationIndex;
+    for (;;)
+    {
+        if (_122 >= 10u)
+        {
+            break;
+        }
+        _29[_122] = 0.0;
+        _122++;
+        continue;
+    }
     if (gl_LocalInvocationIndex == 0u)
     {
-        _31 = float[](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-        _33 = 0u;
+        _31 = 0u;
     }
     barrier();
-    _62();
-    _31[7u] = (_99(_53._m0[0u][0u]) * _50._m0[0u][0u][0u]).x;
-    _31[6u] = (_108(_47._m0) * _44._m0).x;
-    _31[5u] = _38._m0[1u].y;
-    _31[4u] = _41._m0[0u].w;
-    _31[3u] = _35._m0._m1;
-    _31[2u] = _35._m0._m0.x;
-    _35._m0._m1 = 4.0;
-    _31[1u] = float(uint(_38._m0.length()));
-    atomicExchange(_33, 2u);
+    _60();
+    _29[7u] = (mat4x2(_51._m0[0u][0u]._m0, _51._m0[0u][0u]._m1, _51._m0[0u][0u]._m2, _51._m0[0u][0u]._m3) * _48._m0[0u][0u][0u]).x;
+    _29[6u] = (mat3x2(_45._m0._m0, _45._m0._m1, _45._m0._m2) * _42._m0).x;
+    _29[5u] = _36._m0[1u].y;
+    _29[4u] = _39._m0[0u].w;
+    _29[3u] = _33._m0._m1;
+    _29[2u] = _33._m0._m0.x;
+    _33._m0._m1 = 4.0;
+    _29[1u] = float(uint(_36._m0.length()));
+    atomicExchange(_31, 2u);
 }
 

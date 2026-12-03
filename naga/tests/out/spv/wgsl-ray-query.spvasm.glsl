@@ -36,116 +36,117 @@ struct _13
     vec3 _m1;
 };
 
-layout(set = 0, binding = 1, std430) buffer _18_17
+layout(set = 0, binding = 1, std430) buffer _19_18
 {
     _13 _m0;
-} _17;
+} _18;
 
-layout(set = 0, binding = 0) uniform accelerationStructureEXT _15;
+layout(set = 0, binding = 0) uniform accelerationStructureEXT _16;
 
-void _42(rayQueryEXT _43, accelerationStructureEXT _44, _12 _45, inout uint _46, out float _47)
+void _49(rayQueryEXT _50, accelerationStructureEXT _51, _12 _52, inout uint _53, out float _54)
 {
-    bool _72 = (_45._m0 & 256u) != 0u;
-    bool _80 = (_45._m0 & 16u) != 0u;
-    bool _83 = (_45._m0 & 32u) != 0u;
-    bool _92 = (_45._m0 & 1u) != 0u;
-    bool _95 = (_45._m0 & 2u) != 0u;
-    bool _98 = (_45._m0 & 64u) != 0u;
-    bool _101 = (_45._m0 & 128u) != 0u;
-    _47 = _45._m3;
-    if (((((((!((((((_95 && _92) || (_101 && _92)) || (_101 && _95)) || (_101 && _98)) || (_98 && _92)) || (_98 && _95))) && (_45._m2 <= _45._m3)) && (_45._m2 >= 0.0)) && (!(any(isnan(_45._m4)) || any(isinf(_45._m4))))) && (!(any(isnan(_45._m5)) || any(isinf(_45._m5))))) && (!(((_45._m0 & 512u) != 0u) && _72))) && (!(((_80 && _72) || (_83 && _72)) || (_83 && _80))))
+    bool _79 = (_52._m0 & 256u) != 0u;
+    bool _87 = (_52._m0 & 16u) != 0u;
+    bool _90 = (_52._m0 & 32u) != 0u;
+    bool _98 = (_52._m0 & 1u) != 0u;
+    bool _101 = (_52._m0 & 2u) != 0u;
+    bool _104 = (_52._m0 & 64u) != 0u;
+    bool _107 = (_52._m0 & 128u) != 0u;
+    _54 = _52._m3;
+    if (((((((!((((((_101 && _98) || (_107 && _98)) || (_107 && _101)) || (_107 && _104)) || (_104 && _98)) || (_104 && _101))) && (_52._m2 <= _52._m3)) && (_52._m2 >= 0.0)) && (!(any(isnan(_52._m4)) || any(isinf(_52._m4))))) && (!(any(isnan(_52._m5)) || any(isinf(_52._m5))))) && (!(((_52._m0 & 512u) != 0u) && _79))) && (!(((_87 && _79) || (_90 && _79)) || (_90 && _87))))
     {
-        rayQueryInitializeEXT(_43, _44, _45._m0, _45._m1, _45._m4, _45._m2, _45._m5, _45._m3);
-        _46 = 1u;
+        rayQueryInitializeEXT(_50, _51, _52._m0, _52._m1, _52._m4, _52._m2, _52._m5, _52._m3);
+        _53 = 1u;
     }
     else
     {
     }
 }
 
-bool _148(rayQueryEXT _149, inout uint _150)
+bool _150(rayQueryEXT _151, inout uint _152)
 {
-    bool _152 = false;
-    if ((!((_150 & 4u) != 0u)) && ((_150 & 1u) != 0u))
+    bool _154 = false;
+    if ((!((_152 & 4u) != 0u)) && ((_152 & 1u) != 0u))
     {
-        bool _163 = rayQueryProceedEXT(_149);
-        _152 = _163;
-        _150 |= (_163 ? 2u : 6u);
+        bool _165 = rayQueryProceedEXT(_151);
+        _154 = _165;
+        _152 |= (_165 ? 2u : 6u);
     }
-    return _152;
+    return _154;
 }
 
-_10 _176(rayQueryEXT _177, uint _178)
+_10 _178(rayQueryEXT _179, uint _180)
 {
-    _10 _181 = _10(0u, 0.0, 0u, 0u, 0u, 0u, 0u, vec2(0.0), false, mat4x3(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)), mat4x3(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)));
-    if (((_178 & 4u) != 0u) && ((_178 & 2u) != 0u))
+    _10 _183 = _10(0u, 0.0, 0u, 0u, 0u, 0u, 0u, vec2(0.0), false, mat4x3(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)), mat4x3(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)));
+    if (((_180 & 4u) != 0u) && ((_180 & 2u) != 0u))
     {
-        uint _190 = rayQueryGetIntersectionTypeEXT(_177, bool(1u));
-        _181._m0 = _190;
-        if (_190 != 0u)
+        uint _192 = rayQueryGetIntersectionTypeEXT(_179, bool(1u));
+        _183._m0 = _192;
+        if (_192 != 0u)
         {
-            uint _195 = rayQueryGetIntersectionInstanceCustomIndexEXT(_177, bool(1u));
-            uint _196 = rayQueryGetIntersectionInstanceIdEXT(_177, bool(1u));
-            uint _197 = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(_177, bool(1u));
-            uint _198 = rayQueryGetIntersectionGeometryIndexEXT(_177, bool(1u));
-            uint _199 = rayQueryGetIntersectionPrimitiveIndexEXT(_177, bool(1u));
-            mat4x3 _200 = rayQueryGetIntersectionObjectToWorldEXT(_177, bool(1u));
-            mat4x3 _201 = rayQueryGetIntersectionWorldToObjectEXT(_177, bool(1u));
-            _181._m2 = _195;
-            _181._m3 = _196;
-            _181._m4 = _197;
-            _181._m5 = _198;
-            _181._m6 = _199;
-            _181._m9 = _200;
-            _181._m10 = _201;
-            float _216 = rayQueryGetIntersectionTEXT(_177, bool(1u));
-            _181._m1 = _216;
-            if (_190 == 1u)
+            uint _197 = rayQueryGetIntersectionInstanceCustomIndexEXT(_179, bool(1u));
+            uint _198 = rayQueryGetIntersectionInstanceIdEXT(_179, bool(1u));
+            uint _199 = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(_179, bool(1u));
+            uint _200 = rayQueryGetIntersectionGeometryIndexEXT(_179, bool(1u));
+            uint _201 = rayQueryGetIntersectionPrimitiveIndexEXT(_179, bool(1u));
+            mat4x3 _202 = rayQueryGetIntersectionObjectToWorldEXT(_179, bool(1u));
+            mat4x3 _203 = rayQueryGetIntersectionWorldToObjectEXT(_179, bool(1u));
+            _183._m2 = _197;
+            _183._m3 = _198;
+            _183._m4 = _199;
+            _183._m5 = _200;
+            _183._m6 = _201;
+            _183._m9 = _202;
+            _183._m10 = _203;
+            float _218 = rayQueryGetIntersectionTEXT(_179, bool(1u));
+            _183._m1 = _218;
+            if (_192 == 1u)
             {
-                vec2 _218 = rayQueryGetIntersectionBarycentricsEXT(_177, bool(1u));
-                bool _219 = rayQueryGetIntersectionFrontFaceEXT(_177, bool(1u));
-                _181._m7 = _218;
-                _181._m8 = _219;
+                vec2 _220 = rayQueryGetIntersectionBarycentricsEXT(_179, bool(1u));
+                bool _221 = rayQueryGetIntersectionFrontFaceEXT(_179, bool(1u));
+                _183._m7 = _220;
+                _183._m8 = _221;
             }
         }
     }
-    return _181;
+    return _183;
 }
 
-_10 _25(vec3 _21, vec3 _22, accelerationStructureEXT _23)
+_10 _26(vec3 _22, vec3 _23, accelerationStructureEXT _24)
 {
-    uint _34 = 0u;
-    float _37 = 0.0;
-    uvec2 _134 = uvec2(4294967295u);
-    rayQueryEXT _31;
-    _42(_31, _23, _12(4u, 255u, 0.100000001490116119384765625, 100.0, _21, _22), _34, _37);
+    uvec2 _44 = uvec2(4294967295u);
+    uint _40 = 0u;
+    float _42 = 0.0;
+    rayQueryEXT _37;
+    _49(_37, _24, _12(4u, 255u, 0.100000001490116119384765625, 100.0, _22, _23), _40, _42);
     for (;;)
     {
-        if (all(equal(uvec2(0u), _134)))
+        uvec2 _136 = _44;
+        _44 = _136 - uvec2(uint(_136.y == 0u), 1u);
+        if (all(equal(_136, uvec2(0u))))
         {
             break;
         }
-        _134 -= uvec2(uint(_134.y == 0u), 1u);
-        bool _145 = _148(_31, _34);
-        if (!_145)
+        bool _147 = _150(_37, _40);
+        if (!_147)
         {
             break;
         }
         continue;
     }
-    return _176(_31, _34);
+    return _178(_37, _40);
 }
 
-vec3 _229(vec3 _227, _10 _228)
+vec3 _231(vec3 _229, _10 _230)
 {
-    return normalize(_227 - (_228._m9 * vec4(normalize((_228._m10 * vec4(_227, 1.0)).xy) * 2.400000095367431640625, 0.0, 1.0)));
+    return normalize(_229 - (_230._m9 * vec4(normalize((_230._m10 * vec4(_229, 1.0)).xy) * 2.400000095367431640625, 0.0, 1.0)));
 }
 
 void main()
 {
-    _10 _254 = _25(vec3(0.0), vec3(0.0, 1.0, 0.0), _15);
-    _17._m0._m0 = uint(_254._m0 == 0u);
-    _17._m0._m1 = _229(vec3(0.0, 1.0, 0.0) * _254._m1, _254);
+    _10 _256 = _26(vec3(0.0), vec3(0.0, 1.0, 0.0), _16);
+    _18._m0._m0 = uint(_256._m0 == 0u);
+    _18._m0._m1 = _231(vec3(0.0, 1.0, 0.0) * _256._m1, _256);
 }
 
 
@@ -187,132 +188,132 @@ struct _13
     vec3 _m1;
 };
 
-layout(set = 0, binding = 0) uniform accelerationStructureEXT _15;
+layout(set = 0, binding = 0) uniform accelerationStructureEXT _16;
 
-void _42(rayQueryEXT _43, accelerationStructureEXT _44, _12 _45, inout uint _46, out float _47)
+void _49(rayQueryEXT _50, accelerationStructureEXT _51, _12 _52, inout uint _53, out float _54)
 {
-    bool _72 = (_45._m0 & 256u) != 0u;
-    bool _80 = (_45._m0 & 16u) != 0u;
-    bool _83 = (_45._m0 & 32u) != 0u;
-    bool _92 = (_45._m0 & 1u) != 0u;
-    bool _95 = (_45._m0 & 2u) != 0u;
-    bool _98 = (_45._m0 & 64u) != 0u;
-    bool _101 = (_45._m0 & 128u) != 0u;
-    _47 = _45._m3;
-    if (((((((!((((((_95 && _92) || (_101 && _92)) || (_101 && _95)) || (_101 && _98)) || (_98 && _92)) || (_98 && _95))) && (_45._m2 <= _45._m3)) && (_45._m2 >= 0.0)) && (!(any(isnan(_45._m4)) || any(isinf(_45._m4))))) && (!(any(isnan(_45._m5)) || any(isinf(_45._m5))))) && (!(((_45._m0 & 512u) != 0u) && _72))) && (!(((_80 && _72) || (_83 && _72)) || (_83 && _80))))
+    bool _79 = (_52._m0 & 256u) != 0u;
+    bool _87 = (_52._m0 & 16u) != 0u;
+    bool _90 = (_52._m0 & 32u) != 0u;
+    bool _98 = (_52._m0 & 1u) != 0u;
+    bool _101 = (_52._m0 & 2u) != 0u;
+    bool _104 = (_52._m0 & 64u) != 0u;
+    bool _107 = (_52._m0 & 128u) != 0u;
+    _54 = _52._m3;
+    if (((((((!((((((_101 && _98) || (_107 && _98)) || (_107 && _101)) || (_107 && _104)) || (_104 && _98)) || (_104 && _101))) && (_52._m2 <= _52._m3)) && (_52._m2 >= 0.0)) && (!(any(isnan(_52._m4)) || any(isinf(_52._m4))))) && (!(any(isnan(_52._m5)) || any(isinf(_52._m5))))) && (!(((_52._m0 & 512u) != 0u) && _79))) && (!(((_87 && _79) || (_90 && _79)) || (_90 && _87))))
     {
-        rayQueryInitializeEXT(_43, _44, _45._m0, _45._m1, _45._m4, _45._m2, _45._m5, _45._m3);
-        _46 = 1u;
+        rayQueryInitializeEXT(_50, _51, _52._m0, _52._m1, _52._m4, _52._m2, _52._m5, _52._m3);
+        _53 = 1u;
     }
     else
     {
     }
 }
 
-_10 _275(rayQueryEXT _276, uint _277)
+_10 _277(rayQueryEXT _278, uint _279)
 {
-    _10 _279 = _10(0u, 0.0, 0u, 0u, 0u, 0u, 0u, vec2(0.0), false, mat4x3(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)), mat4x3(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)));
-    if ((!((_277 & 4u) != 0u)) && ((_277 & 2u) != 0u))
+    _10 _281 = _10(0u, 0.0, 0u, 0u, 0u, 0u, 0u, vec2(0.0), false, mat4x3(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)), mat4x3(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)));
+    if ((!((_279 & 4u) != 0u)) && ((_279 & 2u) != 0u))
     {
-        uint _289 = rayQueryGetIntersectionTypeEXT(_276, bool(0u));
-        uint _291 = (_289 == 0u) ? 1u : 3u;
-        _279._m0 = _291;
-        if (_291 != 0u)
+        uint _291 = rayQueryGetIntersectionTypeEXT(_278, bool(0u));
+        uint _293 = (_291 == 0u) ? 1u : 3u;
+        _281._m0 = _293;
+        if (_293 != 0u)
         {
-            uint _296 = rayQueryGetIntersectionInstanceCustomIndexEXT(_276, bool(0u));
-            uint _297 = rayQueryGetIntersectionInstanceIdEXT(_276, bool(0u));
-            uint _298 = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(_276, bool(0u));
-            uint _299 = rayQueryGetIntersectionGeometryIndexEXT(_276, bool(0u));
-            uint _300 = rayQueryGetIntersectionPrimitiveIndexEXT(_276, bool(0u));
-            mat4x3 _301 = rayQueryGetIntersectionObjectToWorldEXT(_276, bool(0u));
-            mat4x3 _302 = rayQueryGetIntersectionWorldToObjectEXT(_276, bool(0u));
-            _279._m2 = _296;
-            _279._m3 = _297;
-            _279._m4 = _298;
-            _279._m5 = _299;
-            _279._m6 = _300;
-            _279._m9 = _301;
-            _279._m10 = _302;
-            if (_291 == 1u)
+            uint _298 = rayQueryGetIntersectionInstanceCustomIndexEXT(_278, bool(0u));
+            uint _299 = rayQueryGetIntersectionInstanceIdEXT(_278, bool(0u));
+            uint _300 = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(_278, bool(0u));
+            uint _301 = rayQueryGetIntersectionGeometryIndexEXT(_278, bool(0u));
+            uint _302 = rayQueryGetIntersectionPrimitiveIndexEXT(_278, bool(0u));
+            mat4x3 _303 = rayQueryGetIntersectionObjectToWorldEXT(_278, bool(0u));
+            mat4x3 _304 = rayQueryGetIntersectionWorldToObjectEXT(_278, bool(0u));
+            _281._m2 = _298;
+            _281._m3 = _299;
+            _281._m4 = _300;
+            _281._m5 = _301;
+            _281._m6 = _302;
+            _281._m9 = _303;
+            _281._m10 = _304;
+            if (_293 == 1u)
             {
-                float _313 = rayQueryGetIntersectionTEXT(_276, bool(0u));
-                _279._m1 = _313;
-                vec2 _315 = rayQueryGetIntersectionBarycentricsEXT(_276, bool(0u));
-                bool _316 = rayQueryGetIntersectionFrontFaceEXT(_276, bool(0u));
-                _279._m7 = _315;
-                _279._m8 = _316;
+                float _315 = rayQueryGetIntersectionTEXT(_278, bool(0u));
+                _281._m1 = _315;
+                vec2 _317 = rayQueryGetIntersectionBarycentricsEXT(_278, bool(0u));
+                bool _318 = rayQueryGetIntersectionFrontFaceEXT(_278, bool(0u));
+                _281._m7 = _317;
+                _281._m8 = _318;
             }
         }
     }
-    return _279;
+    return _281;
 }
 
-void _327(rayQueryEXT _328, uint _329, float _330, float _331)
+void _329(rayQueryEXT _330, uint _331, float _332, float _333)
 {
-    if ((!((_329 & 4u) != 0u)) && ((_329 & 2u) != 0u))
+    if ((!((_331 & 4u) != 0u)) && ((_331 & 2u) != 0u))
     {
-        uint _344 = rayQueryGetIntersectionTypeEXT(_328, bool(0u));
-        float _346 = rayQueryGetRayTMinEXT(_328);
-        uint _347 = rayQueryGetIntersectionTypeEXT(_328, bool(1u));
-        float _334;
-        if (_347 == 0u)
+        uint _346 = rayQueryGetIntersectionTypeEXT(_330, bool(0u));
+        float _348 = rayQueryGetRayTMinEXT(_330);
+        uint _349 = rayQueryGetIntersectionTypeEXT(_330, bool(1u));
+        float _336;
+        if (_349 == 0u)
         {
-            _334 = _331;
+            _336 = _333;
         }
         else
         {
-            float _353 = rayQueryGetIntersectionTEXT(_328, bool(1u));
-            _334 = _353;
+            float _355 = rayQueryGetIntersectionTEXT(_330, bool(1u));
+            _336 = _355;
         }
-        if (((_330 >= _346) && (_330 <= _334)) && (_344 == 1u))
+        if (((_332 >= _348) && (_332 <= _336)) && (_346 == 1u))
         {
-            rayQueryGenerateIntersectionEXT(_328, _330);
+            rayQueryGenerateIntersectionEXT(_330, _332);
         }
     }
 }
 
-void _368(rayQueryEXT _369, uint _370)
+void _370(rayQueryEXT _371, uint _372)
 {
-    if ((!((_370 & 4u) != 0u)) && ((_370 & 2u) != 0u))
+    if ((!((_372 & 4u) != 0u)) && ((_372 & 2u) != 0u))
     {
-        uint _381 = rayQueryGetIntersectionTypeEXT(_369, bool(0u));
-        if (_381 == 0u)
+        uint _383 = rayQueryGetIntersectionTypeEXT(_371, bool(0u));
+        if (_383 == 0u)
         {
-            rayQueryConfirmIntersectionEXT(_369);
+            rayQueryConfirmIntersectionEXT(_371);
         }
     }
 }
 
-void _387(rayQueryEXT _388, uint _389)
+void _389(rayQueryEXT _390, uint _391)
 {
-    if ((!((_389 & 4u) != 0u)) && ((_389 & 2u) != 0u))
+    if ((!((_391 & 4u) != 0u)) && ((_391 & 2u) != 0u))
     {
-        rayQueryTerminateEXT(_388);
+        rayQueryTerminateEXT(_390);
     }
 }
 
 void main()
 {
-    uint _271 = 0u;
-    float _272 = 0.0;
-    rayQueryEXT _270;
-    _42(_270, _15, _12(4u, 255u, 0.100000001490116119384765625, 100.0, vec3(0.0), vec3(0.0, 1.0, 0.0)), _271, _272);
-    _10 _320 = _275(_270, _271);
-    if (_320._m0 == 3u)
+    uint _273 = 0u;
+    float _274 = 0.0;
+    rayQueryEXT _272;
+    _49(_272, _16, _12(4u, 255u, 0.100000001490116119384765625, 100.0, vec3(0.0), vec3(0.0, 1.0, 0.0)), _273, _274);
+    _10 _322 = _277(_272, _273);
+    if (_322._m0 == 3u)
     {
-        _327(_270, _271, 10.0, _272);
+        _329(_272, _273, 10.0, _274);
         return;
     }
     else
     {
-        if (_320._m0 == 1u)
+        if (_322._m0 == 1u)
         {
-            _368(_270, _271);
+            _370(_272, _273);
             return;
         }
         else
         {
-            _387(_270, _271);
+            _389(_272, _273);
             return;
         }
     }

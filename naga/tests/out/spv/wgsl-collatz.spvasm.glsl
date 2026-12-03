@@ -24,11 +24,12 @@ uint collatz_iterations(uint n_base)
     n = n_base;
     for (;;)
     {
-        if (all(equal(uvec2(0u), loop_bound)))
+        uvec2 _51 = loop_bound;
+        loop_bound = _51 - uvec2(uint(_51.y == 0u), 1u);
+        if (all(equal(_51, uvec2(0u))))
         {
             break;
         }
-        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
         if (!(n > 1u))
         {
             break;

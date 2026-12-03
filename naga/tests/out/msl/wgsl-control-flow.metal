@@ -169,10 +169,15 @@ void switch_const_expr_case_selectors(
 void loop_switch_continue(
     int x
 ) {
-    uint2 loop_bound = uint2(4294967295u);
+    metal::uint2 loop_bound = metal::uint2(4294967295u);
     while(true) {
-        if (metal::all(loop_bound == uint2(0u))) { break; }
-        loop_bound -= uint2(loop_bound.y == 0u, 1u);
+        {
+            metal::uint2 _e6 = loop_bound;
+            loop_bound = _e6 - metal::uint2((_e6.y == 0u) ? 1u : 0u, 1u);
+            if (metal::all(_e6 == metal::uint2(0u))) {
+                break;
+            }
+        }
         switch(x) {
             case 1: {
                 continue;
@@ -190,10 +195,17 @@ void loop_switch_continue_nesting(
     int y,
     int z
 ) {
-    uint2 loop_bound_1 = uint2(4294967295u);
+    metal::uint2 loop_bound_1 = metal::uint2(4294967295u);
+    metal::uint2 loop_bound_2 = metal::uint2(4294967295u);
+    metal::uint2 loop_bound_3 = metal::uint2(4294967295u);
     while(true) {
-        if (metal::all(loop_bound_1 == uint2(0u))) { break; }
-        loop_bound_1 -= uint2(loop_bound_1.y == 0u, 1u);
+        {
+            metal::uint2 _e23 = loop_bound_1;
+            loop_bound_1 = _e23 - metal::uint2((_e23.y == 0u) ? 1u : 0u, 1u);
+            if (metal::all(_e23 == metal::uint2(0u))) {
+                break;
+            }
+        }
         switch(x_1) {
             case 1: {
                 continue;
@@ -204,10 +216,15 @@ void loop_switch_continue_nesting(
                         continue;
                     }
                     default: {
-                        uint2 loop_bound_2 = uint2(4294967295u);
+                        loop_bound_2 = metal::uint2(4294967295u);
                         while(true) {
-                            if (metal::all(loop_bound_2 == uint2(0u))) { break; }
-                            loop_bound_2 -= uint2(loop_bound_2.y == 0u, 1u);
+                            {
+                                metal::uint2 _e11 = loop_bound_2;
+                                loop_bound_2 = _e11 - metal::uint2((_e11.y == 0u) ? 1u : 0u, 1u);
+                                if (metal::all(_e11 == metal::uint2(0u))) {
+                                    break;
+                                }
+                            }
                             switch(z) {
                                 case 1: {
                                     continue;
@@ -232,10 +249,14 @@ void loop_switch_continue_nesting(
             }
         }
     }
-    uint2 loop_bound_3 = uint2(4294967295u);
     while(true) {
-        if (metal::all(loop_bound_3 == uint2(0u))) { break; }
-        loop_bound_3 -= uint2(loop_bound_3.y == 0u, 1u);
+        {
+            metal::uint2 _e35 = loop_bound_3;
+            loop_bound_3 = _e35 - metal::uint2((_e35.y == 0u) ? 1u : 0u, 1u);
+            if (metal::all(_e35 == metal::uint2(0u))) {
+                break;
+            }
+        }
         switch(y) {
             case 1:
             default: {
@@ -258,10 +279,16 @@ void loop_switch_omit_continue_variable_checks(
     int w
 ) {
     int pos_1 = 0;
-    uint2 loop_bound_4 = uint2(4294967295u);
+    metal::uint2 loop_bound_4 = metal::uint2(4294967295u);
+    metal::uint2 loop_bound_5 = metal::uint2(4294967295u);
     while(true) {
-        if (metal::all(loop_bound_4 == uint2(0u))) { break; }
-        loop_bound_4 -= uint2(loop_bound_4.y == 0u, 1u);
+        {
+            metal::uint2 _e13 = loop_bound_4;
+            loop_bound_4 = _e13 - metal::uint2((_e13.y == 0u) ? 1u : 0u, 1u);
+            if (metal::all(_e13 == metal::uint2(0u))) {
+                break;
+            }
+        }
         switch(x_2) {
             case 1: {
                 pos_1 = 1;
@@ -272,10 +299,14 @@ void loop_switch_omit_continue_variable_checks(
             }
         }
     }
-    uint2 loop_bound_5 = uint2(4294967295u);
     while(true) {
-        if (metal::all(loop_bound_5 == uint2(0u))) { break; }
-        loop_bound_5 -= uint2(loop_bound_5.y == 0u, 1u);
+        {
+            metal::uint2 _e25 = loop_bound_5;
+            loop_bound_5 = _e25 - metal::uint2((_e25.y == 0u) ? 1u : 0u, 1u);
+            if (metal::all(_e25 == metal::uint2(0u))) {
+                break;
+            }
+        }
         switch(x_2) {
             case 1: {
                 break;

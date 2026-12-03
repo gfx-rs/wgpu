@@ -1,9 +1,9 @@
 #version 460
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
-void _5()
+void _7()
 {
-    int _14 = 0;
+    int _15 = 0;
     memoryBarrierBuffer();
     barrier();
     barrier();
@@ -11,35 +11,35 @@ void _5()
     barrier();
     do
     {
-        _14 = 1;
+        _15 = 1;
         break;
     } while(false);
-    switch (_14)
+    switch (_15)
     {
         case 1:
         {
-            _14 = 0;
+            _15 = 0;
             break;
         }
         case 2:
         {
-            _14 = 1;
+            _15 = 1;
             break;
         }
         case 3:
         case 4:
         {
-            _14 = 2;
+            _15 = 2;
             break;
         }
         case 5:
         {
-            _14 = 3;
+            _15 = 3;
             break;
         }
         default:
         {
-            _14 = 4;
+            _15 = 4;
             break;
         }
     }
@@ -54,21 +54,21 @@ void _5()
             break;
         }
     }
-    switch (_14)
+    switch (_15)
     {
         case 1:
         {
-            _14 = 0;
+            _15 = 0;
             break;
         }
         case 2:
         {
-            _14 = 1;
+            _15 = 1;
             break;
         }
         case 3:
         {
-            _14 = 2;
+            _15 = 2;
             break;
         }
         case 4:
@@ -77,43 +77,43 @@ void _5()
         }
         default:
         {
-            _14 = 3;
+            _15 = 3;
             break;
         }
     }
-    switch (_14)
+    switch (_15)
     {
         case 1:
         {
-            _14 = 0;
+            _15 = 0;
             return;
         }
         case 2:
         {
-            _14 = 1;
+            _15 = 1;
             return;
         }
         case 3:
         case 4:
         {
-            _14 = 2;
+            _15 = 2;
             return;
         }
         case 5:
         case 6:
         {
-            _14 = 3;
+            _15 = 3;
             return;
         }
         default:
         {
-            _14 = 4;
+            _15 = 4;
             return;
         }
     }
 }
 
-void _51(int _50)
+void _52(int _51)
 {
     do
     {
@@ -121,7 +121,7 @@ void _51(int _50)
     } while(false);
 }
 
-void _57()
+void _58()
 {
     switch (0)
     {
@@ -136,7 +136,7 @@ void _57()
     }
 }
 
-void _63()
+void _64()
 {
     switch (0u)
     {
@@ -162,7 +162,7 @@ void _63()
     }
 }
 
-void _72()
+void _73()
 {
     switch (0)
     {
@@ -193,17 +193,18 @@ void _72()
     }
 }
 
-void _83(int _82)
+void _84(int _83)
 {
-    uvec2 _96 = uvec2(4294967295u);
+    uvec2 _88 = uvec2(4294967295u);
     for (;;)
     {
-        if (all(equal(uvec2(0u), _96)))
+        uvec2 _97 = _88;
+        _88 = _97 - uvec2(uint(_97.y == 0u), 1u);
+        if (all(equal(_97, uvec2(0u))))
         {
             break;
         }
-        _96 -= uvec2(uint(_96.y == 0u), 1u);
-        switch (_82)
+        switch (_83)
         {
             case 1:
             {
@@ -218,19 +219,20 @@ void _83(int _82)
     }
 }
 
-void _114(int _111, int _112, int _113)
+void _116(int _113, int _114, int _115)
 {
-    uvec2 _121 = uvec2(4294967295u);
-    uvec2 _143 = uvec2(4294967295u);
-    uvec2 _163 = uvec2(4294967295u);
+    uvec2 _118 = uvec2(4294967295u);
+    uvec2 _119 = uvec2(4294967295u);
+    uvec2 _120 = uvec2(4294967295u);
     for (;;)
     {
-        if (all(equal(uvec2(0u), _121)))
+        uvec2 _128 = _118;
+        _118 = _128 - uvec2(uint(_128.y == 0u), 1u);
+        if (all(equal(_128, uvec2(0u))))
         {
             break;
         }
-        _121 -= uvec2(uint(_121.y == 0u), 1u);
-        switch (_111)
+        switch (_113)
         {
             case 1:
             {
@@ -238,7 +240,7 @@ void _114(int _111, int _112, int _113)
             }
             case 2:
             {
-                switch (_112)
+                switch (_114)
                 {
                     case 1:
                     {
@@ -246,14 +248,16 @@ void _114(int _111, int _112, int _113)
                     }
                     default:
                     {
+                        _119 = uvec2(4294967295u);
                         for (;;)
                         {
-                            if (all(equal(uvec2(0u), _143)))
+                            uvec2 _151 = _119;
+                            _119 = _151 - uvec2(uint(_151.y == 0u), 1u);
+                            if (all(equal(_151, uvec2(0u))))
                             {
                                 break;
                             }
-                            _143 -= uvec2(uint(_143.y == 0u), 1u);
-                            switch (_113)
+                            switch (_115)
                             {
                                 case 1:
                                 {
@@ -284,12 +288,13 @@ void _114(int _111, int _112, int _113)
     }
     for (;;)
     {
-        if (all(equal(uvec2(0u), _163)))
+        uvec2 _172 = _120;
+        _120 = _172 - uvec2(uint(_172.y == 0u), 1u);
+        if (all(equal(_172, uvec2(0u))))
         {
             break;
         }
-        _163 -= uvec2(uint(_163.y == 0u), 1u);
-        switch (_112)
+        switch (_114)
         {
             default:
             {
@@ -304,23 +309,24 @@ void _114(int _111, int _112, int _113)
     }
 }
 
-void _183(int _179, int _180, int _181, int _182)
+void _191(int _187, int _188, int _189, int _190)
 {
-    int _185 = 0;
-    uvec2 _191 = uvec2(4294967295u);
-    uvec2 _209 = uvec2(4294967295u);
+    int _193 = 0;
+    uvec2 _194 = uvec2(4294967295u);
+    uvec2 _195 = uvec2(4294967295u);
     for (;;)
     {
-        if (all(equal(uvec2(0u), _191)))
+        uvec2 _203 = _194;
+        _194 = _203 - uvec2(uint(_203.y == 0u), 1u);
+        if (all(equal(_203, uvec2(0u))))
         {
             break;
         }
-        _191 -= uvec2(uint(_191.y == 0u), 1u);
-        switch (_179)
+        switch (_187)
         {
             case 1:
             {
-                _185 = 1;
+                _193 = 1;
                 break;
             }
             default:
@@ -332,12 +338,13 @@ void _183(int _179, int _180, int _181, int _182)
     }
     for (;;)
     {
-        if (all(equal(uvec2(0u), _209)))
+        uvec2 _222 = _195;
+        _195 = _222 - uvec2(uint(_222.y == 0u), 1u);
+        if (all(equal(_222, uvec2(0u))))
         {
             break;
         }
-        _209 -= uvec2(uint(_209.y == 0u), 1u);
-        switch (_179)
+        switch (_187)
         {
             case 1:
             {
@@ -345,7 +352,7 @@ void _183(int _179, int _180, int _181, int _182)
             }
             case 2:
             {
-                switch (_180)
+                switch (_188)
                 {
                     case 1:
                     {
@@ -353,11 +360,11 @@ void _183(int _179, int _180, int _181, int _182)
                     }
                     default:
                     {
-                        switch (_181)
+                        switch (_189)
                         {
                             case 1:
                             {
-                                _185 = 2;
+                                _193 = 2;
                                 break;
                             }
                             default:
@@ -381,13 +388,13 @@ void _183(int _179, int _180, int _181, int _182)
 
 void main()
 {
-    _5();
-    _51(1);
-    _57();
-    _63();
-    _72();
-    _83(1);
-    _114(1, 2, 3);
-    _183(1, 2, 3, 4);
+    _7();
+    _52(1);
+    _58();
+    _64();
+    _73();
+    _84(1);
+    _116(1, 2, 3);
+    _191(1, 2, 3, 4);
 }
 
