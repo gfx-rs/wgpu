@@ -24,6 +24,26 @@ fn pool_set_bounds(key: &BucketKey) -> (u32, u32) {
     }
 }
 
+fn should_destroy_last_pool(
+    pool_count: usize,
+    last_available: u32,
+    last_capacity: u32,
+    last_fragmented: bool,
+    available_sets: u32,
+) -> bool {
+    if last_available != last_capacity {
+        return false;
+    }
+    // Keep 1 standby pool for small pools so ping-pong resets do not
+    // repeatedly recreate Vulkan pools.
+    if last_capacity <= 16 && pool_count <= 2 {
+        return false;
+    }
+    // Only a non-fragmented pool contributes its capacity to `available_sets`.
+    let last_contribution = if last_fragmented { 0 } else { last_capacity };
+    available_sets - last_contribution > last_capacity / 4
+}
+
 /// The dynamic counts are tracked separately since dynamic textures/buffers
 /// have distinct descriptor types compared to their non-dynamic counterparts.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
@@ -202,6 +222,7 @@ impl DescriptorAllocator {
             .pools
             .iter()
             .position(|pool| !pool.fragmented && pool.available != 0);
+        let mut retired_fragmented_pool = false;
 
         let (raw, pool_index) = loop {
             let index = match candidate {
@@ -211,7 +232,7 @@ impl DescriptorAllocator {
                     // driver pool fragmentation; smaller pools reduce memory
                     // pressure and drain/reset faster.
                     let (min_sets, _) = pool_set_bounds(&key);
-                    let capacity_hint = if bucket.pools.iter().any(|pool| pool.fragmented) {
+                    let capacity_hint = if retired_fragmented_pool {
                         min_sets
                     } else {
                         bucket.allocated_sets
@@ -285,6 +306,7 @@ impl DescriptorAllocator {
                     let available = bucket.pools[index].available;
                     let capacity = bucket.pools[index].capacity;
                     bucket.pools[index].fragmented = true;
+                    retired_fragmented_pool = true;
                     bucket.available_sets -= available;
                     log::debug!(
                         "Retiring fragmented descriptor pool ({available}/{capacity} sets free), retrying on another pool"
@@ -316,6 +338,7 @@ impl DescriptorAllocator {
 
     pub unsafe fn free(&mut self, device: &ash::Device, set: DescriptorSet) {
         let bucket = self.buckets.get_mut(&set.bucket_key).unwrap();
+        let pool_count = bucket.pools.len();
         let pool = bucket.pools.get_mut(set.pool_index).unwrap();
 
         let result =
@@ -335,11 +358,20 @@ impl DescriptorAllocator {
         if !pool.fragmented {
             bucket.available_sets += 1;
         }
+        let will_destroy_this_pool = set.pool_index + 1 == pool_count
+            && should_destroy_last_pool(
+                pool_count,
+                pool.available,
+                pool.capacity,
+                pool.fragmented,
+                bucket.available_sets,
+            );
         // Reset completely empty pools when fragmented, or proactively after a
         // full capacity's worth of allocation churn so drivers with internal
         // pool fragmentation (e.g. Mali) stay defragmented without hitting
         // allocation failures or recreating pools.
-        if pool.available == pool.capacity
+        if !will_destroy_this_pool
+            && pool.available == pool.capacity
             && (pool.fragmented || pool.allocs_since_reset >= pool.capacity)
         {
             let reset_result = unsafe {
@@ -361,23 +393,16 @@ impl DescriptorAllocator {
         // Do not immediately destroy empty pools since they might have
         // been recently created.
         // Destroy a pool only if it's empty and we have sufficient headroom
-        // in other pools (keeping 1 standby pool for small pools so ping-pong
-        // resets do not repeatedly recreate Vulkan pools).
-        // Note that this logic will never destroy the last pool.
+        // in other pools. Note that this logic will never destroy the last pool.
         let last = bucket.pools.last().unwrap();
-        let last_available = last.available;
-        let last_capacity = last.capacity;
-        // Only a non-fragmented pool contributes its capacity to
-        // `available_sets`.
-        let last_contribution = if last.fragmented { 0 } else { last_capacity };
-        let keep_headroom = if last_capacity <= 16 {
-            last_capacity
-        } else {
-            last_capacity / 4
-        };
-        if last_available == last_capacity
-            && bucket.available_sets - last_contribution > keep_headroom
-        {
+        let last_contribution = if last.fragmented { 0 } else { last.capacity };
+        if should_destroy_last_pool(
+            bucket.pools.len(),
+            last.available,
+            last.capacity,
+            last.fragmented,
+            bucket.available_sets,
+        ) {
             let pool = bucket.pools.pop().unwrap();
             unsafe { device.destroy_descriptor_pool(pool.raw, None) };
             bucket.available_sets -= last_contribution;
@@ -471,4 +496,67 @@ fn create_descriptor_pool(
         fragmented: false,
         allocs_since_reset: 0,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pool_set_bounds_for_large_update_after_bind() {
+        let small_bindless = BucketKey {
+            counts: DescriptorCounts {
+                sampled_image: LARGE_UPDATE_AFTER_BIND_DESCRIPTOR_THRESHOLD,
+                ..Default::default()
+            },
+            update_after_bind: true,
+        };
+        assert_eq!(
+            pool_set_bounds(&small_bindless),
+            (POOL_MIN_SETS, POOL_MAX_SETS)
+        );
+
+        let large_bindless = BucketKey {
+            counts: DescriptorCounts {
+                sampled_image: LARGE_UPDATE_AFTER_BIND_DESCRIPTOR_THRESHOLD + 1,
+                ..Default::default()
+            },
+            update_after_bind: true,
+        };
+        assert_eq!(
+            pool_set_bounds(&large_bindless),
+            (
+                LARGE_UPDATE_AFTER_BIND_MIN_SETS,
+                LARGE_UPDATE_AFTER_BIND_MAX_SETS
+            )
+        );
+
+        let large_regular = BucketKey {
+            counts: DescriptorCounts {
+                sampled_image: LARGE_UPDATE_AFTER_BIND_DESCRIPTOR_THRESHOLD + 1,
+                ..Default::default()
+            },
+            update_after_bind: false,
+        };
+        assert_eq!(
+            pool_set_bounds(&large_regular),
+            (POOL_MIN_SETS, POOL_MAX_SETS)
+        );
+    }
+
+    #[test]
+    fn destroy_last_pool_keeps_one_standby_for_small_pools() {
+        // [4, 4] empty: retain 1 standby pool.
+        assert!(!should_destroy_last_pool(2, 4, 4, false, 8));
+        // [4, 4, 8] empty: destroy the 8-set pool, shrinking back toward [4, 4].
+        assert!(should_destroy_last_pool(3, 8, 8, false, 16));
+        // [4, 4, 8, 16] empty: destroy the 16-set pool.
+        assert!(should_destroy_last_pool(4, 16, 16, false, 32));
+        // [64, 64] empty: standard pools still destroy the extra empty pool.
+        assert!(should_destroy_last_pool(2, 64, 64, false, 128));
+        // Single pool is never destroyed.
+        assert!(!should_destroy_last_pool(1, 64, 64, false, 64));
+        // Non-empty pool is never destroyed.
+        assert!(!should_destroy_last_pool(3, 7, 8, false, 15));
+    }
 }
