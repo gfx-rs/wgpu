@@ -3507,7 +3507,10 @@ impl Device {
         } else {
             let late_size = wgt::BufferSize::new(bind_size)
                 .ok_or_else(|| Error::BindingZeroSize(buffer.error_ident()))?;
-            late_sizes_by_binding.insert(binding, late_size);
+            late_sizes_by_binding
+                .entry(binding)
+                .and_modify(|existing| *existing = (*existing).min(late_size))
+                .or_insert(late_size);
         }
 
         // This was checked against the device's alignment requirements above,
