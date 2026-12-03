@@ -5,6 +5,7 @@ Generating SPIR-V for image operations.
 use spirv::Word;
 
 use super::{
+    block::{AccessTypeAdjustment, ExpressionPointer},
     selection::{MergeTuple, Selection},
     Block, BlockContext, Error, IdGenerator, Instruction, LocalType, LookupType, NumericType,
 };
@@ -32,6 +33,14 @@ struct ImageCoordinates {
     /// The number of components in `value`, if it is a vector, or `None` if it
     /// is a scalar.
     size: Option<crate::VectorSize>,
+
+    scalar: crate::Scalar,
+}
+
+#[derive(Clone, Copy)]
+struct ImageIndexScalar {
+    value_id: Word,
+    scalar: crate::Scalar,
 }
 
 /// A trait for image access (load or store) code generators.
@@ -274,15 +283,16 @@ impl BlockContext<'_> {
             None => {
                 let value_id = coordinates_id;
                 let type_id = self.get_expression_type_id(ty);
-                let size = match *inner_ty {
-                    Ti::Scalar { .. } => None,
-                    Ti::Vector { size, .. } => Some(size),
+                let (scalar, size) = match *inner_ty {
+                    Ti::Scalar(scalar) => (scalar, None),
+                    Ti::Vector { scalar, size } => (scalar, Some(size)),
                     _ => return Err(Error::Validation("coordinate type")),
                 };
                 return Ok(ImageCoordinates {
                     value_id,
                     type_id,
                     size,
+                    scalar,
                 });
             }
             Some(ix) => ix,
@@ -369,6 +379,7 @@ impl BlockContext<'_> {
             value_id,
             type_id,
             size: Some(size),
+            scalar: component_scalar,
         })
     }
 
@@ -400,8 +411,16 @@ impl BlockContext<'_> {
     ///
     /// If `coordinates` is a scalar, return a scalar one. Otherwise, return
     /// a vector of ones.
+    fn int_one_constant(&mut self, scalar: crate::Scalar) -> Result<Word, Error> {
+        match scalar {
+            crate::Scalar::I32 => Ok(self.get_scope_constant(1)),
+            crate::Scalar::U32 => Ok(self.get_index_constant(1)),
+            _ => Err(Error::Validation("integer scalar type")),
+        }
+    }
+
     fn write_coordinate_one(&mut self, coordinates: &ImageCoordinates) -> Result<Word, Error> {
-        let one = self.get_scope_constant(1);
+        let one = self.int_one_constant(coordinates.scalar)?;
         match coordinates.size {
             None => Ok(one),
             Some(vector_size) => {
@@ -426,11 +445,12 @@ impl BlockContext<'_> {
     fn restrict_scalar(
         &mut self,
         type_id: Word,
+        scalar: crate::Scalar,
         input_id: Word,
         size_id: Word,
         block: &mut Block,
     ) -> Result<Word, Error> {
-        let i32_one_id = self.get_scope_constant(1);
+        let one_id = self.int_one_constant(scalar)?;
 
         // Subtract one from `size` to get the largest valid value.
         let limit_id = self.gen_id();
@@ -439,7 +459,7 @@ impl BlockContext<'_> {
             type_id,
             limit_id,
             size_id,
-            i32_one_id,
+            one_id,
         ));
 
         // Use an unsigned minimum, to handle both positive out-of-range values
@@ -514,8 +534,8 @@ impl BlockContext<'_> {
         &mut self,
         image_id: Word,
         coordinates: ImageCoordinates,
-        level_id: Option<Word>,
-        sample_id: Option<Word>,
+        level: Option<ImageIndexScalar>,
+        sample: Option<ImageIndexScalar>,
         block: &mut Block,
     ) -> Result<(Word, Option<Word>, Option<Word>), Error> {
         self.writer.require_any(
@@ -523,39 +543,49 @@ impl BlockContext<'_> {
             &[spirv::Capability::ImageQuery],
         )?;
 
-        let i32_type_id = self.get_numeric_type_id(NumericType::Scalar(crate::Scalar::I32));
-
         // If `level` is `Some`, clamp it to fall within bounds. This must
         // happen first, because we'll use it to query the image size for
         // clamping the actual coordinates.
-        let level_id = level_id
-            .map(|level_id| {
-                // Find the number of mipmap levels in this image.
+        let level_id = level
+            .map(|level| {
+                let level_type_id = self.get_numeric_type_id(NumericType::Scalar(level.scalar));
                 let num_levels_id = self.gen_id();
                 block.body.push(Instruction::image_query(
                     spirv::Op::ImageQueryLevels,
-                    i32_type_id,
+                    level_type_id,
                     num_levels_id,
                     image_id,
                 ));
 
-                self.restrict_scalar(i32_type_id, level_id, num_levels_id, block)
+                self.restrict_scalar(
+                    level_type_id,
+                    level.scalar,
+                    level.value_id,
+                    num_levels_id,
+                    block,
+                )
             })
             .transpose()?;
 
-        // If `sample_id` is `Some`, clamp it to fall within bounds.
-        let sample_id = sample_id
-            .map(|sample_id| {
-                // Find the number of samples per texel.
+        // If `sample` is `Some`, clamp it to fall within bounds.
+        let sample_id = sample
+            .map(|sample| {
+                let sample_type_id = self.get_numeric_type_id(NumericType::Scalar(sample.scalar));
                 let num_samples_id = self.gen_id();
                 block.body.push(Instruction::image_query(
                     spirv::Op::ImageQuerySamples,
-                    i32_type_id,
+                    sample_type_id,
                     num_samples_id,
                     image_id,
                 ));
 
-                self.restrict_scalar(i32_type_id, sample_id, num_samples_id, block)
+                self.restrict_scalar(
+                    sample_type_id,
+                    sample.scalar,
+                    sample.value_id,
+                    num_samples_id,
+                    block,
+                )
             })
             .transpose()?;
 
@@ -595,8 +625,8 @@ impl BlockContext<'_> {
         &mut self,
         image_id: Word,
         coordinates: ImageCoordinates,
-        level_id: Option<Word>,
-        sample_id: Option<Word>,
+        level: Option<ImageIndexScalar>,
+        sample: Option<ImageIndexScalar>,
         block: &mut Block,
         access: &A,
     ) -> Result<A::Output, Error> {
@@ -606,21 +636,20 @@ impl BlockContext<'_> {
         )?;
 
         let bool_type_id = self.writer.get_bool_type_id();
-        let i32_type_id = self.get_numeric_type_id(NumericType::Scalar(crate::Scalar::I32));
 
         let null_id = access.out_of_bounds_value(self);
 
         let mut selection = Selection::start(block, access.result_type());
 
-        // If `level_id` is `Some`, check whether it is within bounds. This must
+        // If `level` is `Some`, check whether it is within bounds. This must
         // happen first, because we'll be supplying this as an argument when we
         // query the image size.
-        if let Some(level_id) = level_id {
-            // Find the number of mipmap levels in this image.
+        if let Some(level) = level {
+            let level_type_id = self.get_numeric_type_id(NumericType::Scalar(level.scalar));
             let num_levels_id = self.gen_id();
             selection.block().body.push(Instruction::image_query(
                 spirv::Op::ImageQueryLevels,
-                i32_type_id,
+                level_type_id,
                 num_levels_id,
                 image_id,
             ));
@@ -630,20 +659,20 @@ impl BlockContext<'_> {
                 spirv::Op::ULessThan,
                 bool_type_id,
                 lod_cond_id,
-                level_id,
+                level.value_id,
                 num_levels_id,
             ));
 
             selection.if_true(self, lod_cond_id, null_id);
         }
 
-        // If `sample_id` is `Some`, check whether it is in bounds.
-        if let Some(sample_id) = sample_id {
-            // Find the number of samples per texel.
+        // If `sample` is `Some`, check whether it is in bounds.
+        if let Some(sample) = sample {
+            let sample_type_id = self.get_numeric_type_id(NumericType::Scalar(sample.scalar));
             let num_samples_id = self.gen_id();
             selection.block().body.push(Instruction::image_query(
                 spirv::Op::ImageQuerySamples,
-                i32_type_id,
+                sample_type_id,
                 num_samples_id,
                 image_id,
             ));
@@ -653,12 +682,15 @@ impl BlockContext<'_> {
                 spirv::Op::ULessThan,
                 bool_type_id,
                 samples_cond_id,
-                sample_id,
+                sample.value_id,
                 num_samples_id,
             ));
 
             selection.if_true(self, samples_cond_id, null_id);
         }
+
+        let level_id = level.map(|level| level.value_id);
+        let sample_id = sample.map(|sample| sample.value_id);
 
         // Obtain the image bounds, including any array element count.
         let coordinate_bounds_id = self.write_coordinate_bounds(
@@ -740,8 +772,20 @@ impl BlockContext<'_> {
         let access = Load::from_image_expr(self, image_id, image_class, result_type_id)?;
         let coordinates = self.write_image_coordinates(coordinate, array_index, block)?;
 
-        let level_id = level.map(|expr| self.cached[expr]);
-        let sample_id = sample.map(|expr| self.cached[expr]);
+        let image_index_scalar =
+            |expr: Handle<crate::Expression>| -> Result<ImageIndexScalar, Error> {
+                match *self.fun_info[expr].ty.inner_with(&self.ir_module.types) {
+                    crate::TypeInner::Scalar(
+                        scalar @ (crate::Scalar::I32 | crate::Scalar::U32),
+                    ) => Ok(ImageIndexScalar {
+                        value_id: self.cached[expr],
+                        scalar,
+                    }),
+                    _ => Err(Error::Validation("image index scalar type")),
+                }
+            };
+        let level_scalar = level.map(image_index_scalar).transpose()?;
+        let sample_scalar = sample.map(image_index_scalar).transpose()?;
 
         // Perform the access, according to the bounds check policy.
         let access_id = match self.writer.bounds_check_policies.image_load {
@@ -749,8 +793,8 @@ impl BlockContext<'_> {
                 let (coords, level_id, sample_id) = self.write_restricted_coordinates(
                     image_id,
                     coordinates,
-                    level_id,
-                    sample_id,
+                    level_scalar,
+                    sample_scalar,
                     block,
                 )?;
                 access.generate(&mut self.writer.id_gen, coords, level_id, sample_id, block)
@@ -759,16 +803,16 @@ impl BlockContext<'_> {
                 .write_conditional_image_access(
                     image_id,
                     coordinates,
-                    level_id,
-                    sample_id,
+                    level_scalar,
+                    sample_scalar,
                     block,
                     &access,
                 )?,
             crate::proc::BoundsCheckPolicy::Unchecked => access.generate(
                 &mut self.writer.id_gen,
                 coordinates.value_id,
-                level_id,
-                sample_id,
+                level_scalar.map(|s| s.value_id),
+                sample_scalar.map(|s| s.value_id),
                 block,
             ),
         };
@@ -1271,14 +1315,25 @@ impl BlockContext<'_> {
                     size: vec_size,
                     scalar: crate::Scalar::U32,
                 });
+                let (query_op, level_id) = match class {
+                    Ic::Sampled { multi: true, .. }
+                    | Ic::Depth { multi: true }
+                    | Ic::Storage { .. } => (spirv::Op::ImageQuerySize, None),
+                    _ => (
+                        spirv::Op::ImageQuerySizeLod,
+                        Some(self.get_index_constant(0)),
+                    ),
+                };
                 let id_extended = self.gen_id();
                 let mut inst = Instruction::image_query(
-                    spirv::Op::ImageQuerySizeLod,
+                    query_op,
                     extended_size_type_id,
                     id_extended,
                     image_id,
                 );
-                inst.add_operand(self.get_index_constant(0));
+                if let Some(expr_id) = level_id {
+                    inst.add_operand(expr_id);
+                }
                 block.body.push(inst);
 
                 let extract_id = self.gen_id();
@@ -1356,9 +1411,17 @@ impl BlockContext<'_> {
         value: Handle<crate::Expression>,
         block: &mut Block,
     ) -> Result<(), Error> {
-        let image_id = match self.ir_function.originating_global(image) {
-            Some(handle) => self.writer.global_variables[handle].var_id,
-            _ => return Err(Error::Validation("Unexpected image type")),
+        let image_id = match self.write_access_chain(
+            image,
+            block,
+            AccessTypeAdjustment::IntroducePointer(spirv::StorageClass::UniformConstant),
+        )? {
+            ExpressionPointer::Ready { pointer_id } => pointer_id,
+            ExpressionPointer::Conditional { .. } => {
+                return Err(Error::FeatureNotImplemented(
+                    "Texture array out-of-bounds handling",
+                ));
+            }
         };
         let crate::TypeInner::Image { class, .. } =
             *self.fun_info[image].ty.inner_with(&self.ir_module.types)
@@ -1386,6 +1449,10 @@ impl BlockContext<'_> {
             coordinates.value_id,
             sample_id,
         ));
+        if self.is_nonuniform_binding_array_element(image) {
+            self.writer
+                .decorate_non_uniform_binding_array_access(pointer_id)?;
+        }
 
         let op = match fun {
             crate::AtomicFunction::Add => spirv::Op::AtomicIAdd,

@@ -552,3 +552,115 @@ fn runtime_descriptor_array_capability() {
     assert!(!caps_sized.contains(&Ca::RuntimeDescriptorArray));
     validate_spv_words(&words_sized, "vulkan1.1");
 }
+
+#[cfg_attr(miri, ignore)]
+#[test]
+fn image_load_unsigned_bounds_checks_validate() {
+    let source = r#"
+        @group(0) @binding(0) var tex_1d: texture_1d<f32>;
+        @group(0) @binding(1) var tex_2d_array: texture_2d_array<u32>;
+        @group(0) @binding(2) var tex_3d: texture_3d<f32>;
+        @group(0) @binding(3) var tex_ms: texture_multisampled_2d<f32>;
+        @group(0) @binding(4) var tex_depth: texture_depth_2d;
+        @group(0) @binding(5) var tex_storage: texture_storage_2d<r32float, read>;
+
+        @fragment
+        fn main() -> @location(0) vec4<f32> {
+            let a = textureLoad(tex_1d, 0u, 0u);
+            let b = vec4<f32>(textureLoad(tex_2d_array, vec2<u32>(0u), 0u, 0u));
+            let c = textureLoad(tex_3d, vec3<u32>(0u), 0u);
+            let d = textureLoad(tex_ms, vec2<u32>(0u), 0u);
+            let e = textureLoad(tex_depth, vec2<u32>(0u), 0u);
+            let f = textureLoad(tex_storage, vec2<u32>(0u));
+            return a + b + c + d + vec4<f32>(e) + f;
+        }
+    "#;
+
+    for policy in [
+        naga::proc::BoundsCheckPolicy::Restrict,
+        naga::proc::BoundsCheckPolicy::ReadZeroSkipWrite,
+    ] {
+        let opts = naga::back::spv::Options {
+            lang_version: (1, 6),
+            bounds_check_policies: naga::proc::BoundsCheckPolicies {
+                image_load: policy,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (words, _, _) = compile_spv(source, &opts);
+        validate_spv_words(&words, "vulkan1.3");
+    }
+}
+
+#[cfg_attr(miri, ignore)]
+#[test]
+fn texture_num_layers_storage_and_sampled() {
+    let source = r#"
+        @group(0) @binding(0) var storage_arr: texture_storage_2d_array<rgba8unorm, write>;
+        @group(0) @binding(1) var sampled_arr: texture_2d_array<f32>;
+        @group(0) @binding(2) var depth_arr: texture_depth_2d_array;
+
+        @compute @workgroup_size(1)
+        fn main() {
+            let _a = textureNumLayers(storage_arr);
+            let _b = textureNumLayers(sampled_arr);
+            let _c = textureNumLayers(depth_arr);
+        }
+    "#;
+
+    let opts = naga::back::spv::Options {
+        lang_version: (1, 6),
+        ..Default::default()
+    };
+    let (words, _, dis) = compile_spv(source, &opts);
+    assert_eq!(dis.matches("OpImageQuerySize ").count(), 1);
+    assert_eq!(dis.matches("OpImageQuerySizeLod ").count(), 2);
+    validate_spv_words(&words, "vulkan1.3");
+}
+
+#[cfg_attr(miri, ignore)]
+#[test]
+fn image_atomic_binding_array() {
+    let source = r#"
+        enable wgpu_binding_array;
+        struct UniformIdx { idx: u32 }
+
+        @group(0) @binding(0) var imgs: binding_array<texture_storage_2d<r32uint, atomic>, 4>;
+        @group(0) @binding(1) var<uniform> u: UniformIdx;
+
+        @compute @workgroup_size(1)
+        fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+            textureAtomicAdd(imgs[0], vec2<u32>(0u), 1u);
+            textureAtomicAdd(imgs[u.idx], vec2<u32>(0u), 1u);
+            textureAtomicAdd(imgs[gid.x], vec2<u32>(0u), 1u);
+        }
+    "#;
+
+    let opts = naga::back::spv::Options {
+        lang_version: (1, 6),
+        ..Default::default()
+    };
+    let (words, caps, dis) = compile_spv(source, &opts);
+    assert!(caps.contains(&Ca::StorageImageArrayDynamicIndexing));
+    assert!(caps.contains(&Ca::StorageImageArrayNonUniformIndexing));
+    assert!(caps.contains(&Ca::ShaderNonUniform));
+    validate_spv_words(&words, "vulkan1.3");
+
+    let non_uniform_ids: naga::FastHashSet<&str> = dis
+        .lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("OpDecorate ")?;
+            rest.strip_suffix(" NonUniform")
+        })
+        .collect();
+    let texel_ptr_ids: Vec<&str> = dis
+        .lines()
+        .filter(|line| line.contains("= OpImageTexelPointer "))
+        .map(|line| line.split_whitespace().next().unwrap())
+        .collect();
+    assert_eq!(texel_ptr_ids.len(), 3);
+    assert!(!non_uniform_ids.contains(texel_ptr_ids[0]));
+    assert!(!non_uniform_ids.contains(texel_ptr_ids[1]));
+    assert!(non_uniform_ids.contains(texel_ptr_ids[2]));
+}

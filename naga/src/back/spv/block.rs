@@ -39,7 +39,7 @@ fn get_dimension(type_inner: &crate::TypeInner) -> Dimension {
 ///
 /// [`Expression`]: crate::Expression
 #[derive(Copy, Clone)]
-enum AccessTypeAdjustment {
+pub(super) enum AccessTypeAdjustment {
     /// No adjustment needed: the SPIR-V type should be the direct
     /// analog of the Naga IR expression type.
     ///
@@ -90,7 +90,7 @@ enum AccessTypeAdjustment {
 /// The results of emitting code for a left-hand-side expression.
 ///
 /// On success, `write_access_chain` returns one of these.
-enum ExpressionPointer {
+pub(super) enum ExpressionPointer {
     /// The pointer to the expression's value is available, as the value of the
     /// expression with the given id.
     Ready { pointer_id: Word },
@@ -2595,7 +2595,7 @@ impl BlockContext<'_> {
     ///
     /// On success, the return value is an [`ExpressionPointer`] value; see the
     /// documentation for that type.
-    fn write_access_chain(
+    pub(super) fn write_access_chain(
         &mut self,
         mut expr_handle: Handle<crate::Expression>,
         block: &mut Block,
