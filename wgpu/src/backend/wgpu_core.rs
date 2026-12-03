@@ -885,6 +885,9 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
                     ImplementedLanguageExtension::ImmediateAddressSpace => {
                         crate::WgslLanguageFeatures::ImmediateAddressSpace
                     }
+                    ImplementedLanguageExtension::TextureAndSamplerLet => {
+                        crate::WgslLanguageFeatures::TextureAndSamplerLet
+                    }
                 }
             },
         )
@@ -2126,6 +2129,10 @@ impl dispatch::ComputePipelineInterface for CoreComputePipeline {
             wgpu_bind_group_layout,
         }
         .into()
+    }
+
+    fn get_subgroup_size(&self) -> Option<u32> {
+        self.wgpu_compute_pipeline.get_subgroup_size()
     }
 }
 
