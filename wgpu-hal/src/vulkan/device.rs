@@ -289,10 +289,19 @@ fn align_non_coherent_range(
     (start, size)
 }
 
-struct CompiledStage {
+struct CompiledStage<'a> {
     create_info: vk::PipelineShaderStageCreateInfo<'static>,
     _entry_point: CString,
     temp_raw_module: Option<vk::ShaderModule>,
+    raw_device: &'a ash::Device,
+}
+
+impl Drop for CompiledStage<'_> {
+    fn drop(&mut self) {
+        if let Some(raw_module) = self.temp_raw_module {
+            unsafe { self.raw_device.destroy_shader_module(raw_module, None) };
+        }
+    }
 }
 
 struct MemoryProperties {
@@ -789,7 +798,7 @@ impl super::Device {
         stage: &crate::ProgrammableStage<super::ShaderModule>,
         naga_stage: naga::ShaderStage,
         binding_map: &naga::back::spv::BindingMap,
-    ) -> Result<CompiledStage, crate::PipelineError> {
+    ) -> Result<CompiledStage<'_>, crate::PipelineError> {
         let stage_flags = crate::auxil::map_naga_stage(naga_stage);
         let vk_module = match *stage.module {
             super::ShaderModule::Raw(raw) => raw,
@@ -908,6 +917,7 @@ impl super::Device {
                 super::ShaderModule::Raw(_) => None,
                 super::ShaderModule::Intermediate { .. } => Some(vk_module),
             },
+            raw_device: &self.shared.raw,
         })
     }
 
@@ -1153,15 +1163,15 @@ impl crate::Device for super::Device {
                 unsafe { self.shared.raw.destroy_buffer(raw, None) };
             })?;
 
-        unsafe {
+        if let Err(err) = unsafe {
             self.shared
                 .raw
                 .bind_buffer_memory(raw, allocation.memory(), allocation.offset())
-        }
-        .map_err(super::map_host_device_oom_and_ioca_err)
-        .inspect_err(|_| {
+        } {
             unsafe { self.shared.raw.destroy_buffer(raw, None) };
-        })?;
+            let _ = self.mem_allocator.free(allocation);
+            return Err(super::map_host_device_oom_and_ioca_err(err));
+        }
 
         if let Some(label) = desc.label {
             unsafe { self.shared.set_object_name(raw, label) };
@@ -1319,15 +1329,15 @@ impl crate::Device for super::Device {
                 unsafe { self.shared.raw.destroy_image(image.raw, None) };
             })?;
 
-        unsafe {
+        if let Err(err) = unsafe {
             self.shared
                 .raw
                 .bind_image_memory(image.raw, allocation.memory(), allocation.offset())
-        }
-        .map_err(super::map_host_device_oom_err)
-        .inspect_err(|_| {
+        } {
             unsafe { self.shared.raw.destroy_image(image.raw, None) };
-        })?;
+            let _ = self.mem_allocator.free(allocation);
+            return Err(super::map_host_device_oom_err(err));
+        }
 
         self.counters.texture_memory.add(allocation.size() as isize);
         self.counters.textures.add(1);
@@ -2428,34 +2438,10 @@ impl crate::Device for super::Device {
             unsafe { self.shared.set_object_name(raw, label) };
         }
 
-        if let Some(CompiledStage {
-            temp_raw_module: Some(raw_module),
-            ..
-        }) = compiled_vs
-        {
-            unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };
-        }
-        if let Some(CompiledStage {
-            temp_raw_module: Some(raw_module),
-            ..
-        }) = compiled_ts
-        {
-            unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };
-        }
-        if let Some(CompiledStage {
-            temp_raw_module: Some(raw_module),
-            ..
-        }) = compiled_ms
-        {
-            unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };
-        }
-        if let Some(CompiledStage {
-            temp_raw_module: Some(raw_module),
-            ..
-        }) = compiled_fs
-        {
-            unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };
-        }
+        drop(compiled_vs);
+        drop(compiled_ts);
+        drop(compiled_ms);
+        drop(compiled_fs);
 
         self.counters.render_pipelines.add(1);
 
@@ -2511,9 +2497,7 @@ impl crate::Device for super::Device {
             unsafe { self.shared.set_object_name(raw, label) };
         }
 
-        if let Some(raw_module) = compiled.temp_raw_module {
-            unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };
-        }
+        drop(compiled);
 
         self.counters.compute_pipelines.add(1);
 
@@ -2644,20 +2628,9 @@ impl crate::Device for super::Device {
             .map_err(|(_, e)| super::map_pipeline_err(e))
         }?;
 
-        if let Some(raw_module) = compiled_ray_gen.temp_raw_module {
-            unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };
-        }
-
-        if let Some(raw_module) = compiled_miss.temp_raw_module {
-            unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };
-        }
-
-        for raw_module in compiled_stages
-            .into_iter()
-            .flat_map(|stage| stage.temp_raw_module)
-        {
-            unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };
-        }
+        drop(compiled_ray_gen);
+        drop(compiled_miss);
+        drop(compiled_stages);
 
         self.counters.ray_tracing_pipelines.add(1);
 
@@ -3092,7 +3065,11 @@ impl crate::Device for super::Device {
                     pool,
                     &gpu_allocator::vulkan::AllocationCreateDesc {
                         name,
-                        requirements,
+                        requirements: vk::MemoryRequirements {
+                            memory_type_bits: requirements.memory_type_bits
+                                & self.valid_ash_memory_types,
+                            ..requirements
+                        },
                         location: gpu_allocator::MemoryLocation::GpuOnly,
                         linear: true, // Buffers are always linear
                         allocation_scheme:
@@ -3103,13 +3080,15 @@ impl crate::Device for super::Device {
                     self.shared.raw.destroy_buffer(raw_buffer, None);
                 })?;
 
-            self.shared
-                .raw
-                .bind_buffer_memory(raw_buffer, allocation.memory(), allocation.offset())
-                .map_err(super::map_host_device_oom_and_ioca_err)
-                .inspect_err(|_| {
-                    self.shared.raw.destroy_buffer(raw_buffer, None);
-                })?;
+            if let Err(err) = self.shared.raw.bind_buffer_memory(
+                raw_buffer,
+                allocation.memory(),
+                allocation.offset(),
+            ) {
+                self.shared.raw.destroy_buffer(raw_buffer, None);
+                let _ = self.mem_allocator.free(allocation);
+                return Err(super::map_host_device_oom_and_ioca_err(err));
+            }
 
             if let Some(label) = desc.label {
                 self.shared.set_object_name(raw_buffer, label);
@@ -3121,13 +3100,17 @@ impl crate::Device for super::Device {
                 .size(desc.size)
                 .ty(conv::map_acceleration_structure_format(desc.format));
 
-            let raw_acceleration_structure = ray_tracing_functions
+            let raw_acceleration_structure = match ray_tracing_functions
                 .acceleration_structure
                 .create_acceleration_structure(&vk_info, None)
-                .map_err(super::map_host_oom_and_ioca_err)
-                .inspect_err(|_| {
+            {
+                Ok(raw) => raw,
+                Err(err) => {
                     self.shared.raw.destroy_buffer(raw_buffer, None);
-                })?;
+                    let _ = self.mem_allocator.free(allocation);
+                    return Err(super::map_host_oom_and_ioca_err(err));
+                }
+            };
 
             if let Some(label) = desc.label {
                 self.shared
@@ -3139,17 +3122,17 @@ impl crate::Device for super::Device {
                     .query_type(vk::QueryType::ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR)
                     .query_count(1);
 
-                let raw = self
-                    .shared
-                    .raw
-                    .create_query_pool(&vk_info, None)
-                    .map_err(super::map_host_device_oom_err)
-                    .inspect_err(|_| {
+                let raw = match self.shared.raw.create_query_pool(&vk_info, None) {
+                    Ok(raw) => raw,
+                    Err(err) => {
                         ray_tracing_functions
                             .acceleration_structure
                             .destroy_acceleration_structure(raw_acceleration_structure, None);
                         self.shared.raw.destroy_buffer(raw_buffer, None);
-                    })?;
+                        let _ = self.mem_allocator.free(allocation);
+                        return Err(super::map_host_device_oom_err(err));
+                    }
+                };
                 Some(raw)
             } else {
                 None
