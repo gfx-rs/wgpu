@@ -484,7 +484,7 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - Don't use timeline semaphores on Arm's proprietary Mali driver, which keeps memory for every value a timeline semaphore is signaled with until the semaphore is destroyed. Because wgpu signals one timeline semaphore per submission, long-running applications eventually lose the device (after ~4.2 million submissions on a Mali-G610 with driver `g18p0`). wgpu falls back to binary fences on Arm drivers older than `r46` and Rockchip drivers older than `g24`. By @tadeohepperle in [#10840](https://github.com/gfx-rs/wgpu/pull/10840).
 - Fix pass timestamp queries on Vulkan sometimes reporting a duration of almost zero for a render or compute pass, when the GPU was busy with other work. By @kikijiki in [#10837](https://github.com/gfx-rs/wgpu/pull/10837).
 - Don't use timeline semaphores on Imagination's proprietary driver, as on TI's AM62P, where `Device::poll` with `PollType::Wait` and no timeout sometimes failed with `PollError::Timeout`. wgpu falls back to binary fences there. By @tronical in [#10992](https://github.com/gfx-rs/wgpu/pull/10992).
-- Leave debug labels and object names off, instead of aborting, on a driver that lists `VK_EXT_debug_utils` but returns null from `vkGetDeviceProcAddr` for its device commands, as an Adreno 730 driver on Android 13 does. By @Jaltaire in [#XXXXX](https://github.com/gfx-rs/wgpu/pull/XXXXX).
+- Leave debug labels and object names off, instead of aborting, on a driver that lists `VK_EXT_debug_utils` but returns null from `vkGetDeviceProcAddr` for its device commands, as an Adreno 730 driver on Android 13 does. By @Jaltaire in [#11217](https://github.com/gfx-rs/wgpu/pull/11217).
 
 #### Metal
 
