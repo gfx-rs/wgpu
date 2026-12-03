@@ -329,19 +329,27 @@ impl Binder {
                 })
             })?;
 
-            // The layouts match, so both lists come from the same layout entries.
+            // The layouts match, so both size lists follow `late_sized_bindings`.
             let shader_sizes = &late_sized_buffer_groups[index].shader_sizes;
-            assert_eq!(group.late_buffer_binding_infos.len(), shader_sizes.len());
-            for (late_info, &shader_size) in
-                group.late_buffer_binding_infos.iter().zip(shader_sizes)
+            assert_eq!(
+                group.layout.late_sized_bindings.len(),
+                group.late_buffer_binding_sizes.len()
+            );
+            assert_eq!(group.late_buffer_binding_sizes.len(), shader_sizes.len());
+            for ((&binding_index, bound_size), &shader_size) in group
+                .layout
+                .late_sized_bindings
+                .iter()
+                .zip(&group.late_buffer_binding_sizes)
+                .zip(shader_sizes)
             {
-                if late_info.size.get() < shader_size {
+                if bound_size.get() < shader_size {
                     return Err(Box::new(
                         LateMinBufferBindingSizeMismatch {
                             group_index: index as u32,
-                            binding_index: late_info.binding_index,
+                            binding_index,
                             shader_size,
-                            bound_size: late_info.size.get(),
+                            bound_size: bound_size.get(),
                         }
                         .into(),
                     ));
