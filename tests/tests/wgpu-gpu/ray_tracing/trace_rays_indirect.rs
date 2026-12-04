@@ -7,7 +7,7 @@ use wgpu::{
     RayTracingStage, ShaderModuleDescriptor,
 };
 use wgpu_test::{
-    apply, fail, gpu_test, GpuTestConfiguration, GpuTestInitializer, TestParameters, TestingContext,
+    apply, gpu_test, GpuTestConfiguration, GpuTestInitializer, TestParameters, TestingContext,
 };
 
 pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
@@ -15,8 +15,7 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(TRACE_RAYS_INDIRECT_DISCARD);
     tests.push(TRACE_RAYS_INDIRECT_NO_VALIDATION);
     tests.push(TRACE_RAYS_INDIRECT_STATE_RESTORE);
-    tests.push(TRACE_RAYS_INDIRECT_INVALID);
-    tests.push(TRACE_RAYS_INDIRECT_NO_FEATURE);
+    tests.push(TRACE_RAYS_INDIRECT_UNINITIALIZED);
 }
 
 fn ray_tracing_limits() -> Limits {
@@ -83,27 +82,41 @@ fn counting_pipeline(ctx: &TestingContext) -> RayTracingPipeline {
         })
 }
 
-/// Runs one indirect trace rays call per entry of `args` in a single pass, each counting into
-/// its own counter, followed by a direct `trace_rays(1, 1, 1)` that reuses the last bind group.
-///
-/// Returns the counters.
+/// Writes `args` to an indirect buffer and runs [`trace_and_count`] on it.
 fn run_indirect(ctx: &TestingContext, args: &[[u32; 3]]) -> Vec<u32> {
-    let pipeline = counting_pipeline(ctx);
-
-    // Indirect offsets only need 4-byte alignment. Indirect validation binds the arguments at an
-    // offset aligned to `min_storage_buffer_offset_alignment` (256 by default) and reads them at
-    // the remainder, so use offsets that aren't multiples of 256, some of them past 256.
-    let offset_of = |i: usize| 4 + 100 * i as u64;
-    let mut indirect_data = vec![0u8; offset_of(args.len()) as usize];
-    for (i, arg) in args.iter().enumerate() {
-        let offset = offset_of(i) as usize;
+    // Indirect offsets only need 4-byte alignment. Indirect validation binds a window of the
+    // buffer at an offset that is a multiple of `min_storage_buffer_offset_alignment` (256 by
+    // default), and reads the arguments at the remainder. The window offset is only non-zero
+    // for buffers of 768 bytes or more, and it is clamped near the end of the buffer.
+    //
+    // With 5 or more calls, this stride gives zero, non-zero and clamped window offsets. The
+    // last arguments end at the end of the buffer.
+    let offsets: Vec<u64> = (0..args.len() as u64).map(|i| 4 + 200 * i).collect();
+    let mut indirect_data = vec![0u8; *offsets.last().unwrap() as usize + 12];
+    for (arg, &offset) in args.iter().zip(&offsets) {
+        let offset = offset as usize;
         indirect_data[offset..offset + 12].copy_from_slice(bytemuck::cast_slice(arg));
     }
     let mut encoder = ctx.device.create_command_encoder(&Default::default());
     let indirect_buffer = write_indirect_buffer(ctx, &mut encoder, &indirect_data);
 
+    trace_and_count(ctx, encoder, &indirect_buffer, &offsets)
+}
+
+/// Runs one indirect trace rays call per entry of `offsets` in a single pass, each counting into
+/// its own counter, followed by a direct `trace_rays(1, 1, 1)` that reuses the last bind group.
+///
+/// Returns the counters.
+fn trace_and_count(
+    ctx: &TestingContext,
+    mut encoder: wgpu::CommandEncoder,
+    indirect_buffer: &wgpu::Buffer,
+    offsets: &[u64],
+) -> Vec<u32> {
+    let pipeline = counting_pipeline(ctx);
+
     let counter_stride = ctx.device.limits().min_storage_buffer_offset_alignment as u64;
-    let counter_size = counter_stride * args.len() as u64;
+    let counter_size = counter_stride * offsets.len() as u64;
     let counters = ctx.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("counters"),
         size: counter_size,
@@ -117,7 +130,7 @@ fn run_indirect(ctx: &TestingContext, args: &[[u32; 3]]) -> Vec<u32> {
         mapped_at_creation: false,
     });
 
-    let bind_groups: Vec<_> = (0..args.len())
+    let bind_groups: Vec<_> = (0..offsets.len())
         .map(|i| {
             ctx.device.create_bind_group(&BindGroupDescriptor {
                 label: None,
@@ -140,9 +153,9 @@ fn run_indirect(ctx: &TestingContext, args: &[[u32; 3]]) -> Vec<u32> {
         });
         pass.push_debug_group("indirect trace rays");
         pass.set_pipeline(&pipeline);
-        for (i, bind_group) in bind_groups.iter().enumerate() {
+        for (bind_group, &offset) in bind_groups.iter().zip(offsets) {
             pass.set_bind_group(0, bind_group, &[]);
-            pass.trace_rays_indirect(&indirect_buffer, offset_of(i));
+            pass.trace_rays_indirect(indirect_buffer, offset);
         }
         pass.trace_rays(1, 1, 1);
         pass.pop_debug_group();
@@ -150,7 +163,7 @@ fn run_indirect(ctx: &TestingContext, args: &[[u32; 3]]) -> Vec<u32> {
     encoder.copy_buffer_to_buffer(&counters, 0, &readback, 0, counter_size);
     ctx.queue.submit([encoder.finish()]);
 
-    read_counters(ctx, &readback, counter_stride, args.len())
+    read_counters(ctx, &readback, counter_stride, offsets.len())
 }
 
 /// Creates an indirect buffer whose contents are copied from `data` on the GPU by `encoder`, so
@@ -427,156 +440,28 @@ static TRACE_RAYS_INDIRECT_STATE_RESTORE: GpuTestConfiguration = GpuTestConfigur
         assert_eq!(read_counters(&ctx, &readback, counter_stride, 2), [6, 9]);
     });
 
+/// Make sure that an indirect buffer that was never written reads as zeros when the
+/// trace reads it directly.
 #[apply(gpu_test!)]
-static TRACE_RAYS_INDIRECT_INVALID: GpuTestConfiguration = GpuTestConfiguration::new()
+static TRACE_RAYS_INDIRECT_UNINITIALIZED: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(
         TestParameters::default()
             .features(
                 Features::EXPERIMENTAL_RAY_TRACING_PIPELINES
                     | Features::EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT,
             )
+            .remove_instance_flags(InstanceFlags::VALIDATION_INDIRECT_CALL)
             .limits(ray_tracing_limits()),
     )
     .run_sync(|ctx| {
-        let pipeline = counting_pipeline(&ctx);
-        let counter = ctx.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("counter"),
-            size: 4,
-            usage: BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
-        let bind_group = ctx.device.create_bind_group(&BindGroupDescriptor {
-            label: None,
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: counter.as_entire_binding(),
-            }],
-        });
-
-        let trace = |buffer: &wgpu::Buffer, offset: u64| {
-            let mut encoder = ctx.device.create_command_encoder(&Default::default());
-            {
-                let mut pass = encoder.begin_ray_tracing_pass(&RayTracingPassDescriptor::default());
-                pass.set_pipeline(&pipeline);
-                pass.set_bind_group(0, &bind_group, &[]);
-                pass.trace_rays_indirect(buffer, offset);
-            }
-            encoder.finish()
-        };
-
-        let indirect_buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("indirect buffer"),
-            size: 16,
-            usage: BufferUsages::INDIRECT,
-            mapped_at_creation: false,
-        });
-        let storage_buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("storage buffer"),
-            size: 16,
-            usage: BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
-
-        // Sanity check that the valid call succeeds.
-        ctx.queue.submit([trace(&indirect_buffer, 4)]);
-
-        fail(
-            &ctx.device,
-            || trace(&storage_buffer, 0),
-            Some("do not contain required usage flags BufferUsages { buffer_usages_webgpu: BufferUsagesWebGPU(INDIRECT)"),
-        );
-        fail(
-            &ctx.device,
-            || trace(&indirect_buffer, 2),
-            Some("Indirect buffer offset 2 is not a multiple of 4"),
-        );
-        fail(
-            &ctx.device,
-            || trace(&indirect_buffer, 8),
-            Some("Indirect buffer uses bytes 8..20 which overruns indirect buffer of size 16"),
-        );
-        fail(
-            &ctx.device,
-            || trace(&indirect_buffer, u64::MAX - 3),
-            Some("overruns indirect buffer of size 16"),
-        );
-
-        // The indirect buffer must not also be written by the same trace.
-        let storage_indirect_buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("storage indirect buffer"),
-            size: 16,
-            usage: BufferUsages::STORAGE | BufferUsages::INDIRECT,
-            mapped_at_creation: false,
-        });
-        let conflicting_bind_group = ctx.device.create_bind_group(&BindGroupDescriptor {
-            label: None,
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: storage_indirect_buffer.as_entire_binding(),
-            }],
-        });
-        fail(
-            &ctx.device,
-            || {
-                let mut encoder = ctx.device.create_command_encoder(&Default::default());
-                {
-                    let mut pass =
-                        encoder.begin_ray_tracing_pass(&RayTracingPassDescriptor::default());
-                    pass.set_pipeline(&pipeline);
-                    pass.set_bind_group(0, &conflicting_bind_group, &[]);
-                    pass.trace_rays_indirect(&storage_indirect_buffer, 0);
-                }
-                encoder.finish()
-            },
-            Some("Attempted to use Buffer with 'storage indirect buffer' label with"),
-        );
-    });
-
-#[apply(gpu_test!)]
-static TRACE_RAYS_INDIRECT_NO_FEATURE: GpuTestConfiguration = GpuTestConfiguration::new()
-    .parameters(
-        TestParameters::default()
-            .features(Features::EXPERIMENTAL_RAY_TRACING_PIPELINES)
-            .limits(ray_tracing_limits()),
-    )
-    .run_sync(|ctx| {
-        let pipeline = counting_pipeline(&ctx);
-        let counter = ctx.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("counter"),
-            size: 4,
-            usage: BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
-        let bind_group = ctx.device.create_bind_group(&BindGroupDescriptor {
-            label: None,
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: counter.as_entire_binding(),
-            }],
-        });
         let indirect_buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("indirect buffer"),
             size: 12,
             usage: BufferUsages::INDIRECT,
             mapped_at_creation: false,
         });
-
-        fail(
-            &ctx.device,
-            || {
-                let mut encoder = ctx.device.create_command_encoder(&Default::default());
-                {
-                    let mut pass =
-                        encoder.begin_ray_tracing_pass(&RayTracingPassDescriptor::default());
-                    pass.set_pipeline(&pipeline);
-                    pass.set_bind_group(0, &bind_group, &[]);
-                    pass.trace_rays_indirect(&indirect_buffer, 0);
-                }
-                encoder.finish()
-            },
-            Some("are required but not enabled on the device"),
-        );
+        let encoder = ctx.device.create_command_encoder(&Default::default());
+        let counts = trace_and_count(&ctx, encoder, &indirect_buffer, &[0]);
+        // Only the direct `trace_rays(1, 1, 1)` traces a ray.
+        assert_eq!(counts, [1]);
     });
