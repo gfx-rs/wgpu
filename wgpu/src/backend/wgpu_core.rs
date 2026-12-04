@@ -885,6 +885,9 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
                     ImplementedLanguageExtension::ImmediateAddressSpace => {
                         crate::WgslLanguageFeatures::ImmediateAddressSpace
                     }
+                    ImplementedLanguageExtension::TextureAndSamplerLet => {
+                        crate::WgslLanguageFeatures::TextureAndSamplerLet
+                    }
                 }
             },
         )
@@ -2127,6 +2130,10 @@ impl dispatch::ComputePipelineInterface for CoreComputePipeline {
         }
         .into()
     }
+
+    fn get_subgroup_size(&self) -> Option<u32> {
+        self.wgpu_compute_pipeline.get_subgroup_size()
+    }
 }
 
 impl dispatch::PipelineCacheInterface for CorePipelineCache {
@@ -2441,6 +2448,7 @@ impl dispatch::CommandEncoderInterface for CoreCommandEncoder {
                             custom_data: instance.custom_data,
                             mask: instance.mask,
                             intersection_index: instance.intersection_index,
+                            flags: instance.flags,
                         })
                 })
                 .collect();

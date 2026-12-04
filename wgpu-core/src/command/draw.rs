@@ -10,7 +10,7 @@ use crate::command::pass;
 use crate::resource::InvalidResourceError;
 use crate::validation::InvalidWorkgroupSizeError;
 use crate::{
-    binding_model::{BindingError, ImmediateUploadError, LateMinBufferBindingSizeMismatch},
+    binding_model::{BindingError, ImmediateUploadError},
     device::Device,
     resource::{
         DestroyedResourceError, MissingBufferUsageError, MissingTextureUsageError,
@@ -56,8 +56,7 @@ pub enum DrawError {
         strip_index_format: Option<wgt::IndexFormat>,
         buffer_format: wgt::IndexFormat,
     },
-    #[error(transparent)]
-    BindingSizeTooSmall(#[from] LateMinBufferBindingSizeMismatch),
+
     #[error(
         "Wrong pipeline type for this draw command. Attempted to call {} draw command on {} pipeline",
         if *wanted_mesh_pipeline {"mesh shader"} else {"standard"},
