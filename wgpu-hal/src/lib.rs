@@ -1306,7 +1306,9 @@ pub trait Queue: WasmNotSendSync {
     ///   have synchronized to establish an ordering), then the first
     ///   submission's commands all complete execution before any of the second
     ///   submission's commands begin. All results produced by one submission
-    ///   are visible to the next.
+    ///   are visible to the next. This property is important for swapchain
+    ///   synchronization: only the first submission using an acquired surface
+    ///   texture waits for the texture to become available.
     ///
     /// - Within a submission, command buffers execute in the order in which they
     ///   appear in `command_buffers`. All results produced by one buffer are
