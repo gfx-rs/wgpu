@@ -53,6 +53,10 @@ Bottom level categories:
 - Query descriptor indexing features on Vulkan 1.2+ devices that do not list `VK_EXT_descriptor_indexing`, such as the Android emulator, so that `TEXTURE_BINDING_ARRAY` and the other descriptor indexing features are reported there. By @SmurfCat1234 in [#11227](https://github.com/gfx-rs/wgpu/pull/11227).
 - On Windows, a surface acquire whose fence wait times out now returns `CurrentSurfaceTexture::Timeout` and keeps the acquired image for the next acquire, instead of losing the device with "Unexpected error variant". By @mayocream in [#11000](https://github.com/gfx-rs/wgpu/pull/11000).
 
+#### GLES
+
+- `draw_indexed` with a non-zero `base_vertex`, in a render pass or a render bundle, now fails validation on adapters without `DownlevelFlags::BASE_VERTEX` (WebGL2, OpenGL ES 3.0 and 3.1). Previously the draw reached the backend, and on WebGL2 it panicked in `glow`. By @atorcam102 in [#11201](https://github.com/gfx-rs/wgpu/issues/11201).
+
 ## v31.0.1 (2026-12-04)
 
 ### Bug Fixes
