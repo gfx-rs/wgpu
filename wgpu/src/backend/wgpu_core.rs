@@ -17,7 +17,6 @@ use core::{
 use wgc::resource::{BufferMapping, ParentDevice as _};
 use wgt::error::WebGpuError;
 
-use arrayvec::ArrayVec;
 use smallvec::SmallVec;
 use wgc::resource::BlasPrepareCompactResult;
 use wgt::WasmNotSendSync;
@@ -1234,20 +1233,13 @@ impl dispatch::DeviceInterface for CoreDevice {
         &self,
         desc: &crate::PipelineLayoutDescriptor<'_>,
     ) -> dispatch::DispatchPipelineLayout {
-        // Limit is always less or equal to hal::MAX_BIND_GROUPS, so this is always right
-        // Guards following ArrayVec
-        assert!(
-            desc.bind_group_layouts.len() <= wgc::MAX_BIND_GROUPS,
-            "Bind group layout count {} exceeds device bind group limit {}",
-            desc.bind_group_layouts.len(),
-            wgc::MAX_BIND_GROUPS
-        );
-
+        // Not bounded by `MAX_BIND_GROUPS`: wgpu-core reports too many layouts as a
+        // validation error.
         let temp_layouts = desc
             .bind_group_layouts
             .iter()
             .map(|bgl| bgl.map(|bgl| bgl.inner.as_core().wgpu_bind_group_layout.clone()))
-            .collect::<ArrayVec<_, { wgc::MAX_BIND_GROUPS }>>();
+            .collect::<SmallVec<[_; wgc::MAX_BIND_GROUPS]>>();
         let descriptor = wgc::binding_model::PipelineLayoutDescriptor {
             label: desc.label.map(Borrowed),
             bind_group_layouts: Borrowed(&temp_layouts),
@@ -1268,7 +1260,7 @@ impl dispatch::DeviceInterface for CoreDevice {
     ) -> dispatch::DispatchRenderPipeline {
         use wgc::pipeline as pipe;
 
-        let vertex_buffers: ArrayVec<_, { wgc::MAX_VERTEX_BUFFERS }> = desc
+        let vertex_buffers: SmallVec<[_; wgc::MAX_VERTEX_BUFFERS]> = desc
             .vertex
             .buffers
             .iter()
