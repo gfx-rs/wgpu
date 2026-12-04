@@ -682,6 +682,7 @@ pub struct Device {
     /// Set up when the device is opened; `None` when multi-draws keep the
     /// per-draw loop. See [`icb::IcbContext::new`].
     icb: Option<Arc<icb::IcbContext>>,
+    library_cache: Mutex<device::MtlLibraryCache>,
 }
 
 #[derive(Debug)]
