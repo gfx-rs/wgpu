@@ -790,7 +790,7 @@ impl Device {
                 .transition_buffers(&[hal::BufferBarrier {
                     buffer: params_buffer,
                     usage: hal::StateTransition {
-                        from: wgt::BufferUses::MAP_WRITE,
+                        from: wgt::BufferUses::empty(),
                         to: wgt::BufferUses::COPY_DST,
                     },
                 }]);
