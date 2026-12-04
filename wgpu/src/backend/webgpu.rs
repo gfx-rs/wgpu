@@ -1769,6 +1769,9 @@ impl dispatch::InstanceInterface for ContextWebGpu {
                     "immediate_address_space" => {
                         Some(crate::WgslLanguageFeatures::ImmediateAddressSpace)
                     }
+                    "texture_and_sampler_let" => {
+                        Some(crate::WgslLanguageFeatures::TextureAndSamplerLet)
+                    }
                     _ => None,
                 })
                 .for_each(|wlf| {
@@ -3379,6 +3382,9 @@ impl dispatch::ComputePipelineInterface for WebComputePipeline {
             ident: crate::cmp::Identifier::create(),
         }
         .into()
+    }
+    fn get_subgroup_size(&self) -> Option<u32> {
+        None
     }
 }
 impl Drop for WebComputePipeline {

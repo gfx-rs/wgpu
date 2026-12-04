@@ -684,7 +684,7 @@ pub trait Api: Clone + fmt::Debug + Sized + WasmNotSendSync + 'static {
     type PipelineLayout: DynPipelineLayout;
     type ShaderModule: DynShaderModule;
     type RenderPipeline: DynRenderPipeline;
-    type ComputePipeline: DynComputePipeline;
+    type ComputePipeline: DynComputePipeline + ComputePipeline;
     type RayTracingPipeline: DynRayTracingPipeline;
     type PipelineCache: DynPipelineCache;
 
@@ -1415,6 +1415,11 @@ pub trait Queue: WasmNotSendSync {
     ///   [`Surface::configure`] and [`Surface::unconfigure`] on its device.
     unsafe fn wait_for_idle(&self) -> Result<(), DeviceError>;
     unsafe fn get_timestamp_period(&self) -> f32;
+}
+
+pub trait ComputePipeline {
+    /// Returns the subgroup size this pipeline executes with, or `None` if the backend cannot determine it.
+    fn get_subgroup_size(&self) -> Option<u32>;
 }
 
 /// Encoder and allocation pool for `CommandBuffer`s.
@@ -3303,6 +3308,7 @@ pub struct TlasInstance {
     pub transform: [f32; 12],
     pub custom_data: u32,
     pub mask: u8,
+    pub flags: wgt::AccelerationStructureInstanceFlags,
     pub blas_address: u64,
     /// The offset for the index into the intersection hit
     /// group calculation. Number is in hit groups.
