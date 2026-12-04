@@ -967,9 +967,7 @@ features! {
         ///
         /// This is a native only feature.
         #[name("wgpu-ray-tracing-pipelines-indirect")]
-        const EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT = 1 << 44;
-
-        // Bit 45 is available.
+        const EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT = 1 << 45;
 
         /// Enables R64Uint image atomic min and max.
         ///
