@@ -161,6 +161,8 @@ const BITS_PER_BYTE: crate::Bytes = 8;
 
 #[derive(Clone, Debug, Error)]
 pub enum Error {
+    #[error(transparent)]
+    Pass(#[from] crate::back::passes::PassError),
     #[error("The requested entry point couldn't be found")]
     EntryPointNotFound,
     #[error("target SPIRV-{0}.{1} is not supported")]
@@ -954,6 +956,7 @@ pub struct Writer {
     force_loop_bounding: bool,
     use_storage_input_output_16: bool,
     emit_int_div_checks: bool,
+    passes: crate::back::PassOptions,
     void_type: Word,
     tuple_of_u32s_ty_id: Option<Word>,
     //TODO: convert most of these into vectors, addressable by handle indices
@@ -1129,6 +1132,9 @@ pub struct Options<'a> {
     /// implementation-defined results when the divisor is zero. Appropriate
     /// for compute shaders where the developer guarantees non-zero divisors.
     pub emit_int_div_checks: bool,
+
+    /// Options for the IR passes the backend runs before writing the module.
+    pub passes: crate::back::PassOptions,
 }
 
 impl Default for Options<'_> {
@@ -1155,6 +1161,7 @@ impl Default for Options<'_> {
             task_dispatch_limits: None,
             mesh_shader_primitive_indices_clamp: true,
             emit_int_div_checks: true,
+            passes: Default::default(),
         }
     }
 }
@@ -1173,7 +1180,7 @@ pub struct PipelineOptions {
 }
 
 pub fn write_vec(
-    module: &crate::Module,
+    module: alloc::borrow::Cow<'_, crate::Module>,
     info: &crate::valid::ModuleInfo,
     options: &Options,
     pipeline_options: Option<&PipelineOptions>,
