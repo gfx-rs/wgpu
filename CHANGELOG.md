@@ -395,6 +395,7 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 
 #### DX12
 
+- Report device removal during pipeline creation as a lost device instead of an internal pipeline error. The internal error of a pipeline the driver rejects now names the D3D12 call. By @matthargett in [#11135](https://github.com/gfx-rs/wgpu/pull/11135).
 - Fix 64-bit integer literal truncation and comparisons against zero in DX12 shaders compiled with DXC. By @pbkx in [#10585](https://github.com/gfx-rs/wgpu/pull/10585).
 - Make sure padding bytes are 0 in the destination buffer after a `copy_texture_to_buffer` when `UnrestrictedBufferTextureCopyPitchSupported` is not available. By @teoxoy in [#10005](https://github.com/gfx-rs/wgpu/pull/10005).
 - Sanitize shader labels before passing them to DXC as the source name. Fixes compilation when label contains a `:`. By @lucasmerlin in [#10134](https://github.com/gfx-rs/wgpu/pull/10134).
@@ -422,6 +423,8 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - Polyfill workgroup zero init in mesh and task shaders on AMD's proprietary driver, which fails with `VK_ERROR_INITIALIZATION_FAILED` when they use `OpVariable` initializers. By @apollo-2006 in [#10692](https://github.com/gfx-rs/wgpu/pull/10692).
 - Fix a fence data race between submitting and polling on devices without timeline semaphores. By @JasperDeSutter in [#10960](https://github.com/gfx-rs/wgpu/pull/10960).
 - Fix pass timestamp queries on Vulkan sometimes reporting a duration of almost zero for a render or compute pass, when the GPU was busy with other work. By @kikijiki in [#10837](https://github.com/gfx-rs/wgpu/pull/10837).
+- A `vkCreateGraphicsPipelines`, `vkCreateComputePipelines` or `vkCreateRayTracingPipelinesKHR` call that fails with a result other than out-of-memory or device-lost (drivers return `VK_ERROR_INITIALIZATION_FAILED` or `VK_ERROR_UNKNOWN` for shaders they cannot compile) now fails that pipeline with an internal error naming the command and the result. It used to lose the device. By @matthargett in [#11135](https://github.com/gfx-rs/wgpu/pull/11135).
+- Report `VK_ERROR_DEVICE_LOST` from any Vulkan command as a lost device. Some commands reported it as an unexpected error, so the device-lost callback said "Unexpected error variant (driver implementation is at fault)" for a GPU fault. By @matthargett in [#11135](https://github.com/gfx-rs/wgpu/pull/11135).
 
 #### Metal
 
@@ -457,6 +460,10 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - Fix `pop_error_scope` panics when it returns `null`. By @beicause in [#10039](https://github.com/gfx-rs/wgpu/pull/10039).
 - Fix `Device::on_uncaptured_error` never firing in browsers that do not implement `GPUDevice.onuncapturederror`, such as Safari, by listening for the `uncapturederror` event instead of assigning to that attribute. By @zemse in [#10270](https://github.com/gfx-rs/wgpu/pull/10270).
 - Pass `RenderPassColorAttachment::depth_slice` to the browser, so a render pass into a 3D texture no longer fails validation with "depthSlice is required for a 3D attachment". By @jheising in [#10693](https://github.com/gfx-rs/wgpu/pull/10693).
+
+#### deno_webgpu
+
+- `GPUInternalError` now has the message of the error; it used to be `undefined`. `createComputePipelineAsync()` and `createRenderPipelineAsync()` now reject with reason `"internal"` instead of `"validation"` when the failure is an internal error. By @matthargett in [#11135](https://github.com/gfx-rs/wgpu/pull/11135).
 
 ### Performance
 
