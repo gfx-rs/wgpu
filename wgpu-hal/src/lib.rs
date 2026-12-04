@@ -2010,6 +2010,8 @@ pub trait CommandEncoder: WasmNotSendSync + fmt::Debug {
     ///   [`wgt::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT`].
     /// - `buffer` must have been created with [`wgt::BufferUses::INDIRECT`] and must be in the
     ///   [`wgt::BufferUses::INDIRECT`] state.
+    /// - If `buffer` was not created by [`Device::create_buffer`], it must meet the requirements
+    ///   in the backend's documentation for buffer import.
     /// - `offset` must be a multiple of 4, and `offset + 12` must not exceed the buffer size.
     /// - The ray counts in the buffer must not exceed the per-dimension and total ray dispatch
     ///   limits of the device.
