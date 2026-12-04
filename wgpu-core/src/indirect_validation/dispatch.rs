@@ -49,7 +49,6 @@ pub struct Params<'a> {
     pub offset_remainder: u64,
 }
 
-// SAFETY: The value we are passing to `new_unchecked` is not zero, so this is safe.
 const SRC_BUFFER_SIZE: NonZeroU64 = NonZeroU64::new(size_of::<u32>() as u64 * 3).unwrap();
 
 impl Dispatch {
@@ -115,7 +114,6 @@ impl Dispatch {
         "
         );
 
-        // SAFETY: The value we are passing to `new_unchecked` is not zero, so this is safe.
         const DST_BUFFER_SIZE: NonZeroU64 = NonZeroU64::new(SRC_BUFFER_SIZE.get() * 2).unwrap();
 
         let dispatch = ValidationPipeline::new(
