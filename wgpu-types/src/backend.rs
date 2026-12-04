@@ -232,6 +232,8 @@ pub struct BackendOptions {
     pub dx12: Dx12BackendOptions,
     /// Options for the Vulkan backend, [`Backend::Vulkan`].
     pub vulkan: VulkanBackendOptions,
+    /// Options for the Metal backend, [`Backend::Metal`].
+    pub metal: MetalBackendOptions,
     /// Options for the noop backend, [`Backend::Noop`].
     pub noop: NoopBackendOptions,
 }
@@ -246,6 +248,7 @@ impl BackendOptions {
             gl: GlBackendOptions::from_env_or_default(),
             dx12: Dx12BackendOptions::from_env_or_default(),
             vulkan: VulkanBackendOptions::from_env_or_default(),
+            metal: MetalBackendOptions::from_env_or_default(),
             noop: NoopBackendOptions::from_env_or_default(),
         }
     }
@@ -259,6 +262,7 @@ impl BackendOptions {
             gl: self.gl.with_env(),
             dx12: self.dx12.with_env(),
             vulkan: self.vulkan.with_env(),
+            metal: self.metal.with_env(),
             noop: self.noop.with_env(),
         }
     }
@@ -1168,5 +1172,73 @@ impl GlFenceBehavior {
         } else {
             self
         }
+    }
+}
+
+/// Configuration for the Metal backend.
+///
+/// Part of [`BackendOptions`].
+#[derive(Clone, Debug, Eq, Hash, PartialEq, ConstDefault!)]
+pub struct MetalBackendOptions {
+    /// Controls whether Metal maximizes concurrent shader and pipeline compilation threads.
+    ///
+    /// Maps to `MTLDevice.shouldMaximizeConcurrentCompilation` on macOS 13.3+.
+    pub concurrent_compilation: MetalConcurrentCompilation,
+}
+
+impl MetalBackendOptions {
+    /// Choose Metal backend options by calling `from_env` on every field.
+    #[must_use]
+    pub fn from_env_or_default() -> Self {
+        Self {
+            concurrent_compilation: MetalConcurrentCompilation::from_env().unwrap_or_default(),
+        }
+    }
+
+    /// Takes the given options, modifies them based on the environment variables, and returns the result.
+    #[must_use]
+    pub fn with_env(self) -> Self {
+        Self {
+            concurrent_compilation: self.concurrent_compilation.with_env(),
+        }
+    }
+}
+
+/// Controls how the Metal backend configures `MTLDevice.shouldMaximizeConcurrentCompilation`.
+///
+/// Available on macOS 13.3+. Enabling this allows Metal to scale internal
+/// `MTLCompilerService` worker processes across performance cores at the cost
+/// of additional persistent `MTLCompilerService` RSS.
+#[derive(Clone, Copy, Debug, ConstDefault!, PartialEq, Eq, Hash)]
+pub enum MetalConcurrentCompilation {
+    /// Enable `shouldMaximizeConcurrentCompilation` immediately on device open.
+    Enabled,
+    /// Leave `shouldMaximizeConcurrentCompilation` disabled (Metal default).
+    Disabled,
+    /// Leave `shouldMaximizeConcurrentCompilation` disabled initially, and latch it
+    /// to enabled once concurrent in-flight pipeline compilations reach a burst threshold.
+    #[custom(default)]
+    OnBurst,
+}
+
+impl MetalConcurrentCompilation {
+    /// Parse `WGPU_METAL_CONCURRENT_COMPILATION` (`enabled`, `disabled`, or `burst`).
+    #[must_use]
+    pub fn from_env() -> Option<Self> {
+        let value = crate::env::var("WGPU_METAL_CONCURRENT_COMPILATION")
+            .as_deref()?
+            .to_lowercase();
+        match value.as_str() {
+            "enabled" | "1" | "true" | "yes" => Some(Self::Enabled),
+            "disabled" | "0" | "false" | "no" => Some(Self::Disabled),
+            "burst" | "on_burst" | "on-burst" | "auto" => Some(Self::OnBurst),
+            _ => None,
+        }
+    }
+
+    /// Override `self` with `WGPU_METAL_CONCURRENT_COMPILATION` if set.
+    #[must_use]
+    pub fn with_env(self) -> Self {
+        Self::from_env().unwrap_or(self)
     }
 }
