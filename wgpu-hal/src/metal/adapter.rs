@@ -2103,6 +2103,7 @@ mod tests {
             let _g1 = shared.begin_compilation();
             let _g2 = shared.begin_compilation();
             let _g3 = shared.begin_compilation();
+            #[cfg(target_os = "macos")]
             assert!(!shared
                 .concurrent_compilation_latched
                 .load(core::sync::atomic::Ordering::Acquire));

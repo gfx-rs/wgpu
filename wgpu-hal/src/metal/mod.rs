@@ -424,6 +424,7 @@ struct AdapterShared {
     options: wgt::MetalBackendOptions,
     use_debug_printf: atomic::AtomicBool,
     in_flight_compilations: atomic::AtomicUsize,
+    #[cfg(target_os = "macos")]
     concurrent_compilation_latched: atomic::AtomicBool,
 }
 
@@ -475,6 +476,7 @@ impl AdapterShared {
             options,
             use_debug_printf: atomic::AtomicBool::new(false),
             in_flight_compilations: atomic::AtomicUsize::new(0),
+            #[cfg(target_os = "macos")]
             concurrent_compilation_latched: atomic::AtomicBool::new(false),
         }
     }
