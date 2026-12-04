@@ -1060,6 +1060,11 @@ impl Queue {
         buffer_offset: u64,
     ) -> Result<(), QueueWriteError> {
         self.device.check_is_valid()?;
+        self.same_device_as(buffer.as_ref())?;
+
+        let dst_raw = buffer.try_raw(snatch_guard)?;
+
+        self.validate_write_buffer_impl(&buffer, buffer_offset, staging_buffer.size.into())?;
 
         let transition = {
             let mut trackers = self.device.trackers.lock();
@@ -1067,12 +1072,6 @@ impl Queue {
                 .buffers
                 .set_single(&buffer, wgt::BufferUses::COPY_DST)
         };
-
-        let dst_raw = buffer.try_raw(snatch_guard)?;
-
-        self.same_device_as(buffer.as_ref())?;
-
-        self.validate_write_buffer_impl(&buffer, buffer_offset, staging_buffer.size.into())?;
 
         let region = hal::BufferCopy {
             src_offset: 0,
