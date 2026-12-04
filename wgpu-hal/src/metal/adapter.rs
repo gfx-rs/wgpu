@@ -208,6 +208,7 @@ impl crate::Adapter for super::Adapter {
                     counters,
                     limits: limits.clone(),
                     icb: icb.clone(),
+                    library_cache: Default::default(),
                 },
                 queue: super::Queue {
                     shared: Arc::new(QueueShared {
