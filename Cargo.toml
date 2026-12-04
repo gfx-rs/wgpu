@@ -77,13 +77,13 @@ keywords = ["graphics"]
 license = "MIT OR Apache-2.0"
 homepage = "https://wgpu.rs/"
 repository = "https://github.com/gfx-rs/wgpu"
-version = "30.0.0"
+version = "31.0.0"
 
 [workspace.dependencies]
-naga = { version = "30.0.0", path = "./naga" }
+naga = { version = "31.0.0", path = "./naga" }
 naga-test = { path = "./naga-test" }
-naga-types = { version = "30.0.0", path = "./naga-types" }
-wgpu = { version = "30.0.0", path = "./wgpu", default-features = false, features = [
+naga-types = { version = "31.0.0", path = "./naga-types" }
+wgpu = { version = "31.0.0", path = "./wgpu", default-features = false, features = [
     "std",
     "serde",
     "wgsl",
@@ -95,25 +95,25 @@ wgpu = { version = "30.0.0", path = "./wgpu", default-features = false, features
     "angle",
     "static-dxc",
 ] }
-wgpu-core = { version = "30.0.0", path = "./wgpu-core", default-features = false }
-wgpu-core-remote = { version = "30.0.0", path = "./wgpu-core-remote" }
-wgpu-core-remote-types = { version = "30.0.0", path = "./wgpu-core-remote-types" }
-wgpu-hal = { version = "30.0.0", path = "./wgpu-hal", default-features = false }
-wgpu-naga-bridge = { version = "30.0.0", path = "./wgpu-naga-bridge" }
-wgpu-sync = { version = "30.0.0", path = "./wgpu-sync", default-features = false }
-wgpu-test = { version = "30.0.0", path = "./tests" }
-wgpu-types = { version = "30.0.0", path = "./wgpu-types", default-features = false }
+wgpu-core = { version = "31.0.0", path = "./wgpu-core", default-features = false }
+wgpu-core-remote = { version = "31.0.0", path = "./wgpu-core-remote" }
+wgpu-core-remote-types = { version = "31.0.0", path = "./wgpu-core-remote-types" }
+wgpu-hal = { version = "31.0.0", path = "./wgpu-hal", default-features = false }
+wgpu-naga-bridge = { version = "31.0.0", path = "./wgpu-naga-bridge" }
+wgpu-sync = { version = "31.0.0", path = "./wgpu-sync", default-features = false }
+wgpu-test = { version = "31.0.0", path = "./tests" }
+wgpu-types = { version = "31.0.0", path = "./wgpu-types", default-features = false }
 
 # These _cannot_ have a version specified. If it does, crates.io will look
 # for a version of the package on crates when we publish naga. Path dependencies
 # are allowed through though.
 hlsl-snapshots = { path = "naga/hlsl-snapshots" }
 
-wgpu-core-deps-linux-android-bsd = { version = "30.0.0", path = "./wgpu-core/platform-deps/linux-android-bsd" }
-wgpu-core-deps-windows = { version = "30.0.0", path = "./wgpu-core/platform-deps/windows" }
-wgpu-core-deps-apple = { version = "30.0.0", path = "./wgpu-core/platform-deps/apple" }
-wgpu-core-deps-wasm = { version = "30.0.0", path = "./wgpu-core/platform-deps/wasm" }
-wgpu-core-deps-emscripten = { version = "30.0.0", path = "./wgpu-core/platform-deps/emscripten" }
+wgpu-core-deps-linux-android-bsd = { version = "31.0.0", path = "./wgpu-core/platform-deps/linux-android-bsd" }
+wgpu-core-deps-windows = { version = "31.0.0", path = "./wgpu-core/platform-deps/windows" }
+wgpu-core-deps-apple = { version = "31.0.0", path = "./wgpu-core/platform-deps/apple" }
+wgpu-core-deps-wasm = { version = "31.0.0", path = "./wgpu-core/platform-deps/wasm" }
+wgpu-core-deps-emscripten = { version = "31.0.0", path = "./wgpu-core/platform-deps/emscripten" }
 
 anyhow = { version = "1.0.87", default-features = false }
 approx = "0.5"
