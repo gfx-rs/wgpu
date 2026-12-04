@@ -333,6 +333,7 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - Fix the start state of a texture subresource that a pass uses for the first time in a command buffer that already uses other subresources of the same texture. If the pass used the subresource in two ways, the subresource began the submission in the wrong state. By @cwfitzgerald in [#10212](https://github.com/gfx-rs/wgpu/pull/10212).
 - Fix a bug when a pipeline layout was replaced in the same pass with a layout that had a gap. By @andyleiserson in [#11203](https://github.com/gfx-rs/wgpu/pull/11203).
 - Fix `<pass_or_bundle>.set_bind_group(_, None, _)` causing a later draw or dispatch to incorrectly validate shader requirements. By @ErichDonGubler in [#11198](https://github.com/gfx-rs/wgpu/pull/11198).
+- `Device::create_pipeline_layout` and `Device::create_render_pipeline` on native no longer panic when given more bind group layouts or vertex buffers than `wgpu` supports; they report a validation error instead. By @Mukunth1004 in [#11232](https://github.com/gfx-rs/wgpu/pull/11232).
 
 #### naga
 
