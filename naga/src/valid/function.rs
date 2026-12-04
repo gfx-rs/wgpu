@@ -2249,13 +2249,6 @@ impl super::Validator {
         for (index, argument) in fun.arguments.iter().enumerate() {
             match module.types[argument.ty].inner.pointer_space() {
                 Some(crate::AddressSpace::Private | crate::AddressSpace::Function) | None => {}
-                Some(
-                    crate::AddressSpace::WorkGroup
-                    | crate::AddressSpace::Storage { .. }
-                    | crate::AddressSpace::Uniform,
-                ) if self
-                    .capabilities
-                    .contains(super::Capabilities::UNRESTRICTED_POINTER_PARAMETERS) => {}
                 Some(other) => {
                     return Err(FunctionError::InvalidArgumentPointerSpace {
                         index,

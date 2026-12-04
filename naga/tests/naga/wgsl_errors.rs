@@ -2267,61 +2267,33 @@ fn derived_pointer_call_argument() {
     );
 }
 
-/// Without `unrestricted_pointer_parameters`, pointer parameters are limited to
-/// the `function` and `private` address spaces; with it, `workgroup`,
-/// `storage`, and `uniform` pointer parameters are also permitted.
+/// `Capabilities::UNRESTRICTED_POINTER_PARAMETERS` only allows partial memory
+/// views. Pointer parameters stay limited to the `function` and `private`
+/// address spaces with or without it.
 #[test]
-fn unrestricted_pointer_parameters_address_space() {
+fn unrestricted_pointer_parameters_keeps_address_space_rule() {
     let workgroup_shader = "
-        requires unrestricted_pointer_parameters;
         var<workgroup> w: f32;
         fn take(p: ptr<workgroup, f32>) -> f32 { return *p; }
         @compute @workgroup_size(1)
         fn main() { _ = take(&w); }
     ";
-    assert!(matches!(
-        validation_error(workgroup_shader, naga::valid::Capabilities::default()),
-        Err(naga::valid::ValidationError::Function {
-            source: naga::valid::FunctionError::InvalidArgumentPointerSpace {
-                index: 0,
-                space: naga::AddressSpace::WorkGroup,
-                ..
-            },
-            ..
-        })
-    ));
-    no_validation_error(
-        workgroup_shader,
+    for caps in [
+        naga::valid::Capabilities::default(),
         naga::valid::Capabilities::UNRESTRICTED_POINTER_PARAMETERS,
-    );
-
-    let storage_and_uniform_shader = "
-        requires unrestricted_pointer_parameters;
-        @group(0) @binding(0) var<storage, read_write> s: array<f32>;
-        @group(0) @binding(1) var<uniform> u: f32;
-        fn take_storage(p: ptr<storage, array<f32>, read_write>) -> f32 { return (*p)[0]; }
-        fn take_uniform(p: ptr<uniform, f32>) -> f32 { return *p; }
-        @compute @workgroup_size(1)
-        fn main() { _ = take_storage(&s) + take_uniform(&u); }
-    ";
-    assert!(matches!(
-        validation_error(
-            storage_and_uniform_shader,
-            naga::valid::Capabilities::default(),
-        ),
-        Err(naga::valid::ValidationError::Function {
-            source: naga::valid::FunctionError::InvalidArgumentPointerSpace {
-                index: 0,
-                space: naga::AddressSpace::Storage { .. },
+    ] {
+        assert!(matches!(
+            validation_error(workgroup_shader, caps),
+            Err(naga::valid::ValidationError::Function {
+                source: naga::valid::FunctionError::InvalidArgumentPointerSpace {
+                    index: 0,
+                    space: naga::AddressSpace::WorkGroup,
+                    ..
+                },
                 ..
-            },
-            ..
-        })
-    ));
-    no_validation_error(
-        storage_and_uniform_shader,
-        naga::valid::Capabilities::UNRESTRICTED_POINTER_PARAMETERS,
-    );
+            })
+        ));
+    }
 }
 
 /// Regression test for <https://github.com/gfx-rs/wgpu/issues/10046>.

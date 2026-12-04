@@ -226,21 +226,11 @@ fn check_member_layout(
 /// `TypeFlags::empty()`.
 ///
 /// Pointers passed as arguments to user-defined functions must be in the
-/// `Function` or `Private` address space, or (with
-/// [`Capabilities::UNRESTRICTED_POINTER_PARAMETERS`]) `WorkGroup`, `Storage`,
-/// or `Uniform`.
-const fn ptr_space_argument_flag(
-    space: crate::AddressSpace,
-    capabilities: Capabilities,
-) -> TypeFlags {
+/// `Function` or `Private` address space.
+const fn ptr_space_argument_flag(space: crate::AddressSpace) -> TypeFlags {
     use crate::AddressSpace as As;
     match space {
         As::Function | As::Private | As::RayPayload | As::IncomingRayPayload => TypeFlags::ARGUMENT,
-        As::Uniform | As::Storage { .. } | As::WorkGroup
-            if capabilities.contains(Capabilities::UNRESTRICTED_POINTER_PARAMETERS) =>
-        {
-            TypeFlags::ARGUMENT
-        }
         As::Uniform
         | As::Storage { .. }
         | As::Handle
@@ -554,7 +544,7 @@ impl super::Validator {
                 // space of pointer arguments explicitly before checking the
                 // `ARGUMENT` flag, to give better error messages. But it seems
                 // best to set `ARGUMENT` accurately anyway.
-                let argument_flag = ptr_space_argument_flag(space, self.capabilities);
+                let argument_flag = ptr_space_argument_flag(space);
 
                 // Pointers cannot be stored in variables, structure members, or
                 // array elements, so we do not mark them as `DATA`.
@@ -584,7 +574,7 @@ impl super::Validator {
                 // space of pointer arguments explicitly before checking the
                 // `ARGUMENT` flag, to give better error messages. But it seems
                 // best to set `ARGUMENT` accurately anyway.
-                let argument_flag = ptr_space_argument_flag(space, self.capabilities);
+                let argument_flag = ptr_space_argument_flag(space);
 
                 // Pointers cannot be stored in variables, structure members, or
                 // array elements, so we do not mark them as `DATA`.

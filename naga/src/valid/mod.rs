@@ -229,14 +229,17 @@ bitflags::bitflags! {
         /// Only useful together with [`Capabilities::RAY_TRACING_PIPELINE`], since
         /// hit objects exist only in ray tracing pipeline stages.
         const RAY_TRACING_INVOCATION_REORDER = 1 << 46;
-        /// Support for the WGSL [`unrestricted_pointer_parameters`] language
-        /// extension: pointer function parameters in the `workgroup`,
-        /// `storage`, and `uniform` address spaces, and pointer call arguments
-        /// derived from a member or element of a variable or parameter.
+        /// Allow a pointer call argument that refers to a member or element
+        /// of a variable or parameter, rather than to the whole of it.
         ///
-        /// Without this capability, pointer function parameters are restricted
-        /// to the `function` and `private` address spaces, and each pointer
-        /// call argument must have the same memory view as its root identifier.
+        /// Without this capability, each pointer call argument must have the
+        /// same memory view as its root identifier, as WGSL requires when the
+        /// [`unrestricted_pointer_parameters`] language extension is absent.
+        ///
+        /// This is only part of that extension. It does not allow pointer
+        /// parameters in the `workgroup`, `storage`, or `uniform` address
+        /// spaces, and Naga does not claim to support
+        /// `unrestricted_pointer_parameters` on any backend.
         ///
         /// [`unrestricted_pointer_parameters`]: https://www.w3.org/TR/WGSL/#language_extension-unrestricted_pointer_parameters
         const UNRESTRICTED_POINTER_PARAMETERS = 1 << 47;
