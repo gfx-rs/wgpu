@@ -15,11 +15,10 @@ use objc2_metal::{
     MTLIndirectAccelerationStructureInstanceDescriptor, MTLLanguageVersion, MTLLibrary,
     MTLMeshRenderPipelineDescriptor, MTLMutability, MTLPackedFloat3, MTLPackedFloat4x3,
     MTLPipelineBufferDescriptorArray, MTLPipelineOption, MTLPixelFormat, MTLPrimitiveTopologyClass,
-    MTLRenderPipelineColorAttachmentDescriptorArray, MTLRenderPipelineDescriptor, MTLResource,
-    MTLResourceID, MTLResourceOptions, MTLSamplerAddressMode, MTLSamplerDescriptor,
-    MTLSamplerMipFilter, MTLSamplerState, MTLSize, MTLStencilDescriptor, MTLStorageMode,
-    MTLTexture, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage, MTLTriangleFillMode,
-    MTLVertexDescriptor, MTLVertexStepFunction,
+    MTLRenderPipelineDescriptor, MTLResource, MTLResourceID, MTLResourceOptions,
+    MTLSamplerAddressMode, MTLSamplerDescriptor, MTLSamplerMipFilter, MTLSamplerState, MTLSize,
+    MTLStencilDescriptor, MTLStorageMode, MTLTexture, MTLTextureDescriptor, MTLTextureType,
+    MTLTextureUsage, MTLTriangleFillMode, MTLVertexDescriptor, MTLVertexStepFunction,
 };
 use wgpu_sync::{Condvar, CondvarMutex};
 
@@ -1522,53 +1521,7 @@ impl crate::Device for super::Device {
         >,
     ) -> Result<super::RenderPipeline, crate::PipelineError> {
         autoreleasepool(|_| {
-            enum MetalGenericRenderPipelineDescriptor {
-                Standard(Retained<MTLRenderPipelineDescriptor>),
-                Mesh(Retained<MTLMeshRenderPipelineDescriptor>),
-            }
-            macro_rules! descriptor_fn {
-                ($descriptor:ident . $method:ident $( ( $($args:expr),* ) )? ) => {
-                    match $descriptor {
-                        MetalGenericRenderPipelineDescriptor::Standard(ref inner) => inner.$method$(($($args),*))?,
-                        MetalGenericRenderPipelineDescriptor::Mesh(ref inner) => inner.$method$(($($args),*))?,
-                    }
-                };
-            }
-            #[allow(non_snake_case)]
-            impl MetalGenericRenderPipelineDescriptor {
-                unsafe fn setFragmentFunction(
-                    &self,
-                    function: Option<&ProtocolObject<dyn MTLFunction>>,
-                ) {
-                    unsafe { descriptor_fn!(self.setFragmentFunction(function)) };
-                }
-                fn fragmentBuffers(&self) -> Retained<MTLPipelineBufferDescriptorArray> {
-                    descriptor_fn!(self.fragmentBuffers())
-                }
-                fn setDepthAttachmentPixelFormat(&self, pixel_format: MTLPixelFormat) {
-                    descriptor_fn!(self.setDepthAttachmentPixelFormat(pixel_format));
-                }
-                fn colorAttachments(
-                    &self,
-                ) -> Retained<MTLRenderPipelineColorAttachmentDescriptorArray> {
-                    descriptor_fn!(self.colorAttachments())
-                }
-                fn setStencilAttachmentPixelFormat(&self, pixel_format: MTLPixelFormat) {
-                    descriptor_fn!(self.setStencilAttachmentPixelFormat(pixel_format));
-                }
-                fn setAlphaToCoverageEnabled(&self, enabled: bool) {
-                    descriptor_fn!(self.setAlphaToCoverageEnabled(enabled));
-                }
-                fn setLabel(&self, label: Option<&NSString>) {
-                    descriptor_fn!(self.setLabel(label));
-                }
-                fn setSupportIndirectCommandBuffers(&self, enabled: bool) {
-                    descriptor_fn!(self.setSupportIndirectCommandBuffers(enabled));
-                }
-                unsafe fn setMaxVertexAmplificationCount(&self, count: NSUInteger) {
-                    unsafe { descriptor_fn!(self.setMaxVertexAmplificationCount(count)) }
-                }
-            }
+            use super::MetalGenericRenderPipelineDescriptor;
 
             // https://developer.apple.com/documentation/metal/mtlpipelinebufferdescriptor/mutability
             // Disabled on watchOS ILP32: the AGXMetalS4 driver exhibits instability
@@ -1948,22 +1901,9 @@ impl crate::Device for super::Device {
                     MetalGenericRenderPipelineDescriptor::Standard(_) => true,
                     MetalGenericRenderPipelineDescriptor::Mesh(_) => icb.lowers_mesh_draws(),
                 });
-            // Create the pipeline from descriptor
-            let create = |descriptor: &MetalGenericRenderPipelineDescriptor| match descriptor {
-                MetalGenericRenderPipelineDescriptor::Standard(d) => self
-                    .shared
-                    .device
-                    .newRenderPipelineStateWithDescriptor_error(d),
-                MetalGenericRenderPipelineDescriptor::Mesh(d) => self
-                    .shared
-                    .device
-                    .newRenderPipelineStateWithMeshDescriptor_options_reflection_error(
-                        d,
-                        MTLPipelineOption::empty(),
-                        None,
-                    ),
-            };
-            let raw = create(&descriptor).map_err(|e| {
+            // Create the primary pipeline from descriptor; defer compiling the ICB
+            // variant until the pipeline actually executes an ICB-lowered multi-draw.
+            let raw = descriptor.create(&self.shared.device).map_err(|e| {
                 crate::PipelineError::Linkage(
                     wgt::ShaderStages::VERTEX | wgt::ShaderStages::FRAGMENT,
                     format!("new_render_pipeline_state: {e:?}"),
@@ -1971,16 +1911,11 @@ impl crate::Device for super::Device {
             })?;
             let icb_raw = if request_icb_support {
                 descriptor.setSupportIndirectCommandBuffers(true);
-                create(&descriptor)
-                    .inspect_err(|error| {
-                        log::debug!(
-                            "Metal rejected the ICB-capable variant of render pipeline {:?}, \
-                             so its multi-draws will use the per-draw loop. Fragment shaders \
-                             that access textures cause this. Metal error: {error:?}",
-                            desc.label,
-                        );
-                    })
-                    .ok()
+                Some(Arc::new(super::LazyIcbPipeline::new(
+                    self.shared.device.clone(),
+                    descriptor,
+                    desc.label.map(str::to_owned),
+                )))
             } else {
                 None
             };
@@ -2375,5 +2310,128 @@ impl crate::Device for super::Device {
         // TODO: see https://github.com/gfx-rs/wgpu/issues/7460
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::borrow::Cow;
+
+    use super::*;
+    use crate::{Adapter as _, Device as _, Instance as _};
+
+    #[test]
+    fn icb_pipeline_variant_compiles_lazily() {
+        let instance = unsafe {
+            super::super::Instance::init(&crate::InstanceDescriptor {
+                name: "test",
+                flags: wgt::InstanceFlags::empty(),
+                memory_budget_thresholds: wgt::MemoryBudgetThresholds::default(),
+                backend_options: wgt::BackendOptions::default(),
+                telemetry: None,
+                display: None,
+            })
+            .unwrap()
+        };
+        let adapters = unsafe { instance.enumerate_adapters(None) };
+        if adapters.is_empty() {
+            return;
+        }
+        let open = unsafe {
+            adapters[0].adapter.open(
+                adapters[0].features,
+                &adapters[0].capabilities.limits,
+                &wgt::MemoryHints::Performance,
+            )
+        }
+        .unwrap();
+        let dev = &open.device;
+        if dev.icb.is_none() {
+            return;
+        }
+
+        let wgsl = "
+            @vertex fn vs_main(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
+                return vec4<f32>(f32(vi), 0.0, 0.0, 1.0);
+            }
+            @fragment fn fs_main() -> @location(0) vec4<f32> {
+                return vec4<f32>(0.0, 1.0, 0.0, 1.0);
+            }
+        ";
+        let module = naga::front::wgsl::parse_str(wgsl).unwrap();
+        let info = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+        let shader_mod = unsafe {
+            dev.create_shader_module(
+                &crate::ShaderModuleDescriptor {
+                    label: None,
+                    runtime_checks: wgt::ShaderRuntimeChecks::default(),
+                },
+                crate::ShaderInput::Naga(crate::NagaShader {
+                    module: Cow::Owned(module),
+                    info,
+                    debug_source: None,
+                }),
+            )
+        }
+        .unwrap();
+        let layout = unsafe {
+            dev.create_pipeline_layout(&crate::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[],
+                immediate_size: 0,
+                flags: crate::PipelineLayoutFlags::empty(),
+            })
+        }
+        .unwrap();
+        let pipe = unsafe {
+            dev.create_render_pipeline(&crate::RenderPipelineDescriptor {
+                label: Some("lazy_icb_test"),
+                layout: &layout,
+                vertex_processor: crate::VertexProcessor::Standard {
+                    vertex_buffers: &[],
+                    vertex_stage: crate::ProgrammableStage {
+                        module: &shader_mod,
+                        entry_point: "vs_main",
+                        constants: &Default::default(),
+                        zero_initialize_workgroup_memory: true,
+                    },
+                },
+                primitive: wgt::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgt::MultisampleState::default(),
+                fragment_stage: Some(crate::ProgrammableStage {
+                    module: &shader_mod,
+                    entry_point: "fs_main",
+                    constants: &Default::default(),
+                    zero_initialize_workgroup_memory: true,
+                }),
+                color_targets: &[Some(wgt::ColorTargetState {
+                    format: wgt::TextureFormat::Rgba8Unorm,
+                    blend: None,
+                    write_mask: wgt::ColorWrites::ALL,
+                })],
+                multiview_mask: None,
+                cache: None,
+            })
+        }
+        .unwrap();
+
+        let lazy = pipe.icb_raw.as_ref().expect("expected lazy ICB state");
+        assert!(lazy.compiled.get().is_none());
+        let pso1 = lazy.get_or_compile().expect("expected ICB PSO compilation");
+        let pso2 = lazy.get_or_compile().unwrap();
+        assert_eq!(Retained::as_ptr(pso1), Retained::as_ptr(pso2));
+        assert!(lazy.pending.lock().is_none());
+
+        unsafe {
+            dev.destroy_render_pipeline(pipe);
+            dev.destroy_pipeline_layout(layout);
+            dev.destroy_shader_module(shader_mod);
+        }
     }
 }
