@@ -3,6 +3,7 @@ const x = 1;
 const y = 2;
 const_assert x < y; // valid at module-scope.
 const_assert(y != 0); // parentheses are optional.
+const_assert (y & 1) == 0; // parentheses required for `&` op.
 
 // Ensure abstract-typed consts can be compared to different concrete types
 const_assert x == 1i;
@@ -18,6 +19,7 @@ fn foo() {
   const l_false = false;
   const_assert z > 0; // valid in functions.
   const_assert(z > 0);
+  const_assert (z + y) * y == 6;
 
   const_assert z == 1i;
   const_assert z > 0u;

@@ -1526,14 +1526,7 @@ impl Parser {
                 }
                 // https://www.w3.org/TR/WGSL/#const-assert-statement
                 (Token::Word("const_assert"), _) => {
-                    // parentheses are optional
-                    let paren = lexer.next_if(Token::Paren('('));
-
                     let condition = this.expression(lexer, ctx)?;
-
-                    if paren {
-                        lexer.expect(Token::Paren(')'))?;
-                    }
                     lexer.expect(Token::Separator(';'))?;
                     ast::StatementKind::ConstAssert(condition)
                 }
@@ -2192,15 +2185,7 @@ impl Parser {
             }
             (Token::Word("const_assert"), _) => {
                 ensure_no_diag_attrs("`const_assert`s".into(), diagnostic_filters)?;
-
-                // parentheses are optional
-                let paren = lexer.next_if(Token::Paren('('));
-
                 let condition = self.expression(lexer, &mut ctx)?;
-
-                if paren {
-                    lexer.expect(Token::Paren(')'))?;
-                }
                 lexer.expect(Token::Separator(';'))?;
                 Some(ast::GlobalDeclKind::ConstAssert(condition))
             }
