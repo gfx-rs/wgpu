@@ -42,6 +42,12 @@ Bottom level categories:
 
 ## Unreleased
 
+### Bug Fixes
+
+#### General
+
+- Fix `wgpu-sync` failing to compile when `lock_api` 0.5 or `parking_lot` 0.13 is selected, by restricting it to `lock_api` 0.4 and `parking_lot` 0.12, which its code is written for. By @nazar-pc.
+
 ## v31.0.0 (2026-12-04)
 
 ### Major changes
