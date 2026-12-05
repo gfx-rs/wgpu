@@ -1640,6 +1640,55 @@ fn linear_interpolation_capability() {
     );
 }
 
+/// Derivatives are only defined for `f32`. SPIR-V's derivative instructions
+/// require 32-bit components.
+#[test]
+fn derivative_non_f32() {
+    let caps = Capabilities::SHADER_FLOAT16 | Capabilities::FLOAT64;
+    for fun in [
+        "dpdx",
+        "dpdxCoarse",
+        "dpdxFine",
+        "dpdy",
+        "dpdyCoarse",
+        "dpdyFine",
+        "fwidth",
+        "fwidthCoarse",
+        "fwidthFine",
+    ] {
+        let source = |ty: &str| {
+            format!(
+                "
+                enable f16;
+                enable wgpu_f64;
+                @fragment
+                fn main(@location(0) v: vec2<f32>) {{
+                    _ = {fun}({ty}(v.x));
+                    _ = {fun}(vec2<{ty}>(v));
+                }}
+                "
+            )
+        };
+
+        no_validation_error(&source("f32"), caps);
+        for ty in ["f16", "f64"] {
+            check_one_validation! {
+                &source(ty),
+                Err(naga::valid::ValidationError::EntryPoint {
+                    source: naga::valid::EntryPointError::Function(
+                        naga::valid::FunctionError::Expression {
+                            source: naga::valid::ExpressionError::InvalidDerivative,
+                            ..
+                        },
+                    ),
+                    ..
+                }),
+                caps
+            }
+        }
+    }
+}
+
 #[test]
 fn multiple_enables_valid() {
     check_success(
