@@ -273,12 +273,7 @@ fn sparse_instances_index_correct(ctx: TestingContext) {
     });
 
     // Set the second instance, leaving the first blank.
-    tlas[1] = Some(wgpu::TlasInstance::new(
-        &blas,
-        [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
-        0,
-        0xFF,
-    ));
+    tlas[1] = Some(wgpu::TlasInstance::from_blas_untransformed(&blas));
 
     let mut encoder = ctx
         .device
