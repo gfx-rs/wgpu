@@ -2,7 +2,7 @@ name: CTS
 
 on:
   pull_request:
-  # Runs on `trunk` to save the build caches that pull requests read.
+  # Runs on `trunk` to save the build caches and the test times that pull requests read.
   # Jobs skip scheduled runs in forks.
   schedule:
     - cron: "0 6 * * *"
@@ -21,6 +21,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # `shards` is the number of jobs that share the tests of each suite.
+        #
+        # More shards finish sooner, but each shard job has a fixed cost in runner time.
+        # The counts below make all platforms finish about 5:30 after the workflow starts.
+        # The CI workflow takes about 4:15, so a much earlier finish gives nothing.
+        #
+        # A shard finishes at about: build done + shard cost + suite time / shards.
+        #
+        # Measured on the Blacksmith runners, as of 2026-12-05. The suite columns are the
+        # run time of all tests of the suite.
+        #
+        # | Platform | Build done | Shard cost | API Operation | API Validation | Other |
+        # |----------|-----------:|-----------:|--------------:|---------------:|------:|
+        # | Windows  |       2:20 |       0:55 |          2:33 |          13:17 |  9:40 |
+        # | Mac      |       1:45 |       0:33 |          6:23 |          12:18 | 12:10 |
+        # | Linux    |       1:22 |       0:25 |          5:18 |          11:13 |  6:29 |
         include:
           # Windows
           - platform: Windows x86_64
@@ -28,6 +44,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             backend: dx12
             shell: bash
+            shards: { API Operation: 2, API Validation: 7, Other: 5 }
 
           # Mac
           # Need to use `zsh` for `source <(cmd)` because it doesn't work in
@@ -38,6 +55,7 @@ jobs:
             target: x86_64-apple-darwin
             backend: metal
             shell: zsh {0}
+            shards: { API Operation: 3, API Validation: 5, Other: 5 }
 
           # Linux
           - platform: Linux x86_64
@@ -45,6 +63,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
             backend: vulkan
             shell: bash
+            shards: { API Operation: 2, API Validation: 4, Other: 2 }
 
     name: ${{ matrix.platform }}
     permissions: {}
@@ -54,5 +73,38 @@ jobs:
       target: ${{ matrix.target }}
       backend: ${{ matrix.backend }}
       shell: ${{ matrix.shell }}
+      shards: ${{ toJSON(matrix.shards) }}
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  # A single job to require in branch protection. The names of the shard jobs change
+  # with the shard counts.
+  result:
+    name: CTS result
+    needs: cts
+    if: always() && (github.event_name != 'schedule' || github.repository_owner == 'gfx-rs')
+    runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-2vcpu-ubuntu-2604-arm' || 'ubuntu-26.04' }}
+
+    permissions: {}
+
+    steps:
+      - name: Check that all CTS jobs passed
+        env:
+          RESULT: ${{ needs.cts.result }}
+        run: test "$RESULT" = success
+
+      # The `plan` job of a later run restores these times. A failure to save them does
+      # not fail the job.
+      - name: Download test times
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cts-timings-*
+          path: timings
+
+      - name: Save test times
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: timings
+          key: cts-timings-${{ github.run_id }}-${{ github.run_attempt }}
