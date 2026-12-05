@@ -99,8 +99,7 @@ By @sagudev in [#10109](https://github.com/gfx-rs/wgpu/pull/10109).
 
 #### `TEXTURE_COMPONENT_SWIZZLE` feature and `swizzle` field in `TextureViewDescriptor`
 
-A new `swizzle` field is in `TextureViewDescriptor` used for mapping red/green/blue/alpha channels of the texture view
-when accessed by shaders. This requires `TEXTURE_COMPONENT_SWIZZLE` feature if `swizzle` is not identity.
+A new `swizzle` field is in `TextureViewDescriptor` used for mapping red/green/blue/alpha channels of the texture view when accessed by shaders. This requires `TEXTURE_COMPONENT_SWIZZLE` feature if `swizzle` is not identity.
 
 ```diff
 let texture_view_desc = wgpu::TextureViewDescriptor {
@@ -121,21 +120,17 @@ By @beicause in [#9553](https://github.com/gfx-rs/wgpu/pull/9553).
 
 #### `BufferView`s block unmapping of `Buffer` on native
 
-On native, a `BufferView` could read freed memory if its buffer was destroyed, or unmapped because the device was lost, while the view was alive.
-`BufferView` and `BufferViewMut` now block the unmap of the native buffer until all views are dropped.
-Keep views alive for as short a time as possible.
+On native, a `BufferView` could read freed memory if its buffer was destroyed, or unmapped because the device was lost, while the view was alive. `BufferView` and `BufferViewMut` now block the unmap of the native buffer until all views are dropped. Keep views alive for as short a time as possible.
 
 `Buffer::destroy` and `Device::destroy` now panic if a `BufferView` or `BufferViewMut` is alive. `Buffer::unmap` already did this.
 
-To prevent deadlocks, do not keep views alive across `Device::poll`, `Queue::submit`, or `Surface::configure`.
-These calls can destroy the buffer, and thus unmap it, if the device is lost.
+To prevent deadlocks, do not keep views alive across `Device::poll`, `Queue::submit`, or `Surface::configure`. These calls can destroy the buffer, and thus unmap it, if the device is lost.
 
 By @sagudev in [#10307](https://github.com/gfx-rs/wgpu/pull/10307).
 
 #### `get_mapped_range` and `get_mapped_range_mut` must match the `MapMode`
 
-`get_mapped_range` now returns an error if the buffer is mapped with `MapMode::Write`. This includes buffers created with `mapped_at_creation: true`. Use `get_mapped_range_mut` for these buffers.
-`get_mapped_range_mut` now returns an error if the buffer is mapped with `MapMode::Read`.
+`get_mapped_range` now returns an error if the buffer is mapped with `MapMode::Write`. This includes buffers created with `mapped_at_creation: true`. Use `get_mapped_range_mut` for these buffers. `get_mapped_range_mut` now returns an error if the buffer is mapped with `MapMode::Read`.
 
 By @sagudev in [#10307](https://github.com/gfx-rs/wgpu/pull/10307).
 
@@ -153,17 +148,7 @@ By @teoxoy in [#10218](https://github.com/gfx-rs/wgpu/pull/10218).
 
 #### `TextureDescriptor` has new field `texture_binding_view_dimension`, new downlevel flag `ARBITRARY_BINDING_VIEW_DIMENSIONS`
 
-`TextureDescriptor` has a new field `texture_binding_view_dimension`,
-implementing WebGPU's
-[`textureBindingViewDimension`](https://gpuweb.github.io/gpuweb/#dom-gputexturedescriptor-texturebindingviewdimension)
-. On devices without the new
-`DownlevelFlags::ARBITRARY_BINDING_VIEW_DIMENSIONS` (GLES/WebGL), texture
-bindings must use a view of this dimension, `None` infers it from the texture's
-dimension and layer count, and `CubeArray` requires
-`DownlevelFlags::CUBE_ARRAY_TEXTURES` and a layer count that is a multiple of 6.
-Devices with the downlevel flag ignore it.
-`Texture::texture_binding_view_dimension()` returns the resolved value. This allows specifying a binding view dimension that was
-otherwise only inferred from a heuristic for GLSL that could get it wrong.
+`TextureDescriptor` has a new field `texture_binding_view_dimension`, implementing WebGPU's [`textureBindingViewDimension`](https://gpuweb.github.io/gpuweb/#dom-gputexturedescriptor-texturebindingviewdimension). On devices without the new `DownlevelFlags::ARBITRARY_BINDING_VIEW_DIMENSIONS` (GLES/WebGL), texture bindings must use a view of this dimension, `None` infers it from the texture's dimension and layer count, and `CubeArray` requires `DownlevelFlags::CUBE_ARRAY_TEXTURES` and a layer count that is a multiple of 6. Devices with the downlevel flag ignore it. `Texture::texture_binding_view_dimension()` returns the resolved value. This allows specifying a binding view dimension that was otherwise only inferred from a heuristic for GLSL that could get it wrong.
 
 Example for a cube map:
 
