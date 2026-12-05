@@ -1,3 +1,4 @@
+capabilities = "UNRESTRICTED_POINTER_PARAMETERS"
 targets = "METAL"
 
 [bounds_check_policies]
