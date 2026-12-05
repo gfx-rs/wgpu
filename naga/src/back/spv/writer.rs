@@ -2341,6 +2341,7 @@ impl Writer {
         &mut self,
         module: &crate::Module,
         handle: Handle<crate::Type>,
+        has_bool: bool,
     ) -> Result<Word, Error> {
         let ty = &module.types[handle];
         // If it's a type that needs SPIR-V capabilities, request them now.
@@ -2373,7 +2374,7 @@ impl Writer {
             let instruction = match ty.inner {
                 crate::TypeInner::Array { base, size, stride } => {
                     // See `contains_bool` for why these arrays get no stride.
-                    if !contains_bool(&module.types, base) {
+                    if !has_bool {
                         self.decorate(id, Decoration::ArrayStride, &[stride]);
                     }
 
@@ -2406,7 +2407,7 @@ impl Writer {
                 } => {
                     let mut has_runtime_array = false;
                     let mut member_ids = Vec::with_capacity(members.len());
-                    let explicit_layout = !contains_bool(&module.types, handle);
+                    let explicit_layout = !has_bool;
                     for (index, member) in members.iter().enumerate() {
                         let member_ty = &module.types[member.ty];
                         match member_ty.inner {
@@ -3993,9 +3994,13 @@ impl Writer {
             }
         }
 
-        // write all types
-        for (handle, _) in ir_module.types.iter() {
-            self.write_type_declaration_arena(ir_module, handle)?;
+        // Validated type handles refer only to earlier types. Classify each type once,
+        // including shared children of arrays and structs.
+        let mut bool_types = HandleVec::with_capacity(ir_module.types.len());
+        for (handle, ty) in ir_module.types.iter() {
+            let has_bool = contains_bool(&ty.inner, &bool_types);
+            bool_types.insert(handle, has_bool);
+            self.write_type_declaration_arena(ir_module, handle, has_bool)?;
         }
 
         // write std140 layout compatible types required by uniforms
@@ -4263,14 +4268,14 @@ fn mark_forwarded_arguments(
 /// and writes a `bool` as a wider value, so the elements of an
 /// `array<bool, N>` with `ArrayStride 1` overlap and `a[i]` reads as
 /// `a[i] || a[i + 1]`.
-fn contains_bool(types: &UniqueArena<crate::Type>, ty: Handle<crate::Type>) -> bool {
-    match types[ty].inner {
+fn contains_bool(ty: &crate::TypeInner, bool_types: &HandleVec<crate::Type, bool>) -> bool {
+    match *ty {
         crate::TypeInner::Scalar(scalar) | crate::TypeInner::Vector { scalar, .. } => {
             scalar.kind == crate::ScalarKind::Bool
         }
-        crate::TypeInner::Array { base, .. } => contains_bool(types, base),
+        crate::TypeInner::Array { base, .. } => bool_types[base],
         crate::TypeInner::Struct { ref members, .. } => {
-            members.iter().any(|member| contains_bool(types, member.ty))
+            members.iter().any(|member| bool_types[member.ty])
         }
         _ => false,
     }
