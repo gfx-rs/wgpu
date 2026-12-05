@@ -288,6 +288,7 @@ pub(crate) fn build_acceleration_structures(
                             mask: 0xff,
                             blas_address: null_handle,
                             pipeline_intersection_data_offset: 0,
+                            flags: wgt::AccelerationStructureInstanceFlags::empty(),
                         },
                         &mut instance_buffer_staging_source,
                     );
