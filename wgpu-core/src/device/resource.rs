@@ -1727,6 +1727,9 @@ impl Device {
         hal_buffer: Box<dyn hal::DynBuffer>,
         desc: &resource::BufferDescriptor,
     ) -> Result<Arc<Buffer>, resource::CreateBufferError> {
+        let hal_buffer = guard(hal_buffer, |buffer| unsafe {
+            self.raw().destroy_buffer(buffer)
+        });
         let timestamp_normalization_bind_group = unsafe {
             // SAFETY: The size passed here must be 4B aligned, >= the application size, and
             // <= the buffer size.
@@ -1735,7 +1738,7 @@ impl Device {
                 .unwrap()
                 .create_normalization_bind_group(
                     self,
-                    &*hal_buffer,
+                    &**hal_buffer,
                     desc.label.as_deref(),
                     wgt::BufferSize::new(desc.size).unwrap(),
                     desc.usage,
@@ -1748,11 +1751,11 @@ impl Device {
             desc.usage,
         )?;
 
-        unsafe { self.raw().add_raw_buffer(&*hal_buffer) };
+        unsafe { self.raw().add_raw_buffer(&**hal_buffer) };
 
         let buffer = Buffer {
             state: ResourceState::Valid(BufferState {
-                raw: Snatchable::new(hal_buffer),
+                raw: Snatchable::new(ScopeGuard::into_inner(hal_buffer)),
             }),
             device: self.clone(),
             usage: desc.usage,
