@@ -655,6 +655,7 @@ impl IntoTrace for ArcRenderCommand {
                 query_index,
             },
             C::EndPipelineStatisticsQuery => C::EndPipelineStatisticsQuery,
+            C::ResetBundleState => C::ResetBundleState,
             C::ExecuteBundle(bundle) => C::ExecuteBundle(bundle.into_trace()),
         }
     }
