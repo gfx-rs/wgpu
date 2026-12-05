@@ -20,7 +20,7 @@
 //!
 //! - [Shader `debugPrintf`](documentation::extensions::debug_printf).
 //!
-//! There are examples for this version [available on GitHub](https://github.com/gfx-rs/wgpu/tree/v30/examples#readme).
+//! There are examples for this version [available on GitHub](https://github.com/gfx-rs/wgpu/tree/v31/examples#readme).
 //!
 //! The API is refcounted, so all handles are cloneable, and if you create a resource which references another,
 //! it will automatically keep dependent resources alive.
