@@ -191,6 +191,17 @@ pub struct InstanceShared {
     /// except for a `VkPhysicalDevice` and its children.
     instance_api_version: u32,
 
+    /// The kind of swapchain used by surfaces created by this instance.
+    ///
+    /// Resolved at instance creation from `VulkanBackendOptions`; a requested DXGI kind is
+    /// downgraded to `Native` if DXGI is unavailable.
+    swapchain_kind: wgt::VulkanSwapchainKind,
+
+    /// Instance-wide DXGI state backing the interop swapchain; `Some` only when
+    /// [`Self::swapchain_kind`] is a DXGI kind and DXGI is available.
+    #[cfg(windows)]
+    dxgi_instance: Option<swapchain::DxgiInstance>,
+
     // The `drop_guard` field must be the last field of this struct so it is dropped last.
     // Do not add new fields after it.
     drop_guard: Option<crate::DropGuard>,
@@ -209,6 +220,9 @@ impl fmt::Debug for InstanceShared {
             has_nv_optimus,
             android_sdk_version,
             instance_api_version,
+            swapchain_kind,
+            #[cfg(windows)]
+                dxgi_instance: _,
             drop_guard: _,
         } = self;
         f.debug_struct("InstanceShared")
@@ -218,6 +232,7 @@ impl fmt::Debug for InstanceShared {
             .field("has_nv_optimus", has_nv_optimus)
             .field("android_sdk_version", android_sdk_version)
             .field("instance_api_version", instance_api_version)
+            .field("swapchain_kind", swapchain_kind)
             .finish_non_exhaustive()
     }
 }
@@ -416,6 +431,10 @@ struct DeviceExtensionFunctions {
     mesh_shading: Option<ext::mesh_shader::Device>,
     #[cfg_attr(not(unix), allow(dead_code))]
     external_memory_fd: Option<khr::external_memory_fd::Device>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    external_memory_win32: Option<khr::external_memory_win32::Device>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    external_semaphore_win32: Option<khr::external_semaphore_win32::Device>,
 }
 
 struct RayTracingDeviceExtensionFunctions {
@@ -434,6 +453,11 @@ struct PrivateCapabilities {
     texture_s8: bool,
     /// Ability to present contents to any screen. Only needed to work around broken platform configurations.
     can_present: bool,
+    /// The device LUID from `VK_KHR_external_memory_capabilities`, used to match this Vulkan
+    /// physical device against a DXGI adapter for the Windows interop swapchain. `None` when the
+    /// device does not report a valid LUID.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    device_luid: Option<[u8; vk::LUID_SIZE]>,
     non_coherent_map_mask: wgt::BufferAddress,
     multi_draw_indirect: bool,
     max_draw_indirect_count: u32,
@@ -660,6 +684,11 @@ struct DeviceShared {
 
     empty_descriptor_set_layout: vk::DescriptorSetLayout,
 
+    /// The D3D12 device used for the DXGI interop swapchain, created lazily and shared by all
+    /// DXGI surfaces configured against this device. See [`swapchain::InteropDevice`].
+    #[cfg(windows)]
+    dxgi_interop: wgpu_sync::OnceCell<swapchain::InteropDevice>,
+
     // The `drop_guard` field must be the last field of this struct so it is dropped last.
     // Do not add new fields after it.
     drop_guard: Option<crate::DropGuard>,
@@ -875,6 +904,8 @@ impl Buffer {
     ///
     /// - `vk_buffer`'s memory must be managed by the caller
     /// - Externally imported buffers can't be mapped by `wgpu`
+    /// - If `vk_buffer` is used for an indirect trace rays call, it must have been created with
+    ///   `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`.
     pub unsafe fn from_raw(vk_buffer: vk::Buffer) -> Self {
         Self {
             raw: vk_buffer,
@@ -887,6 +918,8 @@ impl Buffer {
     /// - wgpu-hal will NOT call `vkDestroyBuffer`; the caller remains responsible for the buffer handle's destruction.
     ///   The `drop_callback` runs when the `Buffer` drops and may be used to release caller-side bookkeeping.
     /// - Externally imported buffers can't be mapped by `wgpu`.
+    /// - If `vk_buffer` is used for an indirect trace rays call, it must have been created with
+    ///   `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`.
     pub unsafe fn from_raw_externally_owned(
         vk_buffer: vk::Buffer,
         drop_callback: crate::DropCallback,
@@ -901,6 +934,8 @@ impl Buffer {
     /// - We will use this buffer and the buffer's backing memory range as if we have exclusive ownership over it, until the wgpu resource is dropped and the wgpu-hal object is cleaned up
     /// - Externally imported buffers can't be mapped by `wgpu`
     /// - `offset` and `size` must be valid with the allocation of `memory`
+    /// - If `vk_buffer` is used for an indirect trace rays call, it must have been created with
+    ///   `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`.
     pub unsafe fn from_raw_managed(
         vk_buffer: vk::Buffer,
         memory: vk::DeviceMemory,
@@ -975,6 +1010,15 @@ pub enum TextureMemory {
     External,
 }
 
+/// What a transition of a [`Texture`] to `TextureUses::PRESENT` does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PresentTransition {
+    /// Transitions to `PRESENT_SRC_KHR`. Used by all textures except DXGI back buffers.
+    PresentSrc,
+    /// Releases to `VK_QUEUE_FAMILY_EXTERNAL` in `GENERAL`; the transition back acquires it.
+    ReleaseToExternal,
+}
+
 #[derive(Debug)]
 pub struct Texture {
     raw: vk::Image,
@@ -982,6 +1026,8 @@ pub struct Texture {
     format: wgt::TextureFormat,
     copy_size: crate::CopyExtent,
     identity: ResourceIdentity<vk::Image>,
+    /// What a transition of this texture to `TextureUses::PRESENT` does.
+    present_transition: PresentTransition,
 
     // The `drop_guard` field must be the last field of this struct so it is dropped last.
     // Do not add new fields after it.
@@ -1330,7 +1376,11 @@ pub struct ComputePipeline {
     raw: vk::Pipeline,
 }
 
-impl crate::DynComputePipeline for ComputePipeline {}
+impl crate::ComputePipeline for ComputePipeline {
+    fn get_subgroup_size(&self) -> Option<u32> {
+        None
+    }
+}
 
 #[derive(Debug)]
 pub struct RayTracingPipeline {
@@ -1874,12 +1924,16 @@ fn map_pipeline_err(err: vk::Result) -> crate::DeviceError {
 
 /// Returns [`crate::DeviceError::Unexpected`] or panics if the `internal_error_panic`
 /// feature flag is enabled.
-fn get_unexpected_err(_err: vk::Result) -> crate::DeviceError {
+fn get_unexpected_err(err: vk::Result) -> crate::DeviceError {
     #[cfg(feature = "internal_error_panic")]
-    panic!("Unexpected Vulkan error: {_err:?}");
+    panic!("Unexpected Vulkan error: {err:?}");
 
+    // `DeviceError::Unexpected` cannot carry the result, so log it here.
     #[allow(unreachable_code)]
-    crate::DeviceError::Unexpected
+    {
+        log::error!("Unexpected Vulkan error: {err:?}");
+        crate::DeviceError::Unexpected
+    }
 }
 
 /// Returns [`crate::DeviceError::OutOfMemory`].
