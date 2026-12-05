@@ -416,13 +416,37 @@ pub fn oob_local_types(
     info: &valid::FunctionInfo,
     policies: BoundsCheckPolicies,
 ) -> FastHashSet<Handle<crate::Type>> {
+    fn visit_leaf_statements(block: &crate::Block, visit: &mut impl FnMut(&crate::Statement)) {
+        use crate::Statement as St;
+
+        for statement in block {
+            match statement {
+                St::Block(block) => visit_leaf_statements(block, visit),
+                St::If { accept, reject, .. } => {
+                    visit_leaf_statements(accept, visit);
+                    visit_leaf_statements(reject, visit);
+                }
+                St::Switch { cases, .. } => {
+                    for case in cases {
+                        visit_leaf_statements(&case.body, visit);
+                    }
+                }
+                St::Loop { body, continuing, .. } => {
+                    visit_leaf_statements(body, visit);
+                    visit_leaf_statements(continuing, visit);
+                }
+                _ => visit(statement),
+            }
+        }
+    }
+
     let mut result = FastHashSet::default();
 
     if policies.index != BoundsCheckPolicy::ReadZeroSkipWrite {
         return result;
     }
 
-    for statement in &function.body {
+    visit_leaf_statements(&function.body, &mut |statement| {
         // The only situation in which we end up actually needing to create an
         // out-of-bounds pointer is when passing one to a function.
         //
@@ -457,7 +481,7 @@ pub fn oob_local_types(
                 };
             }
         }
-    }
+    });
     result
 }
 
