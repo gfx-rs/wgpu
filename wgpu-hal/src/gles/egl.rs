@@ -501,10 +501,6 @@ impl Inner {
         let mut context_attributes = vec![];
         let mut gl_context_attributes = vec![];
         let mut gles_context_attributes = vec![];
-        gl_context_attributes.push(khronos_egl::CONTEXT_MAJOR_VERSION);
-        gl_context_attributes.push(3);
-        gl_context_attributes.push(khronos_egl::CONTEXT_MINOR_VERSION);
-        gl_context_attributes.push(3);
         if supports_opengl && force_gles_minor_version != wgt::Gles3MinorVersion::Automatic {
             log::warn!("Ignoring specified GLES minor version as OpenGL is used");
         }
@@ -621,13 +617,38 @@ impl Inner {
                 }
             };
 
+            // GL versions in order of preference. Some drivers (e.g. NVIDIA's) grant exactly the requested version.
+            const GL_VERSIONS: [(khronos_egl::Int, khronos_egl::Int); 8] = [
+                (4, 6),
+                (4, 5),
+                (4, 4),
+                (4, 3),
+                (4, 2),
+                (4, 1),
+                (4, 0),
+                (3, 3),
+            ];
+            let create_gl_context = |(major, minor)| {
+                let mut attributes = vec![
+                    khronos_egl::CONTEXT_MAJOR_VERSION,
+                    major,
+                    khronos_egl::CONTEXT_MINOR_VERSION,
+                    minor,
+                ];
+                attributes.extend(&gl_context_attributes);
+                create_context(khronos_egl::OPENGL_API, &attributes)
+            };
+
             let result = if supports_opengl {
-                create_context(khronos_egl::OPENGL_API, &gl_context_attributes).or_else(
-                    |gl_error| {
+                GL_VERSIONS[1..]
+                    .iter()
+                    .fold(create_gl_context(GL_VERSIONS[0]), |result, &version| {
+                        result.or_else(|_| create_gl_context(version))
+                    })
+                    .or_else(|gl_error| {
                         log::debug!("Failed to create desktop OpenGL context: {gl_error}, falling back to OpenGL ES");
                         create_context(khronos_egl::OPENGL_ES_API, &gles_context_attributes)
-                    },
-                )
+                    })
             } else {
                 create_context(khronos_egl::OPENGL_ES_API, &gles_context_attributes)
             };
