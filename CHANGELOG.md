@@ -46,7 +46,7 @@ Bottom level categories:
 
 #### naga
 
-- The exponent of `frexp` on `f16` and `f64` values is now `i32`, as WGSL and SPIR-V require, instead of `i16` and `i64`. By @cdeil in [#TODO](https://github.com/gfx-rs/wgpu/pull/TODO).
+- The exponent of `frexp` on `f16` and `f64` values is now `i32`, as WGSL and SPIR-V require, instead of `i16` and `i64`. By @cdeil in [#11257](https://github.com/gfx-rs/wgpu/pull/11257).
 
 ## v31.0.1 (2026-12-04)
 
