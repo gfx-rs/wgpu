@@ -41,10 +41,10 @@ void main()
     _68 += uvec2(textureSize(_24[nonuniformEXT(_78)], int(0u)));
     _72 += textureGather(sampler2D(_28[0u], _38[0u]), vec2(0.0));
     _72 += textureGather(sampler2D(_28[_42._m0._m0], _38[_42._m0._m0]), vec2(0.0));
-    _72 += textureGather(sampler2D(_28[_78], _38[_78]), vec2(0.0));
+    _72 += textureGather(nonuniformEXT(sampler2D(_28[_78], _38[_78])), vec2(0.0));
     _72 += textureGather(sampler2DShadow(_34[0u], _40[0u]), vec2(0.0), 0.0);
     _72 += textureGather(sampler2DShadow(_34[_42._m0._m0], _40[_42._m0._m0]), vec2(0.0), 0.0);
-    _72 += textureGather(sampler2DShadow(_34[_78], _40[_78]), vec2(0.0), 0.0);
+    _72 += textureGather(nonuniformEXT(sampler2DShadow(_34[_78], _40[_78])), vec2(0.0), 0.0);
     vec4 _162;
     if (uint(0) < uint(textureQueryLevels(_24[0u])))
     {
@@ -107,22 +107,22 @@ void main()
     _66 += uint(textureSamples(_32[nonuniformEXT(_78)]));
     _72 += texture(sampler2D(_28[0u], _38[0u]), vec2(0.0));
     _72 += texture(sampler2D(_28[_42._m0._m0], _38[_42._m0._m0]), vec2(0.0));
-    _72 += texture(sampler2D(_28[_78], _38[_78]), vec2(0.0));
+    _72 += texture(nonuniformEXT(sampler2D(_28[_78], _38[_78])), vec2(0.0));
     _72 += texture(sampler2D(_28[0u], _38[0u]), vec2(0.0), 0.0);
     _72 += texture(sampler2D(_28[_42._m0._m0], _38[_42._m0._m0]), vec2(0.0), 0.0);
-    _72 += texture(sampler2D(_28[_78], _38[_78]), vec2(0.0), 0.0);
+    _72 += texture(nonuniformEXT(sampler2D(_28[_78], _38[_78])), vec2(0.0), 0.0);
     _70 += texture(sampler2DShadow(_34[0u], _40[0u]), vec3(vec2(0.0), 0.0));
     _70 += texture(sampler2DShadow(_34[_42._m0._m0], _40[_42._m0._m0]), vec3(vec2(0.0), 0.0));
-    _70 += texture(sampler2DShadow(_34[_78], _40[_78]), vec3(vec2(0.0), 0.0));
+    _70 += texture(nonuniformEXT(sampler2DShadow(_34[_78], _40[_78])), vec3(vec2(0.0), 0.0));
     _70 += textureLod(sampler2DShadow(_34[0u], _40[0u]), vec3(vec2(0.0), 0.0), 0.0);
     _70 += textureLod(sampler2DShadow(_34[_42._m0._m0], _40[_42._m0._m0]), vec3(vec2(0.0), 0.0), 0.0);
-    _70 += textureLod(sampler2DShadow(_34[_78], _40[_78]), vec3(vec2(0.0), 0.0), 0.0);
+    _70 += textureLod(nonuniformEXT(sampler2DShadow(_34[_78], _40[_78])), vec3(vec2(0.0), 0.0), 0.0);
     _72 += textureGrad(sampler2D(_28[0u], _38[0u]), vec2(0.0), vec2(0.0), vec2(0.0));
     _72 += textureGrad(sampler2D(_28[_42._m0._m0], _38[_42._m0._m0]), vec2(0.0), vec2(0.0), vec2(0.0));
-    _72 += textureGrad(sampler2D(_28[_78], _38[_78]), vec2(0.0), vec2(0.0), vec2(0.0));
+    _72 += textureGrad(nonuniformEXT(sampler2D(_28[_78], _38[_78])), vec2(0.0), vec2(0.0), vec2(0.0));
     _72 += textureLod(sampler2D(_28[0u], _38[0u]), vec2(0.0), 0.0);
     _72 += textureLod(sampler2D(_28[_42._m0._m0], _38[_42._m0._m0]), vec2(0.0), 0.0);
-    _72 += textureLod(sampler2D(_28[_78], _38[_78]), vec2(0.0), 0.0);
+    _72 += textureLod(nonuniformEXT(sampler2D(_28[_78], _38[_78])), vec2(0.0), 0.0);
     imageStore(_36[0u], ivec2(0), _72);
     imageStore(_36[_42._m0._m0], ivec2(0), _72);
     imageStore(_36[nonuniformEXT(_78)], ivec2(0), _72);

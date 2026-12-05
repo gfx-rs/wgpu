@@ -4,7 +4,11 @@
 ; Bound: 412
 OpCapability Shader
 OpCapability ImageQuery
+OpCapability SampledImageArrayDynamicIndexing
+OpCapability SampledImageArrayNonUniformIndexing
 OpCapability ShaderNonUniform
+OpCapability StorageImageArrayDynamicIndexing
+OpCapability StorageImageArrayNonUniformIndexing
 OpExtension "SPV_EXT_descriptor_indexing"
 %1 = OpExtInstImport "GLSL.std.450"
 OpMemoryModel Logical GLSL450
@@ -41,10 +45,12 @@ OpDecorate %114 NonUniform
 OpDecorate %115 NonUniform
 OpDecorate %116 NonUniform
 OpDecorate %117 NonUniform
+OpDecorate %118 NonUniform
 OpDecorate %140 NonUniform
 OpDecorate %141 NonUniform
 OpDecorate %142 NonUniform
 OpDecorate %143 NonUniform
+OpDecorate %144 NonUniform
 OpDecorate %179 NonUniform
 OpDecorate %180 NonUniform
 OpDecorate %207 NonUniform
@@ -57,26 +63,32 @@ OpDecorate %260 NonUniform
 OpDecorate %261 NonUniform
 OpDecorate %262 NonUniform
 OpDecorate %263 NonUniform
+OpDecorate %264 NonUniform
 OpDecorate %284 NonUniform
 OpDecorate %285 NonUniform
 OpDecorate %286 NonUniform
 OpDecorate %287 NonUniform
+OpDecorate %288 NonUniform
 OpDecorate %308 NonUniform
 OpDecorate %309 NonUniform
 OpDecorate %310 NonUniform
 OpDecorate %311 NonUniform
+OpDecorate %312 NonUniform
 OpDecorate %332 NonUniform
 OpDecorate %333 NonUniform
 OpDecorate %334 NonUniform
 OpDecorate %335 NonUniform
+OpDecorate %336 NonUniform
 OpDecorate %356 NonUniform
 OpDecorate %357 NonUniform
 OpDecorate %358 NonUniform
 OpDecorate %359 NonUniform
+OpDecorate %360 NonUniform
 OpDecorate %380 NonUniform
 OpDecorate %381 NonUniform
 OpDecorate %382 NonUniform
 OpDecorate %383 NonUniform
+OpDecorate %384 NonUniform
 OpDecorate %394 NonUniform
 OpDecorate %395 NonUniform
 %2 = OpTypeVoid
