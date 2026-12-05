@@ -536,6 +536,10 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 
 - Reduce HLSL compute shader compilation time for large workgroup arrays by initializing their elements with loops distributed across workgroup invocations. By @DonutShinobu in [#10314](https://github.com/gfx-rs/wgpu/pull/10314).
 
+#### Vulkan
+
+- Keep the framebuffers of render passes that are recorded again, instead of creating and destroying one for every render pass in every frame. With PowerVR's proprietary driver, as on TI's AM62P, that took about 1.6 ms of CPU time per render pass. By @tronical in [#11030](https://github.com/gfx-rs/wgpu/pull/11030).
+
 #### Metal
 
 - A render pipeline switch no longer allocates once per vertex buffer. By @samoylenkodmitry in [#10630](https://github.com/gfx-rs/wgpu/pull/10630).
