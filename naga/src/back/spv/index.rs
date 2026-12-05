@@ -104,6 +104,8 @@ impl BlockContext<'_> {
         // type in a synthetic SPIR-V struct (see `global_needs_wrapper`), this is
         // `None`.
         let opt_last_member_index: Option<u32>;
+        let mut is_dynamic_binding_array = false;
+        let mut is_non_uniform_binding_array = false;
 
         // Inspect `array` and decide whether we have a binding array and/or an
         // enclosing struct.
@@ -137,7 +139,20 @@ impl BlockContext<'_> {
                         // binding array holding structs whose last members are
                         // runtime-sized arrays.
                         crate::Expression::GlobalVariable(handle) => {
-                            let index_id = self.cached[index_outer];
+                            let mut guarded_index = GuardedIndex::Expression(index_outer);
+                            guarded_index.try_resolve_to_constant(
+                                &self.ir_function.expressions,
+                                self.ir_module,
+                            );
+                            let index_id = match guarded_index {
+                                GuardedIndex::Known(known) => self.get_index_constant(known),
+                                GuardedIndex::Expression(expr) => {
+                                    is_dynamic_binding_array = true;
+                                    is_non_uniform_binding_array =
+                                        self.fun_info[expr].uniformity.non_uniform_result.is_some();
+                                    self.cached[expr]
+                                }
+                            };
                             binding_array_index_id = Some(index_id);
                             global_handle = handle;
                             opt_last_member_index = Some(index);
@@ -238,6 +253,17 @@ impl BlockContext<'_> {
                     gvar_id,
                     &[index_id],
                 ));
+                if is_dynamic_binding_array {
+                    self.writer.require_binding_array_indexing_capability(
+                        self.ir_module,
+                        global_handle,
+                        is_non_uniform_binding_array,
+                    )?;
+                }
+                if is_non_uniform_binding_array {
+                    self.writer
+                        .decorate_non_uniform_binding_array_access(structure_id)?;
+                }
                 structure_id
             }
             None => gvar_id,

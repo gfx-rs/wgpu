@@ -1707,6 +1707,7 @@ impl ClearViews {
     /// Creates [`ClearViews`] by calling the provided `create_view` closure with `(mip_level,
     /// array_layer, aspect)` for each clear view of the texture.
     pub(crate) fn new<E>(
+        device: &dyn hal::DynDevice,
         label: hal::Label<'_>,
         usage: wgt::TextureUses,
         format: wgt::TextureFormat,
@@ -1726,7 +1727,14 @@ impl ClearViews {
             None => &[wgt::TextureAspect::All],
         };
 
-        let mut views = SmallVec::new();
+        let mut views = scopeguard::guard(
+            SmallVec::<[Box<dyn hal::DynTextureView>; 1]>::new(),
+            |views| {
+                for view in views {
+                    unsafe { device.destroy_texture_view(view) };
+                }
+            },
+        );
         for mip_level in 0..mip_level_count {
             for array_layer in 0..array_layer_count {
                 for &aspect in aspects {
@@ -1749,7 +1757,7 @@ impl ClearViews {
             }
         }
         Ok(Self {
-            views,
+            views: scopeguard::ScopeGuard::into_inner(views),
             mip_level_count,
             array_layer_count,
             aspects,

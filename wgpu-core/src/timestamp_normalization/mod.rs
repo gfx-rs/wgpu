@@ -32,6 +32,7 @@ use core::num::NonZeroU64;
 use alloc::{boxed::Box, string::String, sync::Arc};
 
 use hashbrown::HashMap;
+use scopeguard::{guard, ScopeGuard};
 
 use crate::{
     device::{Device, DeviceError},
@@ -131,6 +132,9 @@ impl TimestampNormalizer {
                 .map_err(|e| {
                     TimestampNormalizerInitError::BindGroupLayout(device.handle_hal_error(e))
                 })?;
+            let temporary_bind_group_layout = guard(temporary_bind_group_layout, |bgl| {
+                device.raw().destroy_bind_group_layout(bgl);
+            });
 
             let common_src = include_str!("common.wgsl");
             let src = include_str!("timestamp_normalization.wgsl");
@@ -187,6 +191,9 @@ impl TimestampNormalizer {
                         CreateShaderModuleError::Generation
                     }
                 })?;
+            let module = guard(module, |module| {
+                device.raw().destroy_shader_module(module);
+            });
 
             let pipeline_layout = device
                 .raw()
@@ -202,6 +209,9 @@ impl TimestampNormalizer {
                 .map_err(|e| {
                     TimestampNormalizerInitError::PipelineLayout(device.handle_hal_error(e))
                 })?;
+            let pipeline_layout = guard(pipeline_layout, |pl| {
+                device.raw().destroy_pipeline_layout(pl);
+            });
 
             let (multiplier, shift) = compute_timestamp_period(timestamp_period);
 
@@ -230,8 +240,10 @@ impl TimestampNormalizer {
 
             Ok(Self {
                 state: Some(InternalState {
-                    temporary_bind_group_layout,
-                    pipeline_layout,
+                    temporary_bind_group_layout: ScopeGuard::into_inner(
+                        temporary_bind_group_layout,
+                    ),
+                    pipeline_layout: ScopeGuard::into_inner(pipeline_layout),
                     pipeline,
                 }),
             })

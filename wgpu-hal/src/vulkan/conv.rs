@@ -402,14 +402,7 @@ pub fn map_texture_usage_to_barrier(
         access |= vk::AccessFlags::SHADER_WRITE;
     }
 
-    if usage == wgt::TextureUses::UNINITIALIZED || usage == wgt::TextureUses::PRESENT {
-        (
-            vk::PipelineStageFlags::TOP_OF_PIPE,
-            vk::AccessFlags::empty(),
-        )
-    } else {
-        (stages, access)
-    }
+    (stages, access)
 }
 
 pub fn map_vk_image_usage(usage: vk::ImageUsageFlags) -> wgt::TextureUses {
@@ -739,6 +732,10 @@ fn shader_stages(queue_flags: vk::QueueFlags, features: wgt::Features) -> vk::Pi
 
     if queue_flags.contains(vk::QueueFlags::GRAPHICS) {
         stages |= vk::PipelineStageFlags::VERTEX_SHADER | vk::PipelineStageFlags::FRAGMENT_SHADER;
+        if features.contains(wgt::Features::EXPERIMENTAL_MESH_SHADER) {
+            stages |=
+                vk::PipelineStageFlags::TASK_SHADER_EXT | vk::PipelineStageFlags::MESH_SHADER_EXT;
+        }
     }
     if queue_flags.contains(vk::QueueFlags::COMPUTE) {
         stages |= vk::PipelineStageFlags::COMPUTE_SHADER;
@@ -1289,6 +1286,28 @@ mod tests {
                 | vk::PipelineStageFlags::COMPUTE_SHADER
         );
         assert_eq!(access, vk::AccessFlags::UNIFORM_READ);
+
+        let (stages, access) = map_buffer_usage_to_barrier(
+            usage,
+            vk::QueueFlags::GRAPHICS,
+            wgt::Features::EXPERIMENTAL_MESH_SHADER,
+        );
+        assert_eq!(
+            stages,
+            vk::PipelineStageFlags::VERTEX_SHADER
+                | vk::PipelineStageFlags::FRAGMENT_SHADER
+                | vk::PipelineStageFlags::TASK_SHADER_EXT
+                | vk::PipelineStageFlags::MESH_SHADER_EXT
+        );
+        assert_eq!(access, vk::AccessFlags::UNIFORM_READ);
+
+        let (stages, access) = map_buffer_usage_to_barrier(
+            usage,
+            vk::QueueFlags::COMPUTE,
+            wgt::Features::EXPERIMENTAL_MESH_SHADER,
+        );
+        assert_eq!(stages, vk::PipelineStageFlags::COMPUTE_SHADER);
+        assert_eq!(access, vk::AccessFlags::UNIFORM_READ);
     }
 
     #[test]
@@ -1368,6 +1387,24 @@ mod tests {
                 | vk::AccessFlags::COLOR_ATTACHMENT_READ
                 | vk::AccessFlags::COLOR_ATTACHMENT_WRITE
         );
+    }
+
+    #[test]
+    fn non_access_texture_usages_produce_empty_barrier() {
+        for usage in [
+            wgt::TextureUses::UNINITIALIZED,
+            wgt::TextureUses::PRESENT,
+            wgt::TextureUses::TRANSIENT,
+        ] {
+            let (stages, access) = map_texture_usage_to_barrier(
+                usage,
+                vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE,
+                false,
+                wgt::Features::empty(),
+            );
+            assert_eq!(stages, vk::PipelineStageFlags::empty());
+            assert_eq!(access, vk::AccessFlags::empty());
+        }
     }
 
     #[test]

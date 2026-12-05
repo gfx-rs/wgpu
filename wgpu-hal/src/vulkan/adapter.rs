@@ -243,6 +243,9 @@ pub struct PhysicalDeviceFeatures {
     vulkan_memory_model: Option<vk::PhysicalDeviceVulkanMemoryModelFeaturesKHR<'static>>,
 
     shader_draw_parameters: Option<vk::PhysicalDeviceShaderDrawParametersFeatures<'static>>,
+
+    shader_demote_to_helper_invocation:
+        Option<vk::PhysicalDeviceShaderDemoteToHelperInvocationFeatures<'static>>,
 }
 
 impl PhysicalDeviceFeatures {
@@ -335,6 +338,9 @@ impl PhysicalDeviceFeatures {
             info = info.push_next(feature);
         }
         if let Some(ref mut feature) = self.shader_draw_parameters {
+            info = info.push_next(feature);
+        }
+        if let Some(ref mut feature) = self.shader_demote_to_helper_invocation {
             info = info.push_next(feature);
         }
         info
@@ -439,7 +445,9 @@ impl PhysicalDeviceFeatures {
                     downlevel_flags.contains(wgt::DownlevelFlags::FRAGMENT_WRITABLE_STORAGE),
                 )
                 //.shader_image_gather_extended(
-                //.shader_storage_image_extended_formats(
+                .shader_storage_image_extended_formats(
+                    private_caps.shader_storage_image_extended_formats,
+                )
                 .shader_uniform_buffer_array_dynamic_indexing(
                     requested_features.contains(wgt::Features::BUFFER_BINDING_ARRAY),
                 )
@@ -450,15 +458,18 @@ impl PhysicalDeviceFeatures {
                 .shader_sampled_image_array_dynamic_indexing(
                     requested_features.contains(wgt::Features::TEXTURE_BINDING_ARRAY),
                 )
-                .shader_storage_buffer_array_dynamic_indexing(requested_features.contains(
+                .shader_storage_image_array_dynamic_indexing(requested_features.contains(
                     wgt::Features::TEXTURE_BINDING_ARRAY
                         | wgt::Features::STORAGE_RESOURCE_BINDING_ARRAY,
                 ))
-                //.shader_storage_image_array_dynamic_indexing(
                 .shader_clip_distance(requested_features.contains(wgt::Features::CLIP_DISTANCES))
                 //.shader_cull_distance(requested_features.contains(wgt::Features::SHADER_CULL_DISTANCE))
                 .shader_float64(requested_features.contains(wgt::Features::SHADER_F64))
-                .shader_int64(requested_features.contains(wgt::Features::SHADER_INT64))
+                .shader_int64(
+                    requested_features.intersects(
+                        wgt::Features::SHADER_INT64 | wgt::Features::TEXTURE_INT64_ATOMIC,
+                    ),
+                )
                 .shader_int16(requested_features.contains(wgt::Features::SHADER_I16))
                 //.shader_resource_residency(requested_features.contains(wgt::Features::SHADER_RESOURCE_RESIDENCY))
                 .geometry_shader(requested_features.contains(wgt::Features::PRIMITIVE_INDEX))
@@ -527,10 +538,15 @@ impl PhysicalDeviceFeatures {
             } else {
                 None
             },
-            astc_hdr: if enabled_extensions.contains(&ext::texture_compression_astc_hdr::NAME) {
+            astc_hdr: if device_api_version >= vk::API_VERSION_1_3
+                || enabled_extensions.contains(&ext::texture_compression_astc_hdr::NAME)
+            {
                 Some(
                     vk::PhysicalDeviceTextureCompressionASTCHDRFeaturesEXT::default()
-                        .texture_compression_astc_hdr(true),
+                        .texture_compression_astc_hdr(
+                            requested_features
+                                .contains(wgt::Features::TEXTURE_COMPRESSION_ASTC_HDR),
+                        ),
                 )
             } else {
                 None
@@ -767,6 +783,18 @@ impl PhysicalDeviceFeatures {
             } else {
                 None
             },
+            shader_demote_to_helper_invocation: if device_api_version >= vk::API_VERSION_1_3
+                || enabled_extensions.contains(&ext::shader_demote_to_helper_invocation::NAME)
+            {
+                Some(
+                    vk::PhysicalDeviceShaderDemoteToHelperInvocationFeatures::default()
+                        .shader_demote_to_helper_invocation(
+                            private_caps.shader_demote_to_helper_invocation,
+                        ),
+                )
+            } else {
+                None
+            },
         }
     }
 
@@ -911,12 +939,18 @@ impl PhysicalDeviceFeatures {
         }
 
         if let Some(ref shader_image_atomic_int64) = self.shader_image_atomic_int64 {
+            let r64_atomic = supports_format(
+                instance,
+                phd,
+                vk::Format::R64_UINT,
+                vk::ImageTiling::OPTIMAL,
+                vk::FormatFeatureFlags::STORAGE_IMAGE_ATOMIC,
+            );
             features.set(
                 F::TEXTURE_INT64_ATOMIC,
-                shader_image_atomic_int64
-                    .shader_image_int64_atomics(true)
-                    .shader_image_int64_atomics
-                    != 0,
+                self.core.shader_int64 != 0
+                    && shader_image_atomic_int64.shader_image_int64_atomics != 0
+                    && r64_atomic,
             );
         }
 
@@ -961,14 +995,19 @@ impl PhysicalDeviceFeatures {
             // As such, we enable all features as a whole, rather individually.
             let supports_descriptor_indexing =
                 // Sampled Images
-                descriptor_indexing.shader_sampled_image_array_non_uniform_indexing != 0
+                self.core.shader_sampled_image_array_dynamic_indexing != 0
+                    && descriptor_indexing.shader_sampled_image_array_non_uniform_indexing != 0
                     && descriptor_indexing.descriptor_binding_sampled_image_update_after_bind != 0
                     // Storage Images
+                    && self.core.shader_storage_image_array_dynamic_indexing != 0
                     && descriptor_indexing.shader_storage_image_array_non_uniform_indexing != 0
                     && descriptor_indexing.descriptor_binding_storage_image_update_after_bind != 0
                     // Storage Buffers
+                    && self.core.shader_storage_buffer_array_dynamic_indexing != 0
                     && descriptor_indexing.shader_storage_buffer_array_non_uniform_indexing != 0
-                    && descriptor_indexing.descriptor_binding_storage_buffer_update_after_bind != 0;
+                    && descriptor_indexing.descriptor_binding_storage_buffer_update_after_bind != 0
+                    // Uniform Buffers
+                    && self.core.shader_uniform_buffer_array_dynamic_indexing != 0;
 
             let descriptor_indexing_features = F::BUFFER_BINDING_ARRAY
                 | F::TEXTURE_BINDING_ARRAY
@@ -1481,6 +1520,10 @@ impl PhysicalDeviceProperties {
                 extensions.push(khr::shader_integer_dot_product::NAME);
             }
 
+            if self.supports_extension(ext::shader_demote_to_helper_invocation::NAME) {
+                extensions.push(ext::shader_demote_to_helper_invocation::NAME);
+            }
+
             // Optional `VK_KHR_dynamic_rendering`.
             // Depends on:
             // - `VK_KHR_get_physical_device_properties2` or Vulkan 1.1, and `VK_KHR_depth_stencil_resolve`
@@ -1512,6 +1555,10 @@ impl PhysicalDeviceProperties {
             // Require `VK_KHR_shader_non_semantic_info` if the associated feature was requested
             if requested_features.contains(wgt::Features::DEBUG_PRINTF) {
                 extensions.push(khr::shader_non_semantic_info::NAME);
+            }
+
+            if requested_features.contains(wgt::Features::TEXTURE_COMPRESSION_ASTC_HDR) {
+                extensions.push(ext::texture_compression_astc_hdr::NAME);
             }
         }
 
@@ -1612,11 +1659,6 @@ impl PhysicalDeviceProperties {
         // Require `VK_KHR_portability_subset` on macOS/iOS
         #[cfg(target_vendor = "apple")]
         extensions.push(khr::portability_subset::NAME);
-
-        // Require `VK_EXT_texture_compression_astc_hdr` if the associated feature was requested
-        if requested_features.contains(wgt::Features::TEXTURE_COMPRESSION_ASTC_HDR) {
-            extensions.push(ext::texture_compression_astc_hdr::NAME);
-        }
 
         // Require `VK_KHR_shader_atomic_int64` if the associated feature was requested
         if requested_features.intersects(
@@ -2269,16 +2311,19 @@ impl super::InstanceShared {
                 features2 = features2.push_next(next);
             }
 
-            if capabilities.supports_extension(ext::descriptor_indexing::NAME) {
+            if capabilities.device_api_version >= vk::API_VERSION_1_2
+                || capabilities.supports_extension(ext::descriptor_indexing::NAME)
+            {
                 let next = features
                     .descriptor_indexing
                     .insert(vk::PhysicalDeviceDescriptorIndexingFeaturesEXT::default());
                 features2 = features2.push_next(next);
             }
 
-            // `VK_KHR_timeline_semaphore` is promoted to 1.2, but has no
-            // changes, so we can keep using the extension unconditionally.
-            if capabilities.supports_extension(khr::timeline_semaphore::NAME) {
+            // `VK_KHR_timeline_semaphore` is promoted to 1.2
+            if capabilities.device_api_version >= vk::API_VERSION_1_2
+                || capabilities.supports_extension(khr::timeline_semaphore::NAME)
+            {
                 let next = features
                     .timeline_semaphore
                     .insert(vk::PhysicalDeviceTimelineSemaphoreFeaturesKHR::default());
@@ -2308,7 +2353,9 @@ impl super::InstanceShared {
                     .insert(vk::PhysicalDeviceShaderAtomicFloatFeaturesEXT::default());
                 features2 = features2.push_next(next);
             }
-            if capabilities.supports_extension(ext::image_robustness::NAME) {
+            if capabilities.device_api_version >= vk::API_VERSION_1_3
+                || capabilities.supports_extension(ext::image_robustness::NAME)
+            {
                 let next = features
                     .image_robustness
                     .insert(vk::PhysicalDeviceImageRobustnessFeaturesEXT::default());
@@ -2320,7 +2367,9 @@ impl super::InstanceShared {
                     .insert(vk::PhysicalDeviceRobustness2FeaturesEXT::default());
                 features2 = features2.push_next(next);
             }
-            if capabilities.supports_extension(ext::texture_compression_astc_hdr::NAME) {
+            if capabilities.device_api_version >= vk::API_VERSION_1_3
+                || capabilities.supports_extension(ext::texture_compression_astc_hdr::NAME)
+            {
                 let next = features
                     .astc_hdr
                     .insert(vk::PhysicalDeviceTextureCompressionASTCHDRFeaturesEXT::default());
@@ -2337,7 +2386,9 @@ impl super::InstanceShared {
                 features2 = features2.push_next(next);
             }
 
-            if capabilities.supports_extension(khr::_16bit_storage::NAME) {
+            if capabilities.device_api_version >= vk::API_VERSION_1_1
+                || capabilities.supports_extension(khr::_16bit_storage::NAME)
+            {
                 let next = features
                     ._16bit_storage
                     .insert(vk::PhysicalDevice16BitStorageFeaturesKHR::default());
@@ -2415,6 +2466,15 @@ impl super::InstanceShared {
                 let next = features
                     .shader_integer_dot_product
                     .insert(vk::PhysicalDeviceShaderIntegerDotProductFeatures::default());
+                features2 = features2.push_next(next);
+            }
+
+            if capabilities.device_api_version >= vk::API_VERSION_1_3
+                || capabilities.supports_extension(ext::shader_demote_to_helper_invocation::NAME)
+            {
+                let next = features
+                    .shader_demote_to_helper_invocation
+                    .insert(vk::PhysicalDeviceShaderDemoteToHelperInvocationFeatures::default());
                 features2 = features2.push_next(next);
             }
 
@@ -2654,12 +2714,9 @@ impl super::Instance {
             timeline_semaphores: phd_capabilities.properties.vendor_id != db::verisilicon::VENDOR
                 && !phd_capabilities.is_driver(vk::DriverId::IMAGINATION_PROPRIETARY)
                 && !workarounds.contains(super::Workarounds::DISABLE_TIMELINE_SEMAPHORES)
-                && match phd_features.timeline_semaphore {
-                    Some(features) => features.timeline_semaphore == vk::TRUE,
-                    None => phd_features
-                        .timeline_semaphore
-                        .is_some_and(|ext| ext.timeline_semaphore != 0),
-                },
+                && phd_features
+                    .timeline_semaphore
+                    .is_some_and(|ext| ext.timeline_semaphore != 0),
             texture_d24: supports_format(
                 &self.shared.raw,
                 phd,
@@ -2691,11 +2748,8 @@ impl super::Instance {
             //TODO: make configurable
             robust_buffer_access: phd_features.core.robust_buffer_access != 0,
             robust_image_access: phd_features
-                .robustness2
-                .is_some_and(|f| f.robust_image_access2 != 0)
-                || phd_features
-                    .image_robustness
-                    .is_some_and(|ext| ext.robust_image_access != 0),
+                .image_robustness
+                .is_some_and(|ext| ext.robust_image_access != 0),
             robust_buffer_access2: has_robust_buffer_access2,
             robust_image_access2: phd_features
                 .robustness2
@@ -2736,6 +2790,13 @@ impl super::Instance {
                 || phd_capabilities.supports_extension(ext::load_store_op_none::NAME),
             incremental_present: phd_capabilities
                 .supports_extension(khr::incremental_present::NAME),
+            shader_storage_image_extended_formats: phd_features
+                .core
+                .shader_storage_image_extended_formats
+                != 0,
+            shader_demote_to_helper_invocation: phd_features
+                .shader_demote_to_helper_invocation
+                .is_some_and(|ext| ext.shader_demote_to_helper_invocation != 0),
         };
         let capabilities = crate::Capabilities {
             limits: phd_capabilities.to_wgpu_limits(),
@@ -3000,8 +3061,15 @@ impl super::Adapter {
                 spv::Capability::Image1D,
                 spv::Capability::ImageQuery,
                 spv::Capability::DerivativeControl,
-                spv::Capability::StorageImageExtendedFormats,
             ];
+
+            if self.private_caps.shader_storage_image_extended_formats {
+                capabilities.push(spv::Capability::StorageImageExtendedFormats);
+            }
+
+            if self.private_caps.shader_demote_to_helper_invocation {
+                capabilities.push(spv::Capability::DemoteToHelperInvocation);
+            }
 
             if self
                 .downlevel_flags
@@ -3035,12 +3103,37 @@ impl super::Adapter {
                 capabilities.push(spv::Capability::GroupNonUniformQuad);
             }
 
-            if features.intersects(
-                wgt::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING
-                    | wgt::Features::STORAGE_TEXTURE_ARRAY_NON_UNIFORM_INDEXING
-                    | wgt::Features::UNIFORM_BUFFER_BINDING_ARRAYS,
+            if features.contains(wgt::Features::BUFFER_BINDING_ARRAY) {
+                capabilities.push(spv::Capability::UniformBufferArrayDynamicIndexing);
+            }
+            if features.contains(
+                wgt::Features::BUFFER_BINDING_ARRAY | wgt::Features::STORAGE_RESOURCE_BINDING_ARRAY,
+            ) {
+                capabilities.push(spv::Capability::StorageBufferArrayDynamicIndexing);
+            }
+            if features.contains(wgt::Features::TEXTURE_BINDING_ARRAY) {
+                capabilities.push(spv::Capability::SampledImageArrayDynamicIndexing);
+            }
+            if features.contains(
+                wgt::Features::TEXTURE_BINDING_ARRAY
+                    | wgt::Features::STORAGE_RESOURCE_BINDING_ARRAY,
+            ) {
+                capabilities.push(spv::Capability::StorageImageArrayDynamicIndexing);
+            }
+            if features.contains(
+                wgt::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING,
             ) {
                 capabilities.push(spv::Capability::ShaderNonUniform);
+                capabilities.push(spv::Capability::SampledImageArrayNonUniformIndexing);
+                capabilities.push(spv::Capability::StorageBufferArrayNonUniformIndexing);
+            }
+            if features.contains(wgt::Features::STORAGE_TEXTURE_ARRAY_NON_UNIFORM_INDEXING) {
+                capabilities.push(spv::Capability::ShaderNonUniform);
+                capabilities.push(spv::Capability::StorageImageArrayNonUniformIndexing);
+            }
+            if features.contains(wgt::Features::UNIFORM_BUFFER_BINDING_ARRAYS) {
+                capabilities.push(spv::Capability::ShaderNonUniform);
+                capabilities.push(spv::Capability::UniformBufferArrayNonUniformIndexing);
             }
             if features.contains(wgt::Features::BGRA8UNORM_STORAGE) {
                 capabilities.push(spv::Capability::StorageImageWriteWithoutFormat);
@@ -3050,7 +3143,9 @@ impl super::Adapter {
                 capabilities.push(spv::Capability::RayQueryKHR);
             }
 
-            if features.contains(wgt::Features::SHADER_INT64) {
+            if features
+                .intersects(wgt::Features::SHADER_INT64 | wgt::Features::TEXTURE_INT64_ATOMIC)
+            {
                 capabilities.push(spv::Capability::Int64);
             }
 
@@ -3181,7 +3276,9 @@ impl super::Adapter {
                     } else {
                         naga::proc::BoundsCheckPolicy::Restrict
                     },
-                    image_load: if self.private_caps.robust_image_access {
+                    image_load: if self.private_caps.robust_image_access
+                        || self.private_caps.robust_image_access2
+                    {
                         naga::proc::BoundsCheckPolicy::Unchecked
                     } else {
                         naga::proc::BoundsCheckPolicy::Restrict
@@ -3220,18 +3317,28 @@ impl super::Adapter {
             unsafe { raw_device.get_device_queue(family_index, queue_index) }
         };
 
+        let mut pipeline_cache_validation_key =
+            self.phd_capabilities.properties.pipeline_cache_uuid;
         let driver_version = self
             .phd_capabilities
             .properties
             .driver_version
             .to_be_bytes();
-        #[rustfmt::skip]
-        let pipeline_cache_validation_key = [
-            driver_version[0], driver_version[1], driver_version[2], driver_version[3],
-            0, 0, 0, 0,
-            0, 0, 0, 0,
-            0, 0, 0, 0,
-        ];
+        for (dst, src) in pipeline_cache_validation_key[..4]
+            .iter_mut()
+            .zip(driver_version)
+        {
+            *dst ^= src;
+        }
+        if let Some(driver) = self.phd_capabilities.driver {
+            let driver_id = driver.driver_id.as_raw().to_be_bytes();
+            for (dst, src) in pipeline_cache_validation_key[4..8]
+                .iter_mut()
+                .zip(driver_id)
+            {
+                *dst ^= src;
+            }
+        }
 
         let drop_guard = crate::DropGuard::from_option(drop_callback);
 
@@ -3502,14 +3609,23 @@ impl crate::Adapter for super::Adapter {
         let format_aspect = crate::FormatAspects::from(format);
         let limits = self.phd_capabilities.properties.limits;
 
-        let sample_flags = if format_aspect.contains(crate::FormatAspects::DEPTH) {
-            limits
-                .framebuffer_depth_sample_counts
-                .min(limits.sampled_image_depth_sample_counts)
-        } else if format_aspect.contains(crate::FormatAspects::STENCIL) {
-            limits
-                .framebuffer_stencil_sample_counts
-                .min(limits.sampled_image_stencil_sample_counts)
+        let sample_flags = if format_aspect
+            .intersects(crate::FormatAspects::DEPTH | crate::FormatAspects::STENCIL)
+        {
+            let mut counts = vk::SampleCountFlags::TYPE_1
+                | vk::SampleCountFlags::TYPE_2
+                | vk::SampleCountFlags::TYPE_4
+                | vk::SampleCountFlags::TYPE_8
+                | vk::SampleCountFlags::TYPE_16;
+            if format_aspect.contains(crate::FormatAspects::DEPTH) {
+                counts &= limits.framebuffer_depth_sample_counts
+                    & limits.sampled_image_depth_sample_counts;
+            }
+            if format_aspect.contains(crate::FormatAspects::STENCIL) {
+                counts &= limits.framebuffer_stencil_sample_counts
+                    & limits.sampled_image_stencil_sample_counts;
+            }
+            counts
         } else {
             let first_aspect = format_aspect
                 .iter()
@@ -3522,11 +3638,13 @@ impl crate::Adapter for super::Adapter {
             assert_ne!(first_aspect, wgt::TextureAspect::StencilOnly);
 
             match format.sample_type(Some(first_aspect), None).unwrap() {
-                wgt::TextureSampleType::Float { .. } => limits
-                    .framebuffer_color_sample_counts
-                    .min(limits.sampled_image_color_sample_counts),
+                wgt::TextureSampleType::Float { .. } => {
+                    limits.framebuffer_color_sample_counts
+                        & limits.sampled_image_color_sample_counts
+                }
                 wgt::TextureSampleType::Sint | wgt::TextureSampleType::Uint => {
-                    limits.sampled_image_integer_sample_counts
+                    limits.framebuffer_color_sample_counts
+                        & limits.sampled_image_integer_sample_counts
                 }
                 _ => unreachable!(),
             }
