@@ -1395,7 +1395,7 @@ impl crate::Surface for Surface {
                         target_os = "macos",
                         target_env = "ohos"
                     )) || cfg!(windows)
-                        || self.wsi.kind == WindowKind::AngleX11
+                        || matches!(self.wsi.kind, WindowKind::AngleX11 | WindowKind::Wayland)
                     {
                         khronos_egl::BACK_BUFFER
                     } else {
