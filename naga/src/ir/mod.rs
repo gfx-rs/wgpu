@@ -2052,7 +2052,6 @@ pub enum RayQueryFunction {
         /// [`AccelerationStructure`]: TypeInner::AccelerationStructure
         acceleration_structure: Handle<Expression>,
 
-        #[allow(rustdoc::private_intra_doc_links)]
         /// A struct of detailed parameters for the ray query.
         ///
         /// This expression should have the struct type given in
@@ -2845,7 +2844,6 @@ pub enum MeshOutputTopology {
 #[cfg_attr(feature = "serialize", derive(Serialize))]
 #[cfg_attr(feature = "deserialize", derive(Deserialize))]
 #[cfg_attr(feature = "arbitrary", derive(Arbitrary))]
-#[allow(dead_code)]
 pub struct MeshStageInfo {
     /// The type of primitive outputted.
     pub topology: MeshOutputTopology,
@@ -2880,7 +2878,6 @@ pub enum RayPipelineFunction {
         /// [`AccelerationStructure`]: TypeInner::AccelerationStructure
         acceleration_structure: Handle<Expression>,
 
-        #[allow(rustdoc::private_intra_doc_links)]
         /// A struct of detailed parameters for the ray query.
         ///
         /// This expression should have the struct type given in
@@ -2933,7 +2930,6 @@ pub enum HitObjectFunction {
         /// [`AccelerationStructure`]: TypeInner::AccelerationStructure
         acceleration_structure: Handle<Expression>,
 
-        #[allow(rustdoc::private_intra_doc_links)]
         /// A struct of detailed parameters for the ray.
         ///
         /// This expression should have the struct type given in
@@ -2950,7 +2946,6 @@ pub enum HitObjectFunction {
     /// The `cull_mask` of the descriptor is ignored, and the miss index is
     /// always zero.
     RecordMiss {
-        #[allow(rustdoc::private_intra_doc_links)]
         /// A struct of detailed parameters describing the recorded ray.
         ///
         /// This expression should have the struct type given in
@@ -3058,7 +3053,6 @@ pub enum HitObjectQuery {
     /// [`Bool`]: ScalarKind::Bool
     IsMiss,
 
-    #[allow(rustdoc::private_intra_doc_links)]
     /// The intersection recorded in the hit object.
     ///
     /// Returns a [`SpecialTypes::ray_intersection`] struct. For a miss or an

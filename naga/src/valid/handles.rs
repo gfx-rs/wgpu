@@ -492,7 +492,10 @@ impl super::Validator {
         Ok(max_type)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each kind of handle is checked against its own arena"
+    )]
     fn validate_expression_handles(
         (handle, expression): (Handle<crate::Expression>, &crate::Expression),
         constants: &Arena<crate::Constant>,
