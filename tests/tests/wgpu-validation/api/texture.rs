@@ -939,6 +939,36 @@ fn encode_texture_to_texture(
     encoder.finish()
 }
 
+#[test]
+fn empty_copy_within_same_3d_texture() {
+    let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: extent(1, 1, 2),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D3,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+
+    let source = texture.as_image_copy();
+    let destination = wgpu::TexelCopyTextureInfo {
+        origin: wgpu::Origin3d {
+            z: 1,
+            ..wgpu::Origin3d::ZERO
+        },
+        ..source
+    };
+    fail(
+        &device,
+        || encode_texture_to_texture(&device, source, destination, extent(1, 1, 0)),
+        Some("Copy source and destination share a subresource of the same texture"),
+    );
+}
+
 /// Ensures that copies between a plane of a multi-planar texture and a texture of the
 /// plane's format, between matching planes, and between whole multi-planar textures of
 /// the same format pass validation.
