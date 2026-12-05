@@ -913,6 +913,8 @@ impl Buffer {
     ///
     /// - `vk_buffer`'s memory must be managed by the caller
     /// - Externally imported buffers can't be mapped by `wgpu`
+    /// - If `vk_buffer` is used for an indirect trace rays call, it must have been created with
+    ///   `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`.
     pub unsafe fn from_raw(vk_buffer: vk::Buffer) -> Self {
         Self {
             raw: vk_buffer,
@@ -925,6 +927,8 @@ impl Buffer {
     /// - wgpu-hal will NOT call `vkDestroyBuffer`; the caller remains responsible for the buffer handle's destruction.
     ///   The `drop_callback` runs when the `Buffer` drops and may be used to release caller-side bookkeeping.
     /// - Externally imported buffers can't be mapped by `wgpu`.
+    /// - If `vk_buffer` is used for an indirect trace rays call, it must have been created with
+    ///   `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`.
     pub unsafe fn from_raw_externally_owned(
         vk_buffer: vk::Buffer,
         drop_callback: crate::DropCallback,
@@ -939,6 +943,8 @@ impl Buffer {
     /// - We will use this buffer and the buffer's backing memory range as if we have exclusive ownership over it, until the wgpu resource is dropped and the wgpu-hal object is cleaned up
     /// - Externally imported buffers can't be mapped by `wgpu`
     /// - `offset` and `size` must be valid with the allocation of `memory`
+    /// - If `vk_buffer` is used for an indirect trace rays call, it must have been created with
+    ///   `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`.
     pub unsafe fn from_raw_managed(
         vk_buffer: vk::Buffer,
         memory: vk::DeviceMemory,

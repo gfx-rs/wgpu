@@ -19,3 +19,4 @@ mod ray_tracing_pipeline;
 mod render_bundle;
 mod render_pipeline;
 mod texture;
+mod trace_rays_indirect;
