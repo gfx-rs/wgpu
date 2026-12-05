@@ -42,6 +42,12 @@ Bottom level categories:
 
 ## Unreleased
 
+### Bug Fixes
+
+#### naga
+
+- Naga no longer allows derivative operations (`dpdx`, `fwidth` and their variants) on `f64`, which produced invalid SPIR-V. By @cdeil in [#TODO](https://github.com/gfx-rs/wgpu/pull/TODO).
+
 ## v31.0.1 (2026-12-04)
 
 ### Bug Fixes
