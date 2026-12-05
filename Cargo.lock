@@ -800,7 +800,7 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "cts_runner"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "deno_console",
  "deno_core",
@@ -1778,7 +1778,7 @@ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
 name = "hlsl-snapshots"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "anyhow",
  "nanoserde",
@@ -2231,7 +2231,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
 name = "lock-analyzer"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "anyhow",
  "ron",
@@ -2345,7 +2345,7 @@ checksum = "add0ac067452ff1aca8c5002111bd6b1c895baee6e45fcbc44e0193aea17be56"
 
 [[package]]
 name = "naga"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "arbitrary",
  "arrayvec",
@@ -2383,7 +2383,7 @@ dependencies = [
 
 [[package]]
 name = "naga-cli"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "anyhow",
  "argh",
@@ -2396,7 +2396,7 @@ dependencies = [
 
 [[package]]
 name = "naga-fuzz"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "arbitrary",
  "cfg_aliases",
@@ -2406,7 +2406,7 @@ dependencies = [
 
 [[package]]
 name = "naga-test"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "bitflags 2.13.2",
  "naga",
@@ -2418,7 +2418,7 @@ dependencies = [
 
 [[package]]
 name = "naga-types"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "arbitrary",
  "bytemuck",
@@ -3086,7 +3086,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "player"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "bytemuck",
  "env_logger",
@@ -4656,7 +4656,7 @@ dependencies = [
 
 [[package]]
 name = "wgpu"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "arrayvec",
  "bitflags 2.13.2",
@@ -4684,7 +4684,7 @@ dependencies = [
 
 [[package]]
 name = "wgpu-benchmark"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "anyhow",
  "bincode 2.0.1",
@@ -4726,7 +4726,7 @@ dependencies = [
 
 [[package]]
 name = "wgpu-core"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "arrayvec",
  "bit-set 0.11.1",
@@ -4764,42 +4764,42 @@ dependencies = [
 
 [[package]]
 name = "wgpu-core-deps-apple"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "wgpu-hal",
 ]
 
 [[package]]
 name = "wgpu-core-deps-emscripten"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "wgpu-hal",
 ]
 
 [[package]]
 name = "wgpu-core-deps-linux-android-bsd"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "wgpu-hal",
 ]
 
 [[package]]
 name = "wgpu-core-deps-wasm"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "wgpu-hal",
 ]
 
 [[package]]
 name = "wgpu-core-deps-windows"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "wgpu-hal",
 ]
 
 [[package]]
 name = "wgpu-core-remote"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "raw-window-handle",
  "serde",
@@ -4812,7 +4812,7 @@ dependencies = [
 
 [[package]]
 name = "wgpu-core-remote-types"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "bitflags 2.13.2",
  "hashbrown 0.17.2",
@@ -4868,7 +4868,7 @@ dependencies = [
 
 [[package]]
 name = "wgpu-examples"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "bytemuck",
  "cfg-if",
@@ -4898,7 +4898,7 @@ dependencies = [
 
 [[package]]
 name = "wgpu-hal"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "android_system_properties",
  "arrayvec",
@@ -4957,7 +4957,7 @@ dependencies = [
 
 [[package]]
 name = "wgpu-info"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
@@ -4973,7 +4973,7 @@ dependencies = [
 
 [[package]]
 name = "wgpu-naga-bridge"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "naga",
  "wgpu-types",
@@ -4981,7 +4981,7 @@ dependencies = [
 
 [[package]]
 name = "wgpu-sync"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "cfg-if",
  "lock_api",
@@ -4993,7 +4993,7 @@ dependencies = [
 
 [[package]]
 name = "wgpu-test"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "anyhow",
  "approx",
@@ -5042,7 +5042,7 @@ dependencies = [
 
 [[package]]
 name = "wgpu-types"
-version = "31.0.0"
+version = "31.0.1"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",

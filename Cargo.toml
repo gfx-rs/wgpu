@@ -77,7 +77,7 @@ keywords = ["graphics"]
 license = "MIT OR Apache-2.0"
 homepage = "https://wgpu.rs/"
 repository = "https://github.com/gfx-rs/wgpu"
-version = "31.0.0"
+version = "31.0.1"
 
 [workspace.dependencies]
 naga = { version = "31.0.0", path = "./naga" }
