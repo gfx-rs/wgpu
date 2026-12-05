@@ -218,27 +218,23 @@ impl<W: Write> Writer<W> {
                     Attribute::WorkGroupSize(ep.workgroup_size),
                 ],
                 ShaderStage::Mesh => {
-                    let mesh_output_name = module.global_variables
-                        [ep.mesh_info.as_ref().unwrap().output_variable]
-                        .name
-                        .clone()
-                        .unwrap();
+                    let output_variable = ep.mesh_info.as_ref().unwrap().output_variable;
+                    let mesh_output_name =
+                        self.names[&NameKey::GlobalVariable(output_variable)].clone();
                     let mut mesh_attrs = vec![
                         Attribute::MeshStage(mesh_output_name),
                         Attribute::WorkGroupSize(ep.workgroup_size),
                     ];
                     if let Some(task_payload) = ep.task_payload {
                         let payload_name =
-                            module.global_variables[task_payload].name.clone().unwrap();
+                            self.names[&NameKey::GlobalVariable(task_payload)].clone();
                         mesh_attrs.push(Attribute::TaskPayload(payload_name));
                     }
                     mesh_attrs
                 }
                 ShaderStage::Task => {
-                    let payload_name = module.global_variables[ep.task_payload.unwrap()]
-                        .name
-                        .clone()
-                        .unwrap();
+                    let task_payload = ep.task_payload.unwrap();
+                    let payload_name = self.names[&NameKey::GlobalVariable(task_payload)].clone();
                     vec![
                         Attribute::Stage(ShaderStage::Task),
                         Attribute::TaskPayload(payload_name),
@@ -247,10 +243,9 @@ impl<W: Write> Writer<W> {
                 }
                 ShaderStage::RayGeneration => vec![Attribute::Stage(ShaderStage::RayGeneration)],
                 ShaderStage::AnyHit | ShaderStage::ClosestHit | ShaderStage::Miss => {
-                    let payload_name = module.global_variables[ep.incoming_ray_payload.unwrap()]
-                        .name
-                        .clone()
-                        .unwrap();
+                    let incoming_payload = ep.incoming_ray_payload.unwrap();
+                    let payload_name =
+                        self.names[&NameKey::GlobalVariable(incoming_payload)].clone();
                     vec![
                         Attribute::Stage(ep.stage),
                         Attribute::IncomingRayPayload(payload_name),
@@ -2355,6 +2350,83 @@ fn map_binding_to_attribute(binding: &crate::Binding) -> Vec<Attribute> {
                 attrs.push(Attribute::PerPrimitive);
             }
             attrs
+        }
+    }
+}
+
+#[cfg(all(test, feature = "wgsl-in"))]
+mod tests {
+    use crate::{
+        back::wgsl::{write_string, WriterFlags},
+        front::wgsl::parse_str,
+        valid::{Capabilities, ValidationFlags, Validator},
+        AddressSpace,
+    };
+
+    #[test]
+    fn entry_point_attributes_use_generated_global_names() {
+        let named_module = parse_str(
+            r#"
+enable wgpu_mesh_shader;
+enable wgpu_ray_tracing_pipeline;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+}
+
+struct PrimitiveOutput {
+    @builtin(triangle_indices) indices: vec3<u32>,
+}
+
+struct MeshOutput {
+    @builtin(vertices) vertices: array<VertexOutput, 3>,
+    @builtin(primitives) primitives: array<PrimitiveOutput, 1>,
+    @builtin(vertex_count) vertex_count: u32,
+    @builtin(primitive_count) primitive_count: u32,
+}
+
+var<workgroup> mesh_output0: MeshOutput;
+var<task_payload> task_payload0: u32;
+var<incoming_ray_payload> incoming_payload0: u32;
+
+@task @payload(task_payload0) @workgroup_size(1)
+fn task_main() -> @builtin(mesh_task_size) vec3<u32> {
+    return vec3(1u, 1u, 1u);
+}
+
+@mesh(mesh_output0) @payload(task_payload0) @workgroup_size(1)
+fn mesh_main() {}
+
+@miss @incoming_payload(incoming_payload0)
+fn miss_main() {}
+"#,
+        )
+        .unwrap();
+
+        let mut unnamed_module = named_module.clone();
+        for (_, global) in unnamed_module.global_variables.iter_mut() {
+            global.name = None;
+        }
+
+        let mut validator = Validator::new(
+            ValidationFlags::all(),
+            Capabilities::MESH_SHADER | Capabilities::RAY_TRACING_PIPELINE,
+        );
+        for module in [&named_module, &unnamed_module] {
+            let info = validator.validate(module).unwrap();
+            let output = write_string(module, &info, WriterFlags::empty()).unwrap();
+            let reparsed = parse_str(&output).unwrap();
+            validator.validate(&reparsed).unwrap();
+
+            let [task, mesh, miss] = reparsed.entry_points.as_slice() else {
+                panic!("expected task, mesh, and miss entry points");
+            };
+            assert_eq!(mesh.task_payload, task.task_payload);
+            let incoming_payload = miss.incoming_ray_payload.unwrap();
+            assert_eq!(
+                reparsed.global_variables[incoming_payload].space,
+                AddressSpace::IncomingRayPayload,
+            );
         }
     }
 }
