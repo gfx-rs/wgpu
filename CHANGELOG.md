@@ -42,6 +42,12 @@ Bottom level categories:
 
 ## Unreleased
 
+### Added/New Features
+
+#### naga
+
+- The SPIR-V frontend supports `OpCopyLogical`, which glslang, shaderc and Slang emit for SPIR-V 1.4 and later when copying a struct out of a buffer. By @cdeil in [#TODO](https://github.com/gfx-rs/wgpu/pull/TODO).
+
 ## v31.0.1 (2026-12-04)
 
 ### Bug Fixes
