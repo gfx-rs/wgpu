@@ -1035,23 +1035,30 @@ impl<'a> Context<'a> {
                     var.expr
                 }
                 ExprPos::AccessBase { constant_index } => {
-                    // If the index isn't constant all accesses backed by a constant base need
-                    // to be done through a proxy local variable, since constants have a non
-                    // pointer type which is required for dynamic indexing
                     if !constant_index {
                         if let Some((constant, ty)) = var.constant {
-                            let init = self
-                                .add_expression(Expression::Constant(constant), Span::default())?;
-                            let local = self.locals.append(
-                                LocalVariable {
-                                    name: None,
-                                    ty,
-                                    init: Some(init),
-                                },
-                                Span::default(),
-                            );
-
-                            self.add_expression(Expression::LocalVariable(local), Span::default())?
+                            // Array values support dynamic indexing directly. Preserve the
+                            // existing proxy for other composites, notably matrices.
+                            if matches!(self.module.types[ty].inner, TypeInner::Array { .. }) {
+                                var.expr
+                            } else {
+                                let init = self.add_expression(
+                                    Expression::Constant(constant),
+                                    Span::default(),
+                                )?;
+                                let local = self.locals.append(
+                                    LocalVariable {
+                                        name: None,
+                                        ty,
+                                        init: Some(init),
+                                    },
+                                    Span::default(),
+                                );
+                                self.add_expression(
+                                    Expression::LocalVariable(local),
+                                    Span::default(),
+                                )?
+                            }
                         } else {
                             var.expr
                         }
