@@ -2592,11 +2592,19 @@ impl BlockContext<'_> {
                 // the source kind at the destination width, then change only
                 // the type's signedness with a bitcast.
                 let widened_id = self.gen_id();
-                block.body.push(Instruction::unary(op, intermediate_type_id, widened_id, expr_id));
+                block.body.push(Instruction::unary(
+                    op,
+                    intermediate_type_id,
+                    widened_id,
+                    expr_id,
+                ));
                 let id = self.gen_id();
-                block
-                    .body
-                    .push(Instruction::unary(spirv::Op::Bitcast, result_type_id, id, widened_id));
+                block.body.push(Instruction::unary(
+                    spirv::Op::Bitcast,
+                    result_type_id,
+                    id,
+                    widened_id,
+                ));
                 id
             }
             Cast::Binary(op, op1, op2) => {
