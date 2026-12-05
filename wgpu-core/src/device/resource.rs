@@ -1262,7 +1262,7 @@ impl Device {
         }
 
         if desc.usage.contains(wgt::BufferUsages::INDEX)
-            && desc.usage.contains(
+            && desc.usage.intersects(
                 wgt::BufferUsages::VERTEX
                     | wgt::BufferUsages::UNIFORM
                     | wgt::BufferUsages::INDIRECT
@@ -5796,3 +5796,59 @@ impl Device {
 crate::impl_resource_type!(Device);
 crate::impl_labeled!(Device);
 crate::impl_storage_item!(Device);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{instance::InstanceBuilder, resource::CreateBufferError};
+    use wgt::BufferUsages;
+
+    #[test]
+    fn index_buffer_usage_requires_unrestricted_index_buffer() {
+        let mut instance_desc = wgt::InstanceDescriptor {
+            backends: wgt::Backends::NOOP,
+            flags: wgt::InstanceFlags::empty(),
+            ..wgt::InstanceDescriptor::new_without_display_handle()
+        };
+        instance_desc.backend_options.noop = wgt::NoopBackendOptions::enabled();
+
+        let mut builder = InstanceBuilder::new("test", instance_desc, None);
+        builder.try_add_hal(hal::api::Noop);
+        let instance = builder.build();
+        let mut adapter = instance
+            .request_adapter(&wgt::RequestAdapterOptions::default(), wgt::Backends::NOOP)
+            .unwrap();
+
+        let flag = wgt::DownlevelFlags::UNRESTRICTED_INDEX_BUFFER;
+        let capabilities = &mut Arc::get_mut(&mut adapter).unwrap().raw.capabilities;
+        capabilities.downlevel.flags.remove(flag);
+        let (device, _queue) = adapter.request_device(&DeviceDescriptor::default()).unwrap();
+
+        let mut desc = resource::BufferDescriptor {
+            label: None,
+            size: 4,
+            usage: BufferUsages::INDEX | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        };
+        device.create_buffer_inner(&desc).unwrap();
+
+        for usage in [
+            BufferUsages::VERTEX,
+            BufferUsages::UNIFORM,
+            BufferUsages::INDIRECT,
+            BufferUsages::STORAGE,
+        ] {
+            desc.usage = BufferUsages::INDEX | usage;
+            let result = device.create_buffer_inner(&desc);
+            assert!(
+                matches!(
+                    result,
+                    Err(CreateBufferError::MissingDownlevelFlags(MissingDownlevelFlags(flags)))
+                        if flags == flag
+                ),
+                "unexpected result for {:?}: {result:?}",
+                desc.usage
+            );
+        }
+    }
+}
