@@ -1561,7 +1561,7 @@ features! {
         /// - OpenGL (emulated with uniforms)
         /// - WebGPU
         ///
-        /// WebGPU support is currently a proposal and will be available in browsers in the future.
+        /// On WebGPU, this is available when the browser exposes the `maxImmediateSize` limit.
         ///
         /// This is a web and native feature.
         ///
