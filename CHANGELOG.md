@@ -42,6 +42,12 @@ Bottom level categories:
 
 ## Unreleased
 
+### Bug Fixes
+
+#### Vulkan
+
+- Leave debug labels and object names off, instead of aborting, on a driver that lists `VK_EXT_debug_utils` but returns null from `vkGetDeviceProcAddr` for its device commands, as an Adreno 730 driver on Android 13 does. By @Jaltaire in [#11217](https://github.com/gfx-rs/wgpu/pull/11217).
+
 ## v31.0.1 (2026-12-04)
 
 ### Bug Fixes
