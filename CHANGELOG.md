@@ -42,6 +42,12 @@ Bottom level categories:
 
 ## Unreleased
 
+### Bug Fixes
+
+#### naga
+
+- The WGSL front end rejects `subgroupBallot()` without a predicate, which WGSL does not allow; use `subgroupBallot(true)` instead. The WGSL back end now writes `subgroupBallot(true)` for a ballot without a predicate, such as one from SPIR-V input, instead of `subgroupBallot()`. By @atorcam102 in [#11127](https://github.com/gfx-rs/wgpu/issues/11127).
+
 ## v31.0.1 (2026-12-04)
 
 ### Bug Fixes

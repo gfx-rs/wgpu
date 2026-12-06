@@ -7,7 +7,7 @@ fn function_() {
     let _e5 = global_2;
     let _e6 = global_3;
     let _e9 = subgroupBallot(((_e6 & 1u) == 1u));
-    let _e10 = subgroupBallot();
+    let _e10 = subgroupBallot(true);
     let _e12 = subgroupAll((_e6 != 0u));
     let _e14 = subgroupAny((_e6 == 0u));
     let _e15 = subgroupAdd(_e6);
