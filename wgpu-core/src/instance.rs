@@ -1302,6 +1302,33 @@ impl Adapter {
         Ok((device, queue))
     }
 
+    /// Implements the part of <https://gpuweb.github.io/gpuweb/#a-new-device>
+    /// for applying the [default feature level](https://gpuweb.github.io/gpuweb/#feature-level-string)
+    /// to the requested features and limits of a device descriptor.
+    fn apply_default_feature_level(&self, features: &mut wgt::Features, limits: &mut wgt::Limits) {
+        if self
+            .raw
+            .features
+            .contains(wgt::Features::CORE_FEATURES_AND_LIMITS)
+        {
+            *features |= wgt::Features::CORE_FEATURES_AND_LIMITS;
+            // Apply default limits if strict WebGPU compliance is enabled.
+            // Sometimes it is useful to have lower limits than the default ones for testing.
+            if self
+                .instance
+                .flags
+                .contains(InstanceFlags::STRICT_WEBGPU_COMPLIANCE)
+            {
+                let mut default_limits = wgt::Limits::defaults();
+                default_limits.zero_native_only();
+                *limits = default_limits.or_better_values_from(limits);
+            }
+        } else {
+            // here we should apply compatibility mode default limits
+            // but we do not implement compatibility yet: https://github.com/gfx-rs/wgpu/issues/8124
+        }
+    }
+
     /// Validate a device descriptor.
     ///
     /// This validates the provided device descriptor as if it were passed to
@@ -1364,6 +1391,8 @@ impl Adapter {
         if let Some(failed) = check_limits(&desc.required_limits, &caps.limits).pop() {
             return Err(RequestDeviceError::LimitsExceeded(failed));
         }
+
+        self.apply_default_feature_level(&mut desc.required_features, &mut desc.required_limits);
 
         normalize_max_resource_per_shader_stage_limits(&mut desc.required_limits);
 
