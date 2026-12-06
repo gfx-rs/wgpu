@@ -1106,8 +1106,12 @@ impl<W: Write> Writer<W> {
                 self.named_expressions.insert(result, res_name);
 
                 write!(self.out, "subgroupBallot(")?;
+                // WGSL has no zero-argument overload, so a ballot without a
+                // predicate (as the SPIR-V front end produces) is a ballot of `true`.
                 if let Some(predicate) = predicate {
                     self.write_expr(module, predicate, func_ctx)?;
+                } else {
+                    write!(self.out, "true")?;
                 }
                 writeln!(self.out, ");")?;
             }
