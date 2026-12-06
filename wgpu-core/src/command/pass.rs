@@ -7,7 +7,6 @@ use crate::command::{
     QueryUseError,
 };
 use crate::device::{Device, DeviceError, MissingFeatures};
-use crate::pipeline::LateSizedBufferGroup;
 use crate::resource::{
     DestroyedResourceError, InvalidOrDestroyedResourceError, Labeled, ParentDevice, QuerySet,
 };
@@ -268,15 +267,11 @@ pub(super) fn flush_bindings_helper(
 pub(super) fn change_pipeline_layout<E>(
     state: &mut PassState,
     pipeline_layout: &Arc<binding_model::PipelineLayout>,
-    late_sized_buffer_groups: &[LateSizedBufferGroup],
 ) -> Result<(), E>
 where
     E: From<DestroyedResourceError>,
 {
-    if state
-        .binder
-        .change_pipeline_layout(pipeline_layout, late_sized_buffer_groups)
-    {
+    if state.binder.change_pipeline_layout(pipeline_layout) {
         state.immediate_state.immediates_dirty = true;
     }
     Ok(())
