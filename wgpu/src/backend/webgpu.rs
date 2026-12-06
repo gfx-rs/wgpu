@@ -1769,6 +1769,9 @@ impl dispatch::InstanceInterface for ContextWebGpu {
                     "immediate_address_space" => {
                         Some(crate::WgslLanguageFeatures::ImmediateAddressSpace)
                     }
+                    "texture_and_sampler_let" => {
+                        Some(crate::WgslLanguageFeatures::TextureAndSamplerLet)
+                    }
                     _ => None,
                 })
                 .for_each(|wlf| {
@@ -3380,6 +3383,9 @@ impl dispatch::ComputePipelineInterface for WebComputePipeline {
         }
         .into()
     }
+    fn get_subgroup_size(&self) -> Option<u32> {
+        None
+    }
 }
 impl Drop for WebComputePipeline {
     fn drop(&mut self) {
@@ -4166,6 +4172,14 @@ impl dispatch::RayTracingPassInterface for WebRayTracingPassEncoder {
     }
 
     fn trace_rays(&mut self, _x: u32, _y: u32, _z: u32) {
+        unreachable!("Ray tracing pipelines are unavailable on the web.")
+    }
+
+    fn trace_rays_indirect(
+        &mut self,
+        _indirect_buffer: &dispatch::DispatchBuffer,
+        _indirect_offset: crate::BufferAddress,
+    ) {
         unreachable!("Ray tracing pipelines are unavailable on the web.")
     }
 }
