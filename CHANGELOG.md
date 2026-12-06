@@ -42,6 +42,12 @@ Bottom level categories:
 
 ## Unreleased
 
+### Added/New Features
+
+#### DX12
+
+- Support `Features::CLIP_DISTANCES` on DX12. Naga's HLSL backend now supports `@builtin(clip_distances)`. By @JMS55 in [#11063](https://github.com/gfx-rs/wgpu/pull/11063).
+
 ## v31.0.1 (2026-12-04)
 
 ### Bug Fixes
