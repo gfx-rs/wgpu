@@ -42,6 +42,12 @@ Bottom level categories:
 
 ## Unreleased
 
+### Added/New Features
+
+#### naga
+
+- Implement the [`swizzle_assignment`](https://www.w3.org/TR/WGSL/#language_extension-swizzle_assignment) WGSL language extension, which allows assigning to a swizzle of a vector in memory, such as `v.xz = vec2(1, 2);` or `p.yx += d;`. Swizzles of swizzles, and single components or indices of a swizzle, can be assigned to as well. By @atorcam102 in [#9159](https://github.com/gfx-rs/wgpu/issues/9159).
+
 ## v31.0.1 (2026-12-04)
 
 ### Bug Fixes

@@ -23,6 +23,8 @@ bitflags::bitflags! {
         const ImmediateAddressSpace = 1 << 4;
         /// <https://www.w3.org/TR/WGSL/#language_extension-texture_and_sampler_let>
         const TextureAndSamplerLet = 1 << 5;
+        /// <https://www.w3.org/TR/WGSL/#language_extension-swizzle_assignment>
+        const SwizzleAssignment = 1 << 6;
     }
 }
 

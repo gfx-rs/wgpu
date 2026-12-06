@@ -1772,6 +1772,7 @@ impl dispatch::InstanceInterface for ContextWebGpu {
                     "texture_and_sampler_let" => {
                         Some(crate::WgslLanguageFeatures::TextureAndSamplerLet)
                     }
+                    "swizzle_assignment" => Some(crate::WgslLanguageFeatures::SwizzleAssignment),
                     _ => None,
                 })
                 .for_each(|wlf| {
