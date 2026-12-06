@@ -630,9 +630,12 @@ impl super::Adapter {
 
         features.set(
             wgt::Features::FLOAT32_FILTERABLE,
-            extensions.contains("GL_ARB_color_buffer_float")
-                || extensions.contains("GL_EXT_color_buffer_float")
-                || extensions.contains("OES_texture_float_linear"),
+            if es_ver.is_some() {
+                extensions.contains("GL_OES_texture_float_linear")
+                    || extensions.contains("OES_texture_float_linear")
+            } else {
+                true
+            },
         );
 
         if es_ver.is_none() {

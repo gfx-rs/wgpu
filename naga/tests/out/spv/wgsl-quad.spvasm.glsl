@@ -29,6 +29,7 @@ void main()
 // Entry point: "frag_main" (frag) //
 /////////////////////////////////////
 #version 460
+#extension GL_EXT_demote_to_helper_invocation : require
 
 struct VertexOutput
 {
@@ -47,7 +48,7 @@ void main()
     vec4 _51 = texture(sampler2D(u_texture, u_sampler), uv);
     if (_51.w == 0.0)
     {
-        discard;
+        demote;
     }
     _44 = _51 * _51.w;
 }

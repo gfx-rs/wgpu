@@ -557,6 +557,9 @@ struct PrivateCapabilities {
 
     /// True if `VK_KHR_incremental_present` is enabled on the device.
     incremental_present: bool,
+
+    shader_storage_image_extended_formats: bool,
+    shader_demote_to_helper_invocation: bool,
 }
 
 bitflags::bitflags!(
@@ -873,6 +876,12 @@ impl BufferMemoryBacking {
         match self {
             Self::Managed(m) => m.size(),
             Self::VulkanMemory { size, .. } => *size,
+        }
+    }
+    fn is_dedicated(&self) -> bool {
+        match self {
+            Self::Managed(m) => m.is_dedicated(),
+            Self::VulkanMemory { .. } => true,
         }
     }
 }

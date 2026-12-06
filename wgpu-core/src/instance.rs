@@ -908,6 +908,7 @@ impl Surface {
                     }
                 }
             }
+            present.device.deferred_resource_destruction();
             result.extend(user_callbacks);
             device = Some(present.device);
         }

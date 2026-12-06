@@ -564,6 +564,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                                 && self.private_caps.contains(
                                     super::PrivateCapabilities::MULTISAMPLED_RENDER_TO_TEXTURE,
                                 )
+                                && !cat.ops.contains(crate::AttachmentOps::LOAD)
                                 && !cat.ops.contains(crate::AttachmentOps::STORE)
                                 // Extension specifies that only COLOR_ATTACHMENT0 is valid
                                 && i == 0

@@ -1888,6 +1888,7 @@ impl Queue {
             // by the user but used in the command stream, among other things.
             // `device.maintain` consumes and will release the snatch guard.
             let (closures, result) = self.device.maintain(wgt::PollType::Poll, snatch_guard);
+            self.device.deferred_resource_destruction();
             match result {
                 Ok(status) => {
                     debug_assert!(matches!(
