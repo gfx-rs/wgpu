@@ -150,7 +150,7 @@ is produced by the validator from a given `wgsl` snippet.
 ## `player` Tests
 
 - Located in: `player/tests`
-- Run with `cargo nextest run --test player`
+- Run with `cargo nextest run -p player`
 - Data driven tests using the `player`'s replay system.
 - `wgpu` integration tests.
 

@@ -55,7 +55,7 @@ fn main() {
 
     log::info!("Loading trace '{trace:?}'");
     let content = fs::read_to_string(trace).unwrap();
-    let mut actions = player::parse_trace(&content);
+    let mut actions = player::parse_trace(&content).unwrap_or_else(|e| panic!("{e}"));
     actions.reverse(); // allows us to pop from the top
     log::info!("Found {} actions", actions.len());
 
