@@ -42,6 +42,12 @@ Bottom level categories:
 
 ## Unreleased
 
+### Bug Fixes
+
+#### Metal
+
+- Fix an abort in `Adapter::request_device` in the iOS simulator. By @atlv24 in [#11209](https://github.com/gfx-rs/wgpu/pull/11209).
+
 ## v31.0.1 (2026-12-04)
 
 ### Bug Fixes
