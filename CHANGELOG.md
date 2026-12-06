@@ -42,6 +42,12 @@ Bottom level categories:
 
 ## Unreleased
 
+### Bug Fixes
+
+#### naga
+
+- Report a shader-creation error instead of panicking when a const-expression converts a value outside the finite range of `f16` to `f16`, such as `f16(65520i)`. Converting an `f16` constant to an integer no longer panics either. By @atorcam102 in [#9499](https://github.com/gfx-rs/wgpu/issues/9499).
+
 ## v31.0.1 (2026-12-04)
 
 ### Bug Fixes
