@@ -124,7 +124,7 @@ webgpu:api,validation,createBindGroup:binding_resources,device_mismatch:*
 webgpu:api,validation,createBindGroup:buffer_offset_and_size_for_bind_groups_match:*
 webgpu:api,validation,createBindGroup:buffer,effective_buffer_binding_size:*
 // Fails with OOM if maxBindingSize is large. https://github.com/gfx-rs/wgpu/issues/9642
-fails-if(vulkan) webgpu:api,validation,createBindGroup:buffer,resource_binding_size:*
+fails-if(dx12,vulkan) webgpu:api,validation,createBindGroup:buffer,resource_binding_size:*
 webgpu:api,validation,createBindGroup:buffer,resource_offset:*
 webgpu:api,validation,createBindGroup:buffer,usage:*
 webgpu:api,validation,createBindGroup:minBindingSize:*
@@ -417,6 +417,7 @@ webgpu:shader,validation,decl,compound_statement:*
 webgpu:shader,validation,decl,const:*
 webgpu:shader,validation,decl,context_dependent_resolution:*
 webgpu:shader,validation,decl,immediate:*
+webgpu:shader,validation,decl,let:*
 webgpu:shader,validation,expression,access,array:early_eval_errors:case="override_array_cnt_size_neg"
 webgpu:shader,validation,expression,access,array:early_eval_errors:case="override_array_cnt_size_one"
 webgpu:shader,validation,expression,access,array:early_eval_errors:case="override_array_cnt_size_zero_signed"
@@ -530,6 +531,7 @@ webgpu:shader,validation,parse,requires:have_all_language_features:feature="pack
 webgpu:shader,validation,parse,requires:have_all_language_features:feature="pointer_composite_access"
 webgpu:shader,validation,parse,requires:have_all_language_features:feature="readonly_and_readwrite_storage_textures"
 webgpu:shader,validation,parse,requires:have_all_language_features:feature="swizzle_assignment"
+webgpu:shader,validation,parse,requires:have_all_language_features:feature="texture_and_sampler_let"
 webgpu:shader,validation,parse,requires:requires:*
 webgpu:shader,validation,parse,requires:wgsl_matches_api:*
 webgpu:shader,validation,parse,semicolon:*

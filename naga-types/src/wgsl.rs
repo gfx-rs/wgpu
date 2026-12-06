@@ -19,6 +19,7 @@ pub mod language_extension {
         const UNRESTRICTED_POINTER_PARAMETERS: &'static str = "unrestricted_pointer_parameters";
         const POINTER_COMPOSITE_ACCESS: &'static str = "pointer_composite_access";
         const IMMEDIATE_ADDRESS_SPACE: &'static str = "immediate_address_space";
+        const TEXTURE_AND_SAMPLER_LET: &'static str = "texture_and_sampler_let";
         const SWIZZLE_ASSIGNMENT: &'static str = "swizzle_assignment";
 
         /// Convert from a sentinel word in WGSL into its associated [`LanguageExtension`], if possible.
@@ -38,6 +39,9 @@ pub mod language_extension {
                 }
                 Self::IMMEDIATE_ADDRESS_SPACE => {
                     Self::Implemented(ImplementedLanguageExtension::ImmediateAddressSpace)
+                }
+                Self::TEXTURE_AND_SAMPLER_LET => {
+                    Self::Implemented(ImplementedLanguageExtension::TextureAndSamplerLet)
                 }
                 Self::SWIZZLE_ASSIGNMENT => {
                     Self::Implemented(ImplementedLanguageExtension::SwizzleAssignment)
@@ -67,6 +71,7 @@ pub mod language_extension {
         Packed4x8IntegerDotProduct,
         PointerCompositeAccess,
         ImmediateAddressSpace,
+        TextureAndSamplerLet,
         SwizzleAssignment,
     }
 
@@ -77,6 +82,7 @@ pub mod language_extension {
             Self::Packed4x8IntegerDotProduct,
             Self::PointerCompositeAccess,
             Self::ImmediateAddressSpace,
+            Self::TextureAndSamplerLet,
             Self::SwizzleAssignment,
         ];
 
@@ -99,6 +105,9 @@ pub mod language_extension {
                 }
                 ImplementedLanguageExtension::ImmediateAddressSpace => {
                     LanguageExtension::IMMEDIATE_ADDRESS_SPACE
+                }
+                ImplementedLanguageExtension::TextureAndSamplerLet => {
+                    LanguageExtension::TEXTURE_AND_SAMPLER_LET
                 }
                 ImplementedLanguageExtension::SwizzleAssignment => {
                     LanguageExtension::SWIZZLE_ASSIGNMENT

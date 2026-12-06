@@ -885,6 +885,9 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
                     ImplementedLanguageExtension::ImmediateAddressSpace => {
                         crate::WgslLanguageFeatures::ImmediateAddressSpace
                     }
+                    ImplementedLanguageExtension::TextureAndSamplerLet => {
+                        crate::WgslLanguageFeatures::TextureAndSamplerLet
+                    }
                     ImplementedLanguageExtension::SwizzleAssignment => {
                         crate::WgslLanguageFeatures::SwizzleAssignment
                     }
@@ -2130,6 +2133,10 @@ impl dispatch::ComputePipelineInterface for CoreComputePipeline {
         }
         .into()
     }
+
+    fn get_subgroup_size(&self) -> Option<u32> {
+        self.wgpu_compute_pipeline.get_subgroup_size()
+    }
 }
 
 impl dispatch::PipelineCacheInterface for CorePipelineCache {
@@ -2444,6 +2451,7 @@ impl dispatch::CommandEncoderInterface for CoreCommandEncoder {
                             custom_data: instance.custom_data,
                             mask: instance.mask,
                             intersection_index: instance.intersection_index,
+                            flags: instance.flags,
                         })
                 })
                 .collect();
@@ -2912,6 +2920,17 @@ impl dispatch::RayTracingPassInterface for CoreRayTracingPass {
 
     fn trace_rays(&mut self, x: u32, y: u32, z: u32) {
         self.pass.trace_rays(x, y, z)
+    }
+
+    fn trace_rays_indirect(
+        &mut self,
+        indirect_buffer: &dispatch::DispatchBuffer,
+        indirect_offset: crate::BufferAddress,
+    ) {
+        let indirect_buffer = indirect_buffer.as_core();
+
+        self.pass
+            .trace_rays_indirect(indirect_buffer.wgpu_buffer.clone(), indirect_offset)
     }
 }
 
