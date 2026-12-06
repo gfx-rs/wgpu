@@ -1019,9 +1019,15 @@ impl super::Validator {
         };
         let type_info = &self.types[inner_ty.index()];
 
-        // Hit objects may only be local variables, so reject them in every
-        // address space.
-        if matches!(gctx.types[inner_ty].inner, crate::TypeInner::HitObject) {
+        // Hit objects and ray queries may only be local variables, so reject
+        // them as global variables. Keep `AddressSpace::Handle` ray queries on
+        // the dedicated `InvalidBinding` path below.
+        if matches!(gctx.types[inner_ty].inner, crate::TypeInner::HitObject)
+            || (matches!(
+                gctx.types[inner_ty].inner,
+                crate::TypeInner::RayQuery { .. }
+            ) && var.space != crate::AddressSpace::Handle)
+        {
             return Err(GlobalVariableError::InvalidType(var.space));
         }
 
