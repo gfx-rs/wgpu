@@ -950,16 +950,24 @@ impl super::Queue {
                     .unwrap_or(copy.size.height);
 
                 unsafe { gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(self.copy_fbo)) };
+                let pack_row_length = if copy.size.height > 1 {
+                    row_texels as i32
+                } else {
+                    0
+                };
+                unsafe { gl.pixel_store_i32(glow::PACK_ROW_LENGTH, pack_row_length) };
 
                 let read_pixels = |offset| {
                     let mut map_state;
+                    let mut unbind_pack_buffer = false;
                     let unpack_data = match dst.raw {
                         Some(buffer) => {
-                            unsafe { gl.pixel_store_i32(glow::PACK_ROW_LENGTH, row_texels as i32) };
                             unsafe { gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(buffer)) };
+                            unbind_pack_buffer = true;
                             glow::PixelPackData::BufferOffset(offset as u32)
                         }
                         None => {
+                            unsafe { gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None) };
                             map_state = dst.map_state.lock();
                             let dst_data = &mut map_state.data.as_mut().unwrap().as_mut_slice()
                                 [offset as usize..];
@@ -977,6 +985,9 @@ impl super::Queue {
                             unpack_data,
                         )
                     };
+                    if unbind_pack_buffer {
+                        unsafe { gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None) };
+                    }
                 };
 
                 match src_target {
@@ -1005,18 +1016,20 @@ impl super::Queue {
                         read_pixels(copy.buffer_layout.offset);
                     }
                     glow::TEXTURE_3D => {
-                        for z in copy.texture_base.origin.z..copy.size.depth {
+                        let slice_bytes =
+                            block_size as u64 * row_texels as u64 * column_texels as u64;
+                        for z in 0..copy.size.depth {
+                            let layer = copy.texture_base.origin.z + z;
                             unsafe {
                                 gl.framebuffer_texture_layer(
                                     glow::READ_FRAMEBUFFER,
                                     glow::COLOR_ATTACHMENT0,
                                     Some(src),
                                     copy.texture_base.mip_level as i32,
-                                    z as i32,
+                                    layer as i32,
                                 )
                             };
-                            let offset = copy.buffer_layout.offset
-                                + (z * block_size * row_texels * column_texels) as u64;
+                            let offset = copy.buffer_layout.offset + z as u64 * slice_bytes;
                             read_pixels(offset);
                         }
                     }
