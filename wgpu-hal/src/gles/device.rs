@@ -777,33 +777,46 @@ impl super::Device {
                 constant_hash: Self::create_constant_hash(stage),
             });
         }
+        let key = super::ProgramCacheKey {
+            stages: program_stages,
+            group_to_binding_to_slot: group_to_binding_to_slot.into_boxed_slice(),
+        };
         let mut guard = self
             .shared
             .program_cache
             .try_lock()
             .expect("Couldn't acquire program_cache lock");
-        // This guard ensures that we can't accidentally destroy a program whilst we're about to reuse it
-        // The only place that destroys a pipeline is also locking on `program_cache`
-        let program = guard
-            .entry(super::ProgramCacheKey {
-                stages: program_stages,
-                group_to_binding_to_slot: group_to_binding_to_slot.into_boxed_slice(),
-            })
-            .or_insert_with(|| unsafe {
-                Self::create_program(
-                    gl,
-                    shaders,
-                    layout,
-                    label,
-                    multiview_mask,
-                    self.shared.shading_language_version,
-                    self.shared.private_caps,
-                )
-            })
-            .to_owned()?;
-        drop(guard);
-
-        Ok(program)
+        if let Some(entry) = guard.get(&key) {
+            match entry {
+                Ok(weak) => {
+                    if let Some(program) = weak.upgrade() {
+                        return Ok(program);
+                    }
+                }
+                Err(err) => return Err(err.clone()),
+            }
+        }
+        let result = unsafe {
+            Self::create_program(
+                gl,
+                shaders,
+                layout,
+                label,
+                multiview_mask,
+                self.shared.shading_language_version,
+                self.shared.private_caps,
+            )
+        };
+        match result {
+            Ok(program) => {
+                guard.insert(key, Ok(Arc::downgrade(&program)));
+                Ok(program)
+            }
+            Err(err) => {
+                guard.insert(key, Err(err.clone()));
+                Err(err)
+            }
+        }
     }
 
     fn create_constant_hash(stage: &crate::ProgrammableStage<super::ShaderModule>) -> Vec<u8> {
@@ -1971,18 +1984,14 @@ impl crate::Device for super::Device {
     }
 
     unsafe fn destroy_render_pipeline(&self, pipeline: super::RenderPipeline) {
-        // If the pipeline only has 2 strong references remaining, they're `pipeline` and `program_cache`
-        // This is safe to assume as long as:
-        // - `RenderPipeline` can't be cloned
-        // - The only place that we can get a new reference is during `program_cache.lock()`
-        if Arc::strong_count(&pipeline.inner) == 2 {
+        if let Some(inner) = Arc::into_inner(pipeline.inner) {
             let gl = &self.shared.context.lock();
+            unsafe { gl.delete_program(inner.program) };
             let mut program_cache = self.shared.program_cache.lock();
             program_cache.retain(|_, v| match *v {
-                Ok(ref p) => p.program != pipeline.inner.program,
+                Ok(ref p) => p.strong_count() > 0,
                 Err(_) => false,
             });
-            unsafe { gl.delete_program(pipeline.inner.program) };
         }
 
         self.counters.render_pipelines.sub(1);
@@ -2007,18 +2016,14 @@ impl crate::Device for super::Device {
     }
 
     unsafe fn destroy_compute_pipeline(&self, pipeline: super::ComputePipeline) {
-        // If the pipeline only has 2 strong references remaining, they're `pipeline` and `program_cache``
-        // This is safe to assume as long as:
-        // - `ComputePipeline` can't be cloned
-        // - The only place that we can get a new reference is during `program_cache.lock()`
-        if Arc::strong_count(&pipeline.inner) == 2 {
+        if let Some(inner) = Arc::into_inner(pipeline.inner) {
             let gl = &self.shared.context.lock();
+            unsafe { gl.delete_program(inner.program) };
             let mut program_cache = self.shared.program_cache.lock();
             program_cache.retain(|_, v| match *v {
-                Ok(ref p) => p.program != pipeline.inner.program,
+                Ok(ref p) => p.strong_count() > 0,
                 Err(_) => false,
             });
-            unsafe { gl.delete_program(pipeline.inner.program) };
         }
 
         self.counters.compute_pipelines.sub(1);

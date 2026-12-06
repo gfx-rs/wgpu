@@ -113,7 +113,12 @@ pub use self::wgl::{AdapterContext, AdapterContextLock, Instance, Surface};
 
 pub use fence::Fence;
 
-use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
+use alloc::{
+    boxed::Box,
+    string::String,
+    sync::{Arc, Weak},
+    vec::Vec,
+};
 use core::{fmt, ops::Range};
 use wgpu_sync::{
     atomic::{AtomicU32, AtomicU8},
@@ -755,7 +760,7 @@ struct ProgramCacheKey {
     group_to_binding_to_slot: Box<[Option<Box<[u8]>>]>,
 }
 
-type ProgramCache = FastHashMap<ProgramCacheKey, Result<Arc<PipelineInner>, crate::PipelineError>>;
+type ProgramCache = FastHashMap<ProgramCacheKey, Result<Weak<PipelineInner>, crate::PipelineError>>;
 
 #[derive(Debug)]
 pub struct RenderPipeline {
