@@ -3,6 +3,7 @@ name: cargo-generate
 on:
   pull_request:
   # Runs on `trunk` to save the build caches that pull requests read.
+  # Jobs skip scheduled runs in forks.
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
@@ -25,6 +26,7 @@ concurrency:
 
 jobs:
   discover-standalone-examples:
+    if: github.event_name != 'schedule' || github.repository_owner == 'gfx-rs'
     permissions: {}
 
     timeout-minutes: 5
