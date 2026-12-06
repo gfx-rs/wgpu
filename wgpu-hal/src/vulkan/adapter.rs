@@ -23,7 +23,8 @@ const INDEXING_FEATURES: wgt::Features = wgt::Features::TEXTURE_BINDING_ARRAY
 /// Features that need `VK_KHR_ray_tracing_pipeline`, either directly or as a dependency.
 const RAY_TRACING_PIPELINE_FEATURES: wgt::Features =
     wgt::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES
-        .union(wgt::Features::EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER);
+        .union(wgt::Features::EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER)
+        .union(wgt::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT);
 
 /// `VK_EXT_ray_tracing_invocation_reorder`, which provides `SPV_EXT_shader_invocation_reorder`.
 ///
@@ -585,7 +586,12 @@ impl PhysicalDeviceFeatures {
             ray_tracing_pipeline: if enabled_extensions.contains(&khr::ray_tracing_pipeline::NAME) {
                 Some(
                     vk::PhysicalDeviceRayTracingPipelineFeaturesKHR::default()
-                        .ray_tracing_pipeline(true),
+                        .ray_tracing_pipeline(true)
+                        .ray_tracing_pipeline_trace_rays_indirect(
+                            requested_features.contains(
+                                wgt::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT,
+                            ),
+                        ),
                 )
             } else {
                 None
@@ -1119,6 +1125,13 @@ impl PhysicalDeviceFeatures {
                 features.set(
                     F::EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER,
                     reorder.ray_tracing_invocation_reorder != 0,
+                );
+            }
+
+            if let Some(ref ray_tracing_pipeline) = self.ray_tracing_pipeline {
+                features.set(
+                    F::EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT,
+                    ray_tracing_pipeline.ray_tracing_pipeline_trace_rays_indirect != 0,
                 );
             }
         }
@@ -2337,6 +2350,13 @@ impl super::InstanceShared {
                 features2 = features2.push_next(next);
             }
 
+            if capabilities.supports_extension(khr::ray_tracing_pipeline::NAME) {
+                let next = features
+                    .ray_tracing_pipeline
+                    .insert(vk::PhysicalDeviceRayTracingPipelineFeaturesKHR::default());
+                features2 = features2.push_next(next);
+            }
+
             if capabilities.supports_extension(khr::ray_tracing_position_fetch::NAME) {
                 let next = features
                     .position_fetch
@@ -2625,10 +2645,14 @@ impl super::Instance {
         let private_caps = super::PrivateCapabilities {
             image_view_usage: phd_capabilities.device_api_version >= vk::API_VERSION_1_1
                 || phd_capabilities.supports_extension(khr::maintenance2::NAME),
-            // VeriSilicon's proprietary driver, as on NXP's i.MX 8 SoCs, advertises timeline
-            // semaphores but crashes in `vkQueueSubmit` when wgpu uses them. It reports
-            // `VK_DRIVER_ID_MESA_RADV` as its driver ID, so only the vendor ID identifies it.
+            // Two proprietary drivers advertise timeline semaphores that we can't rely on:
+            // - VeriSilicon's, as on NXP's i.MX 8 SoCs, crashes in `vkQueueSubmit` with them.
+            //   It reports `VK_DRIVER_ID_MESA_RADV` as its driver ID, so only the vendor ID
+            //   identifies it.
+            // - Imagination's, as on TI's AM62P, sometimes returns from `vkWaitSemaphores`
+            //   while `vkGetSemaphoreCounterValue` still reports a lower value.
             timeline_semaphores: phd_capabilities.properties.vendor_id != db::verisilicon::VENDOR
+                && !phd_capabilities.is_driver(vk::DriverId::IMAGINATION_PROPRIETARY)
                 && !workarounds.contains(super::Workarounds::DISABLE_TIMELINE_SEMAPHORES)
                 && match phd_features.timeline_semaphore {
                     Some(features) => features.timeline_semaphore == vk::TRUE,

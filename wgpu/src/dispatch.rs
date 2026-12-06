@@ -362,6 +362,7 @@ pub trait RenderPipelineInterface: CommonTraits {
 }
 pub trait ComputePipelineInterface: CommonTraits {
     fn get_bind_group_layout(&self, index: u32) -> DispatchBindGroupLayout;
+    fn get_subgroup_size(&self) -> Option<u32>;
 }
 pub trait RayTracingPipelineInterface: CommonTraits {
     fn get_bind_group_layout(&self, index: u32) -> DispatchBindGroupLayout;
@@ -606,6 +607,11 @@ pub trait RayTracingPassInterface: CommonTraits + Drop {
     fn pop_debug_group(&mut self);
 
     fn trace_rays(&mut self, x: u32, y: u32, z: u32);
+    fn trace_rays_indirect(
+        &mut self,
+        indirect_buffer: &DispatchBuffer,
+        indirect_offset: crate::BufferAddress,
+    );
 }
 
 pub trait RenderBundleEncoderInterface: CommonTraits {

@@ -1163,6 +1163,41 @@ fn matrix_constructor_inferred() {
 }
 
 #[test]
+fn log_f64() {
+    check(
+        r#"
+            enable wgpu_f64;
+            fn f(x: f64) -> f64 {
+                return log(x);
+            }
+        "#,
+        r#"error: wrong type passed as argument #1 to `log`
+  ┌─ wgsl:3:18
+  │
+3 │             fn f(x: f64) -> f64 {
+  │                  ^ argument #1 has type `f64`
+4 │                 return log(x);
+  │                        ^^^
+  │
+  = note: `log` accepts the following types for argument #1:
+  = note: allowed type: {AbstractFloat}
+  = note: allowed type: f32
+  = note: allowed type: f16
+  = note: allowed type: vec2<{AbstractFloat}>
+  = note: allowed type: vec2<f32>
+  = note: allowed type: vec2<f16>
+  = note: allowed type: vec3<{AbstractFloat}>
+  = note: allowed type: vec3<f32>
+  = note: allowed type: vec3<f16>
+  = note: allowed type: vec4<{AbstractFloat}>
+  = note: allowed type: vec4<f32>
+  = note: allowed type: vec4<f16>
+
+"#,
+    );
+}
+
+#[test]
 fn recursion_depth_expression() {
     check(
         include_str!("deep-expression.wgsl"),
@@ -5324,6 +5359,33 @@ fn max_type_size_array_constructor_with_oversize_type() {
 }
 
 #[test]
+fn array_constructor_element_limit() {
+    for (typed, len, success) in [
+        (true, 2047, true),
+        (false, 2047, true),
+        (true, 2048, false),
+        (false, 2048, false),
+    ] {
+        let ty = if typed {
+            format!("<i32, {len}>")
+        } else {
+            String::new()
+        };
+        let input = format!(
+            "fn f() {{ let a = array{ty}({}); }}",
+            core::iter::repeat_n("0", len)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        if success {
+            check_success(&input);
+        } else {
+            check_error_matches(&input, "maximum of 2047 elements");
+        }
+    }
+}
+
+#[test]
 fn max_type_size_concretize_with_oversize_type() {
     // Concretizing an abstract array (here, indexing it with a non-constant
     // index forces concretization to a concrete element type) invokes the
@@ -5373,6 +5435,32 @@ fn enumerant_with_template_parameters() {
 
 ",
     );
+}
+
+/// Regression test: arguments to `rayQuery` builtins that are lowered to statements must be
+/// covered by an `Emit` that comes *before* the statement. Previously,
+/// `rayQueryGenerateIntersection` did not flush the pending `Emit` range, so an argument such as
+/// `s.t` (an `AccessIndex` expression) was only emitted after the statement that used it.
+#[test]
+fn ray_query_statement_arguments_are_emitted_first() {
+    check_validation! {
+        r#"
+            enable wgpu_ray_query;
+
+            struct Candidate {
+                t: f32,
+            }
+
+            fn generate(candidate: Candidate) {
+                var rq: ray_query;
+                while rayQueryProceed(&rq) {
+                    rayQueryGenerateIntersection(&rq, candidate.t);
+                }
+            }
+        "#:
+        Ok(_),
+        Capabilities::RAY_QUERY
+    }
 }
 
 #[test]

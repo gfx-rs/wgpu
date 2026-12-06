@@ -943,9 +943,31 @@ features! {
         #[name("wgpu-shader-int64-atomic-all-ops")]
         const SHADER_INT64_ATOMIC_ALL_OPS = 1 << 43;
 
-        // Bit 44 is available.
+        /// Allows querying the subgroup size of a compute pipeline with
+        /// `ComputePipeline::get_subgroup_size`.
+        ///
+        /// Supported platforms:
+        /// - Metal
+        ///
+        /// This is a native only feature.
+        #[name("wgpu-compute-pipeline-subgroup-size")]
+        const COMPUTE_PIPELINE_SUBGROUP_SIZE = 1 << 44;
 
-        // Bit 45 is available.
+        /// ***THIS IS EXPERIMENTAL:*** Features enabled by this may have
+        /// major bugs in it and are expected to be subject to breaking changes, suggestions
+        /// for the API exposed by this should be posted on [the ray-tracing issue](https://github.com/gfx-rs/wgpu/issues/1040)
+        ///
+        /// Allows `RayTracingPass::trace_rays_indirect`, which reads the number of rays from a
+        /// buffer.
+        ///
+        /// Requires [`Features::EXPERIMENTAL_RAY_TRACING_PIPELINES`].
+        ///
+        /// Supported platforms:
+        /// - Vulkan (with `rayTracingPipelineTraceRaysIndirect`)
+        ///
+        /// This is a native only feature.
+        #[name("wgpu-ray-tracing-pipelines-indirect")]
+        const EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT = 1 << 45;
 
         /// Enables R64Uint image atomic min and max.
         ///
@@ -1620,7 +1642,8 @@ impl Features {
                     | FeaturesWGPU::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN.bits()
                     | FeaturesWGPU::EXPERIMENTAL_COOPERATIVE_MATRIX.bits()
                     | FeaturesWGPU::EXPERIMENTAL_RAY_TRACING_PIPELINES.bits()
-                    | FeaturesWGPU::EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER.bits(),
+                    | FeaturesWGPU::EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER.bits()
+                    | FeaturesWGPU::EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT.bits(),
             ),
             FeaturesWebGPU::empty(),
         )
