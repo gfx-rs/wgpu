@@ -42,6 +42,12 @@ Bottom level categories:
 
 ## Unreleased
 
+### Bug Fixes
+
+#### naga
+
+- Polyfill `i16` and `u16` shader inputs and outputs in the SPIR-V backend with `i32` and `u32` when `StorageInputOutput16` is not used, as was already done for `f16`. Previously these shaders were invalid SPIR-V. By @atorcam102 in [#10078](https://github.com/gfx-rs/wgpu/issues/10078).
+
 ## v31.0.1 (2026-12-04)
 
 ### Bug Fixes
