@@ -6626,6 +6626,108 @@ fn ray_query_initializer() {
 }
 
 #[test]
+fn ray_query_return() {
+    check_validation! {
+        r#"
+            enable wgpu_ray_query;
+
+            fn make() -> ray_query {
+                var rq: ray_query;
+                return rq;
+            }
+
+            @compute @workgroup_size(1)
+            fn main() {
+                _ = make();
+            }
+        "#:
+        Err(naga::valid::ValidationError::Function {
+            source: naga::valid::FunctionError::NonConstructibleReturnType,
+            ..
+        }),
+        Capabilities::RAY_QUERY
+    }
+}
+
+#[test]
+fn ray_query_composite() {
+    check_validation! {
+        r#"
+            enable wgpu_ray_query;
+
+            @compute @workgroup_size(1)
+            fn main() {
+                var a: array<ray_query, 2>;
+                _ = &a[0];
+            }
+        "#:
+        Err(naga::valid::ValidationError::Type {
+            source: naga::valid::TypeError::InvalidArrayBaseType(_),
+            ..
+        }),
+        Capabilities::RAY_QUERY
+    }
+    check_validation! {
+        r#"
+            enable wgpu_ray_query;
+
+            struct S {
+                rq: ray_query,
+            }
+
+            @compute @workgroup_size(1)
+            fn main() {
+                var s: S;
+                _ = &s;
+            }
+        "#:
+        Err(naga::valid::ValidationError::Type {
+            source: naga::valid::TypeError::InvalidData(_),
+            ..
+        }),
+        Capabilities::RAY_QUERY
+    }
+}
+
+#[test]
+fn ray_query_global_address_spaces() {
+    check_validation! {
+        r#"
+            enable wgpu_ray_query;
+
+            var<workgroup> rq: ray_query;
+
+            @compute @workgroup_size(1)
+            fn main() {
+                _ = workgroupUniformLoad(&rq);
+            }
+        "#:
+        Err(naga::valid::ValidationError::GlobalVariable {
+            source: naga::valid::GlobalVariableError::InvalidType(naga::AddressSpace::WorkGroup),
+            ..
+        }),
+        Capabilities::RAY_QUERY
+    }
+    check_validation! {
+        r#"
+            enable wgpu_ray_query;
+
+            var<private> rq: ray_query;
+
+            @compute @workgroup_size(1)
+            fn main() {
+                _ = &rq;
+            }
+        "#:
+        Err(naga::valid::ValidationError::GlobalVariable {
+            source: naga::valid::GlobalVariableError::InvalidType(naga::AddressSpace::Private),
+            ..
+        }),
+        Capabilities::RAY_QUERY
+    }
+}
+
+#[test]
 fn ray_query_let() {
     check_error_matches(
         "
