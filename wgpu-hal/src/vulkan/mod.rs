@@ -1214,22 +1214,55 @@ struct ResourceIdentity<T> {
 #[derive(Clone, Eq, Hash, PartialEq)]
 struct FramebufferKey {
     raw_pass: vk::RenderPass,
-    /// Because this is used as a key in a hash map, we need to include the identity
-    /// so that this hashes differently, even if the ImageView handles are the same
-    /// between different views.
+    /// Use the lifetime identity, not the Vulkan handle, which can be recycled.
     attachment_identities: ArrayVec<ResourceIdentity<vk::ImageView>, { MAX_TOTAL_ATTACHMENTS }>,
-    /// While this is redundant for calculating the hash, we need access to an array
-    /// of all the raw ImageViews when we are creating the actual framebuffer,
-    /// so we store this here.
-    attachment_views: ArrayVec<vk::ImageView, { MAX_TOTAL_ATTACHMENTS }>,
     extent: wgt::Extent3d,
 }
 
 impl FramebufferKey {
-    fn push_view(&mut self, view: IdentifiedTextureView) {
-        self.attachment_identities.push(view.identity);
-        self.attachment_views.push(view.raw);
+    fn new(
+        raw_pass: vk::RenderPass,
+        extent: wgt::Extent3d,
+        views: &[IdentifiedTextureView],
+    ) -> Self {
+        Self {
+            raw_pass,
+            attachment_identities: views.iter().map(|view| view.identity).collect(),
+            extent,
+        }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn framebuffer_cache_key_preserves_attachment_lifetime_and_order() {
+    use ash::vk::Handle as _;
+
+    let identities = ResourceIdentityFactory::new();
+    let view = IdentifiedTextureView {
+        raw: vk::ImageView::from_raw(1),
+        identity: identities.next(),
+    };
+    let recycled = IdentifiedTextureView {
+        raw: view.raw,
+        identity: identities.next(),
+    };
+    let other = IdentifiedTextureView {
+        raw: vk::ImageView::from_raw(2),
+        identity: identities.next(),
+    };
+    let render_pass = vk::RenderPass::from_raw(1);
+    let extent = wgt::Extent3d {
+        width: 32,
+        height: 32,
+        depth_or_array_layers: 1,
+    };
+    let key = |views: &[IdentifiedTextureView]| FramebufferKey::new(render_pass, extent, views);
+    let mut cache = FastHashMap::default();
+    cache.insert(key(&[view, other]), vk::Framebuffer::from_raw(1));
+    assert!(cache.contains_key(&key(&[view, other])));
+    assert!(!cache.contains_key(&key(&[recycled, other])));
+    assert!(!cache.contains_key(&key(&[other, view])));
 }
 
 /// A texture view paired with its identity.

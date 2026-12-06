@@ -168,24 +168,22 @@ impl super::CommandEncoder {
 
     fn make_framebuffer(
         &mut self,
-        key: super::FramebufferKey,
+        raw_pass: vk::RenderPass,
+        extent: wgt::Extent3d,
+        views: &[super::IdentifiedTextureView],
     ) -> Result<vk::Framebuffer, crate::DeviceError> {
+        let key = super::FramebufferKey::new(raw_pass, extent, views);
         Ok(match self.framebuffers.entry(key) {
             Entry::Occupied(e) => *e.get(),
             Entry::Vacant(e) => {
-                let super::FramebufferKey {
-                    raw_pass,
-                    ref attachment_views,
-                    attachment_identities: _,
-                    extent,
-                } = *e.key();
-
+                let attachments: ArrayVec<_, { super::MAX_TOTAL_ATTACHMENTS }> =
+                    views.iter().map(|view| view.raw).collect();
                 let vk_info = vk::FramebufferCreateInfo::default()
                     .render_pass(raw_pass)
                     .width(extent.width)
                     .height(extent.height)
                     .layers(extent.depth_or_array_layers)
-                    .attachments(attachment_views);
+                    .attachments(&attachments);
 
                 let raw = unsafe { self.device.raw.create_framebuffer(&vk_info, None).unwrap() };
                 *e.insert(raw)
@@ -957,12 +955,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
             depth_read_only: false,
             stencil_read_only: false,
         };
-        let mut fb_key = super::FramebufferKey {
-            raw_pass: vk::RenderPass::null(),
-            attachment_views: ArrayVec::default(),
-            attachment_identities: ArrayVec::default(),
-            extent: desc.extent,
-        };
+        let mut views = ArrayVec::<_, { super::MAX_TOTAL_ATTACHMENTS }>::new();
 
         for cat in desc.color_attachments {
             if let Some(cat) = cat.as_ref() {
@@ -992,10 +985,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 };
 
                 rp_key.colors.push(Some(color));
-                fb_key.push_view(color_view);
+                views.push(color_view);
                 if let Some(ref at) = cat.resolve_target {
                     vk_clear_values.push(unsafe { mem::zeroed() });
-                    fb_key.push_view(at.view.identified_raw_view());
+                    views.push(at.view.identified_raw_view());
                 }
             } else {
                 rp_key.colors.push(None);
@@ -1014,7 +1007,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 base: ds.target.make_attachment_key(ds.depth_ops),
                 stencil_ops: ds.stencil_ops,
             });
-            fb_key.push_view(ds.target.view.identified_raw_view());
+            views.push(ds.target.view.identified_raw_view());
         }
 
         let render_area = vk::Rect2D {
@@ -1034,8 +1027,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }];
 
         let raw_pass = self.device.make_render_pass(rp_key).unwrap();
-        fb_key.raw_pass = raw_pass;
-        let raw_framebuffer = self.make_framebuffer(fb_key).unwrap();
+        let raw_framebuffer = self.make_framebuffer(raw_pass, desc.extent, &views)?;
 
         let vk_info = vk::RenderPassBeginInfo::default()
             .render_pass(raw_pass)
