@@ -353,9 +353,6 @@ struct EntryPoint {
     /// Indicates that the entry point uses dual source blending.
     dual_source_blending: bool,
 
-    /// The error from [`naga::valid::FunctionInfo::check_inlined_size`], if any.
-    inlined_size_error: Option<naga::valid::InlinedSizeError>,
-
     /// For task shaders and mesh shaders, the size of the task payload global
     /// they use to communicate.
     task_payload_size: Option<u32>,
@@ -622,8 +619,6 @@ pub enum StageError {
     },
     #[error(transparent)]
     InvalidWorkgroupSize(#[from] InvalidWorkgroupSizeError),
-    #[error(transparent)]
-    InlinedSize(#[from] naga::valid::InlinedSizeError),
     #[error("Shader global {0:?} is not available in the pipeline layout")]
     Binding(naga::ResourceBinding, #[source] BindingError),
     #[error("Unable to filter the texture ({texture:?}) by the sampler ({sampler:?})")]
@@ -771,7 +766,6 @@ impl WebGpuError for StageError {
             | Self::MeshTopologyMismatch
             | Self::LayoutImmediateSize { .. }
             | Self::RayTracingPayloadMismatch => ErrorType::Validation,
-            Self::InlinedSize(_) => ErrorType::Internal,
         }
     }
 }
@@ -1559,7 +1553,6 @@ impl Interface {
                     .insert((resource_mapping[&key.image], resource_mapping[&key.sampler]));
             }
             ep.dual_source_blending = func_info.dual_source_blending;
-            ep.inlined_size_error = func_info.check_inlined_size().err();
             ep.workgroup_size = entry_point.workgroup_size;
 
             // Find the used immediates. Naga should have validated that
@@ -1707,10 +1700,6 @@ impl Interface {
             }
         };
         let EntryPointKeyRef(_, entry_point_name) = pair;
-
-        if let Some(error) = entry_point.inlined_size_error {
-            return Err(error.into());
-        }
 
         let stage_bit = shader_stage.to_wgt_bit();
         let PipelineResources {

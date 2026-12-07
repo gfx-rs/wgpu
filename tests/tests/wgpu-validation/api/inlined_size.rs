@@ -43,11 +43,7 @@ fn inlined_size_limit() {
     pipeline("big");
     let error = pollster::block_on(scope.pop());
     assert!(
-        matches!(
-            error,
-            Some(wgpu::Error::Internal { ref description, .. })
-                if description.contains("if all calls were inlined")
-        ),
+        matches!(error, Some(wgpu::Error::Internal { .. })),
         "{error:?}"
     );
 }

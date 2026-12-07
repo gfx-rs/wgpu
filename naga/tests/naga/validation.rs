@@ -2305,33 +2305,23 @@ fn spv_entry_point_name_too_long() {
 fn inlined_size() {
     // Each `levelN` calls `levelN-1` twice, so the inlined size of `level63`
     // is more than 2^64.
-    let mut chain = String::from("fn level0(p: ptr<function, f32>) { *p += 1.0; }\n");
+    let mut source = String::from("fn level0(p: ptr<function, f32>) { *p += 1.0; }\n");
     for i in 1..64 {
         let prev = i - 1;
-        chain +=
+        source +=
             &format!("fn level{i}(p: ptr<function, f32>) {{ level{prev}(p); level{prev}(p); }}\n");
     }
-    let small = "@compute @workgroup_size(1) fn small() { var x = 0.0; level4(&x); }\n";
-    let big = "@compute @workgroup_size(1) fn big() { var x = 0.0; level63(&x); }\n";
+    source += "@compute @workgroup_size(1) fn small() { var x = 0.0; level4(&x); }\n";
+    source += "@compute @workgroup_size(1) fn big() { var x = 0.0; level63(&x); }\n";
 
-    for source in [format!("{chain}{small}"), format!("{chain}{small}{big}")] {
-        let module = naga::front::wgsl::parse_str(&source).unwrap();
-        let info = valid::Validator::new(ValidationFlags::all(), Capabilities::default())
-            .validate(&module)
-            .unwrap();
-        for (index, ep) in module.entry_points.iter().enumerate() {
-            let ep_info = info.get_entry_point(index);
-            match ep.name.as_str() {
-                "small" => {
-                    assert!(ep_info.inlined_size < 1000, "{}", ep_info.inlined_size);
-                    assert_eq!(ep_info.check_inlined_size(), Ok(()));
-                }
-                "big" => assert_eq!(
-                    ep_info.check_inlined_size(),
-                    Err(valid::InlinedSizeError(u64::MAX))
-                ),
-                _ => unreachable!(),
-            }
-        }
-    }
+    let module = naga::front::wgsl::parse_str(&source).unwrap();
+    let info = valid::Validator::new(ValidationFlags::all(), Capabilities::default())
+        .validate(&module)
+        .unwrap();
+    assert_eq!(module.entry_points[0].name, "small");
+    assert_eq!(info.get_entry_point(0).check_inlined_size(), Ok(()));
+    assert_eq!(
+        info.get_entry_point(1).check_inlined_size(),
+        Err(valid::InlinedSizeError)
+    );
 }

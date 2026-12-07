@@ -313,11 +313,10 @@ pub struct FunctionInfo {
 /// An entry point is larger than [`MAX_INLINED_FUNCTION_SIZE`](super::MAX_INLINED_FUNCTION_SIZE).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "Entry point would contain {0} statements and expressions if all calls were inlined, \
-    which exceeds the limit of {limit}",
-    limit = super::MAX_INLINED_FUNCTION_SIZE
+    "Inlining all calls would give more than {} statements and expressions",
+    super::MAX_INLINED_FUNCTION_SIZE
 )]
-pub struct InlinedSizeError(pub u64);
+pub struct InlinedSizeError;
 
 impl FunctionInfo {
     /// Checks [`inlined_size`](Self::inlined_size) against
@@ -327,7 +326,7 @@ impl FunctionInfo {
     /// [`Validator::validate`](super::Validator::validate) does not.
     pub const fn check_inlined_size(&self) -> Result<(), InlinedSizeError> {
         if self.inlined_size > super::MAX_INLINED_FUNCTION_SIZE {
-            return Err(InlinedSizeError(self.inlined_size));
+            return Err(InlinedSizeError);
         }
         Ok(())
     }

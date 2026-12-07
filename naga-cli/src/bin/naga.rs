@@ -707,8 +707,12 @@ fn run() -> anyhow::Result<()> {
         info
     };
 
-    if let Some(ref info) = info {
-        check_inlined_sizes(&module, info)?;
+    // Like a validation failure, this does not stop the output.
+    let inlined_sizes = info
+        .as_ref()
+        .map_or(Ok(()), |info| check_inlined_sizes(&module, info));
+    if let Err(ref error) = inlined_sizes {
+        eprintln!("{error:#}");
     }
 
     // If no output was requested, then report validation results and stop here.
@@ -716,7 +720,7 @@ fn run() -> anyhow::Result<()> {
     // If the user asked for output, don't stop: some output formats (".txt",
     // ".dot", ".bin") can be generated even without a `ModuleInfo`.
     if output_paths.clone().next().is_none() {
-        if info.is_some() {
+        if info.is_some() && inlined_sizes.is_ok() {
             println!("Validation successful");
             return Ok(());
         } else {
