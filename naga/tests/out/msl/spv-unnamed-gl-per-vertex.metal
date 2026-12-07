@@ -15,15 +15,6 @@ struct type_4 {
     char _pad4[4];
 };
 
-void function(
-    thread type_4& global,
-    thread int& global_1
-) {
-    int _e9 = global_1;
-    global.member = metal::float4((_e9 == 0) ? -4.0 : 1.0, (_e9 == 2) ? 4.0 : -1.0, 0.0, 1.0);
-    return;
-}
-
 struct main_Input {
 };
 struct main_Output {
@@ -35,7 +26,8 @@ vertex main_Output main_(
     type_4 global = type_4 {metal::float4(0.0, 0.0, 0.0, 1.0), 1.0, type_3 {}, type_3 {}};
     int global_1 = {};
     global_1 = static_cast<int>(param);
-    function(global, global_1);
+    int _e18 = global_1;
+    global.member = metal::float4((_e18 == 0) ? -4.0 : 1.0, (_e18 == 2) ? 4.0 : -1.0, 0.0, 1.0);
     float _e6 = global.member.y;
     global.member.y = -(_e6);
     metal::float4 _e8 = global.member;

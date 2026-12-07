@@ -8,25 +8,37 @@ uniform sampler2DMS _group_0_binding_2_fs;
 
 layout(location = 0) out vec4 _fs2p_location0;
 
-uvec4 test_textureLoad_2d_array_u32_level(ivec2 coords, int index, uint level) {
-    uvec4 _e4 = (level < textureQueryLevels(_group_0_binding_0_fs) && all(lessThan(ivec3(coords, index), textureSize(_group_0_binding_0_fs, int(level)))) ? texelFetch(_group_0_binding_0_fs, ivec3(coords, index), int(level)) : uvec4(0u));
-    return _e4;
-}
-
-vec4 test_textureLoad_3d_u32_level(ivec3 coords_1, uint level_1) {
-    vec4 _e3 = (level_1 < textureQueryLevels(_group_0_binding_1_fs) && all(lessThan(coords_1, textureSize(_group_0_binding_1_fs, int(level_1)))) ? texelFetch(_group_0_binding_1_fs, coords_1, int(level_1)) : vec4(0.0));
-    return _e3;
-}
-
-vec4 test_textureLoad_multisampled_2d_u32_sample(ivec2 coords_2, uint _sample) {
-    vec4 _e3 = (_sample < textureSamples(_group_0_binding_2_fs) && all(lessThan(coords_2, textureSize(_group_0_binding_2_fs))) ? texelFetch(_group_0_binding_2_fs, coords_2, int(_sample)) : vec4(0.0));
-    return _e3;
-}
-
 void main() {
-    uvec4 _e3 = test_textureLoad_2d_array_u32_level(ivec2(0), 0, 0u);
-    vec4 _e6 = test_textureLoad_3d_u32_level(ivec3(0), 0u);
-    vec4 _e9 = test_textureLoad_multisampled_2d_u32_sample(ivec2(0), 0u);
+    ivec2 coords = ivec2(0);
+    int index = 0;
+    uint level = 0u;
+    uvec4 local = uvec4(0u);
+    ivec3 coords_1 = ivec3(0);
+    uint level_1 = 0u;
+    vec4 local_1 = vec4(0.0);
+    ivec2 coords_2 = ivec2(0);
+    uint _sample = 0u;
+    vec4 local_2 = vec4(0.0);
+    coords = ivec2(0);
+    ivec2 _e13 = coords;
+    index = 0;
+    int _e15 = index;
+    level = 0u;
+    uint _e17 = level;
+    uvec4 _e19 = (_e17 < textureQueryLevels(_group_0_binding_0_fs) && all(lessThan(ivec3(_e13, _e15), textureSize(_group_0_binding_0_fs, int(_e17)))) ? texelFetch(_group_0_binding_0_fs, ivec3(_e13, _e15), int(_e17)) : uvec4(0u));
+    local = _e19;
+    coords_1 = ivec3(0);
+    ivec3 _e22 = coords_1;
+    level_1 = 0u;
+    uint _e24 = level_1;
+    vec4 _e26 = (_e24 < textureQueryLevels(_group_0_binding_1_fs) && all(lessThan(_e22, textureSize(_group_0_binding_1_fs, int(_e24)))) ? texelFetch(_group_0_binding_1_fs, _e22, int(_e24)) : vec4(0.0));
+    local_1 = _e26;
+    coords_2 = ivec2(0);
+    ivec2 _e29 = coords_2;
+    _sample = 0u;
+    uint _e31 = _sample;
+    vec4 _e33 = (_e31 < textureSamples(_group_0_binding_2_fs) && all(lessThan(_e29, textureSize(_group_0_binding_2_fs))) ? texelFetch(_group_0_binding_2_fs, _e29, int(_e31)) : vec4(0.0));
+    local_2 = _e33;
     _fs2p_location0 = vec4(0.0, 0.0, 0.0, 0.0);
     return;
 }

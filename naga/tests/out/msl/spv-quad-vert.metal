@@ -20,19 +20,6 @@ struct VertexOutput {
     metal::float4 gl_Position;
 };
 
-void main_1(
-    thread metal::float2& v_uv,
-    thread metal::float2& a_uv_1,
-    thread gl_PerVertex& unnamed,
-    thread metal::float2& a_pos_1
-) {
-    metal::float2 _e6 = a_uv_1;
-    v_uv = _e6;
-    metal::float2 _e7 = a_pos_1;
-    unnamed.gl_Position = metal::float4(_e7.x, _e7.y, 0.0, 1.0);
-    return;
-}
-
 struct main_Input {
     metal::float2 a_uv [[attribute(1)]];
     metal::float2 a_pos [[attribute(0)]];
@@ -52,7 +39,10 @@ vertex main_Output main_(
     const auto a_pos = varyings.a_pos;
     a_uv_1 = a_uv;
     a_pos_1 = a_pos;
-    main_1(v_uv, a_uv_1, unnamed, a_pos_1);
+    metal::float2 _e16 = a_uv_1;
+    v_uv = _e16;
+    metal::float2 _e17 = a_pos_1;
+    unnamed.gl_Position = metal::float4(_e17.x, _e17.y, 0.0, 1.0);
     metal::float2 _e7 = v_uv;
     metal::float4 _e8 = unnamed.gl_Position;
     const auto _tmp = VertexOutput {_e7, {}, _e8};

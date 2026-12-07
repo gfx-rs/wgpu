@@ -5,21 +5,20 @@
 using metal::uint;
 
 
-int five(
-) {
-    return 5;
-}
-
 struct main_Input {
 };
 kernel void main_(
   metal::uint3 id [[thread_position_in_grid]]
 , constant float& binding [[user(fake0)]]
 ) {
+    int local = {};
+    int local_1 = {};
     float phony = binding;
     float phony_1 = binding;
-    int _e6 = five();
-    int _e7 = five();
-    float phony_2 = binding;
+    local = 5;
+    int phony_2 = local;
+    local_1 = 5;
+    int b = local_1;
+    float phony_3 = binding;
     return;
 }

@@ -19,35 +19,19 @@ struct VertexOutput {
 struct PrimitiveOutput {
     metal::uint3 indices;
 };
-struct type_7 {
+struct type_5 {
     VertexOutput inner[3];
 };
-struct type_8 {
+struct type_6 {
     PrimitiveOutput inner[1];
 };
 struct MeshOutput {
-    type_7 vertices;
-    type_8 primitives;
+    type_5 vertices;
+    type_6 primitives;
     uint vertex_count;
     uint primitive_count;
     char _pad4[8];
 };
-
-void fill(
-    object_data TaskPayload& p
-) {
-    p.colors.inner[0] = metal::float4(1.0, 0.0, 0.0, 1.0);
-    p.colors.inner[1] = metal::float4(0.0, 1.0, 0.0, 1.0);
-    p.visible = true;
-    return;
-}
-
-metal::float4 color(
-    object_data metal::float4 const& p_1
-) {
-    metal::float4 _e1 = p_1;
-    return _e1;
-}
 
 struct ts_mainInput {
 };
@@ -58,19 +42,21 @@ metal::uint3 _ts_main(
     uint zero_init_index = {};
     zero_init_index = local_invocation_index;
     while(true) {
-        uint _e9 = zero_init_index;
-        if (_e9 >= 2u) {
+        uint _e25 = zero_init_index;
+        if (_e25 >= 2u) {
             break;
         }
-        taskPayload.colors.inner[_e9] = metal::float4 {};
-        zero_init_index = _e9 + 1u;
+        taskPayload.colors.inner[_e25] = metal::float4 {};
+        zero_init_index = _e25 + 1u;
     }
     if (local_invocation_index == 0u) {
         taskPayload.visible = false;
     }
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     metal::threadgroup_barrier(metal::mem_flags::mem_object_data);
-    fill(taskPayload);
+    taskPayload.colors.inner[0] = metal::float4(1.0, 0.0, 0.0, 1.0);
+    taskPayload.colors.inner[1] = metal::float4(0.0, 1.0, 0.0, 1.0);
+    taskPayload.visible = true;
     return metal::uint3(1u, 1u, 1u);
 }
 
@@ -111,15 +97,18 @@ void _ms_main(
 , object_data TaskPayload const& taskPayload
 , threadgroup MeshOutput& mesh_output
 ) {
+    metal::float4 local = {};
+    metal::float4 local_1 = {};
+    metal::float4 local_2 = {};
     uint zero_init_index_1 = {};
     zero_init_index_1 = local_invocation_index_1;
     while(true) {
-        uint _e69 = zero_init_index_1;
-        if (_e69 >= 3u) {
+        uint _e2 = zero_init_index_1;
+        if (_e2 >= 3u) {
             break;
         }
-        mesh_output.vertices.inner[_e69] = VertexOutput {};
-        zero_init_index_1 = _e69 + 1u;
+        mesh_output.vertices.inner[_e2] = VertexOutput {};
+        zero_init_index_1 = _e2 + 1u;
     }
     mesh_output.primitives.inner[local_invocation_index_1] = PrimitiveOutput {};
     if (local_invocation_index_1 == 0u) {
@@ -131,14 +120,20 @@ void _ms_main(
     mesh_output.vertex_count = 3u;
     mesh_output.primitive_count = 1u;
     mesh_output.vertices.inner[0].position = metal::float4(0.0, 1.0, 0.0, 1.0);
-    metal::float4 _e22 = color(taskPayload.colors.inner[0]);
-    mesh_output.vertices.inner[0].color = _e22;
+    metal::float4 _e39 = taskPayload.colors.inner[0];
+    local = _e39;
+    metal::float4 _e41 = local;
+    mesh_output.vertices.inner[0].color = _e41;
     mesh_output.vertices.inner[1].position = metal::float4(-1.0, -1.0, 0.0, 1.0);
-    metal::float4 _e39 = color(taskPayload.colors.inner[1]);
-    mesh_output.vertices.inner[1].color = _e39;
+    metal::float4 _e58 = taskPayload.colors.inner[1];
+    local_1 = _e58;
+    metal::float4 _e60 = local_1;
+    mesh_output.vertices.inner[1].color = _e60;
     mesh_output.vertices.inner[2].position = metal::float4(1.0, -1.0, 0.0, 1.0);
-    metal::float4 _e56 = color(taskPayload.colors.inner[0]);
-    mesh_output.vertices.inner[2].color = _e56;
+    metal::float4 _e77 = taskPayload.colors.inner[0];
+    local_2 = _e77;
+    metal::float4 _e79 = local_2;
+    mesh_output.vertices.inner[2].color = _e79;
     mesh_output.primitives.inner[0].indices = metal::uint3(0u, 1u, 2u);
     return;
 }

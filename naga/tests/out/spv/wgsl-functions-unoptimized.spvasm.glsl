@@ -1,27 +1,20 @@
 #version 460
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
-uint _5()
-{
-    int _18 = int(1u);
-    int _19 = int(2u);
-    uint _41 = bitfieldExtract(3u, int(0u), int(8u));
-    uint _42 = bitfieldExtract(4u, int(0u), int(8u));
-    uint _45 = bitfieldExtract(3u, int(8u), int(8u));
-    uint _46 = bitfieldExtract(4u, int(8u), int(8u));
-    uint _49 = bitfieldExtract(3u, int(16u), int(8u));
-    uint _50 = bitfieldExtract(4u, int(16u), int(8u));
-    uint _53 = bitfieldExtract(3u, int(24u), int(8u));
-    uint _54 = bitfieldExtract(4u, int(24u), int(8u));
-    uint _39 = (((0u + (_41 * _42)) + (_45 * _46)) + (_49 * _50)) + (_53 * _54);
-    int _59 = int(5u + _39);
-    int _60 = int(6u + _39);
-    uint _76 = 7u + _39;
-    uint _77 = 8u + _39;
-    return (((0u + (bitfieldExtract(_76, int(0u), int(8u)) * bitfieldExtract(_77, int(0u), int(8u)))) + (bitfieldExtract(_76, int(8u), int(8u)) * bitfieldExtract(_77, int(8u), int(8u)))) + (bitfieldExtract(_76, int(16u), int(8u)) * bitfieldExtract(_77, int(16u), int(8u)))) + (bitfieldExtract(_76, int(24u), int(8u)) * bitfieldExtract(_77, int(24u), int(8u)));
-}
-
 void main()
 {
+    uint _11 = 0u;
+    uint _20 = bitfieldExtract(3u, int(0u), int(8u));
+    uint _21 = bitfieldExtract(4u, int(0u), int(8u));
+    uint _24 = bitfieldExtract(3u, int(8u), int(8u));
+    uint _25 = bitfieldExtract(4u, int(8u), int(8u));
+    uint _28 = bitfieldExtract(3u, int(16u), int(8u));
+    uint _29 = bitfieldExtract(4u, int(16u), int(8u));
+    uint _32 = bitfieldExtract(3u, int(24u), int(8u));
+    uint _33 = bitfieldExtract(4u, int(24u), int(8u));
+    uint _15 = (((0u + (_20 * _21)) + (_24 * _25)) + (_28 * _29)) + (_32 * _33);
+    uint _35 = 7u + _15;
+    uint _36 = 8u + _15;
+    _11 = (((0u + (bitfieldExtract(_35, int(0u), int(8u)) * bitfieldExtract(_36, int(0u), int(8u)))) + (bitfieldExtract(_35, int(8u), int(8u)) * bitfieldExtract(_36, int(8u), int(8u)))) + (bitfieldExtract(_35, int(16u), int(8u)) * bitfieldExtract(_36, int(16u), int(8u)))) + (bitfieldExtract(_35, int(24u), int(8u)) * bitfieldExtract(_36, int(24u), int(8u)));
 }
 

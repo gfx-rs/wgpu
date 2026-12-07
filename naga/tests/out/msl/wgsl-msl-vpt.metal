@@ -31,13 +31,6 @@ metal::float2 unpackFloat32x2_(uint b0, uint b1, uint b2, uint b3, uint b4, uint
     return metal::float2(as_type<float>(b3 << 24 | b2 << 16 | b1 << 8 | b0), as_type<float>(b7 << 24 | b6 << 16 | b5 << 8 | b4));
 }
 
-metal::float4 do_lighting(
-    metal::float4 position,
-    metal::float3 normal
-) {
-    return metal::float4(0.0);
-}
-
 struct render_vertexOutput {
     metal::float4 position [[position]];
     metal::float4 color [[user(loc0), center_perspective]];
@@ -69,12 +62,18 @@ vertex render_vertexOutput render_vertex(
     }
     const VertexInput v_in = { position_1, normal_1, texcoord };
     VertexOutput v_out = {};
-    metal::float4x4 _e6 = mvp_matrix;
-    v_out.position = v_in.position * _e6;
-    metal::float4 _e11 = do_lighting(v_in.position, v_in.normal);
-    v_out.color = _e11;
+    metal::float4 position = {};
+    metal::float3 normal = {};
+    metal::float4 local = {};
+    metal::float4x4 _e5 = mvp_matrix;
+    v_out.position = v_in.position * _e5;
+    position = v_in.position;
+    normal = v_in.normal;
+    local = metal::float4(0.0);
+    metal::float4 _e13 = local;
+    v_out.color = _e13;
     v_out.texcoord = v_in.texcoord;
-    VertexOutput _e14 = v_out;
-    const auto _tmp = _e14;
+    VertexOutput _e16 = v_out;
+    const auto _tmp = _e16;
     return render_vertexOutput { _tmp.position, _tmp.color, _tmp.texcoord };
 }

@@ -6,12 +6,11 @@ layout(set = 0, binding = 0, std140) uniform _8_7
     float _m0;
 } _7;
 
-int _11()
-{
-    return 5;
-}
-
 void main()
 {
+    int _20 = 0;
+    int _23 = 0;
+    _20 = 5;
+    _23 = 5;
 }
 

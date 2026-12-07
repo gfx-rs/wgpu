@@ -5,11 +5,6 @@
 using metal::uint;
 
 
-bool test_any_and_all_for_bool(
-) {
-    return true;
-}
-
 struct derivativesInput {
 };
 struct derivativesOutput {
@@ -21,27 +16,29 @@ fragment derivativesOutput derivatives(
     metal::float4 x = {};
     metal::float4 y = {};
     metal::float4 z = {};
+    bool local = {};
     metal::float4 _e1 = metal::dfdx(foo);
     x = _e1;
-    metal::float4 _e3 = metal::dfdy(foo);
-    y = _e3;
-    metal::float4 _e5 = metal::fwidth(foo);
-    z = _e5;
+    metal::float4 _e2 = metal::dfdy(foo);
+    y = _e2;
+    metal::float4 _e3 = metal::fwidth(foo);
+    z = _e3;
+    metal::float4 _e4 = metal::dfdx(foo);
+    x = _e4;
+    metal::float4 _e5 = metal::dfdy(foo);
+    y = _e5;
+    metal::float4 _e6 = metal::fwidth(foo);
+    z = _e6;
     metal::float4 _e7 = metal::dfdx(foo);
     x = _e7;
     metal::float4 _e8 = metal::dfdy(foo);
     y = _e8;
     metal::float4 _e9 = metal::fwidth(foo);
     z = _e9;
-    metal::float4 _e10 = metal::dfdx(foo);
-    x = _e10;
-    metal::float4 _e11 = metal::dfdy(foo);
-    y = _e11;
-    metal::float4 _e12 = metal::fwidth(foo);
-    z = _e12;
-    bool _e13 = test_any_and_all_for_bool();
-    metal::float4 _e14 = x;
-    metal::float4 _e15 = y;
-    metal::float4 _e17 = z;
-    return derivativesOutput { (_e14 + _e15) * _e17 };
+    local = true;
+    bool a = local;
+    metal::float4 _e15 = x;
+    metal::float4 _e16 = y;
+    metal::float4 _e18 = z;
+    return derivativesOutput { (_e15 + _e16) * _e18 };
 }

@@ -142,6 +142,11 @@ pub(crate) fn run<'a>(
         immediate_words,
         workgroup_zero_init,
     } = *passes;
+    // TESTING ONLY: inline every call whenever the backend inlines at all.
+    let inline = match inline {
+        InlineStrategy::Never => InlineStrategy::Never,
+        _ => InlineStrategy::All,
+    };
     // Each pass calls `Cow::to_mut` only if it will change the module, which
     // copies a borrowed module and is free for an owned one, reports whether
     // it changed it, and adds what it left for compaction to remove to

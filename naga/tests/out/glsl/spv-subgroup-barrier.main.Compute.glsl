@@ -6,14 +6,9 @@ precision highp int;
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 
-void function() {
+void main() {
     subgroupMemoryBarrier();
     subgroupMemoryBarrier();
     barrier();
-    return;
-}
-
-void main() {
-    function();
 }
 

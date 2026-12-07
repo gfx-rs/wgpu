@@ -6,43 +6,44 @@ OpCapability Shader
 OpCapability Float64
 %1 = OpExtInstImport "GLSL.std.450"
 OpMemoryModel Logical GLSL450
-OpEntryPoint GLCompute %28 "main"
-OpExecutionMode %28 LocalSize 1 1 1
+OpEntryPoint GLCompute %9 "main"
+OpExecutionMode %9 LocalSize 1 1 1
 %2 = OpTypeVoid
 %3 = OpTypeFloat 64
 %4 = OpConstant  %3  1
 %5 = OpConstant  %3  2
 %7 = OpTypePointer Private %3
 %6 = OpVariable  %7  Private %4
-%11 = OpTypeFunction %3 %3
+%10 = OpTypeFunction %2
+%11 = OpConstant  %3  6
 %12 = OpConstant  %3  30
 %13 = OpConstant  %3  400
 %14 = OpConstant  %3  5
 %15 = OpConstant  %3  -1
-%17 = OpTypePointer Function %3
-%18 = OpConstantNull  %3
-%29 = OpTypeFunction %2
-%30 = OpConstant  %3  6
-%10 = OpFunction  %3  None %11
-%9 = OpFunctionParameter  %3
+%16 = OpConstantNull  %3
+%18 = OpTypePointer Function %3
+%19 = OpConstantNull  %3
+%21 = OpConstantNull  %3
+%23 = OpConstantNull  %3
+%25 = OpConstantNull  %3
+%9 = OpFunction  %2  None %10
 %8 = OpLabel
-%16 = OpVariable  %17  Function %18
-%19 = OpVariable  %17  Function %15
-OpBranch %20
-%20 = OpLabel
-%21 = OpLoad  %3  %6
-%22 = OpFAdd  %3  %12 %13
-%23 = OpFAdd  %3  %22 %14
-OpStore %16 %23
-%24 = OpFAdd  %3  %9 %22
-%25 = OpFAdd  %3  %24 %5
-%26 = OpFAdd  %3  %25 %14
-OpReturnValue %26
-OpFunctionEnd
-%28 = OpFunction  %2  None %29
-%27 = OpLabel
-OpBranch %31
-%31 = OpLabel
-%32 = OpFunctionCall  %3  %10 %30
+%20 = OpVariable  %18  Function %21
+%24 = OpVariable  %18  Function %25
+%17 = OpVariable  %18  Function %19
+%22 = OpVariable  %18  Function %23
+OpBranch %26
+%26 = OpLabel
+OpStore %17 %11
+%27 = OpLoad  %3  %17
+OpStore %20 %16
+OpStore %22 %15
+%28 = OpFAdd  %3  %12 %13
+%29 = OpFAdd  %3  %28 %14
+OpStore %20 %29
+%30 = OpFAdd  %3  %27 %28
+%31 = OpFAdd  %3  %30 %5
+%32 = OpFAdd  %3  %31 %14
+OpStore %24 %32
 OpReturn
 OpFunctionEnd

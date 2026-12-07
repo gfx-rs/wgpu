@@ -27,7 +27,6 @@ struct NagaExternalTextureWrapper {
     metal::texture2d<float, metal::access::sample> plane2;
     NagaExternalTextureParams params;
 };
-
 float4 nagaTextureSampleBaseClampToEdge(NagaExternalTextureWrapper tex, metal::sampler samp, float2 coords) {
     uint2 plane0_size = uint2(tex.plane0.get_width(), tex.plane0.get_height());
     coords = tex.params.sample_transform * float3(coords, 1.0);
@@ -108,27 +107,6 @@ uint2 nagaTextureDimensionsExternal(NagaExternalTextureWrapper tex) {
     }
 }
 
-metal::float4 test(
-    NagaExternalTextureWrapper t,
-    metal::sampler samp
-) {
-    metal::float4 a = {};
-    metal::float4 b = {};
-    metal::float4 c = {};
-    metal::uint2 d = {};
-    metal::float4 _e4 = nagaTextureSampleBaseClampToEdge(t, samp, metal::float2(0.0));
-    a = _e4;
-    metal::float4 _e8 = nagaTextureLoadExternal(t, metal::uint2(metal::int2(0)));
-    b = _e8;
-    metal::float4 _e12 = nagaTextureLoadExternal(t, metal::uint2(metal::uint2(0u)));
-    c = _e12;
-    d = nagaTextureDimensionsExternal(t);
-    metal::float4 _e16 = a;
-    metal::float4 _e17 = b;
-    metal::float4 _e19 = c;
-    metal::uint2 _e21 = d;
-    return ((_e16 + _e17) + _e19) + static_cast<metal::float2>(_e21).xyxy;
-}
 
 struct fragment_mainOutput {
     metal::float4 member [[color(0)]];
@@ -146,8 +124,29 @@ fragment fragment_mainOutput fragment_main(
         .plane2 = tex_plane2_,
         .params = tex_params,
     };
-    metal::float4 _e1 = test(tex, samp);
-    return fragment_mainOutput { _e1 };
+    metal::float4 a = {};
+    metal::float4 b = {};
+    metal::float4 c = {};
+    metal::uint2 d = {};
+    metal::float4 local = {};
+    a = metal::float4 {};
+    b = metal::float4 {};
+    c = metal::float4 {};
+    d = metal::uint2 {};
+    metal::float4 _e4 = nagaTextureSampleBaseClampToEdge(tex, samp, metal::float2(0.0));
+    a = _e4;
+    metal::float4 _e7 = nagaTextureLoadExternal(tex, metal::uint2(metal::int2(0)));
+    b = _e7;
+    metal::float4 _e10 = nagaTextureLoadExternal(tex, metal::uint2(metal::uint2(0u)));
+    c = _e10;
+    d = nagaTextureDimensionsExternal(tex);
+    metal::float4 _e16 = a;
+    metal::float4 _e17 = b;
+    metal::float4 _e19 = c;
+    metal::uint2 _e21 = d;
+    local = ((_e16 + _e17) + _e19) + static_cast<metal::float2>(_e21).xyxy;
+    metal::float4 _e26 = local;
+    return fragment_mainOutput { _e26 };
 }
 
 
@@ -167,8 +166,29 @@ vertex vertex_mainOutput vertex_main(
         .plane2 = tex_plane2_,
         .params = tex_params,
     };
-    metal::float4 _e1 = test(tex, samp);
-    return vertex_mainOutput { _e1 };
+    metal::float4 a_1 = {};
+    metal::float4 b_1 = {};
+    metal::float4 c_1 = {};
+    metal::uint2 d_1 = {};
+    metal::float4 local_1 = {};
+    a_1 = metal::float4 {};
+    b_1 = metal::float4 {};
+    c_1 = metal::float4 {};
+    d_1 = metal::uint2 {};
+    metal::float4 _e4 = nagaTextureSampleBaseClampToEdge(tex, samp, metal::float2(0.0));
+    a_1 = _e4;
+    metal::float4 _e7 = nagaTextureLoadExternal(tex, metal::uint2(metal::int2(0)));
+    b_1 = _e7;
+    metal::float4 _e10 = nagaTextureLoadExternal(tex, metal::uint2(metal::uint2(0u)));
+    c_1 = _e10;
+    d_1 = nagaTextureDimensionsExternal(tex);
+    metal::float4 _e16 = a_1;
+    metal::float4 _e17 = b_1;
+    metal::float4 _e19 = c_1;
+    metal::uint2 _e21 = d_1;
+    local_1 = ((_e16 + _e17) + _e19) + static_cast<metal::float2>(_e21).xyxy;
+    metal::float4 _e26 = local_1;
+    return vertex_mainOutput { _e26 };
 }
 
 
@@ -185,6 +205,26 @@ kernel void compute_main(
         .plane2 = tex_plane2_,
         .params = tex_params,
     };
-    metal::float4 _e1 = test(tex, samp);
+    metal::float4 a_2 = {};
+    metal::float4 b_2 = {};
+    metal::float4 c_2 = {};
+    metal::uint2 d_2 = {};
+    metal::float4 local_2 = {};
+    a_2 = metal::float4 {};
+    b_2 = metal::float4 {};
+    c_2 = metal::float4 {};
+    d_2 = metal::uint2 {};
+    metal::float4 _e4 = nagaTextureSampleBaseClampToEdge(tex, samp, metal::float2(0.0));
+    a_2 = _e4;
+    metal::float4 _e8 = nagaTextureLoadExternal(tex, metal::uint2(metal::int2(0)));
+    b_2 = _e8;
+    metal::float4 _e12 = nagaTextureLoadExternal(tex, metal::uint2(metal::uint2(0u)));
+    c_2 = _e12;
+    d_2 = nagaTextureDimensionsExternal(tex);
+    metal::float4 _e16 = a_2;
+    metal::float4 _e17 = b_2;
+    metal::float4 _e19 = c_2;
+    metal::uint2 _e21 = d_2;
+    local_2 = ((_e16 + _e17) + _e19) + static_cast<metal::float2>(_e21).xyxy;
     return;
 }

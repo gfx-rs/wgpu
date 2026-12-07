@@ -24,13 +24,8 @@ layout(set = 0, binding = 1, std430) readonly buffer _15_14
 
 layout(set = 0, binding = 2) uniform texture2D _17;
 
-void _20()
-{
-    _11._m0._m0 = vec4(texelFetch(_17, ivec2(_14._m0._m0), 0).x).x;
-}
-
 void main()
 {
-    _20();
+    _11._m0._m0 = vec4(texelFetch(_17, ivec2(_14._m0._m0), 0).x).x;
 }
 

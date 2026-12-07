@@ -1,36 +1,38 @@
 #version 460
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
-void _7()
+void main()
 {
-    uvec2 _15 = uvec2(4294967295u);
+    uvec2 _37 = uvec2(4294967295u);
+    bool _25 = false;
+    bool _18 = false;
+    uvec2 _38 = uvec2(4294967295u);
+    uvec2 _34 = uvec2(4294967295u);
+    bool _27 = false;
+    uvec2 _36 = uvec2(4294967295u);
     do
     {
-        uvec2 _24 = _15;
-        _15 = _24 - uvec2(uint(_24.y == 0u), 1u);
-        if (all(equal(_24, uvec2(0u))))
+        uvec2 _46 = _34;
+        _34 = _46 - uvec2(uint(_46.y == 0u), 1u);
+        if (all(equal(_46, uvec2(0u))))
         {
             break;
         }
     } while (!true);
-}
-
-void _37(bool _36)
-{
-    bool _39 = false;
-    bool _42 = false;
-    uvec2 _44 = uvec2(4294967295u);
+    _18 = false;
+    bool _21 = false;
+    bool _23 = false;
     for (;;)
     {
-        uvec2 _52 = _44;
-        _44 = _52 - uvec2(uint(_52.y == 0u), 1u);
-        if (all(equal(_52, uvec2(0u))))
+        uvec2 _64 = _36;
+        _36 = _64 - uvec2(uint(_64.y == 0u), 1u);
+        if (all(equal(_64, uvec2(0u))))
         {
             break;
         }
-        _39 = _36;
-        _42 = _36 != _39;
-        if (_36 == _42)
+        _21 = _18;
+        _23 = _18 != _21;
+        if (_18 == _23)
         {
             break;
         }
@@ -39,47 +41,30 @@ void _37(bool _36)
             continue;
         }
     }
-}
-
-void _68(bool _67)
-{
-    bool _69 = false;
-    bool _71 = false;
-    uvec2 _73 = uvec2(4294967295u);
+    _25 = false;
+    _27 = false;
+    bool _29 = false;
     do
     {
-        uvec2 _81 = _73;
-        _73 = _81 - uvec2(uint(_81.y == 0u), 1u);
-        if (all(equal(_81, uvec2(0u))))
+        uvec2 _85 = _37;
+        _37 = _85 - uvec2(uint(_85.y == 0u), 1u);
+        if (all(equal(_85, uvec2(0u))))
         {
             break;
         }
-        _69 = _67;
-        _71 = _67 != _69;
-    } while (!(_67 == _71));
-}
-
-void _96()
-{
-    uint _98 = 0u;
-    uvec2 _100 = uvec2(4294967295u);
+        _27 = _25;
+        _29 = _25 != _27;
+    } while (!(_25 == _29));
+    uint _31 = 0u;
     do
     {
-        uvec2 _108 = _100;
-        _100 = _108 - uvec2(uint(_108.y == 0u), 1u);
-        if (all(equal(_108, uvec2(0u))))
+        uvec2 _105 = _38;
+        _38 = _105 - uvec2(uint(_105.y == 0u), 1u);
+        if (all(equal(_105, uvec2(0u))))
         {
             break;
         }
-        _98++;
-    } while (!(_98 == 5u));
-}
-
-void main()
-{
-    _7();
-    _37(false);
-    _68(false);
-    _96();
+        _31++;
+    } while (!(_31 == 5u));
 }
 

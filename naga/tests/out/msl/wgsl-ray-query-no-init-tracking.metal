@@ -31,7 +31,6 @@ struct Output {
     char _pad1[12];
     metal::float3 normal;
 };
-
 RayIntersection ray_query_get_intersection_true(metal::raytracing::intersection_query<metal::raytracing::instancing, metal::raytracing::triangle_data> intersector
 ) {
     RayIntersection intersection = RayIntersection {};
@@ -54,16 +53,28 @@ RayIntersection ray_query_get_intersection_true(metal::raytracing::intersection_
     }
     return intersection;
 }
-RayIntersection query_loop(
-    metal::float3 pos,
-    metal::float3 dir,
-    metal::raytracing::instance_acceleration_structure acs
+
+[[max_total_threads_per_threadgroup(1)]] kernel void main_(
+  metal::raytracing::instance_acceleration_structure acc_struct [[user(fake0)]]
+, device Output& output [[user(fake0)]]
 ) {
-    metal::raytracing::intersection_query<metal::raytracing::instancing, metal::raytracing::triangle_data> rq_1 = {};
+    metal::float3 pos = {};
+    metal::float3 dir = {};
+    metal::raytracing::intersection_query<metal::raytracing::instancing, metal::raytracing::triangle_data> rq = {};
+    RayIntersection local = {};
+    metal::float3 world_point = {};
+    RayIntersection intersection = {};
+    metal::float3 local_1 = {};
     metal::uint2 loop_bound = metal::uint2(4294967295u);
-    RayDesc _e8 = RayDesc {4u, 255u, 0.1, 100.0, pos, dir};
+    metal::float3 pos_1 = metal::float3(0.0);
+    metal::float3 dir_1 = metal::float3(0.0, 1.0, 0.0);
+    pos = pos_1;
+    metal::float3 _e7 = pos;
+    dir = dir_1;
+    metal::float3 _e9 = dir;
+    RayDesc _e14 = RayDesc {4u, 255u, 0.1, 100.0, _e7, _e9};
     {
-        RayDesc desc = _e8;
+        RayDesc desc = _e14;
         metal::raytracing::intersection_params params;
         metal::raytracing::opacity_cull_mode cull_mode = 
             (desc.flags & 64) != 0 ? metal::raytracing::opacity_cull_mode::opaque : (
@@ -77,46 +88,33 @@ RayIntersection query_loop(
         );
         params.accept_any_intersection((desc.flags & 4) != 0);
         metal::raytracing::ray ray = metal::raytracing::ray(desc.origin, desc.dir, desc.tmin, desc.tmax);
-        rq_1.reset(ray,acs, desc.cull_mask, params);
+        rq.reset(ray,acc_struct, desc.cull_mask, params);
     }
     while(true) {
         {
-            metal::uint2 _e16 = loop_bound;
-            loop_bound = _e16 - metal::uint2((_e16.y == 0u) ? 1u : 0u, 1u);
-            if (metal::all(_e16 == metal::uint2(0u))) {
+            metal::uint2 _e18 = loop_bound;
+            loop_bound = _e18 - metal::uint2((_e18.y == 0u) ? 1u : 0u, 1u);
+            if (metal::all(_e18 == metal::uint2(0u))) {
                 break;
             }
         }
-        bool _e9 = false;
-        _e9 = rq_1.next();
-        if (_e9) {
+        bool _e63 = false;
+        _e63 = rq.next();
+        if (_e63) {
         } else {
             break;
         }
     }
-    return ray_query_get_intersection_true(rq_1);
-}
-
-metal::float3 get_torus_normal(
-    metal::float3 world_point,
-    RayIntersection intersection
-) {
-    metal::float3 local_point = intersection.world_to_object * metal::float4(world_point, 1.0);
-    metal::float2 point_on_guiding_line = metal::normalize(local_point.xy) * 2.4;
-    metal::float3 world_point_on_guiding_line = intersection.object_to_world * metal::float4(point_on_guiding_line, 0.0, 1.0);
-    return metal::normalize(world_point - world_point_on_guiding_line);
-}
-
-[[max_total_threads_per_threadgroup(1)]] kernel void main_(
-  metal::raytracing::instance_acceleration_structure acc_struct [[user(fake0)]]
-, device Output& output [[user(fake0)]]
-) {
-    metal::float3 pos_1 = metal::float3(0.0);
-    metal::float3 dir_1 = metal::float3(0.0, 1.0, 0.0);
-    RayIntersection _e7 = query_loop(pos_1, dir_1, acc_struct);
-    output.visible = static_cast<uint>(_e7.kind == 0u);
-    metal::float3 _e18 = get_torus_normal(dir_1 * _e7.t, _e7);
-    output.normal = _e18;
+    local = ray_query_get_intersection_true(rq);
+    RayIntersection intersection_1 = local;
+    output.visible = static_cast<uint>(intersection_1.kind == 0u);
+    world_point = dir_1 * intersection_1.t;
+    metal::float3 _e42 = world_point;
+    intersection = intersection_1;
+    RayIntersection _e44 = intersection;
+    local_1 = metal::normalize(_e42 - (_e44.object_to_world * metal::float4(metal::normalize((_e44.world_to_object * metal::float4(_e42, 1.0)).xy) * 2.4, 0.0, 1.0)));
+    metal::float3 _e61 = local_1;
+    output.normal = _e61;
     return;
 }
 
@@ -146,7 +144,7 @@ RayIntersection ray_query_get_intersection_false(metal::raytracing::intersection
 [[max_total_threads_per_threadgroup(1)]] kernel void main_candidate(
   metal::raytracing::instance_acceleration_structure acc_struct [[user(fake0)]]
 ) {
-    metal::raytracing::intersection_query<metal::raytracing::instancing, metal::raytracing::triangle_data> rq = {};
+    metal::raytracing::intersection_query<metal::raytracing::instancing, metal::raytracing::triangle_data> rq_1 = {};
     metal::float3 pos_2 = metal::float3(0.0);
     metal::float3 dir_2 = metal::float3(0.0, 1.0, 0.0);
     RayDesc _e12 = RayDesc {4u, 255u, 0.1, 100.0, pos_2, dir_2};
@@ -165,21 +163,21 @@ RayIntersection ray_query_get_intersection_false(metal::raytracing::intersection
         );
         params.accept_any_intersection((desc.flags & 4) != 0);
         metal::raytracing::ray ray = metal::raytracing::ray(desc.origin, desc.dir, desc.tmin, desc.tmax);
-        rq.reset(ray,acc_struct, desc.cull_mask, params);
+        rq_1.reset(ray,acc_struct, desc.cull_mask, params);
     }
-    RayIntersection intersection_1 = ray_query_get_intersection_false(rq);
-    if (intersection_1.kind == 3u) {
+    RayIntersection intersection_2 = ray_query_get_intersection_false(rq_1);
+    if (intersection_2.kind == 3u) {
         {
             float t = 10.0;
-            rq.commit_bounding_box_intersection(t);
+            rq_1.commit_bounding_box_intersection(t);
         }
         return;
     } else {
-        if (intersection_1.kind == 1u) {
-            rq.commit_triangle_intersection();
+        if (intersection_2.kind == 1u) {
+            rq_1.commit_triangle_intersection();
             return;
         } else {
-            rq.abort();
+            rq_1.abort();
             return;
         }
     }

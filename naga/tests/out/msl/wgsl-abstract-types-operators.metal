@@ -38,30 +38,67 @@ constant uint shr_uaiai = 0u;
 constant uint shr_uai_u = 0u;
 constant int wgpu_4492_ = (-2147483647 - 1);
 
-void runtime_values(
+struct main_Input {
+};
+kernel void main_(
+  uint local_invocation_index [[thread_index_in_threadgroup]]
+, threadgroup type_3& a
 ) {
-    float f = 42.0;
-    int i = 43;
-    uint u = 44u;
-    float plus_fafaf = 3.0;
-    float plus_fafai = 3.0;
+    float f = {};
+    int i = {};
+    uint u = {};
+    float plus_fafaf = {};
+    float plus_fafai = {};
     float plus_faf_f = {};
-    float plus_faiaf = 3.0;
-    float plus_faiai = 3.0;
+    float plus_faiaf = {};
+    float plus_faiai = {};
     float plus_fai_f = {};
     float plus_f_faf = {};
     float plus_f_fai = {};
     float plus_f_f_f = {};
-    int plus_iaiai = 3;
+    int plus_iaiai = {};
     int plus_iai_i = {};
     int plus_i_iai = {};
     int plus_i_i_i = {};
-    uint plus_uaiai = 3u;
+    uint plus_uaiai = {};
     uint plus_uai_u = {};
     uint plus_u_uai = {};
     uint plus_u_u_u = {};
     int shl_iai_u = {};
     int shr_iai_u = {};
+    uint zero_init_index = {};
+    zero_init_index = local_invocation_index;
+    while(true) {
+        uint _e103 = zero_init_index;
+        if (_e103 >= 64u) {
+            break;
+        }
+        a.inner[_e103] = 0u;
+        zero_init_index = _e103 + 1u;
+    }
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    f = 42.0;
+    i = 43;
+    u = 44u;
+    plus_fafaf = 3.0;
+    plus_fafai = 3.0;
+    plus_faf_f = float {};
+    plus_faiaf = 3.0;
+    plus_faiai = 3.0;
+    plus_fai_f = float {};
+    plus_f_faf = float {};
+    plus_f_fai = float {};
+    plus_f_f_f = float {};
+    plus_iaiai = 3;
+    plus_iai_i = int {};
+    plus_i_iai = int {};
+    plus_i_i_i = int {};
+    plus_uaiai = 3u;
+    plus_uai_u = uint {};
+    plus_u_uai = uint {};
+    plus_u_u_u = uint {};
+    shl_iai_u = int {};
+    shr_iai_u = int {};
     float _e8 = f;
     plus_faf_f = 1.0 + _e8;
     float _e14 = f;
@@ -91,40 +128,5 @@ void runtime_values(
     shl_iai_u = 1 << _e56;
     uint _e60 = u;
     shr_iai_u = 1 << _e60;
-    return;
-}
-
-void wgpu_4445_(
-) {
-    return;
-}
-
-void wgpu_4435_(
-    threadgroup type_3& a
-) {
-    uint y = a.inner[as_type<int>(as_type<uint>(1) - as_type<uint>(1))];
-    return;
-}
-
-struct main_Input {
-};
-kernel void main_(
-  uint local_invocation_index [[thread_index_in_threadgroup]]
-, threadgroup type_3& a
-) {
-    uint zero_init_index = {};
-    zero_init_index = local_invocation_index;
-    while(true) {
-        uint _e4 = zero_init_index;
-        if (_e4 >= 64u) {
-            break;
-        }
-        a.inner[_e4] = 0u;
-        zero_init_index = _e4 + 1u;
-    }
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    runtime_values();
-    wgpu_4445_();
-    wgpu_4435_(a);
     return;
 }

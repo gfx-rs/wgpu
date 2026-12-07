@@ -18,34 +18,6 @@ uint global_2 = 0u;
 uint global_3 = 0u;
 
 
-void function() {
-    uint _e6 = global_2;
-    uint _e7 = global_3;
-    barrier();
-    uvec4 _e10 = subgroupBallot(((_e7 & 1u) == 1u));
-    uvec4 _e11 = subgroupBallot(true);
-    bool _e13 = subgroupAll((_e7 != 0u));
-    bool _e15 = subgroupAny((_e7 == 0u));
-    uint _e16 = subgroupAdd(_e7);
-    uint _e17 = subgroupMul(_e7);
-    uint _e18 = subgroupMin(_e7);
-    uint _e19 = subgroupMax(_e7);
-    uint _e20 = subgroupAnd(_e7);
-    uint _e21 = subgroupOr(_e7);
-    uint _e22 = subgroupXor(_e7);
-    uint _e23 = subgroupExclusiveAdd(_e7);
-    uint _e24 = subgroupExclusiveMul(_e7);
-    uint _e25 = subgroupInclusiveAdd(_e7);
-    uint _e26 = subgroupInclusiveMul(_e7);
-    uint _e27 = subgroupBroadcastFirst(_e7);
-    uint _e28 = subgroupBroadcast(_e7, 4u);
-    uint _e31 = subgroupShuffle(_e7, ((_e6 - 1u) - _e7));
-    uint _e32 = subgroupShuffleDown(_e7, 1u);
-    uint _e33 = subgroupShuffleUp(_e7, 1u);
-    uint _e35 = subgroupShuffleXor(_e7, (_e6 - 1u));
-    return;
-}
-
 void main() {
     uint param = gl_NumSubgroups;
     uint param_1 = gl_SubgroupID;
@@ -55,6 +27,29 @@ void main() {
     global_1 = param_1;
     global_2 = param_2;
     global_3 = param_3;
-    function();
+    uint _e14 = global_2;
+    uint _e15 = global_3;
+    barrier();
+    uvec4 _e18 = subgroupBallot(((_e15 & 1u) == 1u));
+    uvec4 _e19 = subgroupBallot(true);
+    bool _e21 = subgroupAll((_e15 != 0u));
+    bool _e23 = subgroupAny((_e15 == 0u));
+    uint _e24 = subgroupAdd(_e15);
+    uint _e25 = subgroupMul(_e15);
+    uint _e26 = subgroupMin(_e15);
+    uint _e27 = subgroupMax(_e15);
+    uint _e28 = subgroupAnd(_e15);
+    uint _e29 = subgroupOr(_e15);
+    uint _e30 = subgroupXor(_e15);
+    uint _e31 = subgroupExclusiveAdd(_e15);
+    uint _e32 = subgroupExclusiveMul(_e15);
+    uint _e33 = subgroupInclusiveAdd(_e15);
+    uint _e34 = subgroupInclusiveMul(_e15);
+    uint _e35 = subgroupBroadcastFirst(_e15);
+    uint _e36 = subgroupBroadcast(_e15, 4u);
+    uint _e39 = subgroupShuffle(_e15, ((_e14 - 1u) - _e15));
+    uint _e40 = subgroupShuffleDown(_e15, 1u);
+    uint _e41 = subgroupShuffleUp(_e15, 1u);
+    uint _e43 = subgroupShuffleXor(_e15, (_e14 - 1u));
 }
 

@@ -5,37 +5,6 @@
 using metal::uint;
 
 
-void function(
-    thread uint& global_2,
-    thread uint& global_3
-) {
-    uint _e6 = global_2;
-    uint _e7 = global_3;
-    metal::threadgroup_barrier(metal::mem_flags::mem_none);
-    metal::uint4 _e10 = metal::uint4(as_type<metal::uint2>((uint64_t)metal::simd_ballot((_e7 & 1u) == 1u)), 0, 0);
-    metal::uint4 _e11 = metal::uint4(as_type<metal::uint2>((uint64_t)metal::simd_ballot(true)), 0, 0);
-    bool _e13 = metal::simd_all(_e7 != 0u);
-    bool _e15 = metal::simd_any(_e7 == 0u);
-    uint _e16 = metal::simd_sum(_e7);
-    uint _e17 = metal::simd_product(_e7);
-    uint _e18 = metal::simd_min(_e7);
-    uint _e19 = metal::simd_max(_e7);
-    uint _e20 = metal::simd_and(_e7);
-    uint _e21 = metal::simd_or(_e7);
-    uint _e22 = metal::simd_xor(_e7);
-    uint _e23 = metal::simd_prefix_exclusive_sum(_e7);
-    uint _e24 = metal::simd_prefix_exclusive_product(_e7);
-    uint _e25 = metal::simd_prefix_inclusive_sum(_e7);
-    uint _e26 = metal::simd_prefix_inclusive_product(_e7);
-    uint _e27 = metal::simd_broadcast_first(_e7);
-    uint _e28 = metal::simd_broadcast(_e7, 4u);
-    uint _e31 = metal::simd_shuffle(_e7, (_e6 - 1u) - _e7);
-    uint _e32 = metal::simd_shuffle_down(_e7, 1u);
-    uint _e33 = metal::simd_shuffle_up(_e7, 1u);
-    uint _e35 = metal::simd_shuffle_xor(_e7, _e6 - 1u);
-    return;
-}
-
 struct main_Input {
 };
 [[max_total_threads_per_threadgroup(1)]] kernel void main_(
@@ -52,5 +21,28 @@ struct main_Input {
     global_1 = param_1;
     global_2 = param_2;
     global_3 = param_3;
-    function(global_2, global_3);
+    uint _e14 = global_2;
+    uint _e15 = global_3;
+    metal::threadgroup_barrier(metal::mem_flags::mem_none);
+    metal::uint4 _e18 = metal::uint4(as_type<metal::uint2>((uint64_t)metal::simd_ballot((_e15 & 1u) == 1u)), 0, 0);
+    metal::uint4 _e19 = metal::uint4(as_type<metal::uint2>((uint64_t)metal::simd_ballot(true)), 0, 0);
+    bool _e21 = metal::simd_all(_e15 != 0u);
+    bool _e23 = metal::simd_any(_e15 == 0u);
+    uint _e24 = metal::simd_sum(_e15);
+    uint _e25 = metal::simd_product(_e15);
+    uint _e26 = metal::simd_min(_e15);
+    uint _e27 = metal::simd_max(_e15);
+    uint _e28 = metal::simd_and(_e15);
+    uint _e29 = metal::simd_or(_e15);
+    uint _e30 = metal::simd_xor(_e15);
+    uint _e31 = metal::simd_prefix_exclusive_sum(_e15);
+    uint _e32 = metal::simd_prefix_exclusive_product(_e15);
+    uint _e33 = metal::simd_prefix_inclusive_sum(_e15);
+    uint _e34 = metal::simd_prefix_inclusive_product(_e15);
+    uint _e35 = metal::simd_broadcast_first(_e15);
+    uint _e36 = metal::simd_broadcast(_e15, 4u);
+    uint _e39 = metal::simd_shuffle(_e15, (_e14 - 1u) - _e15);
+    uint _e40 = metal::simd_shuffle_down(_e15, 1u);
+    uint _e41 = metal::simd_shuffle_up(_e15, 1u);
+    uint _e43 = metal::simd_shuffle_xor(_e15, _e14 - 1u);
 }

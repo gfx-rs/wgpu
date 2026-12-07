@@ -1,15 +1,15 @@
 #version 460
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
-void _7()
+void main()
 {
+    uvec2 _20 = uvec2(4294967295u);
     int _17 = 0;
-    uvec2 _19 = uvec2(4294967295u);
     for (;;)
     {
-        uvec2 _28 = _19;
-        _19 = _28 - uvec2(uint(_28.y == 0u), 1u);
-        if (all(equal(_28, uvec2(0u))))
+        uvec2 _29 = _20;
+        _20 = _29 - uvec2(uint(_29.y == 0u), 1u);
+        if (all(equal(_29, uvec2(0u))))
         {
             break;
         }
@@ -19,10 +19,5 @@ void _7()
         }
         break;
     }
-}
-
-void main()
-{
-    _7();
 }
 

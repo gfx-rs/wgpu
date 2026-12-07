@@ -18,18 +18,13 @@ uint global = 0u;
 layout(std430) buffer type_1_block_0Compute { type_1 _group_0_binding_0_cs; };
 
 
-void function() {
-    uint _e3 = global;
-    uvec4 _e5 = subgroupBallot((_e3 != 0u));
-    uint _e6 = subgroupBallotFindLSB(_e5);
-    uint _e7 = subgroupBallotFindMSB(_e5);
-    _group_0_binding_0_cs.member = (_e6 + _e7);
-    return;
-}
-
 void main() {
     uint param = gl_SubgroupInvocationID;
     global = param;
-    function();
+    uint _e5 = global;
+    uvec4 _e7 = subgroupBallot((_e5 != 0u));
+    uint _e8 = subgroupBallotFindLSB(_e7);
+    uint _e9 = subgroupBallotFindMSB(_e7);
+    _group_0_binding_0_cs.member = (_e8 + _e9);
 }
 

@@ -6,12 +6,9 @@ layout(set = 0, binding = 0, std430) readonly buffer _5_4
     float _m0;
 } _4;
 
-float _8()
-{
-    return _4._m0 + 9001.0;
-}
-
 void main()
 {
+    float _15 = 0.0;
+    _15 = _4._m0 + 9001.0;
 }
 

@@ -1,12 +1,12 @@
 ; SPIR-V
 ; Version: 1.1
 ; Generator: rspirv
-; Bound: 17
+; Bound: 13
 OpCapability Shader
 %1 = OpExtInstImport "GLSL.std.450"
 OpMemoryModel Logical GLSL450
-OpEntryPoint GLCompute %14 "main"
-OpExecutionMode %14 LocalSize 64 1 1
+OpEntryPoint GLCompute %4 "main"
+OpExecutionMode %4 LocalSize 64 1 1
 %2 = OpTypeVoid
 %5 = OpTypeFunction %2
 %8 = OpTypeInt 32 0
@@ -25,12 +25,5 @@ OpMemoryBarrier %10 %11
 OpControlBarrier %7 %10 %11
 OpMemoryBarrier %10 %12
 OpControlBarrier %7 %10 %12
-OpReturn
-OpFunctionEnd
-%14 = OpFunction  %2  None %5
-%13 = OpLabel
-OpBranch %15
-%15 = OpLabel
-%16 = OpFunctionCall  %2  %4
 OpReturn
 OpFunctionEnd

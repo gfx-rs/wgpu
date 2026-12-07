@@ -1,12 +1,12 @@
 ; SPIR-V
 ; Version: 1.1
 ; Generator: rspirv
-; Bound: 115
+; Bound: 108
 OpCapability Shader
 %1 = OpExtInstImport "GLSL.std.450"
 OpMemoryModel Logical GLSL450
-OpEntryPoint GLCompute %71 "main"
-OpExecutionMode %71 LocalSize 1 1 1
+OpEntryPoint GLCompute %15 "main"
+OpExecutionMode %15 LocalSize 1 1 1
 OpDecorate %10 ArrayStride 4
 OpDecorate %12 ArrayStride 4
 OpDecorate %13 ArrayStride 4
@@ -22,140 +22,135 @@ OpDecorate %13 ArrayStride 4
 %10 = OpTypeArray %3 %11
 %12 = OpTypeArray %4 %11
 %13 = OpTypeArray %5 %11
-%17 = OpTypeFunction %2 %3
-%22 = OpTypeFunction %2 %4
-%27 = OpTypeFunction %2 %5
-%32 = OpTypeFunction %2 %6
-%37 = OpTypeFunction %2 %7
-%42 = OpTypeFunction %2 %8
-%47 = OpTypeFunction %2 %9
-%52 = OpTypeFunction %2 %10
-%57 = OpTypeFunction %2 %12
-%62 = OpTypeFunction %2 %13
-%68 = OpTypeFunction %2 %3 %4
-%72 = OpTypeFunction %2
-%73 = OpConstant  %3  0
-%74 = OpConstant  %4  0
-%75 = OpConstant  %5  0
-%76 = OpConstantComposite  %6  %73 %73
-%77 = OpConstantComposite  %7  %74 %74
-%78 = OpConstantComposite  %8  %75 %75
-%79 = OpConstantComposite  %9  %76 %76
-%80 = OpConstantComposite  %10  %73 %73
-%81 = OpConstantComposite  %12  %74 %74
-%82 = OpConstantComposite  %13  %75 %75
-%16 = OpFunction  %2  None %17
-%15 = OpFunctionParameter  %3
+%16 = OpTypeFunction %2
+%17 = OpConstant  %3  0
+%18 = OpConstant  %4  0
+%19 = OpConstant  %5  0
+%20 = OpConstantComposite  %6  %17 %17
+%21 = OpConstantComposite  %7  %18 %18
+%22 = OpConstantComposite  %8  %19 %19
+%23 = OpConstantComposite  %9  %20 %20
+%24 = OpConstantComposite  %10  %17 %17
+%25 = OpConstantComposite  %12  %18 %18
+%26 = OpConstantComposite  %13  %19 %19
+%28 = OpTypePointer Function %3
+%29 = OpConstantNull  %3
+%31 = OpConstantNull  %3
+%33 = OpTypePointer Function %4
+%34 = OpConstantNull  %4
+%36 = OpTypePointer Function %5
+%37 = OpConstantNull  %5
+%39 = OpConstantNull  %3
+%41 = OpConstantNull  %3
+%43 = OpConstantNull  %4
+%45 = OpConstantNull  %5
+%47 = OpTypePointer Function %6
+%48 = OpConstantNull  %6
+%50 = OpConstantNull  %6
+%52 = OpTypePointer Function %7
+%53 = OpConstantNull  %7
+%55 = OpTypePointer Function %8
+%56 = OpConstantNull  %8
+%58 = OpConstantNull  %6
+%60 = OpConstantNull  %6
+%62 = OpConstantNull  %7
+%64 = OpConstantNull  %8
+%66 = OpTypePointer Function %9
+%67 = OpConstantNull  %9
+%69 = OpConstantNull  %9
+%71 = OpConstantNull  %9
+%73 = OpTypePointer Function %10
+%74 = OpConstantNull  %10
+%76 = OpConstantNull  %10
+%78 = OpTypePointer Function %12
+%79 = OpConstantNull  %12
+%81 = OpTypePointer Function %13
+%82 = OpConstantNull  %13
+%84 = OpConstantNull  %10
+%86 = OpConstantNull  %10
+%88 = OpConstantNull  %12
+%90 = OpConstantNull  %13
+%92 = OpConstantNull  %3
+%94 = OpConstantNull  %4
+%96 = OpConstantNull  %3
+%98 = OpConstantNull  %4
+%100 = OpConstantNull  %3
+%102 = OpConstantNull  %4
+%104 = OpConstantNull  %3
+%106 = OpConstantNull  %4
+%15 = OpFunction  %2  None %16
 %14 = OpLabel
-OpBranch %18
-%18 = OpLabel
-OpReturn
-OpFunctionEnd
-%21 = OpFunction  %2  None %22
-%20 = OpFunctionParameter  %4
-%19 = OpLabel
-OpBranch %23
-%23 = OpLabel
-OpReturn
-OpFunctionEnd
-%26 = OpFunction  %2  None %27
-%25 = OpFunctionParameter  %5
-%24 = OpLabel
-OpBranch %28
-%28 = OpLabel
-OpReturn
-OpFunctionEnd
-%31 = OpFunction  %2  None %32
-%30 = OpFunctionParameter  %6
-%29 = OpLabel
-OpBranch %33
-%33 = OpLabel
-OpReturn
-OpFunctionEnd
-%36 = OpFunction  %2  None %37
-%35 = OpFunctionParameter  %7
-%34 = OpLabel
-OpBranch %38
-%38 = OpLabel
-OpReturn
-OpFunctionEnd
-%41 = OpFunction  %2  None %42
-%40 = OpFunctionParameter  %8
-%39 = OpLabel
-OpBranch %43
-%43 = OpLabel
-OpReturn
-OpFunctionEnd
-%46 = OpFunction  %2  None %47
-%45 = OpFunctionParameter  %9
-%44 = OpLabel
-OpBranch %48
-%48 = OpLabel
-OpReturn
-OpFunctionEnd
-%51 = OpFunction  %2  None %52
-%50 = OpFunctionParameter  %10
-%49 = OpLabel
-OpBranch %53
-%53 = OpLabel
-OpReturn
-OpFunctionEnd
-%56 = OpFunction  %2  None %57
-%55 = OpFunctionParameter  %12
-%54 = OpLabel
-OpBranch %58
-%58 = OpLabel
-OpReturn
-OpFunctionEnd
-%61 = OpFunction  %2  None %62
-%60 = OpFunctionParameter  %13
-%59 = OpLabel
-OpBranch %63
-%63 = OpLabel
-OpReturn
-OpFunctionEnd
-%67 = OpFunction  %2  None %68
-%65 = OpFunctionParameter  %3
-%66 = OpFunctionParameter  %4
-%64 = OpLabel
-OpBranch %69
-%69 = OpLabel
-OpReturn
-OpFunctionEnd
-%71 = OpFunction  %2  None %72
-%70 = OpLabel
-OpBranch %83
-%83 = OpLabel
-%84 = OpFunctionCall  %2  %16 %73
-%85 = OpFunctionCall  %2  %16 %73
-%86 = OpFunctionCall  %2  %21 %74
-%87 = OpFunctionCall  %2  %26 %75
-%88 = OpFunctionCall  %2  %16 %73
-%89 = OpFunctionCall  %2  %16 %73
-%90 = OpFunctionCall  %2  %21 %74
-%91 = OpFunctionCall  %2  %26 %75
-%92 = OpFunctionCall  %2  %31 %76
-%93 = OpFunctionCall  %2  %31 %76
-%94 = OpFunctionCall  %2  %36 %77
-%95 = OpFunctionCall  %2  %41 %78
-%96 = OpFunctionCall  %2  %31 %76
-%97 = OpFunctionCall  %2  %31 %76
-%98 = OpFunctionCall  %2  %36 %77
-%99 = OpFunctionCall  %2  %41 %78
-%100 = OpFunctionCall  %2  %46 %79
-%101 = OpFunctionCall  %2  %46 %79
-%102 = OpFunctionCall  %2  %46 %79
-%103 = OpFunctionCall  %2  %51 %80
-%104 = OpFunctionCall  %2  %51 %80
-%105 = OpFunctionCall  %2  %56 %81
-%106 = OpFunctionCall  %2  %61 %82
-%107 = OpFunctionCall  %2  %51 %80
-%108 = OpFunctionCall  %2  %51 %80
-%109 = OpFunctionCall  %2  %56 %81
-%110 = OpFunctionCall  %2  %61 %82
-%111 = OpFunctionCall  %2  %67 %73 %74
-%112 = OpFunctionCall  %2  %67 %73 %74
-%113 = OpFunctionCall  %2  %67 %73 %74
-%114 = OpFunctionCall  %2  %67 %73 %74
+%103 = OpVariable  %28  Function %104
+%97 = OpVariable  %33  Function %98
+%91 = OpVariable  %28  Function %92
+%85 = OpVariable  %73  Function %86
+%77 = OpVariable  %78  Function %79
+%70 = OpVariable  %66  Function %71
+%63 = OpVariable  %55  Function %64
+%57 = OpVariable  %47  Function %58
+%49 = OpVariable  %47  Function %50
+%42 = OpVariable  %33  Function %43
+%35 = OpVariable  %36  Function %37
+%27 = OpVariable  %28  Function %29
+%105 = OpVariable  %33  Function %106
+%99 = OpVariable  %28  Function %100
+%93 = OpVariable  %33  Function %94
+%87 = OpVariable  %78  Function %88
+%80 = OpVariable  %81  Function %82
+%72 = OpVariable  %73  Function %74
+%65 = OpVariable  %66  Function %67
+%59 = OpVariable  %47  Function %60
+%51 = OpVariable  %52  Function %53
+%44 = OpVariable  %36  Function %45
+%38 = OpVariable  %28  Function %39
+%30 = OpVariable  %28  Function %31
+%101 = OpVariable  %33  Function %102
+%95 = OpVariable  %28  Function %96
+%89 = OpVariable  %81  Function %90
+%83 = OpVariable  %73  Function %84
+%75 = OpVariable  %73  Function %76
+%68 = OpVariable  %66  Function %69
+%61 = OpVariable  %52  Function %62
+%54 = OpVariable  %55  Function %56
+%46 = OpVariable  %47  Function %48
+%40 = OpVariable  %28  Function %41
+%32 = OpVariable  %33  Function %34
+OpBranch %107
+%107 = OpLabel
+OpStore %27 %17
+OpStore %30 %17
+OpStore %32 %18
+OpStore %35 %19
+OpStore %38 %17
+OpStore %40 %17
+OpStore %42 %18
+OpStore %44 %19
+OpStore %46 %20
+OpStore %49 %20
+OpStore %51 %21
+OpStore %54 %22
+OpStore %57 %20
+OpStore %59 %20
+OpStore %61 %21
+OpStore %63 %22
+OpStore %65 %23
+OpStore %68 %23
+OpStore %70 %23
+OpStore %72 %24
+OpStore %75 %24
+OpStore %77 %25
+OpStore %80 %26
+OpStore %83 %24
+OpStore %85 %24
+OpStore %87 %25
+OpStore %89 %26
+OpStore %91 %17
+OpStore %93 %18
+OpStore %95 %17
+OpStore %97 %18
+OpStore %99 %17
+OpStore %101 %18
+OpStore %103 %17
+OpStore %105 %18
 OpReturn
 OpFunctionEnd

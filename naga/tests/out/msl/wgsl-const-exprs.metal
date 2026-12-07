@@ -27,146 +27,128 @@ constant metal::float4 DIV = metal::float4(0.44444445, 0.0, 0.0, 0.0);
 constant metal::float2 add_vec = metal::float2(4.0, 5.0);
 constant metal::bool2 compare_vec = metal::bool2(true, false);
 
-void swizzle_of_compose(
-) {
-    metal::int4 out = metal::int4(4, 3, 2, 1);
-    return;
-}
-
-void index_of_compose(
-) {
-    int out_1 = 2;
-    return;
-}
-
-void compose_three_deep(
-) {
-    int out_2 = 6;
-    return;
-}
-
-void non_constant_initializers(
-) {
-    int w = 30;
-    int x = {};
-    int y = {};
-    int z = 70;
-    metal::int4 out_3 = {};
-    int _e2 = w;
-    x = _e2;
-    int _e4 = x;
-    y = _e4;
-    int _e8 = w;
-    int _e9 = x;
-    int _e10 = y;
-    int _e11 = z;
-    out_3 = metal::int4(_e8, _e9, _e10, _e11);
-    return;
-}
-
-void splat_of_constant(
-) {
-    metal::int4 out_4 = metal::int4(-4, -4, -4, -4);
-    return;
-}
-
-void compose_of_constant(
-) {
-    metal::int4 out_5 = metal::int4(-4, -4, -4, -4);
-    return;
-}
-
-uint map_texture_kind(
-    int texture_kind
-) {
-    switch(texture_kind) {
-        case 0: {
-            return 10u;
-        }
-        case 1: {
-            return 20u;
-        }
-        case 2: {
-            return 30u;
-        }
-        default: {
-            return 0u;
-        }
-    }
-}
-
-void compose_of_splat(
-) {
-    metal::float4 x_1 = metal::float4(2.0, 1.0, 1.0, 1.0);
-    return;
-}
-
-void test_local_const(
-) {
-    type_6 arr = {};
-    return;
-}
-
-void compose_vector_zero_val_binop(
-) {
-    metal::int3 a = metal::int3(1, 1, 1);
-    metal::int3 b = metal::int3(0, 1, 2);
-    metal::int3 c = metal::int3(1, 0, 2);
-    return;
-}
-
-void relational(
-) {
-    bool scalar_any_false = false;
-    bool scalar_any_true = true;
-    bool scalar_all_false = false;
-    bool scalar_all_true = true;
-    bool vec_any_false = false;
-    bool vec_any_true = true;
-    bool vec_all_false = false;
-    bool vec_all_true = true;
-    return;
-}
-
-void packed_dot_product(
-) {
-    int signed_four = 4;
-    uint unsigned_four = 4u;
-    int signed_twelve = 12;
-    uint unsigned_twelve = 12u;
-    int signed_seventy = 70;
-    uint unsigned_seventy = 70u;
-    int minus_four = -4;
-    return;
-}
-
-void abstract_access(
-    uint i
-) {
-    float a_1 = 1.0;
-    uint b_1 = 1u;
-    int c_1 = {};
-    int d = {};
-    c_1 = type_9 {{1, 2, 3, 4, 5, 6, 7, 8, 9}}.inner[i];
-    d = metal::int4(1, 2, 3, 4)[i];
-    return;
-}
-
 kernel void main_(
 ) {
-    swizzle_of_compose();
-    index_of_compose();
-    compose_three_deep();
-    non_constant_initializers();
-    splat_of_constant();
-    compose_of_constant();
-    uint _e1 = map_texture_kind(1);
-    compose_of_splat();
-    test_local_const();
-    compose_vector_zero_val_binop();
-    relational();
-    packed_dot_product();
-    test_local_const();
-    abstract_access(1u);
+    metal::int4 out = {};
+    int out_1 = {};
+    int out_2 = {};
+    int w = {};
+    int x = {};
+    int y = {};
+    int z = {};
+    metal::int4 out_3 = {};
+    metal::int4 out_4 = {};
+    metal::int4 out_5 = {};
+    int texture_kind = {};
+    uint local = {};
+    bool local_1 = {};
+    metal::float4 x_1 = {};
+    type_6 arr = {};
+    metal::int3 a = {};
+    metal::int3 b = {};
+    metal::int3 c = {};
+    bool scalar_any_false = {};
+    bool scalar_any_true = {};
+    bool scalar_all_false = {};
+    bool scalar_all_true = {};
+    bool vec_any_false = {};
+    bool vec_any_true = {};
+    bool vec_all_false = {};
+    bool vec_all_true = {};
+    int signed_four = {};
+    uint unsigned_four = {};
+    int signed_twelve = {};
+    uint unsigned_twelve = {};
+    int signed_seventy = {};
+    uint unsigned_seventy = {};
+    int minus_four = {};
+    type_6 arr_1 = {};
+    uint i = {};
+    float a_1 = {};
+    uint b_1 = {};
+    int c_1 = {};
+    int d = {};
+    out = metal::int4(4, 3, 2, 1);
+    out_1 = 2;
+    out_2 = 6;
+    w = 30;
+    x = int {};
+    y = int {};
+    z = 70;
+    out_3 = metal::int4 {};
+    int _e14 = w;
+    x = _e14;
+    int _e16 = x;
+    y = _e16;
+    int _e20 = w;
+    int _e21 = x;
+    int _e22 = y;
+    int _e23 = z;
+    out_3 = metal::int4(_e20, _e21, _e22, _e23);
+    out_4 = metal::int4(-4, -4, -4, -4);
+    out_5 = metal::int4(-4, -4, -4, -4);
+    texture_kind = 1;
+    int _e47 = texture_kind;
+    switch(0) {
+        default: {
+            local_1 = false;
+            switch(_e47) {
+                case 0: {
+                    local = 10u;
+                    local_1 = true;
+                    break;
+                }
+                case 1: {
+                    local = 20u;
+                    local_1 = true;
+                    break;
+                }
+                case 2: {
+                    local = 30u;
+                    local_1 = true;
+                    break;
+                }
+                default: {
+                    local = 0u;
+                    local_1 = true;
+                    break;
+                }
+            }
+            bool _e56 = local_1;
+            if (_e56) {
+                break;
+            }
+            break;
+        }
+    }
+    x_1 = metal::float4(2.0, 1.0, 1.0, 1.0);
+    arr = type_6 {};
+    a = metal::int3(1, 1, 1);
+    b = metal::int3(0, 1, 2);
+    c = metal::int3(1, 0, 2);
+    scalar_any_false = false;
+    scalar_any_true = true;
+    scalar_all_false = false;
+    scalar_all_true = true;
+    vec_any_false = false;
+    vec_any_true = true;
+    vec_all_false = false;
+    vec_all_true = true;
+    signed_four = 4;
+    unsigned_four = 4u;
+    signed_twelve = 12;
+    unsigned_twelve = 12u;
+    signed_seventy = 70;
+    unsigned_seventy = 70u;
+    minus_four = -4;
+    arr_1 = type_6 {};
+    i = 1u;
+    uint _e112 = i;
+    a_1 = 1.0;
+    b_1 = 1u;
+    c_1 = int {};
+    d = int {};
+    c_1 = type_9 {{1, 2, 3, 4, 5, 6, 7, 8, 9}}.inner[_e112];
+    d = metal::int4(1, 2, 3, 4)[_e112];
     return;
 }
