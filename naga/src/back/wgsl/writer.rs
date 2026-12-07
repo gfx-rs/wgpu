@@ -2426,7 +2426,7 @@ fn miss_main() {}
             let reparsed = parse_str(&output).unwrap();
             validator.validate(&reparsed).unwrap();
 
-            let [task, mesh, miss] = reparsed.entry_points.as_slice() else {
+            let &[ref task, ref mesh, ref miss] = reparsed.entry_points.as_slice() else {
                 panic!("expected task, mesh, and miss entry points");
             };
             assert_eq!(mesh.task_payload, task.task_payload);
