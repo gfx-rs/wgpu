@@ -50,6 +50,10 @@ Bottom level categories:
 
 ### Bug Fixes
 
+#### General
+
+- The trace format has changed and now ends each action with an ASCII record separator character (`0x1E`), so the player can replay a trace that was cut short (for example, because the traced program crashed) up to its last complete action, instead of failing on the missing closing `]`. By @vatsanbalaji-ossagent in [#10831](https://github.com/gfx-rs/wgpu/pull/10831).
+
 #### naga
 
 - Fix invalid MSL for mesh shaders that write `@builtin(clip_distances)`. By @inner-daemons in [#10811](https://github.com/gfx-rs/wgpu/pull/10811).
@@ -418,7 +422,6 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - Fix `<pass_or_bundle>.set_bind_group(_, None, _)` causing a later draw or dispatch to incorrectly validate shader requirements. By @ErichDonGubler in [#11198](https://github.com/gfx-rs/wgpu/pull/11198).
 - Fix a bug when a pipeline layout was replaced in the same pass with a layout that had a gap. By @andyleiserson in [#11203](https://github.com/gfx-rs/wgpu/pull/11203).
 - Fix `multi_draw_indirect` and `multi_draw_indexed_indirect` with a count of 0 doing one draw, or panicking when the offset was at the end of the buffer. By @zsh20070718 in [#11235](https://github.com/gfx-rs/wgpu/pull/11235).
-- The trace format has changed and now ends each action with an ASCII record separator character (`0x1E`), so the player can replay a trace that was cut short (for example, because the traced program crashed) up to its last complete action, instead of failing on the missing closing `]`. By @vatsanbalaji-ossagent in [#10831](https://github.com/gfx-rs/wgpu/pull/10831).
 
 #### naga
 
