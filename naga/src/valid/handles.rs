@@ -325,18 +325,18 @@ impl super::Validator {
                         }));
                     }
                 }
-                for (&function, _) in doc_comments_for_functions.iter() {
-                    Self::validate_function_handle(function, functions)?;
-                }
-                for (&entry_point_index, _) in doc_comments_for_entry_points.iter() {
-                    Self::validate_entry_point_index(entry_point_index, entry_points)?;
-                }
-                for (&constant, _) in doc_comments_for_constants.iter() {
-                    Self::validate_constant_handle(constant, constants)?;
-                }
-                for (&global_variable, _) in doc_comments_for_global_variables.iter() {
-                    Self::validate_global_variable_handle(global_variable, global_variables)?;
-                }
+            }
+            for (&function, _) in doc_comments_for_functions.iter() {
+                Self::validate_function_handle(function, functions)?;
+            }
+            for (&entry_point_index, _) in doc_comments_for_entry_points.iter() {
+                Self::validate_entry_point_index(entry_point_index, entry_points)?;
+            }
+            for (&constant, _) in doc_comments_for_constants.iter() {
+                Self::validate_constant_handle(constant, constants)?;
+            }
+            for (&global_variable, _) in doc_comments_for_global_variables.iter() {
+                Self::validate_global_variable_handle(global_variable, global_variables)?;
             }
         }
 
@@ -1256,4 +1256,42 @@ fn override_init_deps() {
     // Validation should catch the cycle.
     m.overrides[r#override].init = Some(ex_arr);
     assert!(Validator::validate_module_handles(&m).is_err());
+}
+
+#[test]
+fn doc_comment_handles_without_member_comments() {
+    use super::Validator;
+
+    let index = NonMaxU32::new(0).unwrap();
+    let comment = alloc::vec!["doc".to_string()];
+
+    let mut function_docs = crate::DocComments::default();
+    function_docs
+        .functions
+        .insert(Handle::new(index), comment.clone());
+
+    let mut entry_point_docs = crate::DocComments::default();
+    entry_point_docs.entry_points.insert(0, comment.clone());
+
+    let mut constant_docs = crate::DocComments::default();
+    constant_docs
+        .constants
+        .insert(Handle::new(index), comment.clone());
+
+    let mut global_docs = crate::DocComments::default();
+    global_docs
+        .global_variables
+        .insert(Handle::new(index), comment);
+
+    for doc_comments in [function_docs, entry_point_docs, constant_docs, global_docs] {
+        let module = crate::Module {
+            doc_comments: Some(Box::new(doc_comments)),
+            ..Default::default()
+        };
+        let error = Validator::validate_module_handles(&module).unwrap_err();
+        assert!(matches!(
+            *error,
+            ValidationError::InvalidHandle(InvalidHandleError::BadHandle(_))
+        ));
+    }
 }
