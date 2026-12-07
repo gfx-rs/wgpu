@@ -10,18 +10,42 @@ To help eliminate merge conflicts between PRs, each changelog entry gets its own
 3. Run `cargo xtask changelog preview <slug>` to show what the entry will look like.
 4. Add the fragment to your PR. You don't need to add the PR numbers or the author unless you need to refer to multiple PRs or unrelated authors.
 
-The slug must be unique. Use only letters, digits, `.`, `-`, and `_`.
-
 ## Format
 
-A fragment starts with TOML between `+++` lines. The entry follows.
+A fragment starts with TOML [front matter](https://gohugo.io/content-management/front-matter/) between `+++` lines. The entry follows.
 
-| Key        | Required                | Value                                                                                                                                    |
-| ---------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `category` | Yes                     | `major`, `added`, `changes`, `bug-fixes`, `performance`, `documentation`, `dependency-updates`, `deno-webgpu`, `examples`, or `testing`. |
-| `area`     | Yes, except for `major` | `general`, `naga`, `validation`, `dx12`, `vulkan`, `metal`, `gles`, `webgpu`, `emscripten`, or `hal`. Use `gles` for WebGL.              |
-| `pr`       | No                      | A PR number, such as `123`, or an array, such as `[123, 456]`. Default: the PR that added the fragment to trunk.                         |
-| `author`   | No                      | A GitHub username without `@`, such as `"cwfitzgerald"`, or an array of usernames. Default: the authors of the PRs.                      |
+| Key        | Required                | Value                                                                                                               |
+| ---------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `category` | Yes                     | The top-level section of the changelog. See the list below.                                                         |
+| `area`     | Yes, except for `major` | The part of wgpu that the change affects. See the list below.                                                       |
+| `pr`       | No                      | A PR number, such as `123`, or an array, such as `[123, 456]`. Default: the PR that added the fragment to trunk.    |
+| `author`   | No                      | A GitHub username without `@`, such as `"cwfitzgerald"`, or an array of usernames. Default: the authors of the PRs. |
+
+Categories:
+
+- `major`
+- `added`
+- `changes`
+- `bug-fixes`
+- `performance`
+- `documentation`
+- `dependency-updates`
+- `deno-webgpu`
+- `examples`
+- `testing`
+
+Areas:
+
+- `general`
+- `naga`
+- `validation`
+- `dx12`
+- `vulkan`
+- `metal`
+- `gles`. Also use this for WebGL.
+- `webgpu`
+- `emscripten`
+- `hal`
 
 ### Normal change
 

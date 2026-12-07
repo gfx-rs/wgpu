@@ -15,7 +15,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
 anyhow.workspace = true
 cfg-if.workspace = true
 env_logger.workspace = true
-jiff = { version = "1.1.0", default-features = false, features = ["std"] }
+jiff = { version = "1.1.0", default-features = false, features = ["std", "tz-system"] }
 regex-lite.workspace = true
 log.workspace = true
 pico-args.workspace = true

@@ -27,24 +27,24 @@ Commands:
   preview <slug> [--slugs]
   preview [--slugs] [--trunk <ref>]
     Validate and print one fragment, or all fragments as the Unreleased section.
-    Use gh to find PRs and authors. Fragments that are not on trunk and do not
-    set pr show placeholders.
-    Sort entries by trunk history. Fragments that are not on trunk come last.
+    Use `gh` to find PRs and authors. Fragments that are not on `trunk` and do not
+    set `pr` show placeholders.
+    Sort entries by trunk history. Fragments that are not on `trunk` come last.
     --slugs  Print the slug after each entry.
 
   check [<base-ref>] [--allow-released-changes]
     Validate the fragments and CHANGELOG.md. Fail if the Unreleased section of
     CHANGELOG.md has entries. Fail if CHANGELOG.md changed since the
-    merge base with <base-ref> (default: trunk), unless --allow-released-changes is set.
+    merge base with <base-ref> (default: `trunk`), unless --allow-released-changes is set.
 
   release <vX.Y.Z> [--trunk <ref>]
-    Add a vX.Y.Z section with today's UTC date to CHANGELOG.md and delete the fragments.
-    Commit all fragments first. A fragment that is not on trunk must set pr.
-    Use gh to find PRs and authors.
+    Add a vX.Y.Z section with today's date to CHANGELOG.md and delete the fragments.
+    Commit all fragments first. A fragment that is not on `trunk` must set `pr`.
+    Use `gh` to find PRs and authors.
 
 Arguments:
   <slug>         A slug, or the path changelog.d/<slug>.md.
-  --trunk <ref>  The ref for trunk history (default: trunk).
+  --trunk <ref>  The ref for trunk history (default: `trunk`).
 
 Options:
   -h, --help     Print help"

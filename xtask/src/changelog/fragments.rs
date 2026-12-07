@@ -795,9 +795,7 @@ pub(super) fn release(shell: &Shell, mut args: Arguments) -> Result<()> {
     let fragments = ordered_fragments(shell, trunk.as_deref().unwrap_or("trunk"))?;
     let credits = Credits::fetch(shell, &fragments)?;
     let body = render(&fragments, |fragment| resolve_credit(fragment, &credits))?;
-    let date = jiff::Timestamp::now()
-        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-        .date();
+    let date = jiff::ZonedDateTime::now().date();
     let section = if body.is_empty() {
         format!("## {version} ({date})\n\n")
     } else {
