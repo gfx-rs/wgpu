@@ -2008,6 +2008,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -5066,10 +5067,13 @@ dependencies = [
  "anyhow",
  "cfg-if",
  "env_logger",
+ "jiff",
  "log",
  "pico-args",
  "regex-lite",
+ "serde",
  "serde_json",
+ "toml",
  "ureq",
  "xshell",
 ]
