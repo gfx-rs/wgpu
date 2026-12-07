@@ -50,6 +50,10 @@ Bottom level categories:
 
 ### Bug Fixes
 
+#### General
+
+- The trace format has changed and now ends each action with an ASCII record separator character (`0x1E`), so the player can replay a trace that was cut short (for example, because the traced program crashed) up to its last complete action, instead of failing on the missing closing `]`. By @vatsanbalaji-ossagent in [#10831](https://github.com/gfx-rs/wgpu/pull/10831).
+
 #### naga
 
 - Fix invalid MSL for mesh shaders that write `@builtin(clip_distances)`. By @inner-daemons in [#10811](https://github.com/gfx-rs/wgpu/pull/10811).
