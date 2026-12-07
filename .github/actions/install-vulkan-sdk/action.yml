@@ -9,6 +9,18 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # Pull requests read the cache that runs on `trunk` save, so most jobs do
+    # not use the download server.
+    - name: Restore Vulkan SDK download
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          vulkan-sdk.tar.xz
+          vulkan-sdk-installer.exe
+          vulkan-sdk.zip
+        key: vulkan-sdk-${{ runner.os }}-${{ inputs.full-version }}
+
     # The download server is sometimes very slow. Each `curl` call stops a
     # transfer that stays below 1 MB/s for 20 seconds, then tries again.
     - name: (Linux) Install Vulkan SDK
@@ -23,7 +35,7 @@ runs:
       run: | # zizmor: ignore[github-env]
         set -e
 
-        curl -L --fail --retry 5 --retry-all-errors --connect-timeout 30 --speed-limit 1000000 --speed-time 20 https://sdk.lunarg.com/sdk/download/${VULKAN_FULL_SDK_VERSION}/linux/vulkansdk-linux-x86_64-${VULKAN_FULL_SDK_VERSION}.tar.xz -o vulkan-sdk.tar.xz
+        [ -f vulkan-sdk.tar.xz ] || curl -L --fail --retry 5 --retry-all-errors --connect-timeout 30 --speed-limit 1000000 --speed-time 20 https://sdk.lunarg.com/sdk/download/${VULKAN_FULL_SDK_VERSION}/linux/vulkansdk-linux-x86_64-${VULKAN_FULL_SDK_VERSION}.tar.xz -o vulkan-sdk.tar.xz
         mkdir vulkan-sdk
         tar xpf vulkan-sdk.tar.xz -C vulkan-sdk
 
@@ -45,7 +57,7 @@ runs:
       run: | # zizmor: ignore[github-env]
         set -e
 
-        curl.exe -L --fail --retry 5 --retry-all-errors --connect-timeout 30 --speed-limit 1000000 --speed-time 20 https://sdk.lunarg.com/sdk/download/${VULKAN_FULL_SDK_VERSION}/windows/vulkansdk-windows-X64-${VULKAN_FULL_SDK_VERSION}.exe -o vulkan-sdk-installer.exe
+        [ -f vulkan-sdk-installer.exe ] || curl.exe -L --fail --retry 5 --retry-all-errors --connect-timeout 30 --speed-limit 1000000 --speed-time 20 https://sdk.lunarg.com/sdk/download/${VULKAN_FULL_SDK_VERSION}/windows/vulkansdk-windows-X64-${VULKAN_FULL_SDK_VERSION}.exe -o vulkan-sdk-installer.exe
 
         ./vulkan-sdk-installer.exe --accept-licenses --default-answer --confirm-command install
 
@@ -63,10 +75,20 @@ runs:
       run: | # zizmor: ignore[github-env]
         set -e
 
-        curl -L --fail --retry 5 --retry-all-errors --connect-timeout 30 --speed-limit 1000000 --speed-time 20 https://sdk.lunarg.com/sdk/download/${VULKAN_FULL_SDK_VERSION}/mac/vulkansdk-macos-${VULKAN_FULL_SDK_VERSION}.zip -o vulkan-sdk.zip
+        [ -f vulkan-sdk.zip ] || curl -L --fail --retry 5 --retry-all-errors --connect-timeout 30 --speed-limit 1000000 --speed-time 20 https://sdk.lunarg.com/sdk/download/${VULKAN_FULL_SDK_VERSION}/mac/vulkansdk-macos-${VULKAN_FULL_SDK_VERSION}.zip -o vulkan-sdk.zip
         unzip vulkan-sdk.zip -d vulkan-sdk
 
         ls -l vulkan-sdk
         sudo ./vulkan-sdk/vulkansdk-macOS-${VULKAN_FULL_SDK_VERSION}.app/Contents/MacOS/vulkansdk-macOS-${VULKAN_FULL_SDK_VERSION} --root "$HOME/VulkanSDK" --accept-licenses --default-answer --confirm-command install
 
         echo "$HOME/VulkanSDK/macOS/bin" >> "$GITHUB_PATH"
+
+    - name: Save Vulkan SDK download
+      if: github.ref == 'refs/heads/trunk' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          vulkan-sdk.tar.xz
+          vulkan-sdk-installer.exe
+          vulkan-sdk.zip
+        key: ${{ steps.cache.outputs.cache-primary-key }}
