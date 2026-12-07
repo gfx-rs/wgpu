@@ -290,20 +290,38 @@ pub fn run(args: &Args, params: &mut Parameters) -> anyhow::Result<bool> {
         info
     };
 
+    // Like a validation failure, this does not stop the output.
+    let inlined_sizes = info.as_ref().map_or(Ok(()), |info| {
+        check_inlined_sizes(&module, info, params.entry_point.as_deref())
+    });
+    if let Err(ref error) = inlined_sizes {
+        if is_json {
+            json_diagnostics.push(crate::output::Diagnostic {
+                severity: crate::output::Severity::Error,
+                message: format!("{error:#}"),
+                location: None,
+                labels: Vec::new(),
+                notes: Vec::new(),
+            });
+        } else {
+            eprintln!("{error:#}");
+        }
+    }
+
     // If no output was requested, report validation results and stop here.
     //
     // If the user asked for output, don't stop: some output formats (".txt",
     // ".dot", ".bin") can be generated even without a `ModuleInfo`.
     if output_paths.clone().next().is_none() {
         if is_json {
-            let success = info.is_some();
+            let success = info.is_some() && inlined_sizes.is_ok();
             if let Some(ref info) = info {
                 json_reflection = crate::output::reflect(&module, info);
             }
             let out = JsonOutput::new(success, json_diagnostics, json_reflection);
             emit_json(&out, params)?;
             return Ok(success);
-        } else if info.is_some() {
+        } else if info.is_some() && inlined_sizes.is_ok() {
             println!("Validation successful");
             return Ok(true);
         } else {
@@ -926,6 +944,24 @@ fn write_output(
     Ok(())
 }
 
+/// Checks the inlined size of `only`, or of each entry point if `only` is `None`.
+/// The validator does not do this.
+fn check_inlined_sizes(
+    module: &naga::Module,
+    info: &naga::valid::ModuleInfo,
+    only: Option<&str>,
+) -> anyhow::Result<()> {
+    for (index, entry_point) in module.entry_points.iter().enumerate() {
+        if only.is_some_and(|name| name != entry_point.name) {
+            continue;
+        }
+        info.get_entry_point(index)
+            .check_inlined_size()
+            .with_context(|| format!("Entry point `{}`", entry_point.name))?;
+    }
+    Ok(())
+}
+
 fn bulk_validate(files: &[String], params: &Parameters) -> anyhow::Result<()> {
     let mut invalid = vec![];
     for input_path in files {
@@ -948,18 +984,27 @@ fn bulk_validate(files: &[String], params: &Parameters) -> anyhow::Result<()> {
 
         let mut validator = params.validator(params.capabilities);
 
-        if let Err(error) = validator.validate(&module) {
-            invalid.push(input_path.clone());
-            eprintln!("Error validating {input_path}:");
-            if let Some(input) = &input_text {
-                let filename = path.file_name().and_then(std::ffi::OsStr::to_str);
-                error.emit_to_writer_with_path(
-                    &mut crate::error::stderr(),
-                    input,
-                    filename.unwrap_or("input"),
-                );
-            } else {
-                crate::error::print_err(&error);
+        match validator.validate(&module) {
+            Ok(info) => {
+                if let Err(error) = check_inlined_sizes(&module, &info, None) {
+                    invalid.push(input_path.clone());
+                    eprintln!("Error validating {input_path}:");
+                    eprintln!("{error:#}");
+                }
+            }
+            Err(error) => {
+                invalid.push(input_path.clone());
+                eprintln!("Error validating {input_path}:");
+                if let Some(input) = &input_text {
+                    let filename = path.file_name().and_then(std::ffi::OsStr::to_str);
+                    error.emit_to_writer_with_path(
+                        &mut crate::error::stderr(),
+                        input,
+                        filename.unwrap_or("input"),
+                    );
+                } else {
+                    crate::error::print_err(&error);
+                }
             }
         }
     }
