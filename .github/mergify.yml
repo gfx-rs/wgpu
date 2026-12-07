@@ -5,6 +5,16 @@
 # A pull request goes to the first queue rule whose `queue_conditions`
 # match. Required checks and approvals come from branch protection.
 
+shared:
+  # A PR that changes CHANGELOG.md must have this label to enter or stay in the queue.
+  # The changelog workflow cannot check the label, because Mergify tests the queue
+  # in draft PRs that do not have the labels of the queued PRs.
+  # Keep the label name in sync with `xtask`'s implementation.
+  changelog_label: &changelog_label
+    or:
+      - -files = CHANGELOG.md
+      - 'label = "changelog: released entry changed"'
+
 merge_protections_settings:
   post_comment: false
 
@@ -30,12 +40,14 @@ queue_rules:
   - name: rebase
     queue_conditions:
       - 'label = "merge: rebase"'
+      - *changelog_label
     merge_method: rebase
     update_method: rebase
 
   - name: squash
     queue_conditions:
       - '-label = "merge: rebase"'
+      - *changelog_label
     merge_method: squash
     update_method: rebase
     commit_message_format:
