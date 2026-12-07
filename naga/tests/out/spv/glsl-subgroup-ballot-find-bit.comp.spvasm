@@ -62,7 +62,7 @@ OpStore %27 %37
 %38 = OpLoad  %3  %24
 %39 = OpLoad  %3  %27
 %40 = OpIAdd  %3  %38 %39
-%41 = OpAccessChain  %30  %18 %17
+%41 = OpAccessChain  %30  %6 %17 %17
 OpStore %41 %40
 OpReturn
 OpFunctionEnd
