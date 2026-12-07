@@ -1219,6 +1219,57 @@ struct FramebufferKey {
     extent: wgt::Extent3d,
 }
 
+#[derive(Debug)]
+struct CachedFramebuffer {
+    raw: vk::Framebuffer,
+    /// Encoder resets since a render pass last used this framebuffer.
+    idle_resets: u8,
+}
+
+impl CachedFramebuffer {
+    const RETENTION_LIMIT: usize = 32;
+    /// wgpu-core rotates its pooled encoders, so an encoder can sit out several
+    /// resets between recordings of the same frame's passes.
+    const MAX_IDLE_RESETS: u8 = 8;
+
+    fn retain_after_reset(&mut self, retained: &mut usize) -> bool {
+        if self.idle_resets >= Self::MAX_IDLE_RESETS || *retained >= Self::RETENTION_LIMIT {
+            return false;
+        }
+        self.idle_resets += 1;
+        *retained += 1;
+        true
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn framebuffer_cache_bounds_retention_and_expires_idle_entries() {
+    let fresh = || CachedFramebuffer {
+        raw: vk::Framebuffer::null(),
+        idle_resets: 0,
+    };
+    let reset = |entries: &mut Vec<CachedFramebuffer>| {
+        let mut retained = 0;
+        entries.retain_mut(|entry| entry.retain_after_reset(&mut retained));
+    };
+    let mut entries: Vec<_> = (0..CachedFramebuffer::RETENTION_LIMIT + 1)
+        .map(|_| fresh())
+        .collect();
+    reset(&mut entries);
+    assert_eq!(entries.len(), CachedFramebuffer::RETENTION_LIMIT);
+    // A framebuffer used before every reset stays; the rest expire.
+    for _ in 0..CachedFramebuffer::MAX_IDLE_RESETS {
+        entries[0].idle_resets = 0;
+        reset(&mut entries);
+    }
+    assert_eq!(entries.len(), 1);
+    for _ in 0..CachedFramebuffer::MAX_IDLE_RESETS {
+        reset(&mut entries);
+    }
+    assert!(entries.is_empty());
+}
+
 impl FramebufferKey {
     fn new(
         raw_pass: vk::RenderPass,
@@ -1322,7 +1373,7 @@ pub struct CommandEncoder {
     /// the given pool & location.
     end_of_pass_timer_query: Option<(vk::QueryPool, u32)>,
 
-    framebuffers: FastHashMap<FramebufferKey, vk::Framebuffer>,
+    framebuffers: FastHashMap<FramebufferKey, CachedFramebuffer>,
     temp_texture_views: FastHashMap<TempTextureViewKey, IdentifiedTextureView>,
 
     counters: Arc<wgt::HalCounters>,
@@ -1350,7 +1401,7 @@ impl Drop for CommandEncoder {
         }
 
         for (_, fb) in self.framebuffers.drain() {
-            unsafe { self.device.raw.destroy_framebuffer(fb, None) };
+            unsafe { self.device.raw.destroy_framebuffer(fb.raw, None) };
         }
 
         for (_, view) in self.temp_texture_views.drain() {
