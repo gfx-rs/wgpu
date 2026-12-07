@@ -420,18 +420,26 @@ pub fn oob_local_types(
         use crate::Statement as St;
 
         for statement in block {
-            match statement {
-                St::Block(block) => visit_leaf_statements(block, visit),
-                St::If { accept, reject, .. } => {
+            match *statement {
+                St::Block(ref block) => visit_leaf_statements(block, visit),
+                St::If {
+                    ref accept,
+                    ref reject,
+                    ..
+                } => {
                     visit_leaf_statements(accept, visit);
                     visit_leaf_statements(reject, visit);
                 }
-                St::Switch { cases, .. } => {
+                St::Switch { ref cases, .. } => {
                     for case in cases {
                         visit_leaf_statements(&case.body, visit);
                     }
                 }
-                St::Loop { body, continuing, .. } => {
+                St::Loop {
+                    ref body,
+                    ref continuing,
+                    ..
+                } => {
                     visit_leaf_statements(body, visit);
                     visit_leaf_statements(continuing, visit);
                 }
