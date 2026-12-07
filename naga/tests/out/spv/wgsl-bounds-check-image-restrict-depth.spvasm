@@ -1,13 +1,13 @@
 ; SPIR-V
 ; Version: 1.1
 ; Generator: rspirv
-; Bound: 106
+; Bound: 115
 OpCapability Shader
 OpCapability ImageQuery
 %1 = OpExtInstImport "GLSL.std.450"
 OpMemoryModel Logical GLSL450
-OpEntryPoint Fragment %91 "fragment_shader" %89
-OpExecutionMode %91 OriginUpperLeft
+OpEntryPoint Fragment %21 "fragment_shader" %19
+OpExecutionMode %21 OriginUpperLeft
 %3 = OpString "bounds-check-image-restrict-depth.wgsl"
 OpSource Unknown 0 %3 "// Cases from bounds-check-image-restrict that GLSL does not yet support.
 
@@ -49,28 +49,24 @@ fn fragment_shader() -> @location(0) vec4<f32> {
 OpName %12 "image_depth_2d"
 OpName %14 "image_depth_2d_array"
 OpName %16 "image_depth_multisampled_2d"
-OpName %19 "coords"
-OpName %20 "level"
-OpName %21 "test_textureLoad_depth_2d"
-OpName %36 "coords"
-OpName %37 "index"
-OpName %38 "level"
-OpName %39 "test_textureLoad_depth_2d_array_u"
-OpName %56 "coords"
-OpName %57 "index"
-OpName %58 "level"
-OpName %59 "test_textureLoad_depth_2d_array_s"
-OpName %74 "coords"
-OpName %75 "_sample"
-OpName %76 "test_textureLoad_depth_multisampled_2d"
-OpName %91 "fragment_shader"
+OpName %21 "fragment_shader"
+OpName %31 "coords"
+OpName %34 "level"
+OpName %40 "coords"
+OpName %42 "index"
+OpName %45 "level"
+OpName %49 "coords"
+OpName %51 "index"
+OpName %53 "level"
+OpName %57 "coords"
+OpName %59 "_sample"
 OpDecorate %12 DescriptorSet 0
 OpDecorate %12 Binding 0
 OpDecorate %14 DescriptorSet 0
 OpDecorate %14 Binding 1
 OpDecorate %16 DescriptorSet 0
 OpDecorate %16 Binding 2
-OpDecorate %89 Location 0
+OpDecorate %19 Location 0
 %2 = OpTypeVoid
 %5 = OpTypeFloat 32
 %4 = OpTypeImage %5 2D 1 0 0 1 Unknown
@@ -86,116 +82,151 @@ OpDecorate %89 Location 0
 %14 = OpVariable  %15  UniformConstant
 %17 = OpTypePointer UniformConstant %10
 %16 = OpVariable  %17  UniformConstant
-%22 = OpTypeFunction %5 %7 %6
-%26 = OpConstant  %6  1
-%30 = OpConstantComposite  %7  %26 %26
-%40 = OpTypeFunction %5 %7 %9 %6
-%44 = OpTypeVector %6 3
-%50 = OpConstantComposite  %44  %26 %26 %26
-%60 = OpTypeFunction %5 %7 %6 %6
-%68 = OpConstantComposite  %44  %26 %26 %26
-%83 = OpConstantComposite  %7  %26 %26
-%90 = OpTypePointer Output %11
-%89 = OpVariable  %90  Output
-%92 = OpTypeFunction %2
-%96 = OpConstantNull  %7
-%97 = OpConstant  %6  0
-%98 = OpConstant  %9  0
-%99 = OpConstant  %5  0
-%100 = OpConstantComposite  %11  %99 %99 %99 %99
-%21 = OpFunction  %5  None %22
-%19 = OpFunctionParameter  %7
-%20 = OpFunctionParameter  %6
+%20 = OpTypePointer Output %11
+%19 = OpVariable  %20  Output
+%22 = OpTypeFunction %2
+%26 = OpConstantNull  %7
+%27 = OpConstant  %6  0
+%28 = OpConstant  %9  0
+%29 = OpConstant  %5  0
+%30 = OpConstantComposite  %11  %29 %29 %29 %29
+%32 = OpTypePointer Function %7
+%33 = OpConstantNull  %7
+%35 = OpTypePointer Function %6
+%36 = OpConstantNull  %6
+%38 = OpTypePointer Function %5
+%39 = OpConstantNull  %5
+%41 = OpConstantNull  %7
+%43 = OpTypePointer Function %9
+%44 = OpConstantNull  %9
+%46 = OpConstantNull  %6
+%48 = OpConstantNull  %5
+%50 = OpConstantNull  %7
+%52 = OpConstantNull  %6
+%54 = OpConstantNull  %6
+%56 = OpConstantNull  %5
+%58 = OpConstantNull  %7
+%60 = OpConstantNull  %6
+%62 = OpConstantNull  %5
+%67 = OpConstant  %6  1
+%71 = OpConstantComposite  %7  %67 %67
+%80 = OpTypeVector %6 3
+%86 = OpConstantComposite  %80  %67 %67 %67
+%99 = OpConstantComposite  %80  %67 %67 %67
+%110 = OpConstantComposite  %7  %67 %67
+%21 = OpFunction  %2  None %22
 %18 = OpLabel
+%59 = OpVariable  %35  Function %60
+%53 = OpVariable  %35  Function %54
+%47 = OpVariable  %38  Function %48
+%40 = OpVariable  %32  Function %41
+%31 = OpVariable  %32  Function %33
+%61 = OpVariable  %38  Function %62
+%55 = OpVariable  %38  Function %56
+%49 = OpVariable  %32  Function %50
+%42 = OpVariable  %43  Function %44
+%34 = OpVariable  %35  Function %36
+%57 = OpVariable  %32  Function %58
+%51 = OpVariable  %35  Function %52
+%45 = OpVariable  %35  Function %46
+%37 = OpVariable  %38  Function %39
 %23 = OpLoad  %4  %12
-OpBranch %24
-%24 = OpLabel
-OpLine %3 7 11
-%25 = OpImageQueryLevels  %6  %23
-%27 = OpISub  %6  %25 %26
-%28 = OpExtInst  %6  %1 UMin %20 %27
-%29 = OpImageQuerySizeLod  %7  %23 %28
-%31 = OpISub  %7  %29 %30
-%32 = OpExtInst  %7  %1 UMin %19 %31
-%33 = OpImageFetch  %11  %23 %32 Lod %28
-%34 = OpCompositeExtract  %5  %33 0
-OpReturnValue %34
-OpFunctionEnd
-%39 = OpFunction  %5  None %40
-%36 = OpFunctionParameter  %7
-%37 = OpFunctionParameter  %9
-%38 = OpFunctionParameter  %6
-%35 = OpLabel
-%41 = OpLoad  %8  %14
-OpBranch %42
-%42 = OpLabel
-OpLine %3 14 11
-%43 = OpBitcast  %6  %37
-%45 = OpCompositeConstruct  %44  %36 %43
-%46 = OpImageQueryLevels  %6  %41
-%47 = OpISub  %6  %46 %26
-%48 = OpExtInst  %6  %1 UMin %38 %47
-%49 = OpImageQuerySizeLod  %44  %41 %48
-%51 = OpISub  %44  %49 %50
-%52 = OpExtInst  %44  %1 UMin %45 %51
-%53 = OpImageFetch  %11  %41 %52 Lod %48
-%54 = OpCompositeExtract  %5  %53 0
-OpReturnValue %54
-OpFunctionEnd
-%59 = OpFunction  %5  None %60
-%56 = OpFunctionParameter  %7
-%57 = OpFunctionParameter  %6
-%58 = OpFunctionParameter  %6
-%55 = OpLabel
-%61 = OpLoad  %8  %14
-OpBranch %62
-%62 = OpLabel
-OpLine %3 18 11
-%63 = OpCompositeConstruct  %44  %56 %57
-%64 = OpImageQueryLevels  %6  %61
-%65 = OpISub  %6  %64 %26
-%66 = OpExtInst  %6  %1 UMin %58 %65
-%67 = OpImageQuerySizeLod  %44  %61 %66
-%69 = OpISub  %44  %67 %68
-%70 = OpExtInst  %44  %1 UMin %63 %69
-%71 = OpImageFetch  %11  %61 %70 Lod %66
-%72 = OpCompositeExtract  %5  %71 0
-OpReturnValue %72
-OpFunctionEnd
-%76 = OpFunction  %5  None %22
-%74 = OpFunctionParameter  %7
-%75 = OpFunctionParameter  %6
-%73 = OpLabel
-%77 = OpLoad  %10  %16
-OpBranch %78
-%78 = OpLabel
-OpLine %3 25 11
-%79 = OpImageQuerySamples  %6  %77
-%80 = OpISub  %6  %79 %26
-%81 = OpExtInst  %6  %1 UMin %75 %80
-%82 = OpImageQuerySize  %7  %77
-%84 = OpISub  %7  %82 %83
-%85 = OpExtInst  %7  %1 UMin %74 %84
-%86 = OpImageFetch  %11  %77 %85 Sample %81
-%87 = OpCompositeExtract  %5  %86 0
-OpReturnValue %87
-OpFunctionEnd
-%91 = OpFunction  %2  None %92
-%88 = OpLabel
-%93 = OpLoad  %4  %12
-%94 = OpLoad  %8  %14
-%95 = OpLoad  %10  %16
-OpBranch %101
-%101 = OpLabel
+%24 = OpLoad  %8  %14
+%25 = OpLoad  %10  %16
+OpBranch %63
+%63 = OpLabel
 OpLine %3 30 5
-%102 = OpFunctionCall  %5  %21 %96 %97
+OpStore %31 %26
+OpLine %3 30 5
+%64 = OpLoad  %7  %31
+OpLine %3 30 5
+OpStore %34 %27
+OpLine %3 30 5
+%65 = OpLoad  %6  %34
+OpLine %3 7 11
+%66 = OpImageQueryLevels  %6  %23
+%68 = OpISub  %6  %66 %67
+%69 = OpExtInst  %6  %1 UMin %65 %68
+%70 = OpImageQuerySizeLod  %7  %23 %69
+%72 = OpISub  %7  %70 %71
+%73 = OpExtInst  %7  %1 UMin %64 %72
+%74 = OpImageFetch  %11  %23 %73 Lod %69
+%75 = OpCompositeExtract  %5  %74 0
+OpLine %3 30 5
+OpStore %37 %75
+OpLine %3 30 5
 OpLine %3 31 5
-%103 = OpFunctionCall  %5  %39 %96 %98 %97
+OpStore %40 %26
+OpLine %3 31 5
+%76 = OpLoad  %7  %40
+OpLine %3 31 5
+OpStore %42 %28
+OpLine %3 31 5
+%77 = OpLoad  %9  %42
+OpLine %3 31 5
+OpStore %45 %27
+OpLine %3 31 5
+%78 = OpLoad  %6  %45
+OpLine %3 14 11
+%79 = OpBitcast  %6  %77
+%81 = OpCompositeConstruct  %80  %76 %79
+%82 = OpImageQueryLevels  %6  %24
+%83 = OpISub  %6  %82 %67
+%84 = OpExtInst  %6  %1 UMin %78 %83
+%85 = OpImageQuerySizeLod  %80  %24 %84
+%87 = OpISub  %80  %85 %86
+%88 = OpExtInst  %80  %1 UMin %81 %87
+%89 = OpImageFetch  %11  %24 %88 Lod %84
+%90 = OpCompositeExtract  %5  %89 0
+OpLine %3 31 5
+OpStore %47 %90
+OpLine %3 31 5
 OpLine %3 32 5
-%104 = OpFunctionCall  %5  %59 %96 %97 %97
+OpStore %49 %26
+OpLine %3 32 5
+%91 = OpLoad  %7  %49
+OpLine %3 32 5
+OpStore %51 %27
+OpLine %3 32 5
+%92 = OpLoad  %6  %51
+OpLine %3 32 5
+OpStore %53 %27
+OpLine %3 32 5
+%93 = OpLoad  %6  %53
+OpLine %3 18 11
+%94 = OpCompositeConstruct  %80  %91 %92
+%95 = OpImageQueryLevels  %6  %24
+%96 = OpISub  %6  %95 %67
+%97 = OpExtInst  %6  %1 UMin %93 %96
+%98 = OpImageQuerySizeLod  %80  %24 %97
+%100 = OpISub  %80  %98 %99
+%101 = OpExtInst  %80  %1 UMin %94 %100
+%102 = OpImageFetch  %11  %24 %101 Lod %97
+%103 = OpCompositeExtract  %5  %102 0
+OpLine %3 32 5
+OpStore %55 %103
+OpLine %3 32 5
 OpLine %3 33 5
-%105 = OpFunctionCall  %5  %76 %96 %97
+OpStore %57 %26
+OpLine %3 33 5
+%104 = OpLoad  %7  %57
+OpLine %3 33 5
+OpStore %59 %27
+OpLine %3 33 5
+%105 = OpLoad  %6  %59
+OpLine %3 25 11
+%106 = OpImageQuerySamples  %6  %25
+%107 = OpISub  %6  %106 %67
+%108 = OpExtInst  %6  %1 UMin %105 %107
+%109 = OpImageQuerySize  %7  %25
+%111 = OpISub  %7  %109 %110
+%112 = OpExtInst  %7  %1 UMin %104 %111
+%113 = OpImageFetch  %11  %25 %112 Sample %108
+%114 = OpCompositeExtract  %5  %113 0
+OpLine %3 33 5
+OpStore %61 %114
+OpLine %3 33 5
 OpLine %3 35 12
-OpStore %89 %100
+OpStore %19 %30
 OpReturn
 OpFunctionEnd

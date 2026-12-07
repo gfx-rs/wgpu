@@ -11,24 +11,25 @@ struct type_2 {
     type_1 inner[3];
 };
 
-type_1 ret_array(
-) {
-    return type_1 {{1.0, 2.0}};
-}
-
-type_2 ret_array_array(
-) {
-    type_1 _e0 = ret_array();
-    type_1 _e1 = ret_array();
-    type_1 _e2 = ret_array();
-    return type_2 {{_e0, _e1, _e2}};
-}
-
 struct main_Output {
     metal::float4 member [[color(0)]];
 };
 fragment main_Output main_(
 ) {
-    type_2 _e0 = ret_array_array();
-    return main_Output { metal::float4(_e0.inner[0].inner[0], _e0.inner[0].inner[1], 0.0, 1.0) };
+    type_1 local = {};
+    type_1 local_1 = {};
+    type_1 local_2 = {};
+    type_2 local_3 = {};
+    local = type_1 {};
+    local_1 = type_1 {};
+    local_2 = type_1 {};
+    local = type_1 {{1.0, 2.0}};
+    type_1 _e4 = local;
+    local_1 = type_1 {{1.0, 2.0}};
+    type_1 _e9 = local_1;
+    local_2 = type_1 {{1.0, 2.0}};
+    type_1 _e14 = local_2;
+    local_3 = type_2 {{_e4, _e9, _e14}};
+    type_2 a = local_3;
+    return main_Output { metal::float4(a.inner[0].inner[0], a.inner[0].inner[1], 0.0, 1.0) };
 }

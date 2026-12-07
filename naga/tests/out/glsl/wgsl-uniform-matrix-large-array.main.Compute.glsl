@@ -16,67 +16,78 @@ layout(std140) uniform type_9_block_1Compute { mat2x2f32_std140_ _group_0_bindin
 layout(std430) buffer type_4_block_2Compute { mat2x2 _group_0_binding_2_cs[4]; };
 
 
-mat2x2[64] convert_std140_0_(mat2x2f32_std140_ v[64]) {
+void main() {
+    uint i = gl_LocalInvocationIndex;
+    mat2x2f32_std140_ v[64] = mat2x2f32_std140_[64](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)));
     mat2x2f32_std140_ s[64] = mat2x2f32_std140_[64](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)));
     mat2x2 r[64] = mat2x2[64](mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0));
     uint i_1 = 0u;
-    s = v;
-    bool loop_init = true;
-    while(true) {
-        if (!loop_init) {
-            uint _e15 = i_1;
-            i_1 = (_e15 + 1u);
-        }
-        loop_init = false;
-        uint _e7 = i_1;
-        if ((_e7 < 64u)) {
-        } else {
-            break;
-        }
-        mat2x2f32_std140_ _e10 = s[_e7];
-        r[_e7] = mat2x2(_e10.c_0_, _e10.c_1_);
-    }
-    mat2x2 _e17[64] = r;
-    return _e17;
-}
-
-mat2x2[2] convert_std140_1_(mat2x2f32_std140_ v_1[2]) {
-    return mat2x2[2](mat2x2(v_1[0].c_0_, v_1[0].c_1_), mat2x2(v_1[1].c_0_, v_1[1].c_1_));
-}
-
-mat2x2[20][2] convert_std140_2_(mat2x2f32_std140_ v_2[20][2]) {
+    mat2x2 local[64] = mat2x2[64](mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0));
+    mat2x2f32_std140_ v_1[20][2] = mat2x2f32_std140_[20][2](mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))));
     mat2x2f32_std140_ s_1[20][2] = mat2x2f32_std140_[20][2](mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))));
     mat2x2 r_1[20][2] = mat2x2[20][2](mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)));
     uint i_2 = 0u;
-    s_1 = v_2;
-    bool loop_init_1 = true;
+    mat2x2f32_std140_ v_2[2] = mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)));
+    mat2x2 local_1[2] = mat2x2[2](mat2x2(0.0), mat2x2(0.0));
+    mat2x2 local_2[20][2] = mat2x2[20][2](mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)));
+    mat2x2f32_std140_ _e1[64] = _group_0_binding_0_cs;
+    v = _e1;
+    mat2x2f32_std140_ _e3[64] = v;
+    s = mat2x2f32_std140_[64](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)));
+    r = mat2x2[64](mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0), mat2x2(0.0));
+    i_1 = 0u;
+    s = _e3;
+    bool loop_init = true;
     while(true) {
-        if (!loop_init_1) {
-            uint _e13 = i_2;
-            i_2 = (_e13 + 1u);
+        if (!loop_init) {
+            uint _e17 = i_1;
+            i_1 = (_e17 + 1u);
         }
-        loop_init_1 = false;
-        uint _e7 = i_2;
-        if ((_e7 < 20u)) {
+        loop_init = false;
+        uint _e6 = i_1;
+        if ((_e6 < 64u)) {
         } else {
             break;
         }
-        mat2x2f32_std140_ _e10[2] = s_1[_e7];
-        mat2x2 _e11[2] = convert_std140_1_(_e10);
-        r_1[_e7] = _e11;
+        mat2x2f32_std140_ _e11 = s[_e6];
+        r[_e6] = mat2x2(_e11.c_0_, _e11.c_1_);
     }
-    mat2x2 _e15[20][2] = r_1;
-    return _e15;
-}
-
-void main() {
-    uint i = gl_LocalInvocationIndex;
-    mat2x2f32_std140_ _e12[64] = _group_0_binding_0_cs;
-    mat2x2 _e2[64] = convert_std140_0_(_e12);
-    mat2x2f32_std140_ _e13[20][2] = _group_0_binding_1_cs;
-    mat2x2 _e4[20][2] = convert_std140_2_(_e13);
-    _group_0_binding_2_cs[0] = _e2[i];
-    _group_0_binding_2_cs[1] = _e4[i][1];
+    mat2x2 _e19[64] = r;
+    local = _e19;
+    mat2x2 x[64] = local;
+    mat2x2f32_std140_ _e23[20][2] = _group_0_binding_1_cs;
+    v_1 = _e23;
+    mat2x2f32_std140_ _e25[20][2] = v_1;
+    s_1 = mat2x2f32_std140_[20][2](mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))), mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0))));
+    r_1 = mat2x2[20][2](mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)), mat2x2[2](mat2x2(0.0), mat2x2(0.0)));
+    i_2 = 0u;
+    v_2 = mat2x2f32_std140_[2](mat2x2f32_std140_(vec2(0.0), vec2(0.0)), mat2x2f32_std140_(vec2(0.0), vec2(0.0)));
+    local_1 = mat2x2[2](mat2x2(0.0), mat2x2(0.0));
+    s_1 = _e25;
+    bool loop_init_1 = true;
+    while(true) {
+        if (!loop_init_1) {
+            uint _e49 = i_2;
+            i_2 = (_e49 + 1u);
+        }
+        loop_init_1 = false;
+        uint _e28 = i_2;
+        if ((_e28 < 20u)) {
+        } else {
+            break;
+        }
+        mat2x2f32_std140_ _e32[2] = s_1[_e28];
+        v_2 = _e32;
+        mat2x2f32_std140_ _e34[2] = v_2;
+        local_1 = mat2x2[2](mat2x2(_e34[0].c_0_, _e34[0].c_1_), mat2x2(_e34[1].c_0_, _e34[1].c_1_));
+        mat2x2 _e45[2] = local_1;
+        r_1[_e28] = _e45;
+    }
+    mat2x2 _e51[20][2] = r_1;
+    local_2 = _e51;
+    mat2x2 y[20][2] = local_2;
+    _group_0_binding_2_cs[0] = x[i];
+    _group_0_binding_2_cs[1] = y[i][1];
     return;
 }
 

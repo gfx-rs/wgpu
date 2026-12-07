@@ -20,192 +20,124 @@ struct Globals {
     type_4 d;
     char _pad4[12];
 };
-
-float index_array(
-    int i,
-    device Globals const& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    float _e4 = globals.a.inner[metal::min(unsigned(i), 9u)];
-    return _e4;
-}
-
-float index_dynamic_array(
-    int i_1,
-    device Globals const& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    float _e4 = globals.d[metal::min(unsigned(i_1), (_buffer_sizes.size0 - 112 - 4) / 4)];
-    return _e4;
-}
-
-float index_vector(
-    int i_2,
-    device Globals const& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    float _e4 = globals.v[metal::min(unsigned(i_2), 3u)];
-    return _e4;
-}
-
-float index_vector_by_value(
-    metal::float4 v,
-    int i_3
-) {
-    return v[metal::min(unsigned(i_3), 3u)];
-}
-
-metal::float4 index_matrix(
-    int i_4,
-    device Globals const& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    metal::float4 _e4 = globals.m[metal::min(unsigned(i_4), 2u)];
-    return _e4;
-}
-
-float index_twice(
-    int i_5,
-    int j,
-    device Globals const& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    float _e6 = globals.m[metal::min(unsigned(i_5), 2u)][metal::min(unsigned(j), 3u)];
-    return _e6;
-}
-
 int naga_f2i32(float value) {
     return static_cast<int>(metal::clamp(value, -2147483600.0, 2147483500.0));
 }
 
-float index_expensive(
-    int i_6,
-    device Globals const& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    float _e11 = globals.a.inner[metal::min(unsigned(naga_f2i32(metal::sin(static_cast<float>(i_6) / 100.0) * 100.0)), 9u)];
-    return _e11;
-}
-
-float index_in_bounds(
-    device Globals const& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    float _e3 = globals.a.inner[9];
-    float _e7 = globals.v.w;
-    float _e13 = globals.m[2].w;
-    return (_e3 + _e7) + _e13;
-}
-
-void set_array(
-    int i_7,
-    float v_1,
-    device Globals& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    globals.a.inner[metal::min(unsigned(i_7), 9u)] = v_1;
-    return;
-}
-
-void set_dynamic_array(
-    int i_8,
-    float v_2,
-    device Globals& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    globals.d[metal::min(unsigned(i_8), (_buffer_sizes.size0 - 112 - 4) / 4)] = v_2;
-    return;
-}
-
-void set_vector(
-    int i_9,
-    float v_3,
-    device Globals& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    globals.v[metal::min(unsigned(i_9), 3u)] = v_3;
-    return;
-}
-
-void set_matrix(
-    int i_10,
-    metal::float4 v_4,
-    device Globals& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    globals.m[metal::min(unsigned(i_10), 2u)] = v_4;
-    return;
-}
-
-void set_index_twice(
-    int i_11,
-    int j_1,
-    float v_5,
-    device Globals& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    globals.m[metal::min(unsigned(i_11), 2u)][metal::min(unsigned(j_1), 3u)] = v_5;
-    return;
-}
-
-void set_expensive(
-    int i_12,
-    float v_6,
-    device Globals& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    globals.a.inner[metal::min(unsigned(naga_f2i32(metal::sin(static_cast<float>(i_12) / 100.0) * 100.0)), 9u)] = v_6;
-    return;
-}
-
-void set_in_bounds(
-    float v_7,
-    device Globals& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    globals.a.inner[9] = v_7;
-    globals.v.w = v_7;
-    globals.m[2].w = v_7;
-    return;
-}
-
-float index_dynamic_array_constant_index(
-    device Globals const& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    float _e3 = globals.d[metal::min(unsigned(1000), (_buffer_sizes.size0 - 112 - 4) / 4)];
-    return _e3;
-}
-
-void set_dynamic_array_constant_index(
-    float v_8,
-    device Globals& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    globals.d[metal::min(unsigned(1000), (_buffer_sizes.size0 - 112 - 4) / 4)] = v_8;
-    return;
-}
 
 kernel void main_(
   device Globals& globals [[user(fake0)]]
 , constant _mslBufferSizes& _buffer_sizes [[user(fake0)]]
 ) {
-    float _e1 = index_array(1, globals, _buffer_sizes);
-    float _e3 = index_dynamic_array(1, globals, _buffer_sizes);
-    float _e5 = index_vector(1, globals, _buffer_sizes);
-    float _e12 = index_vector_by_value(metal::float4(2.0, 3.0, 4.0, 5.0), 6);
-    metal::float4 _e14 = index_matrix(1, globals, _buffer_sizes);
-    float _e17 = index_twice(1, 2, globals, _buffer_sizes);
-    float _e19 = index_expensive(1, globals, _buffer_sizes);
-    float _e20 = index_in_bounds(globals, _buffer_sizes);
-    set_array(1, 2.0, globals, _buffer_sizes);
-    set_dynamic_array(1, 2.0, globals, _buffer_sizes);
-    set_vector(1, 2.0, globals, _buffer_sizes);
-    set_matrix(1, metal::float4(2.0, 3.0, 4.0, 5.0), globals, _buffer_sizes);
-    set_index_twice(1, 2, 1.0, globals, _buffer_sizes);
-    set_expensive(1, 1.0, globals, _buffer_sizes);
-    set_in_bounds(1.0, globals, _buffer_sizes);
-    float _e39 = index_dynamic_array_constant_index(globals, _buffer_sizes);
-    set_dynamic_array_constant_index(1.0, globals, _buffer_sizes);
+    int i = {};
+    float local = {};
+    int i_1 = {};
+    float local_1 = {};
+    int i_2 = {};
+    float local_2 = {};
+    metal::float4 v = {};
+    int i_3 = {};
+    float local_3 = {};
+    int i_4 = {};
+    metal::float4 local_4 = {};
+    int i_5 = {};
+    int j = {};
+    float local_5 = {};
+    int i_6 = {};
+    float local_6 = {};
+    float local_7 = {};
+    int i_7 = {};
+    float v_1 = {};
+    int i_8 = {};
+    float v_2 = {};
+    int i_9 = {};
+    float v_3 = {};
+    int i_10 = {};
+    metal::float4 v_4 = {};
+    int i_11 = {};
+    int j_1 = {};
+    float v_5 = {};
+    int i_12 = {};
+    float v_6 = {};
+    float v_7 = {};
+    float local_8 = {};
+    float v_8 = {};
+    i = 1;
+    int _e33 = i;
+    float _e37 = globals.a.inner[metal::min(unsigned(_e33), 9u)];
+    local = _e37;
+    i_1 = 1;
+    int _e40 = i_1;
+    float _e44 = globals.d[metal::min(unsigned(_e40), (_buffer_sizes.size0 - 112 - 4) / 4)];
+    local_1 = _e44;
+    i_2 = 1;
+    int _e47 = i_2;
+    float _e51 = globals.v[metal::min(unsigned(_e47), 3u)];
+    local_2 = _e51;
+    v = metal::float4(2.0, 3.0, 4.0, 5.0);
+    metal::float4 _e54 = v;
+    i_3 = 6;
+    int _e56 = i_3;
+    local_3 = _e54[metal::min(unsigned(_e56), 3u)];
+    i_4 = 1;
+    int _e60 = i_4;
+    metal::float4 _e64 = globals.m[metal::min(unsigned(_e60), 2u)];
+    local_4 = _e64;
+    i_5 = 1;
+    int _e67 = i_5;
+    j = 2;
+    int _e69 = j;
+    float _e74 = globals.m[metal::min(unsigned(_e67), 2u)][metal::min(unsigned(_e69), 3u)];
+    local_5 = _e74;
+    i_6 = 1;
+    int _e77 = i_6;
+    float _e88 = globals.a.inner[metal::min(unsigned(naga_f2i32(metal::sin(static_cast<float>(_e77) / 100.0) * 100.0)), 9u)];
+    local_6 = _e88;
+    float _e93 = globals.a.inner[9];
+    float _e97 = globals.v.w;
+    float _e103 = globals.m[2].w;
+    local_7 = (_e93 + _e97) + _e103;
+    i_7 = 1;
+    int _e107 = i_7;
+    v_1 = 2.0;
+    float _e109 = v_1;
+    globals.a.inner[metal::min(unsigned(_e107), 9u)] = _e109;
+    i_8 = 1;
+    int _e114 = i_8;
+    v_2 = 2.0;
+    float _e116 = v_2;
+    globals.d[metal::min(unsigned(_e114), (_buffer_sizes.size0 - 112 - 4) / 4)] = _e116;
+    i_9 = 1;
+    int _e121 = i_9;
+    v_3 = 2.0;
+    float _e123 = v_3;
+    globals.v[metal::min(unsigned(_e121), 3u)] = _e123;
+    i_10 = 1;
+    int _e128 = i_10;
+    v_4 = metal::float4(2.0, 3.0, 4.0, 5.0);
+    metal::float4 _e130 = v_4;
+    globals.m[metal::min(unsigned(_e128), 2u)] = _e130;
+    i_11 = 1;
+    int _e135 = i_11;
+    j_1 = 2;
+    int _e137 = j_1;
+    v_5 = 1.0;
+    float _e139 = v_5;
+    globals.m[metal::min(unsigned(_e135), 2u)][metal::min(unsigned(_e137), 3u)] = _e139;
+    i_12 = 1;
+    int _e145 = i_12;
+    v_6 = 1.0;
+    float _e147 = v_6;
+    globals.a.inner[metal::min(unsigned(naga_f2i32(metal::sin(static_cast<float>(_e145) / 100.0) * 100.0)), 9u)] = _e147;
+    v_7 = 1.0;
+    float _e159 = v_7;
+    globals.a.inner[9] = _e159;
+    globals.v.w = _e159;
+    globals.m[2].w = _e159;
+    float _e173 = globals.d[metal::min(unsigned(1000), (_buffer_sizes.size0 - 112 - 4) / 4)];
+    local_8 = _e173;
+    v_8 = 1.0;
+    float _e176 = v_8;
+    globals.d[metal::min(unsigned(1000), (_buffer_sizes.size0 - 112 - 4) / 4)] = _e176;
     return;
 }

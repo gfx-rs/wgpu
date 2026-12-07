@@ -32,26 +32,6 @@ struct type_9 {
     metal::float4 inner[2];
 };
 
-metal::float4 mock_function(
-    metal::int2 c,
-    int i,
-    int l,
-    device InStorage const& in_storage,
-    constant InUniform& in_uniform,
-    metal::texture2d_array<float, metal::access::sample> image_2d_array,
-    threadgroup type_5& in_workgroup,
-    thread type_6& in_private
-) {
-    type_9 in_function = type_9 {{metal::float4(0.707, 0.0, 0.0, 1.0), metal::float4(0.0, 0.707, 0.0, 1.0)}};
-    metal::float4 _e18 = in_storage.a.inner[i];
-    metal::float4 _e22 = in_uniform.a.inner[i];
-    metal::float4 _e25 = (uint(l) < image_2d_array.get_num_mip_levels() && uint(i) < image_2d_array.get_array_size() && metal::all(metal::uint2(c) < metal::uint2(image_2d_array.get_width(l), image_2d_array.get_height(l))) ? image_2d_array.read(metal::uint2(c), i, l): DefaultConstructible());
-    float _e29 = in_workgroup.inner[metal::min(unsigned(i), 29u)];
-    float _e34 = in_private.inner[metal::min(unsigned(i), 39u)];
-    metal::float4 _e38 = in_function.inner[metal::min(unsigned(i), 1u)];
-    return ((((_e18 + _e22) + _e25) + metal::float4(_e29)) + metal::float4(_e34)) + _e38;
-}
-
 struct main_Input {
 };
 kernel void main_(
@@ -62,17 +42,35 @@ kernel void main_(
 , threadgroup type_5& in_workgroup
 ) {
     type_6 in_private = {};
+    metal::int2 c = {};
+    int i = {};
+    int l = {};
+    type_9 in_function = {};
+    metal::float4 local = {};
     uint zero_init_index = {};
     zero_init_index = local_invocation_index;
     while(true) {
-        uint _e10 = zero_init_index;
-        if (_e10 >= 30u) {
+        uint _e54 = zero_init_index;
+        if (_e54 >= 30u) {
             break;
         }
-        in_workgroup.inner[metal::min(unsigned(_e10), 29u)] = 0.0;
-        zero_init_index = _e10 + 1u;
+        in_workgroup.inner[metal::min(unsigned(_e54), 29u)] = 0.0;
+        zero_init_index = _e54 + 1u;
     }
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    metal::float4 _e5 = mock_function(metal::int2(1, 2), 3, 4, in_storage, in_uniform, image_2d_array, in_workgroup, in_private);
+    c = metal::int2(1, 2);
+    metal::int2 _e6 = c;
+    i = 3;
+    int _e8 = i;
+    l = 4;
+    int _e10 = l;
+    in_function = type_9 {{metal::float4(0.707, 0.0, 0.0, 1.0), metal::float4(0.0, 0.707, 0.0, 1.0)}};
+    metal::float4 _e23 = in_storage.a.inner[_e8];
+    metal::float4 _e27 = in_uniform.a.inner[_e8];
+    metal::float4 _e30 = (uint(_e10) < image_2d_array.get_num_mip_levels() && uint(_e8) < image_2d_array.get_array_size() && metal::all(metal::uint2(_e6) < metal::uint2(image_2d_array.get_width(_e10), image_2d_array.get_height(_e10))) ? image_2d_array.read(metal::uint2(_e6), _e8, _e10): DefaultConstructible());
+    float _e34 = in_workgroup.inner[metal::min(unsigned(_e8), 29u)];
+    float _e39 = in_private.inner[metal::min(unsigned(_e8), 39u)];
+    metal::float4 _e43 = in_function.inner[metal::min(unsigned(_e8), 1u)];
+    local = ((((_e23 + _e27) + _e30) + metal::float4(_e34)) + metal::float4(_e39)) + _e43;
     return;
 }
