@@ -353,6 +353,9 @@ struct EntryPoint {
     /// Indicates that the entry point uses dual source blending.
     dual_source_blending: bool,
 
+    /// See [`naga::valid::FunctionInfo::inlined_size`].
+    inlined_size: u64,
+
     /// For task shaders and mesh shaders, the size of the task payload global
     /// they use to communicate.
     task_payload_size: Option<u32>,
@@ -619,6 +622,11 @@ pub enum StageError {
     },
     #[error(transparent)]
     InvalidWorkgroupSize(#[from] InvalidWorkgroupSizeError),
+    #[error(
+        "Entry point would contain {size} statements and expressions if all calls were inlined, \
+        which exceeds the limit of {limit}"
+    )]
+    InlinedSizeLimitExceeded { size: u64, limit: u64 },
     #[error("Shader global {0:?} is not available in the pipeline layout")]
     Binding(naga::ResourceBinding, #[source] BindingError),
     #[error("Unable to filter the texture ({texture:?}) by the sampler ({sampler:?})")]
@@ -766,6 +774,7 @@ impl WebGpuError for StageError {
             | Self::MeshTopologyMismatch
             | Self::LayoutImmediateSize { .. }
             | Self::RayTracingPayloadMismatch => ErrorType::Validation,
+            Self::InlinedSizeLimitExceeded { .. } => ErrorType::Internal,
         }
     }
 }
@@ -1553,6 +1562,7 @@ impl Interface {
                     .insert((resource_mapping[&key.image], resource_mapping[&key.sampler]));
             }
             ep.dual_source_blending = func_info.dual_source_blending;
+            ep.inlined_size = func_info.inlined_size;
             ep.workgroup_size = entry_point.workgroup_size;
 
             // Find the used immediates. Naga should have validated that
@@ -1700,6 +1710,13 @@ impl Interface {
             }
         };
         let EntryPointKeyRef(_, entry_point_name) = pair;
+
+        if entry_point.inlined_size > naga::valid::MAX_INLINED_FUNCTION_SIZE {
+            return Err(StageError::InlinedSizeLimitExceeded {
+                size: entry_point.inlined_size,
+                limit: naga::valid::MAX_INLINED_FUNCTION_SIZE,
+            });
+        }
 
         let stage_bit = shader_stage.to_wgt_bit();
         let PipelineResources {

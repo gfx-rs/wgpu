@@ -2298,3 +2298,34 @@ fn spv_longest_entry_point_name() {
 fn spv_entry_point_name_too_long() {
     write_spv_with_entry_point_name_len(LONGEST_SPV_ENTRY_POINT_NAME_LEN + 1);
 }
+
+/// The inlined size of an entry point counts only the functions it calls, and
+/// the validator does not enforce [`valid::MAX_INLINED_FUNCTION_SIZE`].
+#[test]
+fn inlined_size() {
+    // Each `levelN` calls `levelN-1` twice, so the inlined size of `level63`
+    // is more than 2^64.
+    let mut chain = String::from("fn level0(p: ptr<function, f32>) { *p += 1.0; }\n");
+    for i in 1..64 {
+        let prev = i - 1;
+        chain +=
+            &format!("fn level{i}(p: ptr<function, f32>) {{ level{prev}(p); level{prev}(p); }}\n");
+    }
+    let small = "@compute @workgroup_size(1) fn small() { var x = 0.0; level4(&x); }\n";
+    let big = "@compute @workgroup_size(1) fn big() { var x = 0.0; level63(&x); }\n";
+
+    for source in [format!("{chain}{small}"), format!("{chain}{small}{big}")] {
+        let module = naga::front::wgsl::parse_str(&source).unwrap();
+        let info = valid::Validator::new(ValidationFlags::all(), Capabilities::default())
+            .validate(&module)
+            .unwrap();
+        for (index, ep) in module.entry_points.iter().enumerate() {
+            let size = info.get_entry_point(index).inlined_size;
+            match ep.name.as_str() {
+                "small" => assert!(size < 1000, "{size}"),
+                "big" => assert!(size > valid::MAX_INLINED_FUNCTION_SIZE, "{size}"),
+                _ => unreachable!(),
+            }
+        }
+    }
+}

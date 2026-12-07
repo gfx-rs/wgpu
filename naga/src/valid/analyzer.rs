@@ -1369,13 +1369,6 @@ impl ModuleInfo {
         info.uniformity = uniformity.result;
         info.may_kill = uniformity.exit.contains(ExitFlags::MAY_KILL);
 
-        if info.inlined_size > super::MAX_INLINED_FUNCTION_SIZE {
-            return Err(FunctionError::InlinedSizeLimitExceeded {
-                limit: super::MAX_INLINED_FUNCTION_SIZE,
-            }
-            .with_span());
-        }
-
         // If there are any globals referenced directly by a named expression,
         // ensure they are marked as used even if they are not referenced
         // anywhere else. An important case where this matters is phony
