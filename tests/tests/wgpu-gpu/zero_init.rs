@@ -116,7 +116,9 @@ static BUFFER_INIT_AFTER_RECORDING_PRESERVES_WRITE: GpuTestConfiguration =
             usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = ctx.device.create_command_encoder(&CommandEncoderDescriptor::default());
+        let mut encoder = ctx
+            .device
+            .create_command_encoder(&CommandEncoderDescriptor::default());
         encoder.copy_buffer_to_buffer(&source, 0, &readback, 0, 4);
         encoder.copy_buffer_to_buffer(&source, 4, &readback, 4, 4);
         let command_buffer = encoder.finish();
@@ -127,7 +129,10 @@ static BUFFER_INIT_AFTER_RECORDING_PRESERVES_WRITE: GpuTestConfiguration =
         let slice = readback.slice(..);
         slice.map_async(MapMode::Read, |result| result.unwrap());
         ctx.async_poll(PollType::wait_indefinitely()).await.unwrap();
-        assert_eq!(&*slice.get_mapped_range().unwrap(), &[1, 2, 3, 4, 0, 0, 0, 0]);
+        assert_eq!(
+            &*slice.get_mapped_range().unwrap(),
+            &[1, 2, 3, 4, 0, 0, 0, 0]
+        );
     });
 
 // Checks if discarding a color target resets its init state, causing a zero read of this texture
