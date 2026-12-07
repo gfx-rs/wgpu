@@ -2444,7 +2444,7 @@ pub enum Statement {
         /// [`SubgroupBallotResult`]: Expression::SubgroupBallotResult
         result: Handle<Expression>,
         /// The value from this thread to store in the ballot
-        predicate: Option<Handle<Expression>>,
+        predicate: Handle<Expression>,
     },
     /// Gather a value from another active thread in the subgroup
     SubgroupGather {

@@ -309,9 +309,7 @@ impl StatementGraph {
                     }
                 }
                 S::SubgroupBallot { result, predicate } => {
-                    if let Some(predicate) = predicate {
-                        self.dependencies.push((id, predicate, "predicate"));
-                    }
+                    self.dependencies.push((id, predicate, "predicate"));
                     self.emits.push((id, result));
                     "SubgroupBallot"
                 }

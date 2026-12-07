@@ -54,7 +54,7 @@ Bottom level categories:
 
 - Fix invalid MSL for mesh shaders that write `@builtin(clip_distances)`. By @inner-daemons in [#10811](https://github.com/gfx-rs/wgpu/pull/10811).
 - Stop marking multisampled depth textures as depth images in SPIR-V (the `Depth` operand of `OpTypeImage`). Arm's proprietary Mali driver (seen with `r20p0` on a Mali-G52) failed to create any pipeline whose shader declares a `texture_depth_multisampled_2d`. By @matthargett in [#11131](https://github.com/gfx-rs/wgpu/pull/11131).
-- The WGSL front end rejects `subgroupBallot()` without a predicate, which WGSL does not allow; use `subgroupBallot(true)` instead. The WGSL back end now writes `subgroupBallot(true)` for a ballot without a predicate, such as one from SPIR-V input, instead of `subgroupBallot()`. By @atorcam102 in [#11264](https://github.com/gfx-rs/wgpu/pull/11264).
+- The WGSL front end rejects `subgroupBallot()` without a predicate, which WGSL does not allow; use `subgroupBallot(true)` instead. The `predicate` of `Statement::SubgroupBallot` is no longer optional, and the SPIR-V front end now keeps the predicate of `OpGroupNonUniformBallot` even when it is the constant `true`. By @atorcam102 in [#11264](https://github.com/gfx-rs/wgpu/pull/11264).
 
 #### Vulkan
 

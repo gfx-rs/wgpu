@@ -4246,10 +4246,7 @@ impl BlockContext<'_> {
                 Statement::RayQuery { query, ref fun } => {
                     self.write_ray_query_function(query, fun, &mut block);
                 }
-                Statement::SubgroupBallot {
-                    result,
-                    ref predicate,
-                } => {
+                Statement::SubgroupBallot { result, predicate } => {
                     self.write_subgroup_ballot(predicate, result, &mut block)?;
                 }
                 Statement::SubgroupCollectiveOperation {

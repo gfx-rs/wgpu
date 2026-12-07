@@ -3809,7 +3809,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                 }
                 "subgroupBallot" => {
                     let mut args = ctx.prepare_args(arguments, 1, function_span);
-                    let predicate = Some(self.expression(args.next()?, ctx)?);
+                    let predicate = self.expression(args.next()?, ctx)?;
                     args.finish()?;
 
                     let result =

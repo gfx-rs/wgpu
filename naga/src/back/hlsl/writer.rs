@@ -3171,10 +3171,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                 self.named_expressions.insert(result, name);
 
                 write!(self.out, "WaveActiveBallot(")?;
-                match predicate {
-                    Some(predicate) => self.write_expr(module, predicate, func_ctx)?,
-                    None => write!(self.out, "true")?,
-                }
+                self.write_expr(module, predicate, func_ctx)?;
                 writeln!(self.out, ");")?;
             }
             Statement::SubgroupCollectiveOperation {
