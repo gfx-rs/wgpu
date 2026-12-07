@@ -5,9 +5,19 @@
 using metal::uint;
 
 
-void breakIfEmpty(
+kernel void main_(
 ) {
+    bool a = {};
+    bool b = {};
+    bool c = {};
+    bool a_1 = {};
+    bool d = {};
+    bool e = {};
+    uint counter = {};
     metal::uint2 loop_bound = metal::uint2(4294967295u);
+    metal::uint2 loop_bound_1 = metal::uint2(4294967295u);
+    metal::uint2 loop_bound_2 = metal::uint2(4294967295u);
+    metal::uint2 loop_bound_3 = metal::uint2(4294967295u);
     bool loop_init = true;
     while(true) {
         if (!loop_init) {
@@ -17,105 +27,80 @@ void breakIfEmpty(
         }
         loop_init = false;
         {
-            metal::uint2 _e6 = loop_bound;
-            loop_bound = _e6 - metal::uint2((_e6.y == 0u) ? 1u : 0u, 1u);
-            if (metal::all(_e6 == metal::uint2(0u))) {
+            metal::uint2 _e41 = loop_bound;
+            loop_bound = _e41 - metal::uint2((_e41.y == 0u) ? 1u : 0u, 1u);
+            if (metal::all(_e41 == metal::uint2(0u))) {
                 break;
             }
         }
     }
-    return;
-}
-
-void breakIfEmptyBody(
-    bool a
-) {
-    bool b = {};
-    bool c = {};
-    metal::uint2 loop_bound_1 = metal::uint2(4294967295u);
+    a = false;
+    bool _e4 = a;
+    b = bool {};
+    c = bool {};
     bool loop_init_1 = true;
     while(true) {
         if (!loop_init_1) {
-            b = a;
-            bool _e2 = b;
-            c = a != _e2;
-            bool _e5 = c;
-            if (a == _e5) {
+            b = _e4;
+            bool _e6 = b;
+            c = _e4 != _e6;
+            bool _e9 = c;
+            if (_e4 == _e9) {
                 break;
             }
         }
         loop_init_1 = false;
         {
-            metal::uint2 _e12 = loop_bound_1;
-            loop_bound_1 = _e12 - metal::uint2((_e12.y == 0u) ? 1u : 0u, 1u);
-            if (metal::all(_e12 == metal::uint2(0u))) {
+            metal::uint2 _e53 = loop_bound_1;
+            loop_bound_1 = _e53 - metal::uint2((_e53.y == 0u) ? 1u : 0u, 1u);
+            if (metal::all(_e53 == metal::uint2(0u))) {
                 break;
             }
         }
     }
-    return;
-}
-
-void breakIf(
-    bool a_1
-) {
-    bool d = {};
-    bool e = {};
-    metal::uint2 loop_bound_2 = metal::uint2(4294967295u);
+    a_1 = false;
+    bool _e16 = a_1;
+    d = bool {};
+    e = bool {};
     bool loop_init_2 = true;
     while(true) {
         if (!loop_init_2) {
-            bool _e5 = e;
-            if (a_1 == _e5) {
+            bool _e21 = e;
+            if (_e16 == _e21) {
                 break;
             }
         }
         loop_init_2 = false;
         {
-            metal::uint2 _e12 = loop_bound_2;
-            loop_bound_2 = _e12 - metal::uint2((_e12.y == 0u) ? 1u : 0u, 1u);
-            if (metal::all(_e12 == metal::uint2(0u))) {
+            metal::uint2 _e65 = loop_bound_2;
+            loop_bound_2 = _e65 - metal::uint2((_e65.y == 0u) ? 1u : 0u, 1u);
+            if (metal::all(_e65 == metal::uint2(0u))) {
                 break;
             }
         }
-        d = a_1;
-        bool _e2 = d;
-        e = a_1 != _e2;
+        d = _e16;
+        bool _e18 = d;
+        e = _e16 != _e18;
     }
-    return;
-}
-
-void breakIfSeparateVariable(
-) {
-    uint counter = 0u;
-    metal::uint2 loop_bound_3 = metal::uint2(4294967295u);
+    counter = 0u;
     bool loop_init_3 = true;
     while(true) {
         if (!loop_init_3) {
-            uint _e5 = counter;
-            if (_e5 == 5u) {
+            uint _e32 = counter;
+            if (_e32 == 5u) {
                 break;
             }
         }
         loop_init_3 = false;
         {
-            metal::uint2 _e13 = loop_bound_3;
-            loop_bound_3 = _e13 - metal::uint2((_e13.y == 0u) ? 1u : 0u, 1u);
-            if (metal::all(_e13 == metal::uint2(0u))) {
+            metal::uint2 _e77 = loop_bound_3;
+            loop_bound_3 = _e77 - metal::uint2((_e77.y == 0u) ? 1u : 0u, 1u);
+            if (metal::all(_e77 == metal::uint2(0u))) {
                 break;
             }
         }
-        uint _e2 = counter;
-        counter = _e2 + 1u;
+        uint _e29 = counter;
+        counter = _e29 + 1u;
     }
-    return;
-}
-
-kernel void main_(
-) {
-    breakIfEmpty();
-    breakIfEmptyBody(false);
-    breakIf(false);
-    breakIfSeparateVariable();
     return;
 }

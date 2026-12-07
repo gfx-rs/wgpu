@@ -24,85 +24,45 @@ struct Globals {
     type_3 c;
 };
 
-uint fetch_add_atomic(
-    device Globals& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    uint _e3 = metal::atomic_fetch_add_explicit(&globals.a, 1u, metal::memory_order_relaxed);
-    return _e3;
-}
-
-uint fetch_add_atomic_static_sized_array(
-    int i,
-    device Globals& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    uint _e5 = uint(i) < 10 ? metal::atomic_fetch_add_explicit(&globals.b.inner[i], 1u, metal::memory_order_relaxed) : DefaultConstructible();
-    return _e5;
-}
-
-uint fetch_add_atomic_dynamic_sized_array(
-    int i_1,
-    device Globals& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    uint _e5 = uint(i_1) < 1 + (_buffer_sizes.size0 - 44 - 4) / 4 ? metal::atomic_fetch_add_explicit(&globals.c[i_1], 1u, metal::memory_order_relaxed) : DefaultConstructible();
-    return _e5;
-}
-
-uint exchange_atomic(
-    device Globals& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    uint _e3 = metal::atomic_exchange_explicit(&globals.a, 1u, metal::memory_order_relaxed);
-    return _e3;
-}
-
-uint exchange_atomic_static_sized_array(
-    int i_2,
-    device Globals& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    uint _e5 = uint(i_2) < 10 ? metal::atomic_exchange_explicit(&globals.b.inner[i_2], 1u, metal::memory_order_relaxed) : DefaultConstructible();
-    return _e5;
-}
-
-uint exchange_atomic_dynamic_sized_array(
-    int i_3,
-    device Globals& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    uint _e5 = uint(i_3) < 1 + (_buffer_sizes.size0 - 44 - 4) / 4 ? metal::atomic_exchange_explicit(&globals.c[i_3], 1u, metal::memory_order_relaxed) : DefaultConstructible();
-    return _e5;
-}
-
-uint fetch_add_atomic_dynamic_sized_array_static_index(
-    device Globals& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    uint _e4 = uint(1000) < 1 + (_buffer_sizes.size0 - 44 - 4) / 4 ? metal::atomic_fetch_add_explicit(&globals.c[1000], 1u, metal::memory_order_relaxed) : DefaultConstructible();
-    return _e4;
-}
-
-uint exchange_atomic_dynamic_sized_array_static_index(
-    device Globals& globals,
-    constant _mslBufferSizes& _buffer_sizes
-) {
-    uint _e4 = uint(1000) < 1 + (_buffer_sizes.size0 - 44 - 4) / 4 ? metal::atomic_exchange_explicit(&globals.c[1000], 1u, metal::memory_order_relaxed) : DefaultConstructible();
-    return _e4;
-}
-
 kernel void main_(
   device Globals& globals [[user(fake0)]]
 , constant _mslBufferSizes& _buffer_sizes [[user(fake0)]]
 ) {
-    uint _e0 = fetch_add_atomic(globals, _buffer_sizes);
-    uint _e2 = fetch_add_atomic_static_sized_array(1, globals, _buffer_sizes);
-    uint _e4 = fetch_add_atomic_dynamic_sized_array(1, globals, _buffer_sizes);
-    uint _e5 = exchange_atomic(globals, _buffer_sizes);
-    uint _e7 = exchange_atomic_static_sized_array(1, globals, _buffer_sizes);
-    uint _e9 = exchange_atomic_dynamic_sized_array(1, globals, _buffer_sizes);
-    uint _e10 = fetch_add_atomic_dynamic_sized_array_static_index(globals, _buffer_sizes);
-    uint _e11 = exchange_atomic_dynamic_sized_array_static_index(globals, _buffer_sizes);
+    uint local = {};
+    int i = {};
+    uint local_1 = {};
+    int i_1 = {};
+    uint local_2 = {};
+    uint local_3 = {};
+    int i_2 = {};
+    uint local_4 = {};
+    int i_3 = {};
+    uint local_5 = {};
+    uint local_6 = {};
+    uint local_7 = {};
+    uint _e7 = metal::atomic_fetch_add_explicit(&globals.a, 1u, metal::memory_order_relaxed);
+    local = _e7;
+    i = 1;
+    int _e10 = i;
+    uint _e15 = uint(_e10) < 10 ? metal::atomic_fetch_add_explicit(&globals.b.inner[_e10], 1u, metal::memory_order_relaxed) : DefaultConstructible();
+    local_1 = _e15;
+    i_1 = 1;
+    int _e18 = i_1;
+    uint _e23 = uint(_e18) < 1 + (_buffer_sizes.size0 - 44 - 4) / 4 ? metal::atomic_fetch_add_explicit(&globals.c[_e18], 1u, metal::memory_order_relaxed) : DefaultConstructible();
+    local_2 = _e23;
+    uint _e28 = metal::atomic_exchange_explicit(&globals.a, 1u, metal::memory_order_relaxed);
+    local_3 = _e28;
+    i_2 = 1;
+    int _e31 = i_2;
+    uint _e36 = uint(_e31) < 10 ? metal::atomic_exchange_explicit(&globals.b.inner[_e31], 1u, metal::memory_order_relaxed) : DefaultConstructible();
+    local_4 = _e36;
+    i_3 = 1;
+    int _e39 = i_3;
+    uint _e44 = uint(_e39) < 1 + (_buffer_sizes.size0 - 44 - 4) / 4 ? metal::atomic_exchange_explicit(&globals.c[_e39], 1u, metal::memory_order_relaxed) : DefaultConstructible();
+    local_5 = _e44;
+    uint _e50 = uint(1000) < 1 + (_buffer_sizes.size0 - 44 - 4) / 4 ? metal::atomic_fetch_add_explicit(&globals.c[1000], 1u, metal::memory_order_relaxed) : DefaultConstructible();
+    local_6 = _e50;
+    uint _e56 = uint(1000) < 1 + (_buffer_sizes.size0 - 44 - 4) / 4 ? metal::atomic_exchange_explicit(&globals.c[1000], 1u, metal::memory_order_relaxed) : DefaultConstructible();
+    local_7 = _e56;
     return;
 }

@@ -1,15 +1,15 @@
 ; SPIR-V
 ; Version: 1.1
 ; Generator: rspirv
-; Bound: 38
+; Bound: 41
 OpCapability Shader
 %1 = OpExtInstImport "GLSL.std.450"
 OpMemoryModel Logical GLSL450
-OpEntryPoint Fragment %28 "main" %26
-OpExecutionMode %28 OriginUpperLeft
+OpEntryPoint Fragment %13 "main" %11
+OpExecutionMode %13 OriginUpperLeft
 OpDecorate %4 ArrayStride 4
 OpDecorate %7 ArrayStride 8
-OpDecorate %26 Location 0
+OpDecorate %11 Location 0
 %2 = OpTypeVoid
 %3 = OpTypeFloat 32
 %6 = OpTypeInt 32 0
@@ -18,41 +18,45 @@ OpDecorate %26 Location 0
 %8 = OpConstant  %6  3
 %7 = OpTypeArray %4 %8
 %9 = OpTypeVector %3 4
-%12 = OpTypeFunction %4
-%13 = OpConstant  %3  1
-%14 = OpConstant  %3  2
-%15 = OpConstantComposite  %4  %13 %14
-%19 = OpTypeFunction %7
-%27 = OpTypePointer Output %9
-%26 = OpVariable  %27  Output
-%29 = OpTypeFunction %2
-%30 = OpConstant  %3  0
-%11 = OpFunction  %4  None %12
+%12 = OpTypePointer Output %9
+%11 = OpVariable  %12  Output
+%14 = OpTypeFunction %2
+%15 = OpConstant  %3  1
+%16 = OpConstant  %3  2
+%17 = OpConstantComposite  %4  %15 %16
+%18 = OpConstant  %3  0
+%19 = OpConstantNull  %4
+%21 = OpTypePointer Function %4
+%22 = OpConstantNull  %4
+%24 = OpConstantNull  %4
+%26 = OpConstantNull  %4
+%28 = OpTypePointer Function %7
+%29 = OpConstantNull  %7
+%13 = OpFunction  %2  None %14
 %10 = OpLabel
-OpBranch %16
-%16 = OpLabel
-OpReturnValue %15
-OpFunctionEnd
-%18 = OpFunction  %7  None %19
-%17 = OpLabel
-OpBranch %20
-%20 = OpLabel
-%21 = OpFunctionCall  %4  %11
-%22 = OpFunctionCall  %4  %11
-%23 = OpFunctionCall  %4  %11
-%24 = OpCompositeConstruct  %7  %21 %22 %23
-OpReturnValue %24
-OpFunctionEnd
-%28 = OpFunction  %2  None %29
-%25 = OpLabel
-OpBranch %31
-%31 = OpLabel
-%32 = OpFunctionCall  %7  %18
-%33 = OpCompositeExtract  %4  %32 0
-%34 = OpCompositeExtract  %3  %33 0
-%35 = OpCompositeExtract  %4  %32 0
-%36 = OpCompositeExtract  %3  %35 1
-%37 = OpCompositeConstruct  %9  %34 %36 %30 %13
-OpStore %26 %37
+%23 = OpVariable  %21  Function %24
+%27 = OpVariable  %28  Function %29
+%20 = OpVariable  %21  Function %22
+%25 = OpVariable  %21  Function %26
+OpBranch %30
+%30 = OpLabel
+OpStore %20 %19
+OpStore %23 %19
+OpStore %25 %19
+OpStore %20 %17
+%31 = OpLoad  %4  %20
+OpStore %23 %17
+%32 = OpLoad  %4  %23
+OpStore %25 %17
+%33 = OpLoad  %4  %25
+%34 = OpCompositeConstruct  %7  %31 %32 %33
+OpStore %27 %34
+%35 = OpLoad  %7  %27
+%36 = OpCompositeExtract  %4  %35 0
+%37 = OpCompositeExtract  %3  %36 0
+%38 = OpCompositeExtract  %4  %35 0
+%39 = OpCompositeExtract  %3  %38 1
+%40 = OpCompositeConstruct  %9  %37 %39 %18 %15
+OpStore %11 %40
 OpReturn
 OpFunctionEnd

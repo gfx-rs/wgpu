@@ -14,160 +14,159 @@
 #endif
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
-void _24()
-{
-    int64_t _73 = 9223372036854774784l;
-    uint _70 = 0u;
-    uint64_t _67 = 18446744073709549568ul;
-    int64_t _64 = int64_t(0x8000000000000000ul);
-    int64_t _61 = 9223371487098961920l;
-    uint _58 = 0u;
-    uint64_t _55 = 65504ul;
-    int64_t _50 = -65504l;
-    int _46 = 65504;
-    uint64_t _75 = 18446744073709549568ul;
-    int64_t _72 = int64_t(0x8000000000000000ul);
-    int _69 = 2147483647;
-    uint64_t _66 = 0ul;
-    uint64_t _63 = 18446742974197923840ul;
-    int64_t _60 = int64_t(0x8000000000000000ul);
-    int _57 = 2147483520;
-    uint64_t _53 = 0ul;
-    uint _49 = 65504u;
-    int _44 = -65504;
-    uint64_t _74 = 0ul;
-    uint _71 = 4294967295u;
-    int _68 = int(0x80000000);
-    int64_t _65 = 9223372036854774784l;
-    uint64_t _62 = 0ul;
-    uint _59 = 4294967040u;
-    int _56 = int(0x80000000);
-    int64_t _52 = 65504l;
-    uint _47 = 0u;
-}
-
-int _79(float16_t _78)
-{
-    return int(clamp(_78, float16_t(-65504.0), float16_t(65504.0)));
-}
-
-uint _86(float16_t _85)
-{
-    return uint(clamp(_85, float16_t(0.0), float16_t(65504.0)));
-}
-
-int64_t _94(float16_t _93)
-{
-    return int64_t(clamp(_93, float16_t(-65504.0), float16_t(65504.0)));
-}
-
-uint64_t _101(float16_t _100)
-{
-    return uint64_t(clamp(_100, float16_t(0.0), float16_t(65504.0)));
-}
-
-int _108(float _107)
-{
-    return int(clamp(_107, -2147483648.0, 2147483520.0));
-}
-
-uint _117(float _116)
-{
-    return uint(clamp(_116, 0.0, 4294967040.0));
-}
-
-int64_t _126(float _125)
-{
-    return int64_t(clamp(_125, -9223372036854775808.0, 9223371487098961920.0));
-}
-
-uint64_t _135(float _134)
-{
-    return uint64_t(clamp(_134, 0.0, 18446742974197923840.0));
-}
-
-int _143(double _142)
-{
-    return int(clamp(_142, -2147483648.0lf, 2147483647.0lf));
-}
-
-uint _152(double _151)
-{
-    return uint(clamp(_151, 0.0lf, 4294967295.0lf));
-}
-
-int64_t _161(double _160)
-{
-    return int64_t(clamp(_160, -9223372036854775808.0lf, 9223372036854774784.0lf));
-}
-
-uint64_t _170(double _169)
-{
-    return uint64_t(clamp(_169, 0.0lf, 18446744073709549568.0lf));
-}
-
-ivec2 _178(f16vec2 _177)
-{
-    return ivec2(clamp(_177, f16vec2(float16_t(-65504.0)), f16vec2(float16_t(65504.0))));
-}
-
-uvec2 _187(f16vec2 _186)
-{
-    return uvec2(clamp(_186, f16vec2(float16_t(0.0)), f16vec2(float16_t(65504.0))));
-}
-
-i64vec2 _195(f16vec2 _194)
-{
-    return i64vec2(clamp(_194, f16vec2(float16_t(-65504.0)), f16vec2(float16_t(65504.0))));
-}
-
-u64vec2 _202(f16vec2 _201)
-{
-    return u64vec2(clamp(_201, f16vec2(float16_t(0.0)), f16vec2(float16_t(65504.0))));
-}
-
-ivec2 _209(vec2 _208)
-{
-    return ivec2(clamp(_208, vec2(-2147483648.0), vec2(2147483520.0)));
-}
-
-uvec2 _218(vec2 _217)
-{
-    return uvec2(clamp(_217, vec2(0.0), vec2(4294967040.0)));
-}
-
-i64vec2 _227(vec2 _226)
-{
-    return i64vec2(clamp(_226, vec2(-9223372036854775808.0), vec2(9223371487098961920.0)));
-}
-
-u64vec2 _236(vec2 _235)
-{
-    return u64vec2(clamp(_235, vec2(0.0), vec2(18446742974197923840.0)));
-}
-
-ivec2 _244(dvec2 _243)
-{
-    return ivec2(clamp(_243, dvec2(-2147483648.0lf), dvec2(2147483647.0lf)));
-}
-
-uvec2 _253(dvec2 _252)
-{
-    return uvec2(clamp(_252, dvec2(0.0lf), dvec2(4294967295.0lf)));
-}
-
-i64vec2 _262(dvec2 _261)
-{
-    return i64vec2(clamp(_261, dvec2(-9223372036854775808.0lf), dvec2(9223372036854774784.0lf)));
-}
-
-u64vec2 _271(dvec2 _270)
-{
-    return u64vec2(clamp(_270, dvec2(0.0lf), dvec2(18446744073709549568.0lf)));
-}
-
 void main()
 {
-    _24();
+    vec2 _185 = vec2(0.0);
+    f16vec2 _170 = f16vec2(float16_t(0.0));
+    double _156 = 0.0lf;
+    float _143 = 0.0;
+    float _130 = 0.0;
+    float16_t _118 = float16_t(0.0);
+    int64_t _105 = 0l;
+    uint64_t _93 = 0ul;
+    int64_t _81 = 0l;
+    i64vec2 _213 = i64vec2(0l);
+    uint64_t _68 = 0ul;
+    u64vec2 _200 = u64vec2(0ul);
+    int _53 = 0;
+    ivec2 _188 = ivec2(0);
+    uvec2 _172 = uvec2(0u);
+    int64_t _158 = 0l;
+    uint64_t _145 = 0ul;
+    int _133 = 0;
+    uint _120 = 0u;
+    int64_t _107 = 0l;
+    uint64_t _95 = 0ul;
+    int64_t _83 = 0l;
+    dvec2 _215 = dvec2(0.0lf);
+    uint64_t _71 = 0ul;
+    dvec2 _202 = dvec2(0.0lf);
+    int _56 = 0;
+    vec2 _190 = vec2(0.0);
+    f16vec2 _175 = f16vec2(float16_t(0.0));
+    double _160 = 0.0lf;
+    double _147 = 0.0lf;
+    float _135 = 0.0;
+    float16_t _122 = float16_t(0.0);
+    uint64_t _109 = 0ul;
+    int _97 = 0;
+    uint64_t _85 = 0ul;
+    u64vec2 _217 = u64vec2(0ul);
+    int _73 = 0;
+    ivec2 _205 = ivec2(0);
+    uint _58 = 0u;
+    uvec2 _192 = uvec2(0u);
+    i64vec2 _177 = i64vec2(0l);
+    uint64_t _162 = 0ul;
+    int _150 = 0;
+    uint _137 = 0u;
+    int64_t _124 = 0l;
+    uint64_t _111 = 0ul;
+    int _99 = 0;
+    uint64_t _87 = 0ul;
+    int _75 = 0;
+    dvec2 _207 = dvec2(0.0lf);
+    uint _61 = 0u;
+    vec2 _194 = vec2(0.0);
+    f16vec2 _180 = f16vec2(float16_t(0.0));
+    f16vec2 _164 = f16vec2(float16_t(0.0));
+    double _152 = 0.0lf;
+    float _139 = 0.0;
+    float16_t _126 = float16_t(0.0);
+    float16_t _113 = float16_t(0.0);
+    uint _101 = 0u;
+    int64_t _89 = 0l;
+    uint _77 = 0u;
+    uvec2 _209 = uvec2(0u);
+    int64_t _63 = 0l;
+    i64vec2 _196 = i64vec2(0l);
+    u64vec2 _182 = u64vec2(0ul);
+    ivec2 _167 = ivec2(0);
+    uint _154 = 0u;
+    int64_t _141 = 0l;
+    uint64_t _128 = 0ul;
+    int _116 = 0;
+    uint _103 = 0u;
+    int64_t _91 = 0l;
+    uint _79 = 0u;
+    dvec2 _211 = dvec2(0.0lf);
+    int64_t _66 = 0l;
+    vec2 _198 = vec2(0.0);
+    _53 = -65504;
+    _56 = 65504;
+    _58 = 0u;
+    _61 = 65504u;
+    _63 = -65504l;
+    _66 = 65504l;
+    _68 = 0ul;
+    _71 = 65504ul;
+    _73 = int(0x80000000);
+    _75 = 2147483520;
+    _77 = 0u;
+    _79 = 4294967040u;
+    _81 = int64_t(0x8000000000000000ul);
+    _83 = 9223371487098961920l;
+    _85 = 0ul;
+    _87 = 18446742974197923840ul;
+    _89 = int64_t(0x8000000000000000ul);
+    _91 = 9223372036854774784l;
+    _93 = 0ul;
+    _95 = 18446744073709549568ul;
+    _97 = int(0x80000000);
+    _99 = 2147483647;
+    _101 = 0u;
+    _103 = 4294967295u;
+    _105 = int64_t(0x8000000000000000ul);
+    _107 = 9223372036854774784l;
+    _109 = 0ul;
+    _111 = 18446744073709549568ul;
+    _113 = float16_t(1.0);
+    _116 = int(clamp(_113, float16_t(-65504.0), float16_t(65504.0)));
+    _118 = float16_t(1.0);
+    _120 = uint(clamp(_118, float16_t(0.0), float16_t(65504.0)));
+    _122 = float16_t(1.0);
+    _124 = int64_t(clamp(_122, float16_t(-65504.0), float16_t(65504.0)));
+    _126 = float16_t(1.0);
+    _128 = uint64_t(clamp(_126, float16_t(0.0), float16_t(65504.0)));
+    _130 = 1.0;
+    _133 = int(clamp(_130, -2147483648.0, 2147483520.0));
+    _135 = 1.0;
+    _137 = uint(clamp(_135, 0.0, 4294967040.0));
+    _139 = 1.0;
+    _141 = int64_t(clamp(_139, -9223372036854775808.0, 9223371487098961920.0));
+    _143 = 1.0;
+    _145 = uint64_t(clamp(_143, 0.0, 18446742974197923840.0));
+    _147 = 1.0lf;
+    _150 = int(clamp(_147, -2147483648.0lf, 2147483647.0lf));
+    _152 = 1.0lf;
+    _154 = uint(clamp(_152, 0.0lf, 4294967295.0lf));
+    _156 = 1.0lf;
+    _158 = int64_t(clamp(_156, -9223372036854775808.0lf, 9223372036854774784.0lf));
+    _160 = 1.0lf;
+    _162 = uint64_t(clamp(_160, 0.0lf, 18446744073709549568.0lf));
+    _164 = f16vec2(float16_t(1.0), float16_t(2.0));
+    _167 = ivec2(clamp(_164, f16vec2(float16_t(-65504.0)), f16vec2(float16_t(65504.0))));
+    _170 = f16vec2(float16_t(1.0), float16_t(2.0));
+    _172 = uvec2(clamp(_170, f16vec2(float16_t(0.0)), f16vec2(float16_t(65504.0))));
+    _175 = f16vec2(float16_t(1.0), float16_t(2.0));
+    _177 = i64vec2(clamp(_175, f16vec2(float16_t(-65504.0)), f16vec2(float16_t(65504.0))));
+    _180 = f16vec2(float16_t(1.0), float16_t(2.0));
+    _182 = u64vec2(clamp(_180, f16vec2(float16_t(0.0)), f16vec2(float16_t(65504.0))));
+    _185 = vec2(1.0, 2.0);
+    _188 = ivec2(clamp(_185, vec2(-2147483648.0), vec2(2147483520.0)));
+    _190 = vec2(1.0, 2.0);
+    _192 = uvec2(clamp(_190, vec2(0.0), vec2(4294967040.0)));
+    _194 = vec2(1.0, 2.0);
+    _196 = i64vec2(clamp(_194, vec2(-9223372036854775808.0), vec2(9223371487098961920.0)));
+    _198 = vec2(1.0, 2.0);
+    _200 = u64vec2(clamp(_198, vec2(0.0), vec2(18446742974197923840.0)));
+    _202 = dvec2(1.0lf, 2.0lf);
+    _205 = ivec2(clamp(_202, dvec2(-2147483648.0lf), dvec2(2147483647.0lf)));
+    _207 = dvec2(1.0lf, 2.0lf);
+    _209 = uvec2(clamp(_207, dvec2(0.0lf), dvec2(4294967295.0lf)));
+    _211 = dvec2(1.0lf, 2.0lf);
+    _213 = i64vec2(clamp(_211, dvec2(-9223372036854775808.0lf), dvec2(9223372036854774784.0lf)));
+    _215 = dvec2(1.0lf, 2.0lf);
+    _217 = u64vec2(clamp(_215, dvec2(0.0lf), dvec2(18446744073709549568.0lf)));
 }
 

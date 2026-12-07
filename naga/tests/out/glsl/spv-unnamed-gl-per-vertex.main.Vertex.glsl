@@ -14,16 +14,11 @@ type_4 global = type_4(vec4(0.0, 0.0, 0.0, 1.0), 1.0, float[1](0.0), float[1](0.
 int global_1 = 0;
 
 
-void function() {
-    int _e9 = global_1;
-    global.member = vec4(((_e9 == 0) ? -4.0 : 1.0), ((_e9 == 2) ? 4.0 : -1.0), 0.0, 1.0);
-    return;
-}
-
 void main() {
     uint param = uint(gl_VertexID);
     global_1 = int(param);
-    function();
+    int _e18 = global_1;
+    global.member = vec4(((_e18 == 0) ? -4.0 : 1.0), ((_e18 == 2) ? 4.0 : -1.0), 0.0, 1.0);
     float _e6 = global.member.y;
     global.member.y = -(_e6);
     vec4 _e8 = global.member;

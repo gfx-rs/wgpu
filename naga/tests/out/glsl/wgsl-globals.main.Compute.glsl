@@ -38,36 +38,15 @@ layout(std140) uniform mat3x2f32_std140_block_4Compute { mat3x2f32_std140_ _grou
 
 layout(std140) uniform type_12_block_5Compute { mat2x4 _group_0_binding_6_cs[2][2]; };
 
-layout(std140) uniform type_18_block_6Compute { mat4x2f32_std140_ _group_0_binding_7_cs[2][2]; };
+layout(std140) uniform type_16_block_6Compute { mat4x2f32_std140_ _group_0_binding_7_cs[2][2]; };
 
-
-void test_msl_packed_vec3_as_arg(vec3 arg) {
-    return;
-}
-
-void test_msl_packed_vec3_() {
-    int idx = 1;
-    _group_0_binding_1_cs.v3_ = vec3(1.0);
-    _group_0_binding_1_cs.v3_.x = 1.0;
-    _group_0_binding_1_cs.v3_.x = 2.0;
-    int _e16 = idx;
-    _group_0_binding_1_cs.v3_[_e16] = 3.0;
-    FooStruct data = _group_0_binding_1_cs;
-    vec3 l0_ = data.v3_;
-    vec2 l1_ = data.v3_.zx;
-    test_msl_packed_vec3_as_arg(data.v3_);
-    uvec3 bc = floatBitsToUint(data.v3_);
-    vec3 mvm0_ = (data.v3_ * mat3x3(0.0));
-    vec3 mvm1_ = (mat3x3(0.0) * data.v3_);
-    vec3 svm0_ = (data.v3_ * 2.0);
-    vec3 svm1_ = (2.0 * data.v3_);
-    return;
-}
 
 void main() {
     uint local_invocation_index = gl_LocalInvocationIndex;
     float Foo = 1.0;
     bool at = true;
+    int idx = 0;
+    vec3 arg = vec3(0.0);
     uint zero_init_index = 0u;
     zero_init_index = local_invocation_index;
     while(true) {
@@ -83,26 +62,34 @@ void main() {
     }
     memoryBarrierShared();
     barrier();
-    test_msl_packed_vec3_();
-    vec2 _e17 = _group_0_binding_7_cs[0][0].c_0_;
-    vec2 _e19 = _group_0_binding_7_cs[0][0].c_1_;
-    vec2 _e21 = _group_0_binding_7_cs[0][0].c_2_;
-    vec2 _e23 = _group_0_binding_7_cs[0][0].c_3_;
-    vec4 _e29 = _group_0_binding_6_cs[0][0][0];
-    wg[7] = (mat4x2(_e17, _e19, _e21, _e23) * _e29).x;
-    vec2 _e36 = _group_0_binding_5_cs.c_0_;
-    vec2 _e38 = _group_0_binding_5_cs.c_1_;
-    vec2 _e40 = _group_0_binding_5_cs.c_2_;
-    vec3 _e43 = _group_0_binding_4_cs;
-    wg[6] = (mat3x2(_e36, _e38, _e40) * _e43).x;
-    float _e51 = _group_0_binding_2_cs[1].y;
-    wg[5] = _e51;
-    float _e57 = _group_0_binding_3_cs[0].w;
-    wg[4] = _e57;
-    float _e62 = _group_0_binding_1_cs.v1_;
-    wg[3] = _e62;
-    float _e68 = _group_0_binding_1_cs.v3_.x;
-    wg[2] = _e68;
+    idx = 1;
+    arg = vec3(0.0);
+    _group_0_binding_1_cs.v3_ = vec3(1.0);
+    _group_0_binding_1_cs.v3_.x = 1.0;
+    _group_0_binding_1_cs.v3_.x = 2.0;
+    int _e24 = idx;
+    _group_0_binding_1_cs.v3_[_e24] = 3.0;
+    FooStruct _e27 = _group_0_binding_1_cs;
+    arg = _e27.v3_;
+    vec2 _e35 = _group_0_binding_7_cs[0][0].c_0_;
+    vec2 _e37 = _group_0_binding_7_cs[0][0].c_1_;
+    vec2 _e39 = _group_0_binding_7_cs[0][0].c_2_;
+    vec2 _e41 = _group_0_binding_7_cs[0][0].c_3_;
+    vec4 _e47 = _group_0_binding_6_cs[0][0][0];
+    wg[7] = (mat4x2(_e35, _e37, _e39, _e41) * _e47).x;
+    vec2 _e54 = _group_0_binding_5_cs.c_0_;
+    vec2 _e56 = _group_0_binding_5_cs.c_1_;
+    vec2 _e58 = _group_0_binding_5_cs.c_2_;
+    vec3 _e61 = _group_0_binding_4_cs;
+    wg[6] = (mat3x2(_e54, _e56, _e58) * _e61).x;
+    float _e69 = _group_0_binding_2_cs[1].y;
+    wg[5] = _e69;
+    float _e75 = _group_0_binding_3_cs[0].w;
+    wg[4] = _e75;
+    float _e80 = _group_0_binding_1_cs.v1_;
+    wg[3] = _e80;
+    float _e86 = _group_0_binding_1_cs.v3_.x;
+    wg[2] = _e86;
     _group_0_binding_1_cs.v1_ = 4.0;
     wg[1] = float(uint(_group_0_binding_2_cs.length()));
     atomicExchange(at_1, 2u);

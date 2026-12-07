@@ -18,32 +18,6 @@ shared uint wg[64];
 uint private_arr[4] = uint[4](0u, 0u, 0u, 0u);
 
 
-void bump(inout uint p) {
-    uint count = 1u;
-    uint _e3 = p;
-    uint _e4 = count;
-    p = (_e3 + _e4);
-    uint _e6 = count;
-    count = (_e6 + 1u);
-    return;
-}
-
-void bump_twice(inout uint p_1) {
-    bump(p_1);
-    bump(p_1);
-    return;
-}
-
-void set_private(inout uint p_2) {
-    p_2 = 7u;
-    return;
-}
-
-uint not_inlined(inout uint p_3) {
-    uint _e1 = p_3;
-    return _e1;
-}
-
 void main() {
     uint index = gl_LocalInvocationIndex;
     uint local[2] = uint[2](0u, 0u);
@@ -61,7 +35,10 @@ void main() {
     bool local_4 = false;
     uint local_5 = 0u;
     bool local_6 = false;
+    uint count = 0u;
+    uint count_1 = 0u;
     bool c = false;
+    uint local_7 = 0u;
     uint zero_init_index = 0u;
     zero_init_index = index;
     while(true) {
@@ -160,8 +137,8 @@ void main() {
     bool loop_init_1 = true;
     while(true) {
         if (!loop_init_1) {
-            uint _e77 = i;
-            i = (_e77 + 1u);
+            uint _e91 = i;
+            i = (_e91 + 1u);
         }
         loop_init_1 = false;
         uint _e70 = i;
@@ -171,22 +148,37 @@ void main() {
         }
         {
             uint _e74 = i;
-            bump_twice(local[_e74]);
+            count = 0u;
+            count_1 = 0u;
+            count = 1u;
+            uint _e77 = local[_e74];
+            uint _e78 = count;
+            local[_e74] = (_e77 + _e78);
+            uint _e80 = count;
+            count = (_e80 + 1u);
+            count_1 = 1u;
+            uint _e84 = local[_e74];
+            uint _e85 = count_1;
+            local[_e74] = (_e84 + _e85);
+            uint _e87 = count_1;
+            count_1 = (_e87 + 1u);
         }
     }
-    set_private(private_arr[1]);
+    private_arr[1] = 7u;
     c = (index == 0u);
-    bool _e86 = c;
+    bool _e100 = c;
     do {
-        if (_e86) {
+        if (_e100) {
             break;
         }
         _group_0_binding_1_cs[4] = 5u;
     } while(false);
-    uint _e90 = local[0];
-    uint _e93 = private_arr[1];
-    uint _e95 = not_inlined(whole);
-    _group_0_binding_1_cs[5] = ((_e90 + _e93) + _e95);
+    uint _e104 = local[0];
+    uint _e107 = private_arr[1];
+    uint _e110 = whole;
+    local_7 = _e110;
+    uint _e112 = local_7;
+    _group_0_binding_1_cs[5] = ((_e104 + _e107) + _e112);
     return;
 }
 

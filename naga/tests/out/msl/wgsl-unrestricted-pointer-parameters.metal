@@ -21,127 +21,9 @@ typedef float type_4[1];
 struct type_7 {
     uint inner[64];
 };
-struct type_14 {
+struct type_10 {
     uint inner[2];
 };
-
-void store(
-    device uint& p,
-    uint v
-) {
-    p = v;
-    return;
-}
-
-uint load_add(
-    device uint& p_1,
-    uint v_1
-) {
-    uint old = p_1;
-    p_1 = old + v_1;
-    return old;
-}
-
-int find(
-    threadgroup type_7& p_2,
-    uint needle
-) {
-    int i_2 = 0;
-    metal::uint2 loop_bound_2 = metal::uint2(4294967295u);
-    bool loop_init = true;
-    while(true) {
-        if (!loop_init) {
-            int _e13 = i_2;
-            i_2 = as_type<int>(as_type<uint>(_e13) + as_type<uint>(1));
-        }
-        loop_init = false;
-        {
-            metal::uint2 _e21 = loop_bound_2;
-            loop_bound_2 = _e21 - metal::uint2((_e21.y == 0u) ? 1u : 0u, 1u);
-            if (metal::all(_e21 == metal::uint2(0u))) {
-                break;
-            }
-        }
-        int _e4 = i_2;
-        if (_e4 < 64) {
-        } else {
-            break;
-        }
-        {
-            int _e7 = i_2;
-            uint _e9 = p_2.inner[_e7];
-            if (_e9 == needle) {
-                int _e11 = i_2;
-                return _e11;
-            }
-        }
-    }
-    return -1;
-}
-
-uint classify(
-    device uint& p_3
-) {
-    uint _e1 = p_3;
-    switch(_e1) {
-        case 0u: {
-            return 10u;
-        }
-        case 1u: {
-            p_3 = 2u;
-            break;
-        }
-        default: {
-            return 30u;
-        }
-    }
-    return 20u;
-}
-
-void bump(
-    thread uint& p_4
-) {
-    uint count = 1u;
-    uint _e3 = p_4;
-    uint _e4 = count;
-    p_4 = _e3 + _e4;
-    uint _e6 = count;
-    count = _e6 + 1u;
-    return;
-}
-
-void bump_twice(
-    thread uint& p_5
-) {
-    bump(p_5);
-    bump(p_5);
-    return;
-}
-
-void set_private(
-    thread uint& p_6
-) {
-    p_6 = 7u;
-    return;
-}
-
-void early(
-    device uint& p_7,
-    bool c
-) {
-    if (c) {
-        return;
-    }
-    p_7 = 5u;
-    return;
-}
-
-uint not_inlined(
-    thread uint& p_8
-) {
-    uint _e1 = p_8;
-    return _e1;
-}
 
 struct main_Input {
 };
@@ -153,61 +35,189 @@ kernel void main_(
 , constant _mslBufferSizes& _buffer_sizes [[user(fake0)]]
 ) {
     type_1 private_arr = {};
-    type_14 local = type_14 {};
+    type_10 local = type_10 {};
     uint i = 0u;
     uint whole = 3u;
+    uint v = {};
+    uint v_1 = {};
+    uint v_2 = {};
+    uint local_1 = {};
+    uint v_3 = {};
+    uint local_2 = {};
+    uint needle = {};
+    int i_1 = {};
+    int local_3 = {};
+    bool local_4 = {};
+    uint local_5 = {};
+    bool local_6 = {};
+    uint count = {};
+    uint count_1 = {};
+    bool c = {};
+    uint local_7 = {};
     metal::uint2 loop_bound = metal::uint2(4294967295u);
+    metal::uint2 loop_bound_1 = metal::uint2(4294967295u);
     uint zero_init_index = {};
     zero_init_index = index;
     while(true) {
-        uint _e77 = zero_init_index;
-        if (_e77 >= 64u) {
+        uint _e2 = zero_init_index;
+        if (_e2 >= 64u) {
             break;
         }
-        wg.inner[_e77] = 0u;
-        zero_init_index = _e77 + 1u;
+        wg.inner[_e2] = 0u;
+        zero_init_index = _e2 + 1u;
     }
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    store(buf.a, index);
-    store(arr[index], 1u);
-    uint _e10 = load_add(buf.b.inner[1], 2u);
-    uint _e15 = load_add(buf.b.inner[2], 3u);
-    uint x = _e10 + _e15;
+    v = index;
+    uint _e11 = v;
+    buf.a = _e11;
+    v_1 = 1u;
+    uint _e16 = v_1;
+    arr[index] = _e16;
+    v_2 = 2u;
+    uint _e21 = v_2;
+    uint _e22 = buf.b.inner[1];
+    buf.b.inner[1] = _e22 + _e21;
+    local_1 = _e22;
+    uint _e25 = local_1;
+    v_3 = 3u;
+    uint _e30 = v_3;
+    uint _e31 = buf.b.inner[2];
+    buf.b.inner[2] = _e31 + _e30;
+    local_2 = _e31;
+    uint _e34 = local_2;
+    uint x = _e25 + _e34;
     arr[0] = x;
-    int _e22 = find(wg, index);
-    arr[1] = static_cast<uint>(_e22);
-    uint _e28 = classify(arr[3]);
-    arr[2] = _e28;
+    needle = index;
+    uint _e41 = needle;
+    switch(0) {
+        default: {
+            i_1 = 0;
+            local_4 = false;
+            bool loop_init = true;
+            while(true) {
+                if (!loop_init) {
+                    int _e65 = i_1;
+                    i_1 = as_type<int>(as_type<uint>(_e65) + as_type<uint>(1));
+                }
+                loop_init = false;
+                {
+                    metal::uint2 _e45 = loop_bound;
+                    loop_bound = _e45 - metal::uint2((_e45.y == 0u) ? 1u : 0u, 1u);
+                    if (metal::all(_e45 == metal::uint2(0u))) {
+                        break;
+                    }
+                }
+                int _e55 = i_1;
+                if (_e55 < 64) {
+                } else {
+                    break;
+                }
+                {
+                    int _e59 = i_1;
+                    uint _e61 = wg.inner[_e59];
+                    if (_e61 == _e41) {
+                        int _e63 = i_1;
+                        local_3 = _e63;
+                        local_4 = true;
+                        break;
+                    }
+                }
+            }
+            bool _e68 = local_4;
+            if (_e68) {
+                break;
+            }
+            local_3 = -1;
+            break;
+        }
+    }
+    int _e70 = local_3;
+    arr[1] = static_cast<uint>(_e70);
+    switch(0) {
+        default: {
+            local_6 = false;
+            uint _e76 = arr[3];
+            switch(_e76) {
+                case 0u: {
+                    local_5 = 10u;
+                    local_6 = true;
+                    break;
+                }
+                case 1u: {
+                    arr[3] = 2u;
+                    break;
+                }
+                default: {
+                    local_5 = 30u;
+                    local_6 = true;
+                    break;
+                }
+            }
+            bool _e78 = local_6;
+            if (_e78) {
+                break;
+            }
+            local_5 = 20u;
+            break;
+        }
+    }
+    uint _e80 = local_5;
+    arr[2] = _e80;
     bool loop_init_1 = true;
     while(true) {
         if (!loop_init_1) {
-            uint _e39 = i;
-            i = _e39 + 1u;
+            uint _e115 = i;
+            i = _e115 + 1u;
         }
         loop_init_1 = false;
         {
-            metal::uint2 _e64 = loop_bound;
-            loop_bound = _e64 - metal::uint2((_e64.y == 0u) ? 1u : 0u, 1u);
-            if (metal::all(_e64 == metal::uint2(0u))) {
+            metal::uint2 _e84 = loop_bound_1;
+            loop_bound_1 = _e84 - metal::uint2((_e84.y == 0u) ? 1u : 0u, 1u);
+            if (metal::all(_e84 == metal::uint2(0u))) {
                 break;
             }
         }
-        uint _e33 = i;
-        if (_e33 < 2u) {
+        uint _e94 = i;
+        if (_e94 < 2u) {
         } else {
             break;
         }
         {
-            uint _e36 = i;
-            bump_twice(local.inner[_e36]);
+            uint _e98 = i;
+            count = uint {};
+            count_1 = uint {};
+            count = 1u;
+            uint _e101 = local.inner[_e98];
+            uint _e102 = count;
+            local.inner[_e98] = _e101 + _e102;
+            uint _e104 = count;
+            count = _e104 + 1u;
+            count_1 = 1u;
+            uint _e108 = local.inner[_e98];
+            uint _e109 = count_1;
+            local.inner[_e98] = _e108 + _e109;
+            uint _e111 = count_1;
+            count_1 = _e111 + 1u;
         }
     }
-    set_private(private_arr.inner[1]);
-    early(arr[4], index == 0u);
-    uint _e52 = local.inner[0];
-    uint _e55 = private_arr.inner[1];
-    uint _e57 = not_inlined(whole);
-    arr[5] = (_e52 + _e55) + _e57;
+    private_arr.inner[1] = 7u;
+    c = index == 0u;
+    bool _e124 = c;
+    switch(0) {
+        default: {
+            if (_e124) {
+                break;
+            }
+            arr[4] = 5u;
+            break;
+        }
+    }
+    uint _e128 = local.inner[0];
+    uint _e131 = private_arr.inner[1];
+    uint _e134 = whole;
+    local_7 = _e134;
+    uint _e136 = local_7;
+    arr[5] = (_e128 + _e131) + _e136;
     return;
 }
 
@@ -226,54 +236,54 @@ fragment fragOutput frag(
 , constant _mslBufferSizes& _buffer_sizes [[user(fake0)]]
 ) {
     const auto uv = varyings_1.uv;
-    uint i_1 = {};
-    float local_1 = {};
-    bool local_2 = {};
-    metal::uint2 loop_bound_1 = metal::uint2(4294967295u);
+    uint i_2 = {};
+    float local_8 = {};
+    bool local_9 = {};
+    metal::uint2 loop_bound_2 = metal::uint2(4294967295u);
     switch(0) {
         default: {
-            i_1 = 0u;
-            local_2 = false;
+            i_2 = 0u;
+            local_9 = false;
             bool loop_init_2 = true;
             while(true) {
                 if (!loop_init_2) {
-                    uint _e26 = i_1;
-                    i_1 = _e26 + 1u;
+                    uint _e26 = i_2;
+                    i_2 = _e26 + 1u;
                 }
                 loop_init_2 = false;
                 {
-                    metal::uint2 _e3 = loop_bound_1;
-                    loop_bound_1 = _e3 - metal::uint2((_e3.y == 0u) ? 1u : 0u, 1u);
+                    metal::uint2 _e3 = loop_bound_2;
+                    loop_bound_2 = _e3 - metal::uint2((_e3.y == 0u) ? 1u : 0u, 1u);
                     if (metal::all(_e3 == metal::uint2(0u))) {
                         break;
                     }
                 }
-                uint _e14 = i_1;
+                uint _e14 = i_2;
                 if (_e14 < (1 + (_buffer_sizes.size2 - 0 - 4) / 4)) {
                 } else {
                     break;
                 }
                 {
-                    uint _e17 = i_1;
+                    uint _e17 = i_2;
                     float _e19 = lut[_e17];
                     if (_e19 > 0.0) {
-                        uint _e22 = i_1;
+                        uint _e22 = i_2;
                         float _e24 = lut[_e22];
-                        local_1 = _e24;
-                        local_2 = true;
+                        local_8 = _e24;
+                        local_9 = true;
                         break;
                     }
                 }
             }
-            bool _e29 = local_2;
+            bool _e29 = local_9;
             if (_e29) {
                 break;
             }
-            local_1 = 0.0;
+            local_8 = 0.0;
             break;
         }
     }
-    float v_2 = local_1;
+    float v_4 = local_8;
     metal::float4 _e35 = t.sample(s, uv);
-    return fragOutput { _e35 * v_2 };
+    return fragOutput { _e35 * v_4 };
 }

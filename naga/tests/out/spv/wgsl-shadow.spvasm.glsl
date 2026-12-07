@@ -60,10 +60,10 @@ layout(location = 1) out vec4 world_position;
 void main()
 {
     VertexOutput _out = VertexOutput(vec4(0.0), vec3(0.0), vec4(0.0));
-    vec4 _103 = u_entity_1._m0.world * vec4(position);
+    vec4 _70 = u_entity_1._m0.world * vec4(position);
     _out.world_normal = mat3(u_entity_1._m0.world[0].xyz, u_entity_1._m0.world[1].xyz, u_entity_1._m0.world[2].xyz) * vec3(normal.xyz);
-    _out.world_position = _103;
-    _out.proj_position = u_globals_1._m0.view_proj * _103;
+    _out.world_position = _70;
+    _out.proj_position = u_globals_1._m0.view_proj * _70;
     gl_Position = _out.proj_position;
     gl_Position.y = -gl_Position.y;
     world_normal = _out.world_normal;
@@ -127,30 +127,23 @@ layout(set = 0, binding = 3) uniform samplerShadow sampler_shadow;
 
 layout(location = 0) in vec3 world_normal;
 layout(location = 1) in vec4 world_position;
-layout(location = 0) out vec4 _143;
-
-float fetch_shadow(uint light_id, vec4 homogeneous_coords)
-{
-    if (homogeneous_coords.w <= 0.0)
-    {
-        return 1.0;
-    }
-    float _62 = 1.0 / homogeneous_coords.w;
-    return textureGrad(sampler2DArrayShadow(t_shadow, sampler_shadow), vec4(vec3(((homogeneous_coords.xy * vec2(0.5, -0.5)) * _62) + vec2(0.5), float(int(light_id))), homogeneous_coords.z * _62), vec2(0.0), vec2(0.0));
-}
+layout(location = 0) out vec4 _110;
 
 void main()
 {
-    vec3 color = vec3(0.0500000007450580596923828125);
+    float _135 = 0.0;
     uint i = 0u;
+    vec4 homogeneous_coords = vec4(0.0);
+    vec3 color = vec3(0.0500000007450580596923828125);
     uvec2 loop_bound = uvec2(4294967295u);
-    VertexOutput _134 = VertexOutput(gl_FragCoord, world_normal, world_position);
-    vec3 _161 = normalize(_134.world_normal);
+    uint light_id = 0u;
+    VertexOutput _101 = VertexOutput(gl_FragCoord, world_normal, world_position);
+    vec3 _142 = normalize(_101.world_normal);
     for (;;)
     {
-        uvec2 _168 = loop_bound;
-        loop_bound = _168 - uvec2(uint(_168.y == 0u), 1u);
-        if (all(equal(_168, uvec2(0u))))
+        uvec2 _149 = loop_bound;
+        loop_bound = _149 - uvec2(uint(_149.y == 0u), 1u);
+        if (all(equal(_149, uvec2(0u))))
         {
             break;
         }
@@ -158,11 +151,24 @@ void main()
         {
             break;
         }
-        color += (s_lights_1._m0[i].color.xyz * (fetch_shadow(i, s_lights_1._m0[i].proj * _134.world_position) * max(0.0, dot(_161, normalize(s_lights_1._m0[i].pos.xyz - _134.world_position.xyz)))));
+        light_id = i;
+        homogeneous_coords = s_lights_1._m0[i].proj * _101.world_position;
+        do
+        {
+            if (homogeneous_coords.w <= 0.0)
+            {
+                _135 = 1.0;
+                break;
+            }
+            float _189 = 1.0 / homogeneous_coords.w;
+            _135 = textureGrad(sampler2DArrayShadow(t_shadow, sampler_shadow), vec4(vec3(((homogeneous_coords.xy * vec2(0.5, -0.5)) * _189) + vec2(0.5), float(int(light_id))), homogeneous_coords.z * _189), vec2(0.0), vec2(0.0));
+            break;
+        } while(false);
+        color += (s_lights_1._m0[i].color.xyz * (_135 * max(0.0, dot(_142, normalize(s_lights_1._m0[i].pos.xyz - _101.world_position.xyz)))));
         i++;
         continue;
     }
-    _143 = vec4(color, 1.0) * u_entity_1._m0.color;
+    _110 = vec4(color, 1.0) * u_entity_1._m0.color;
 }
 
 
@@ -222,30 +228,23 @@ layout(set = 0, binding = 3) uniform samplerShadow sampler_shadow;
 
 layout(location = 0) in vec3 world_normal;
 layout(location = 1) in vec4 world_position;
-layout(location = 0) out vec4 _229;
-
-float fetch_shadow(uint light_id, vec4 homogeneous_coords)
-{
-    if (homogeneous_coords.w <= 0.0)
-    {
-        return 1.0;
-    }
-    float _62 = 1.0 / homogeneous_coords.w;
-    return textureGrad(sampler2DArrayShadow(t_shadow, sampler_shadow), vec4(vec3(((homogeneous_coords.xy * vec2(0.5, -0.5)) * _62) + vec2(0.5), float(int(light_id))), homogeneous_coords.z * _62), vec2(0.0), vec2(0.0));
-}
+layout(location = 0) out vec4 _233;
 
 void main()
 {
-    vec3 color = vec3(0.0500000007450580596923828125);
+    float _247 = 0.0;
     uint i = 0u;
+    vec4 homogeneous_coords = vec4(0.0);
+    vec3 color = vec3(0.0500000007450580596923828125);
     uvec2 loop_bound = uvec2(4294967295u);
-    VertexOutput _222 = VertexOutput(gl_FragCoord, world_normal, world_position);
-    vec3 _242 = normalize(_222.world_normal);
+    uint light_id = 0u;
+    VertexOutput _226 = VertexOutput(gl_FragCoord, world_normal, world_position);
+    vec3 _252 = normalize(_226.world_normal);
     for (;;)
     {
-        uvec2 _249 = loop_bound;
-        loop_bound = _249 - uvec2(uint(_249.y == 0u), 1u);
-        if (all(equal(_249, uvec2(0u))))
+        uvec2 _259 = loop_bound;
+        loop_bound = _259 - uvec2(uint(_259.y == 0u), 1u);
+        if (all(equal(_259, uvec2(0u))))
         {
             break;
         }
@@ -253,10 +252,23 @@ void main()
         {
             break;
         }
-        color += (u_lights_1._m0[i].color.xyz * (fetch_shadow(i, u_lights_1._m0[i].proj * _222.world_position) * max(0.0, dot(_242, normalize(u_lights_1._m0[i].pos.xyz - _222.world_position.xyz)))));
+        light_id = i;
+        homogeneous_coords = u_lights_1._m0[i].proj * _226.world_position;
+        do
+        {
+            if (homogeneous_coords.w <= 0.0)
+            {
+                _247 = 1.0;
+                break;
+            }
+            float _295 = 1.0 / homogeneous_coords.w;
+            _247 = textureGrad(sampler2DArrayShadow(t_shadow, sampler_shadow), vec4(vec3(((homogeneous_coords.xy * vec2(0.5, -0.5)) * _295) + vec2(0.5), float(int(light_id))), homogeneous_coords.z * _295), vec2(0.0), vec2(0.0));
+            break;
+        } while(false);
+        color += (u_lights_1._m0[i].color.xyz * (_247 * max(0.0, dot(_252, normalize(u_lights_1._m0[i].pos.xyz - _226.world_position.xyz)))));
         i++;
         continue;
     }
-    _229 = vec4(color, 1.0) * u_entity_1._m0.color;
+    _233 = vec4(color, 1.0) * u_entity_1._m0.color;
 }
 

@@ -1,13 +1,13 @@
 ; SPIR-V
 ; Version: 1.1
 ; Generator: rspirv
-; Bound: 46
+; Bound: 39
 OpCapability Shader
 OpExtension "SPV_KHR_storage_buffer_storage_class"
 %1 = OpExtInstImport "GLSL.std.450"
 OpMemoryModel Logical GLSL450
-OpEntryPoint GLCompute %40 "cull::fetch_depth"
-OpExecutionMode %40 LocalSize 32 1 1
+OpEntryPoint GLCompute %20 "cull::fetch_depth"
+OpExecutionMode %20 LocalSize 32 1 1
 OpMemberDecorate %5 0 Offset 0
 OpMemberDecorate %8 0 Offset 0
 OpDecorate %11 DescriptorSet 0
@@ -60,15 +60,5 @@ OpBranch %28
 %37 = OpCompositeExtract  %3  %36 0
 %38 = OpAccessChain  %29  %24 %23
 OpStore %38 %37
-OpReturn
-OpFunctionEnd
-%40 = OpFunction  %2  None %21
-%39 = OpLabel
-%41 = OpAccessChain  %22  %11 %23
-%42 = OpAccessChain  %25  %14 %23
-%43 = OpLoad  %9  %17
-OpBranch %44
-%44 = OpLabel
-%45 = OpFunctionCall  %2  %20
 OpReturn
 OpFunctionEnd
