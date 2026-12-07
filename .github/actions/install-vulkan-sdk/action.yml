@@ -9,6 +9,8 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # The download server is sometimes very slow. Each `curl` call stops a
+    # transfer that stays below 1 MB/s for 20 seconds, then tries again.
     - name: (Linux) Install Vulkan SDK
       if: runner.os == 'Linux'
       shell: bash
@@ -21,7 +23,7 @@ runs:
       run: | # zizmor: ignore[github-env]
         set -e
 
-        curl -L --fail --retry 5 --retry-all-errors https://sdk.lunarg.com/sdk/download/${VULKAN_FULL_SDK_VERSION}/linux/vulkansdk-linux-x86_64-${VULKAN_FULL_SDK_VERSION}.tar.xz -o vulkan-sdk.tar.xz
+        curl -L --fail --retry 5 --retry-all-errors --connect-timeout 30 --speed-limit 1000000 --speed-time 20 https://sdk.lunarg.com/sdk/download/${VULKAN_FULL_SDK_VERSION}/linux/vulkansdk-linux-x86_64-${VULKAN_FULL_SDK_VERSION}.tar.xz -o vulkan-sdk.tar.xz
         mkdir vulkan-sdk
         tar xpf vulkan-sdk.tar.xz -C vulkan-sdk
 
@@ -43,7 +45,7 @@ runs:
       run: | # zizmor: ignore[github-env]
         set -e
 
-        curl.exe -L --fail --retry 5 --retry-all-errors https://sdk.lunarg.com/sdk/download/${VULKAN_FULL_SDK_VERSION}/windows/vulkansdk-windows-X64-${VULKAN_FULL_SDK_VERSION}.exe -o vulkan-sdk-installer.exe
+        curl.exe -L --fail --retry 5 --retry-all-errors --connect-timeout 30 --speed-limit 1000000 --speed-time 20 https://sdk.lunarg.com/sdk/download/${VULKAN_FULL_SDK_VERSION}/windows/vulkansdk-windows-X64-${VULKAN_FULL_SDK_VERSION}.exe -o vulkan-sdk-installer.exe
 
         ./vulkan-sdk-installer.exe --accept-licenses --default-answer --confirm-command install
 
@@ -61,7 +63,7 @@ runs:
       run: | # zizmor: ignore[github-env]
         set -e
 
-        curl -L --fail --retry 5 --retry-all-errors https://sdk.lunarg.com/sdk/download/${VULKAN_FULL_SDK_VERSION}/mac/vulkansdk-macos-${VULKAN_FULL_SDK_VERSION}.zip -o vulkan-sdk.zip
+        curl -L --fail --retry 5 --retry-all-errors --connect-timeout 30 --speed-limit 1000000 --speed-time 20 https://sdk.lunarg.com/sdk/download/${VULKAN_FULL_SDK_VERSION}/mac/vulkansdk-macos-${VULKAN_FULL_SDK_VERSION}.zip -o vulkan-sdk.zip
         unzip vulkan-sdk.zip -d vulkan-sdk
 
         ls -l vulkan-sdk
