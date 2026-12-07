@@ -3,6 +3,7 @@ name: Shaders
 on:
   pull_request:
   # Runs on `trunk` to save the build caches that pull requests read.
+  # Jobs skip scheduled runs in forks.
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
@@ -16,8 +17,9 @@ concurrency:
 
 jobs:
   naga-validate-windows:
+    if: &not-scheduled-in-fork github.event_name != 'schedule' || github.repository_owner == 'gfx-rs'
     name: "Validate: HLSL"
-    runs-on: windows-2025
+    runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-windows-2025' || 'windows-2025' }}
     permissions: {}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,8 +68,9 @@ jobs:
           cargo xtask validate hlsl fxc
 
   naga-validate-macos:
+    if: *not-scheduled-in-fork
     name: "Validate: MSL"
-    runs-on: macos-26
+    runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-6vcpu-macos-26' || 'macos-26' }}
     permissions: {}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,8 +102,9 @@ jobs:
           cargo xtask validate msl
 
   naga-validate-linux:
+    if: *not-scheduled-in-fork
     name: "Validate: SPIR-V/GLSL/DOT/WGSL"
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-26.04' }}
     permissions: {}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -111,7 +115,9 @@ jobs:
         uses: $/.github/actions/install-vulkan-sdk
 
       - name: Install Graphviz
-        run: sudo apt-get install graphviz
+        run: |
+          sudo apt-get update -y -qq
+          sudo apt-get install -y graphviz
 
       - name: Debug symbols to `line-tables-only`
         shell: bash

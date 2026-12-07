@@ -1504,10 +1504,10 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                     {
                         Ok(true) => Ok(()),
                         Ok(false) => Err(Error::ConstAssertFailed(span)),
-                        Err(proc::ConstValueError::NonConst | proc::ConstValueError::Negative) => {
-                            unreachable!()
-                        }
-                        Err(proc::ConstValueError::InvalidType) => Err(Error::NotBool(span)),
+                        Err(proc::ConstValueError::Negative) => unreachable!(),
+                        Err(
+                            proc::ConstValueError::NonConst | proc::ConstValueError::InvalidType,
+                        ) => Err(Error::NotBool(span)),
                     }?;
                 }
             }
@@ -2370,10 +2370,10 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                 {
                     Ok(true) => Ok(()),
                     Ok(false) => Err(Error::ConstAssertFailed(span)),
-                    Err(proc::ConstValueError::NonConst | proc::ConstValueError::Negative) => {
-                        unreachable!()
+                    Err(proc::ConstValueError::Negative) => unreachable!(),
+                    Err(proc::ConstValueError::NonConst | proc::ConstValueError::InvalidType) => {
+                        Err(Error::NotBool(span))
                     }
-                    Err(proc::ConstValueError::InvalidType) => Err(Error::NotBool(span)),
                 }?;
 
                 block.extend(emitter.finish(&ctx.function.expressions));
@@ -3750,6 +3750,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
 
                     let fun = ir::RayQueryFunction::GenerateIntersection { hit_t };
                     let rctx = ctx.runtime_expression_ctx(function_span)?;
+                    rctx.block
+                        .extend(rctx.emitter.finish(&rctx.function.expressions));
+                    rctx.emitter.start(&rctx.function.expressions);
                     rctx.block
                         .push(ir::Statement::RayQuery { query, fun }, function_span);
                     return Ok(None);

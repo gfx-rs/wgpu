@@ -7,7 +7,6 @@ use crate::command::{
     QueryUseError,
 };
 use crate::device::{Device, DeviceError, MissingFeatures};
-use crate::pipeline::LateSizedBufferGroup;
 use crate::resource::{
     DestroyedResourceError, InvalidOrDestroyedResourceError, Labeled, ParentDevice, QuerySet,
 };
@@ -82,24 +81,33 @@ impl ImmediateState {
         Ok(())
     }
 
+    /// Marks the immediates as clean and returns the dirty immediates that `layout` can hold.
+    ///
+    /// Returns `None` if there is nothing to write.
+    pub(crate) fn take_dirty(&mut self, layout: &binding_model::PipelineLayout) -> Option<&[u32]> {
+        if !core::mem::take(&mut self.immediates_dirty) {
+            return None;
+        }
+        let len = self
+            .immediates
+            .len()
+            .min(layout.immediate_size as usize / size_of::<u32>());
+        if len == 0 {
+            return None;
+        }
+        Some(&self.immediates[..len])
+    }
+
     pub(crate) fn flush_immediates(
         &mut self,
         layout: &Arc<binding_model::PipelineLayout>,
         raw_encoder: &mut dyn hal::DynCommandEncoder,
     ) {
-        if !self.immediates.is_empty() && self.immediates_dirty {
+        if let Some(data) = self.take_dirty(layout) {
             // SAFETY: The range of immediates written is within layout immediate size.
             unsafe {
-                raw_encoder.set_immediates(
-                    layout.raw().unwrap(),
-                    0,
-                    &self.immediates[..(self
-                        .immediates
-                        .len()
-                        .min(layout.immediate_size as usize / size_of::<u32>()))],
-                );
+                raw_encoder.set_immediates(layout.raw().unwrap(), 0, data);
             }
-            self.immediates_dirty = false;
         }
     }
 }
@@ -259,15 +267,11 @@ pub(super) fn flush_bindings_helper(
 pub(super) fn change_pipeline_layout<E>(
     state: &mut PassState,
     pipeline_layout: &Arc<binding_model::PipelineLayout>,
-    late_sized_buffer_groups: &[LateSizedBufferGroup],
 ) -> Result<(), E>
 where
     E: From<DestroyedResourceError>,
 {
-    if state
-        .binder
-        .change_pipeline_layout(pipeline_layout, late_sized_buffer_groups)
-    {
+    if state.binder.change_pipeline_layout(pipeline_layout) {
         state.immediate_state.immediates_dirty = true;
     }
     Ok(())

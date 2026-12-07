@@ -159,16 +159,16 @@ bitflags::bitflags!(
     #[cfg_attr(feature = "serde", serde(transparent))]
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub struct AccelerationStructureGeometryFlags: u8 {
-        /// Is OPAQUE (is there no alpha test) recommended as currently in naga there is no
-        /// candidate intersections yet so currently BLASes without this flag will not have hits.
-        /// Not enabling this makes the BLAS unable to be interacted with in WGSL.
+        /// Is OPAQUE (there is no alpha test). This disables any-hit shaders on a ray tracing pipeline
+        /// and automatically commits triangle intersections when using ray queries, meaning it does not
+        /// have to return to user code.
         const OPAQUE = 1 << 0;
-        /// NO_DUPLICATE_ANY_HIT_INVOCATION, not useful unless using hal with wgpu, ray-tracing
-        /// pipelines are not supported in wgpu so any-hit shaders do not exist. For when any-hit
-        /// shaders are implemented (or experienced users who combine this with an underlying library:
-        /// for any primitive (triangle or AABB) multiple any-hit shaders sometimes may be invoked
-        /// (especially in AABBs like a sphere), if this flag in present only one hit on a primitive may
-        /// invoke an any-hit shader.
+        /// Without this flag, any primitive (triangle or AABB) may invoke multiple any-hit shaders
+        /// (an implementation could, for example, split primitives if they got too large), if this
+        /// flag in present only one hit on a primitive may invoke an any-hit shader. This is
+        /// recommended if the any-hit shader is expensive, but you cannot use
+        /// [`AccelerationStructureGeometryFlags::OPAQUE`]. With ray queries, this likewise limits
+        /// each primitive to returning at most one candidate intersection.
         const NO_DUPLICATE_ANY_HIT_INVOCATION = 1 << 1;
     }
 );
@@ -198,3 +198,23 @@ pub const TRANSFORM_BUFFER_ALIGNMENT: crate::BufferAddress = 16;
 
 /// Alignment requirement for instance buffers used in acceleration structure builds (`build_acceleration_structures_unsafe_tlas`)
 pub const INSTANCE_BUFFER_ALIGNMENT: crate::BufferAddress = 16;
+
+bitflags::bitflags! {
+    /// Flags for the instances in top level acceleration structures
+    #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+    #[cfg_attr(feature = "serde", serde(transparent))]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub struct AccelerationStructureInstanceFlags: u8 {
+        /// Changes the front face from the default of clockwise
+        /// to counterclockwise.
+        const FRONT_FACE_CCW = 1 << 0;
+        /// Forces the instance to be treated as if it was opaque. This overrides
+        /// [AccelerationStructureGeometryFlags] and is in turn overridden by the ray flags in
+        /// the shader.
+        const FORCE_OPAQUE = 1 << 1;
+        /// Forces the instance to be treated as if it was not opaque. This overrides
+        /// [AccelerationStructureGeometryFlags] and is in turn overridden by the ray flags in
+        /// the shader.
+        const FORCE_NO_OPAQUE = 1 << 2;
+    }
+}

@@ -69,7 +69,11 @@ impl crate::DynBindGroup for Resource {}
 impl crate::DynBindGroupLayout for Resource {}
 impl crate::DynBuffer for Buffer {}
 impl crate::DynCommandBuffer for CommandBuffer {}
-impl crate::DynComputePipeline for Resource {}
+impl crate::ComputePipeline for Resource {
+    fn get_subgroup_size(&self) -> Option<u32> {
+        None
+    }
+}
 impl crate::DynFence for Fence {}
 impl crate::DynPipelineCache for Resource {}
 impl crate::DynPipelineLayout for Resource {}
@@ -188,6 +192,7 @@ pub const CAPABILITIES: crate::Capabilities = {
             shader_model: wgt::ShaderModel::Sm5,
         },
         cooperative_matrix_properties: Vec::new(),
+        ray_tracing_invocation_reorder_mode: wgt::RayTracingInvocationReorderMode::None,
     }
 };
 
@@ -283,6 +288,7 @@ impl crate::Queue for Context {
         &self,
         surface: &Context,
         texture: Resource,
+        _damage_rects: &[wgt::Rect<u32>],
     ) -> Result<(), crate::SurfaceError> {
         Ok(())
     }

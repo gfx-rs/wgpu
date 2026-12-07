@@ -254,6 +254,7 @@ async fn run_test_inner(
         format: wgpu::TextureFormat::R8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let out_texture_view = out_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -550,6 +551,7 @@ fn create_rgba8_render_target(
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     (texture, view)
@@ -684,6 +686,7 @@ async fn run_multi_draw_indirect_after_discarded_3d_attachment(ctx: TestingConte
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let args = vec![
@@ -1341,6 +1344,7 @@ async fn run_multi_draw_indirect_sampled_texture(ctx: TestingContext) {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         },
         wgpu::util::TextureDataOrder::LayerMajor,
         &[u8::MAX; 4],
@@ -1524,7 +1528,9 @@ static MULTI_DRAW_INDIRECT_OVER_ICB_WORKGROUP: GpuTestConfiguration = GpuTestCon
     .parameters(
         TestParameters::default()
             .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
-            .limits(wgpu::Limits::downlevel_defaults()),
+            .limits(wgpu::Limits::downlevel_defaults())
+            // https://github.com/gfx-rs/wgpu/issues/9187
+            .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: result_buffer")),
     )
     .run_async(run_multi_draw_indirect_over_icb_workgroup);
 
@@ -1538,7 +1544,12 @@ static MULTI_DRAW_INDIRECT_AFTER_DISCARDED_3D_ATTACHMENT: GpuTestConfiguration =
                 // With indirect validation on, its compute pass would sit
                 // between the attachment's re-initialization and the
                 // multi-draw's own pre-pass work and hide the case under test.
-                .remove_instance_flags(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL),
+                .remove_instance_flags(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL)
+                // https://github.com/gfx-rs/wgpu/issues/9184
+                .expect_fail(
+                    wgpu_test::FailureCase::molten_vk()
+                        .validation_error("VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT"),
+                ),
         )
         .run_async(run_multi_draw_indirect_after_discarded_3d_attachment);
 
@@ -1561,7 +1572,9 @@ static MULTI_DRAW_INDIRECT_ICB_MEMORY: GpuTestConfiguration = GpuTestConfigurati
     .parameters(
         TestParameters::default()
             .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
-            .limits(wgpu::Limits::downlevel_defaults()),
+            .limits(wgpu::Limits::downlevel_defaults())
+            // https://github.com/gfx-rs/wgpu/issues/9187
+            .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: result_buffer")),
     )
     .run_async(run_multi_draw_indirect_icb_memory);
 
@@ -1581,7 +1594,9 @@ static MULTI_DRAW_INDIRECT_MIXED_SEQUENCE: GpuTestConfiguration = GpuTestConfigu
     .parameters(
         TestParameters::default()
             .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
-            .limits(wgpu::Limits::downlevel_defaults()),
+            .limits(wgpu::Limits::downlevel_defaults())
+            // https://github.com/gfx-rs/wgpu/issues/9187
+            .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: result_buffer")),
     )
     .run_async(run_multi_draw_indirect_mixed_sequence);
 
@@ -1590,7 +1605,9 @@ static MULTI_DRAW_INDIRECT_WITH_BIND_GROUPS: GpuTestConfiguration = GpuTestConfi
     .parameters(
         TestParameters::default()
             .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
-            .limits(wgpu::Limits::downlevel_defaults()),
+            .limits(wgpu::Limits::downlevel_defaults())
+            // https://github.com/gfx-rs/wgpu/issues/9187
+            .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: result_buffer")),
     )
     .run_async(run_multi_draw_indirect_with_bind_groups);
 
@@ -1599,7 +1616,9 @@ static MULTI_DRAW_INDIRECT_FRAGMENT_UNIFORM: GpuTestConfiguration = GpuTestConfi
     .parameters(
         TestParameters::default()
             .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
-            .limits(wgpu::Limits::downlevel_defaults()),
+            .limits(wgpu::Limits::downlevel_defaults())
+            // https://github.com/gfx-rs/wgpu/issues/9187
+            .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: result_buffer")),
     )
     .run_async(run_multi_draw_indirect_fragment_uniform);
 
@@ -1608,7 +1627,9 @@ static MULTI_DRAW_INDIRECT_SAMPLED_TEXTURE: GpuTestConfiguration = GpuTestConfig
     .parameters(
         TestParameters::default()
             .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
-            .limits(wgpu::Limits::downlevel_defaults()),
+            .limits(wgpu::Limits::downlevel_defaults())
+            // https://github.com/gfx-rs/wgpu/issues/9187
+            .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: result_buffer")),
     )
     .run_async(run_multi_draw_indirect_sampled_texture);
 
@@ -1617,7 +1638,9 @@ static MULTI_DRAW_INDEXED_INDIRECT_U16: GpuTestConfiguration = GpuTestConfigurat
     .parameters(
         TestParameters::default()
             .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
-            .limits(wgpu::Limits::downlevel_defaults()),
+            .limits(wgpu::Limits::downlevel_defaults())
+            // https://github.com/gfx-rs/wgpu/issues/9187
+            .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: result_buffer")),
     )
     .run_async(|ctx| run_multi_draw_indexed_indirect_u16(ctx, 0));
 
@@ -1630,7 +1653,9 @@ static MULTI_DRAW_INDEXED_INDIRECT_U16_OFFSET: GpuTestConfiguration = GpuTestCon
             // The GL backend drops the index buffer's binding offset for
             // indirect indexed draws: `glDrawElementsIndirect` has no
             // byte-offset parameter, and only direct draws apply it.
-            .expect_fail(FailureCase::backend(wgpu::Backends::GL)),
+            .expect_fail(FailureCase::backend(wgpu::Backends::GL))
+            // https://github.com/gfx-rs/wgpu/issues/9187
+            .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: result_buffer")),
     )
     .run_async(|ctx| run_multi_draw_indexed_indirect_u16(ctx, 2));
 
@@ -1640,7 +1665,9 @@ static MULTI_DRAW_INDEXED_INDIRECT_POSITIVE_BASE_VERTEX: GpuTestConfiguration =
         .parameters(
             TestParameters::default()
                 .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
-                .limits(wgpu::Limits::downlevel_defaults()),
+                .limits(wgpu::Limits::downlevel_defaults())
+                // https://github.com/gfx-rs/wgpu/issues/9187
+                .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: result_buffer")),
         )
         .run_async(|ctx| run_multi_draw_indexed_indirect_base_vertex(ctx, 4));
 
@@ -1650,7 +1677,9 @@ static MULTI_DRAW_INDEXED_INDIRECT_NEGATIVE_BASE_VERTEX: GpuTestConfiguration =
         .parameters(
             TestParameters::default()
                 .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
-                .limits(wgpu::Limits::downlevel_defaults()),
+                .limits(wgpu::Limits::downlevel_defaults())
+                // https://github.com/gfx-rs/wgpu/issues/9187
+                .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: result_buffer")),
         )
         .run_async(|ctx| run_multi_draw_indexed_indirect_base_vertex(ctx, -4));
 
@@ -1739,6 +1768,7 @@ async fn run_gpu_generated_multi_draw_test(ctx: TestingContext, indexed: bool) {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let out_texture_view = out_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -1872,7 +1902,9 @@ static MULTI_DRAW_INDIRECT_GPU_GENERATED_ARGS: GpuTestConfiguration = GpuTestCon
     .parameters(
         TestParameters::default()
             .test_features_limits()
-            .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION),
+            .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
+            // https://github.com/gfx-rs/wgpu/issues/9187
+            .expect_fail(FailureCase::kosmic_krisp().panic("assertion `left == right` failed")),
     )
     .run_async(|ctx| run_gpu_generated_multi_draw_test(ctx, false));
 
@@ -1882,7 +1914,9 @@ static MULTI_DRAW_INDEXED_INDIRECT_GPU_GENERATED_ARGS: GpuTestConfiguration =
         .parameters(
             TestParameters::default()
                 .test_features_limits()
-                .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION),
+                .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
+                // https://github.com/gfx-rs/wgpu/issues/9187
+                .expect_fail(FailureCase::kosmic_krisp().panic("assertion `left == right` failed")),
         )
         .run_async(|ctx| run_gpu_generated_multi_draw_test(ctx, true));
 
@@ -1893,7 +1927,7 @@ macro_rules! make_test {
     ($name:ident, $test_data:expr, $features:expr) => {
         make_test!($name, $test_data, false, $features);
     };
-    ($name:ident, $test_data:expr, $expect_noop:expr, $features:expr) => {
+    ($name:ident, $test_data:expr, $expect_noop:expr, $features:expr $(, $failure:expr)?) => {
         #[apply(gpu_test!)]
         static $name: GpuTestConfiguration = GpuTestConfiguration::new()
             .parameters({
@@ -1901,6 +1935,7 @@ macro_rules! make_test {
                     .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
                     .features($features)
                     .limits(wgpu::Limits::downlevel_defaults());
+                $(let params = params.expect_fail($failure);)?
 
                 if $expect_noop {
                     params.enable_noop()
@@ -1941,7 +1976,14 @@ fn get_draw_test_data(first_vertex: u32, vertex_count: u32) -> TestData {
     }
 }
 
-make_test!(DRAW, get_draw_test_data(0, 6));
+// https://github.com/gfx-rs/wgpu/issues/9187
+make_test!(
+    DRAW,
+    get_draw_test_data(0, 6),
+    false,
+    wgpu::Features::empty(),
+    FailureCase::kosmic_krisp().panic("assertion failed: succeeded")
+);
 make_failing_test!(DRAW_OOB_START, get_draw_test_data(1, 6));
 make_failing_test!(DRAW_OOB_COUNT, get_draw_test_data(0, 7));
 
@@ -2064,7 +2106,14 @@ fn get_indexed_draw_test_data(first_index: u32, index_count: u32) -> TestData {
     }
 }
 
-make_test!(INDEXED_DRAW, get_indexed_draw_test_data(0, 6));
+// https://github.com/gfx-rs/wgpu/issues/9187
+make_test!(
+    INDEXED_DRAW,
+    get_indexed_draw_test_data(0, 6),
+    false,
+    wgpu::Features::empty(),
+    FailureCase::kosmic_krisp().panic("assertion failed: succeeded")
+);
 make_failing_test!(INDEXED_DRAW_OOB_START, get_indexed_draw_test_data(1, 6));
 make_failing_test!(INDEXED_DRAW_OOB_COUNT, get_indexed_draw_test_data(0, 7));
 
@@ -2105,9 +2154,13 @@ fn get_instanced_indexed_draw_test_data(
     }
 }
 
+// https://github.com/gfx-rs/wgpu/issues/9187
 make_test!(
     INSTANCED_INDEXED_DRAW,
-    get_instanced_indexed_draw_test_data(0, 6, 0, 4)
+    get_instanced_indexed_draw_test_data(0, 6, 0, 4),
+    false,
+    wgpu::Features::empty(),
+    FailureCase::kosmic_krisp().panic("assertion failed: succeeded")
 );
 make_failing_test!(
     INSTANCED_INDEXED_DRAW_OOB_START,
@@ -2266,6 +2319,7 @@ async fn indirect_buffer_offsets(ctx: TestingContext) {
         format: wgpu::TextureFormat::R8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let out_texture_view = out_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -2352,7 +2406,9 @@ static MULTI_DRAW_INDEXED_INDIRECT: GpuTestConfiguration = GpuTestConfiguration:
     .parameters(
         TestParameters::default()
             .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
-            .limits(wgpu::Limits::downlevel_defaults()),
+            .limits(wgpu::Limits::downlevel_defaults())
+            // https://github.com/gfx-rs/wgpu/issues/9187
+            .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: succeeded")),
     )
     .run_async(|ctx| run_test_inner(ctx, get_indexed_draw_test_data(0, 6), false, true));
 
@@ -2361,6 +2417,8 @@ static MULTI_DRAW_INDIRECT: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(
         TestParameters::default()
             .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
-            .limits(wgpu::Limits::downlevel_defaults()),
+            .limits(wgpu::Limits::downlevel_defaults())
+            // https://github.com/gfx-rs/wgpu/issues/9187
+            .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: succeeded")),
     )
     .run_async(|ctx| run_test_inner(ctx, get_draw_test_data(0, 6), false, true));

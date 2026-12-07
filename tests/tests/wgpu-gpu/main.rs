@@ -1,4 +1,5 @@
 mod regression {
+    pub mod issue_10199;
     pub mod issue_3349;
     pub mod issue_3457;
     pub mod issue_4024;
@@ -10,10 +11,12 @@ mod regression {
     pub mod issue_6317;
     pub mod issue_6467;
     pub mod issue_6827;
+    pub mod issue_7428;
     pub mod issue_9115;
     pub mod issue_9316;
 
     pub mod issue_10038;
+    pub mod issue_11068;
 }
 
 mod adapter;
@@ -41,6 +44,7 @@ mod encoder;
 mod external_image_copy;
 mod external_texture;
 mod float32_filterable;
+mod framebuffer_reuse;
 mod image_atomics;
 mod immediates;
 mod instance;
@@ -73,11 +77,14 @@ mod shader;
 mod shader_barycentric;
 mod shader_primitive_index;
 mod shader_view_format;
+mod subgroup_ballot_find_bit;
 mod subgroup_operations;
 mod surface_configure_web;
 mod texture_binding;
+mod texture_binding_view_dimension;
 mod texture_blit;
 mod texture_bounds;
+mod texture_sampling;
 mod texture_view_creation;
 mod timestamp_normalization;
 mod timestamp_query;
@@ -120,6 +127,7 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     encoder::all_tests(&mut tests);
     external_texture::all_tests(&mut tests);
     float32_filterable::all_tests(&mut tests);
+    framebuffer_reuse::all_tests(&mut tests);
     image_atomics::all_tests(&mut tests);
     instance::all_tests(&mut tests);
     life_cycle::all_tests(&mut tests);
@@ -141,6 +149,7 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     resolve_query_set_init::all_tests(&mut tests);
     queue_transfer::all_tests(&mut tests);
     ray_tracing::all_tests(&mut tests);
+    regression::issue_10199::all_tests(&mut tests);
     regression::issue_3349::all_tests(&mut tests);
     regression::issue_3457::all_tests(&mut tests);
     regression::issue_4024::all_tests(&mut tests);
@@ -152,9 +161,11 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     regression::issue_6317::all_tests(&mut tests);
     regression::issue_6467::all_tests(&mut tests);
     regression::issue_6827::all_tests(&mut tests);
+    regression::issue_7428::all_tests(&mut tests);
     regression::issue_9115::all_tests(&mut tests);
     regression::issue_9316::all_tests(&mut tests);
     regression::issue_10038::all_tests(&mut tests);
+    regression::issue_11068::all_tests(&mut tests);
     render_pass_ownership::all_tests(&mut tests);
     render_target::all_tests(&mut tests);
     resource_descriptor_accessor::all_tests(&mut tests);
@@ -165,11 +176,14 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     shader_barycentric::all_tests(&mut tests);
     shader_view_format::all_tests(&mut tests);
     shader::all_tests(&mut tests);
+    subgroup_ballot_find_bit::all_tests(&mut tests);
     subgroup_operations::all_tests(&mut tests);
     #[cfg(wasm_test)]
     surface_configure_web::all_tests(&mut tests);
     texture_binding::all_tests(&mut tests);
+    texture_binding_view_dimension::all_tests(&mut tests);
     texture_blit::all_tests(&mut tests);
+    texture_sampling::all_tests(&mut tests);
     texture_bounds::all_tests(&mut tests);
     texture_view_creation::all_tests(&mut tests);
     timestamp_normalization::all_tests(&mut tests);

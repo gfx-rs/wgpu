@@ -931,6 +931,35 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
         self.write_interface_struct(module, (stage, Io::Output), struct_name, None, fake_members)
     }
 
+    /// Whether a vertex entry point declares a `vertex_index` or `instance_index` input, which
+    /// must be offset by the draw's first vertex or instance.
+    fn has_offset_builtin(
+        &self,
+        module: &Module,
+        func: &crate::Function,
+        stage: ShaderStage,
+    ) -> bool {
+        let is_offset = |binding: &Option<crate::Binding>| {
+            matches!(
+                binding,
+                Some(crate::Binding::BuiltIn(
+                    crate::BuiltIn::VertexIndex | crate::BuiltIn::InstanceIndex
+                ))
+            )
+        };
+        self.options.special_constants_binding.is_some()
+            && stage == ShaderStage::Vertex
+            && func
+                .arguments
+                .iter()
+                .any(|arg| match module.types[arg.ty].inner {
+                    TypeInner::Struct { ref members, .. } => {
+                        members.iter().any(|member| is_offset(&member.binding))
+                    }
+                    _ => is_offset(&arg.binding),
+                })
+    }
+
     /// Writes special interface structures for an entry point. The special structures have
     /// all the fields flattened into them and sorted by binding. They are needed to emulate
     /// subgroup built-ins and to make the interfaces between VS outputs and FS inputs match.
@@ -949,7 +978,8 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     || func
                         .arguments
                         .iter()
-                        .any(|arg| is_subgroup_builtin_binding(&arg.binding)))
+                        .any(|arg| is_subgroup_builtin_binding(&arg.binding))
+                    || self.has_offset_builtin(module, func, stage))
             {
                 Some(self.with_early_depth_test(ep.early_depth_test, |this| {
                     this.write_ep_input_struct(module, func, stage, ep_name)
@@ -1011,6 +1041,26 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     ep_input.arg_name,
                     // When writing SubgroupId, we always guarantee that local_invocation_index_name is written
                     ep_input.local_invocation_index_name.as_ref().unwrap()
+                )?;
+            }
+            Some(crate::Binding::BuiltIn(crate::BuiltIn::VertexIndex))
+                if ep.stage == ShaderStage::Vertex
+                    && self.options.special_constants_binding.is_some() =>
+            {
+                write!(
+                    self.out,
+                    "({SPECIAL_CBUF_VAR}.{SPECIAL_FIRST_VERTEX} + {}.{})",
+                    ep_input.arg_name, fake_member.name
+                )?;
+            }
+            Some(crate::Binding::BuiltIn(crate::BuiltIn::InstanceIndex))
+                if ep.stage == ShaderStage::Vertex
+                    && self.options.special_constants_binding.is_some() =>
+            {
+                write!(
+                    self.out,
+                    "({SPECIAL_CBUF_VAR}.{SPECIAL_FIRST_INSTANCE} + {}.{})",
+                    ep_input.arg_name, fake_member.name
                 )?;
             }
             // WGSL's fragment `position.w` is 1/w of the clip position, D3D's `SV_Position.w` is w.
@@ -1223,6 +1273,9 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
             if let TypeInner::BindingArray { base, size, .. } = module.types[global.ty].inner {
                 if let Some(overridden_size) = bt.binding_array_size {
                     write!(self.out, "[{overridden_size}]")?;
+                } else if matches!(size, crate::ArraySize::Dynamic) {
+                    // Unbounded descriptor array; legal since SM 5.1.
+                    write!(self.out, "[]")?;
                 } else {
                     self.write_array_size(module, base, size)?;
                 }
@@ -3259,6 +3312,40 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                 }
                 writeln!(self.out, ");")?;
             }
+            Statement::SubgroupBallotFindBit {
+                order,
+                argument,
+                result,
+            } => {
+                // Evaluate each ballot word once into a local, rather than
+                // repeatedly writing `argument.x`/`.y`/`.z`/`.w` in the
+                // ternary chain below.
+                const COMPONENTS: [char; 4] = ['x', 'y', 'z', 'w'];
+                let mut words: [String; 4] = core::array::from_fn(|_| String::new());
+                for (word, &component) in words.iter_mut().zip(&COMPONENTS) {
+                    write!(self.out, "{level}const uint ")?;
+                    let name = self.namer.call("");
+                    write!(self.out, "{name} = ")?;
+                    self.write_expr(module, argument, func_ctx)?;
+                    writeln!(self.out, ".{component};")?;
+                    *word = name;
+                }
+
+                write!(self.out, "{level}")?;
+                write!(self.out, "const ")?;
+                let name = Baked(result).to_string();
+                match func_ctx.info[result].ty {
+                    proc::TypeResolution::Handle(handle) => self.write_type(module, handle)?,
+                    proc::TypeResolution::Value(ref value) => {
+                        self.write_value_type(module, value)?
+                    }
+                };
+                write!(self.out, " {name} = ")?;
+                self.named_expressions.insert(result, name);
+
+                self.write_ballot_find_bit(&words, order, 3)?;
+                writeln!(self.out, ";")?;
+            }
             Statement::CooperativeStore { .. } => unimplemented!(),
             Statement::RayPipelineFunction(_) | Statement::HitObject { .. } => unreachable!(),
             Statement::DebugPrintf { .. } => unimplemented!(),
@@ -3846,12 +3933,12 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
             // makes the type ambiguous which prevents overload resolution from
             // working. So we explicitly use the int() constructor syntax.
             crate::Literal::I32(value) => write!(self.out, "int({value})")?,
-            crate::Literal::U64(value) => write!(self.out, "{value}uL")?,
+            crate::Literal::U64(value) => write!(self.out, "{value}ULL")?,
             // I64 version of the minimum I32 value issue described above.
             crate::Literal::I64(value) if value == i64::MIN => {
-                write!(self.out, "({}L - 1L)", value + 1)?;
+                write!(self.out, "({}LL - 1LL)", value + 1)?;
             }
-            crate::Literal::I64(value) => write!(self.out, "{value}L")?,
+            crate::Literal::I64(value) => write!(self.out, "{value}LL")?,
             crate::Literal::Bool(value) => write!(self.out, "{value}")?,
             crate::Literal::AbstractInt(_) | crate::Literal::AbstractFloat(_) => {
                 return Err(Error::Custom(
@@ -3932,6 +4019,65 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
         Ok(())
     }
 
+    /// Write a polyfill for [`Statement::SubgroupBallotFindBit`], since HLSL has no
+    /// built-in for it: a chain of ternaries over the already-evaluated ballot
+    /// `words` (`words[0..4]` is `x, y, z, w`). `priority` counts up from 0 (the
+    /// lowest-priority word, used as the fallback base case) to 3 (the
+    /// highest-priority word, checked first: `x` for LSB, `w` for MSB), each
+    /// overriding the lower-priority result when that word has any bit set.
+    ///
+    /// [`Statement::SubgroupBallotFindBit`]: crate::Statement::SubgroupBallotFindBit
+    fn write_ballot_find_bit(
+        &mut self,
+        words: &[String; 4],
+        order: crate::BallotFindBitOrder,
+        priority: u32,
+    ) -> BackendResult {
+        let (word_index, base) = match (order, priority) {
+            (crate::BallotFindBitOrder::Lsb, 0) => (3, 96),
+            (crate::BallotFindBitOrder::Lsb, 1) => (2, 64),
+            (crate::BallotFindBitOrder::Lsb, 2) => (1, 32),
+            (crate::BallotFindBitOrder::Lsb, 3) => (0, 0),
+            (crate::BallotFindBitOrder::Msb, 0) => (0, 0),
+            (crate::BallotFindBitOrder::Msb, 1) => (1, 32),
+            (crate::BallotFindBitOrder::Msb, 2) => (2, 64),
+            (crate::BallotFindBitOrder::Msb, 3) => (3, 96),
+            (_, _) => unreachable!(),
+        };
+        let word = &words[word_index];
+
+        if priority == 0 {
+            self.write_ballot_find_bit_value(order, word, base)?;
+        } else {
+            write!(self.out, "({word} != 0u ? ")?;
+            self.write_ballot_find_bit_value(order, word, base)?;
+            write!(self.out, " : ")?;
+            self.write_ballot_find_bit(words, order, priority - 1)?;
+            write!(self.out, ")")?;
+        }
+        Ok(())
+    }
+
+    /// Write `firstbitlow`/`firstbithigh` applied to an already-evaluated ballot
+    /// word, offset by that word's base invocation index. Used by
+    /// [`Self::write_ballot_find_bit`].
+    fn write_ballot_find_bit_value(
+        &mut self,
+        order: crate::BallotFindBitOrder,
+        word: &str,
+        base: u32,
+    ) -> BackendResult {
+        let math_fn = match order {
+            crate::BallotFindBitOrder::Lsb => "firstbitlow",
+            crate::BallotFindBitOrder::Msb => "firstbithigh",
+        };
+        write!(self.out, "{math_fn}({word})")?;
+        if base != 0 {
+            write!(self.out, " + {base}u")?;
+        }
+        Ok(())
+    }
+
     /// Helper method to write expressions
     ///
     /// # Notes
@@ -3944,36 +4090,26 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
     ) -> BackendResult {
         use crate::Expression;
 
-        // Handle the special semantics of vertex_index/instance_index
+        // `first_vertex` and `first_instance` are added once, where the entry point's arguments
+        // are initialized (see `write_ep_argument_initialization`), not at each use.
         let ff_input = if self.options.special_constants_binding.is_some() {
             func_ctx.is_fixed_function_input(expr, module)
         } else {
             None
         };
-        let closing_bracket = match ff_input {
-            Some(crate::BuiltIn::VertexIndex) => {
-                write!(self.out, "({SPECIAL_CBUF_VAR}.{SPECIAL_FIRST_VERTEX} + ")?;
-                ")"
-            }
-            Some(crate::BuiltIn::InstanceIndex) => {
-                write!(self.out, "({SPECIAL_CBUF_VAR}.{SPECIAL_FIRST_INSTANCE} + ",)?;
-                ")"
-            }
-            Some(crate::BuiltIn::NumWorkGroups) => {
-                // Note: despite their names (`FIRST_VERTEX` and `FIRST_INSTANCE`),
-                // in compute shaders the special constants contain the number
-                // of workgroups, which we are using here.
-                write!(
-                    self.out,
-                    "uint3({SPECIAL_CBUF_VAR}.{SPECIAL_FIRST_VERTEX}, {SPECIAL_CBUF_VAR}.{SPECIAL_FIRST_INSTANCE}, {SPECIAL_CBUF_VAR}.{SPECIAL_OTHER})",
-                )?;
-                return Ok(());
-            }
-            _ => "",
-        };
+        if let Some(crate::BuiltIn::NumWorkGroups) = ff_input {
+            // Note: despite their names (`FIRST_VERTEX` and `FIRST_INSTANCE`),
+            // in compute shaders the special constants contain the number
+            // of workgroups, which we are using here.
+            write!(
+                self.out,
+                "uint3({SPECIAL_CBUF_VAR}.{SPECIAL_FIRST_VERTEX}, {SPECIAL_CBUF_VAR}.{SPECIAL_FIRST_INSTANCE}, {SPECIAL_CBUF_VAR}.{SPECIAL_OTHER})",
+            )?;
+            return Ok(());
+        }
 
         if let Some(name) = self.named_expressions.get(&expr) {
-            write!(self.out, "{name}{closing_bracket}")?;
+            write!(self.out, "{name}")?;
             return Ok(());
         }
 
@@ -4476,12 +4612,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     class,
                 } = *func_ctx.resolve_type(image, &module.types)
                 {
-                    let wrapped_image_query = WrappedImageQuery {
-                        dim,
-                        arrayed,
-                        class,
-                        query: query.into(),
-                    };
+                    let wrapped_image_query = WrappedImageQuery::new(dim, arrayed, class, query);
 
                     self.write_wrapped_image_query_function_name(wrapped_image_query)?;
                     write!(self.out, "(")?;
@@ -4873,9 +5004,6 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
             | Expression::SubgroupOperationResult { .. } => {}
         }
 
-        if !closing_bracket.is_empty() {
-            write!(self.out, "{closing_bracket}")?;
-        }
         Ok(())
     }
 

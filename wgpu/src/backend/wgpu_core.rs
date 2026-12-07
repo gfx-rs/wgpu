@@ -885,6 +885,9 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
                     ImplementedLanguageExtension::ImmediateAddressSpace => {
                         crate::WgslLanguageFeatures::ImmediateAddressSpace
                     }
+                    ImplementedLanguageExtension::TextureAndSamplerLet => {
+                        crate::WgslLanguageFeatures::TextureAndSamplerLet
+                    }
                 }
             },
         )
@@ -966,6 +969,10 @@ impl dispatch::AdapterInterface for CoreAdapter {
     fn cooperative_matrix_properties(&self) -> Vec<crate::wgt::CooperativeMatrixProperties> {
         self.wgpu_adapter.cooperative_matrix_properties()
     }
+
+    fn ray_tracing_invocation_reorder_mode(&self) -> crate::wgt::RayTracingInvocationReorderMode {
+        self.wgpu_adapter.ray_tracing_invocation_reorder_mode()
+    }
 }
 
 impl Drop for CoreAdapter {
@@ -981,8 +988,21 @@ impl dispatch::DeviceInterface for CoreDevice {
         self.wgpu_device.limits().clone()
     }
 
+    fn is_surface_supported(&self, surface: &dispatch::DispatchSurface) -> bool {
+        self.wgpu_device
+            .adapter()
+            .is_surface_supported(&surface.as_core().wgpu_surface)
+    }
+
     fn adapter_info(&self) -> crate::AdapterInfo {
         self.wgpu_device.adapter_info()
+    }
+
+    fn queue(&self) -> dispatch::DispatchQueue {
+        CoreQueue {
+            wgpu_queue: self.wgpu_device.get_queue().expect("Queue should be set"),
+        }
+        .into()
     }
 
     // If we have no way to create a shader module, we can't return one, and so most of the function is unreachable.
@@ -1881,8 +1901,16 @@ impl dispatch::QueueInterface for CoreQueue {
     }
 
     fn present(&self, detail: &dispatch::DispatchSurfaceOutputDetail) {
+        self.present_with_damage(detail, &[]);
+    }
+
+    fn present_with_damage(
+        &self,
+        detail: &dispatch::DispatchSurfaceOutputDetail,
+        damage_rects: &[wgt::Rect<u32>],
+    ) {
         let detail = detail.as_core();
-        match detail.wgpu_surface.present() {
+        match detail.wgpu_surface.present_with_damage(damage_rects) {
             Ok(_status) => (),
             Err(err) => {
                 self.wgpu_queue
@@ -2013,6 +2041,10 @@ impl dispatch::TextureInterface for CoreTexture {
     unsafe fn mark_externally_initialized(&self) {
         unsafe { self.wgpu_texture.mark_externally_initialized() }
     }
+
+    fn texture_binding_view_dimension(&self) -> Option<crate::TextureViewDimension> {
+        self.wgpu_texture.texture_binding_view_dimension()
+    }
 }
 
 impl dispatch::BlasInterface for CoreBlas {
@@ -2097,6 +2129,10 @@ impl dispatch::ComputePipelineInterface for CoreComputePipeline {
             wgpu_bind_group_layout,
         }
         .into()
+    }
+
+    fn get_subgroup_size(&self) -> Option<u32> {
+        self.wgpu_compute_pipeline.get_subgroup_size()
     }
 }
 
@@ -2412,6 +2448,7 @@ impl dispatch::CommandEncoderInterface for CoreCommandEncoder {
                             custom_data: instance.custom_data,
                             mask: instance.mask,
                             intersection_index: instance.intersection_index,
+                            flags: instance.flags,
                         })
                 })
                 .collect();
@@ -2880,6 +2917,17 @@ impl dispatch::RayTracingPassInterface for CoreRayTracingPass {
 
     fn trace_rays(&mut self, x: u32, y: u32, z: u32) {
         self.pass.trace_rays(x, y, z)
+    }
+
+    fn trace_rays_indirect(
+        &mut self,
+        indirect_buffer: &dispatch::DispatchBuffer,
+        indirect_offset: crate::BufferAddress,
+    ) {
+        let indirect_buffer = indirect_buffer.as_core();
+
+        self.pass
+            .trace_rays_indirect(indirect_buffer.wgpu_buffer.clone(), indirect_offset)
     }
 }
 

@@ -1149,13 +1149,49 @@ fn matrix_with_bad_type() {
 fn matrix_constructor_inferred() {
     check(
         r#"
+            enable wgpu_f64;
             const m: mat2x2<f64> = mat2x2<f32>(vec2(0), vec2(1));
         "#,
         r#"error: the type of `m` is expected to be `mat2x2<f64>`, but got `mat2x2<f32>`
-  ┌─ wgsl:2:19
+  ┌─ wgsl:3:19
   │
-2 │             const m: mat2x2<f64> = mat2x2<f32>(vec2(0), vec2(1));
+3 │             const m: mat2x2<f64> = mat2x2<f32>(vec2(0), vec2(1));
   │                   ^ definition of `m`
+
+"#,
+    );
+}
+
+#[test]
+fn log_f64() {
+    check(
+        r#"
+            enable wgpu_f64;
+            fn f(x: f64) -> f64 {
+                return log(x);
+            }
+        "#,
+        r#"error: wrong type passed as argument #1 to `log`
+  ┌─ wgsl:3:18
+  │
+3 │             fn f(x: f64) -> f64 {
+  │                  ^ argument #1 has type `f64`
+4 │                 return log(x);
+  │                        ^^^
+  │
+  = note: `log` accepts the following types for argument #1:
+  = note: allowed type: {AbstractFloat}
+  = note: allowed type: f32
+  = note: allowed type: f16
+  = note: allowed type: vec2<{AbstractFloat}>
+  = note: allowed type: vec2<f32>
+  = note: allowed type: vec2<f16>
+  = note: allowed type: vec3<{AbstractFloat}>
+  = note: allowed type: vec3<f32>
+  = note: allowed type: vec3<f16>
+  = note: allowed type: vec4<{AbstractFloat}>
+  = note: allowed type: vec4<f32>
+  = note: allowed type: vec4<f16>
 
 "#,
     );
@@ -1612,20 +1648,6 @@ fn float16_capability_and_enable() {
 "#,
         Err(naga::valid::ValidationError::Type {
             source: naga::valid::TypeError::WidthError(naga::valid::WidthError::MissingCapability { flag: "FLOAT16", .. }),
-            ..
-        })
-    }
-
-    // Functions that operate on `f16`-precision values stored in `f32`s.
-    check_validation! {
-        "fn foo() -> f32 { return quantizeToF16(1.0f); }",
-        "fn foo() -> u32 { return pack2x16float(vec2(1.0f, 2.0f)); }",
-        "fn foo() -> vec2<f32> { return unpack2x16float(0x7c007c00); }":
-        Err(naga::valid::ValidationError::Function {
-            source: naga::valid::FunctionError::Expression {
-                source: naga::valid::ExpressionError::MissingCapabilities(Capabilities::SHADER_FLOAT16_IN_FLOAT32),
-                ..
-            },
             ..
         })
     }
@@ -4322,6 +4344,37 @@ fn const_assert_must_be_bool() {
 }
 
 #[test]
+fn const_assert_must_be_bool_composite() {
+    check(
+        "
+            const_assert(vec2i());
+        ",
+        r###"error: must be a const-expression that resolves to a `bool`
+  ┌─ wgsl:2:26
+  │
+2 │             const_assert(vec2i());
+  │                          ^^^^^^^ must resolve to `bool`
+
+"###,
+    );
+
+    check(
+        "
+            fn foo() {
+                const_assert vec2(true, false);
+            }
+        ",
+        r###"error: must be a const-expression that resolves to a `bool`
+  ┌─ wgsl:3:30
+  │
+3 │                 const_assert vec2(true, false);
+  │                              ^^^^^^^^^^^^^^^^^ must resolve to `bool`
+
+"###,
+    );
+}
+
+#[test]
 fn const_assert_failed() {
     check(
         "
@@ -5306,6 +5359,33 @@ fn max_type_size_array_constructor_with_oversize_type() {
 }
 
 #[test]
+fn array_constructor_element_limit() {
+    for (typed, len, success) in [
+        (true, 2047, true),
+        (false, 2047, true),
+        (true, 2048, false),
+        (false, 2048, false),
+    ] {
+        let ty = if typed {
+            format!("<i32, {len}>")
+        } else {
+            String::new()
+        };
+        let input = format!(
+            "fn f() {{ let a = array{ty}({}); }}",
+            core::iter::repeat_n("0", len)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        if success {
+            check_success(&input);
+        } else {
+            check_error_matches(&input, "maximum of 2047 elements");
+        }
+    }
+}
+
+#[test]
 fn max_type_size_concretize_with_oversize_type() {
     // Concretizing an abstract array (here, indexing it with a non-constant
     // index forces concretization to a concrete element type) invokes the
@@ -5355,6 +5435,32 @@ fn enumerant_with_template_parameters() {
 
 ",
     );
+}
+
+/// Regression test: arguments to `rayQuery` builtins that are lowered to statements must be
+/// covered by an `Emit` that comes *before* the statement. Previously,
+/// `rayQueryGenerateIntersection` did not flush the pending `Emit` range, so an argument such as
+/// `s.t` (an `AccessIndex` expression) was only emitted after the statement that used it.
+#[test]
+fn ray_query_statement_arguments_are_emitted_first() {
+    check_validation! {
+        r#"
+            enable wgpu_ray_query;
+
+            struct Candidate {
+                t: f32,
+            }
+
+            fn generate(candidate: Candidate) {
+                var rq: ray_query;
+                while rayQueryProceed(&rq) {
+                    rayQueryGenerateIntersection(&rq, candidate.t);
+                }
+            }
+        "#:
+        Ok(_),
+        Capabilities::RAY_QUERY
+    }
 }
 
 #[test]

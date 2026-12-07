@@ -7,7 +7,7 @@ on:
 
 env:
   # This is the MSRV used by all repository infrastructure.
-  REPO_MSRV: "1.96.1"
+  REPO_MSRV: "1.97.1"
 
   CARGO_INCREMENTAL: false
   CARGO_TERM_COLOR: always
@@ -22,7 +22,9 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    # Forks cannot deploy, so they only build pull requests.
+    if: github.event_name == 'pull_request' || github.repository_owner == 'gfx-rs'
+    runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-26.04' }}
 
     permissions: {}
 

@@ -3,6 +3,7 @@ name: CTS
 on:
   pull_request:
   # Runs on `trunk` to save the build caches that pull requests read.
+  # Jobs skip scheduled runs in forks.
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
@@ -12,7 +13,7 @@ env:
   # Keep in sync with ci.yml
   #
 
-  REPO_MSRV: "1.96.1"
+  REPO_MSRV: "1.97.1"
   CARGO_INCREMENTAL: false
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: full
@@ -35,6 +36,7 @@ concurrency:
 
 jobs:
   cts:
+    if: github.event_name != 'schedule' || github.repository_owner == 'gfx-rs'
     strategy:
       fail-fast: false
       matrix:
@@ -54,7 +56,7 @@ jobs:
 
           # Windows
           - platform: Windows x86_64
-            os: windows-2025
+            os: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-windows-2025' || 'windows-2025' }}
             target: x86_64-pc-windows-msvc
             backend: dx12
             shell: bash
@@ -64,14 +66,14 @@ jobs:
           # ancient MacOS bash. `zsh` is a non-standard shell in GitHub
           # actions, so must be specified as a command string.
           - platform: Mac aarch64
-            os: macos-26
+            os: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-6vcpu-macos-26' || 'macos-26' }}
             target: x86_64-apple-darwin
             backend: metal
             shell: zsh {0}
 
           # Linux
           - platform: Linux x86_64
-            os: ubuntu-24.04
+            os: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-26.04' }}
             target: x86_64-unknown-linux-gnu
             backend: vulkan
             shell: bash
@@ -99,7 +101,7 @@ jobs:
           cargo -V
 
       - name: Install `cargo-llvm-cov`
-        uses: taiki-e/install-action@b80e2bb2635f28eb98b9fce1e2f0887e1535c6b2 # v2.90.0
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-llvm-cov
 
@@ -141,19 +143,24 @@ jobs:
           done
 
       - name: (Windows) Install DXC
-        if: matrix.os == 'windows-2025'
+        if: runner.os == 'Windows'
         uses: $/.github/actions/install-dxc
 
       # Note: `target-dir` is intentionally different from other jobs.
       # See note above about `llvm-cov show-env`.
       - name: (Windows) Install WARP
-        if: matrix.os == 'windows-2025'
+        if: runner.os == 'Windows'
         uses: $/.github/actions/install-warp
         with:
           target-dir: "target/debug"
 
+      # The system D3D12 runtime cannot create a device on the Blacksmith runners.
+      - name: (Windows) Install Agility SDK
+        if: runner.os == 'Windows'
+        uses: $/.github/actions/install-agility-sdk
+
       - name: (Linux) Install Mesa
-        if: matrix.os == 'ubuntu-24.04'
+        if: runner.os == 'Linux'
         uses: $/.github/actions/install-mesa
         with:
           target-dir: "target/debug"
@@ -182,7 +189,7 @@ jobs:
 
       - name: Upload coverage report to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
-        if: steps.coverage.outcome == 'success'
+        if: steps.coverage.outcome == 'success' && github.repository_owner == 'gfx-rs'
         with:
           files: lcov.info
           token: ${{ secrets.CODECOV_TOKEN }}
