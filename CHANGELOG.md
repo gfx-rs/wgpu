@@ -42,11 +42,13 @@ Bottom level categories:
 
 ## Unreleased
 
-### Bug Fixes
+### Changes
 
 #### General
 
 - Pipeline creation fails with an internal error for an entry point that exceeds 128Mi statements and expressions with all calls inlined, which could stall shader compilers. Direct naga users can call `FunctionInfo::check_inlined_size`. By @inner-daemons in [#11044](https://github.com/gfx-rs/wgpu/pull/11044).
+
+### Bug Fixes
 
 #### naga
 

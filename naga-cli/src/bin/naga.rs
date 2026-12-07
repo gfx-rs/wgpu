@@ -708,9 +708,9 @@ fn run() -> anyhow::Result<()> {
     };
 
     // Like a validation failure, this does not stop the output.
-    let inlined_sizes = info
-        .as_ref()
-        .map_or(Ok(()), |info| check_inlined_sizes(&module, info));
+    let inlined_sizes = info.as_ref().map_or(Ok(()), |info| {
+        check_inlined_sizes(&module, info, params.entry_point.as_deref())
+    });
     if let Err(ref error) = inlined_sizes {
         eprintln!("{error:#}");
     }
@@ -735,12 +735,17 @@ fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Checks the inlined size of each entry point. The validator does not do this.
+/// Checks the inlined size of `only`, or of each entry point if `only` is `None`.
+/// The validator does not do this.
 fn check_inlined_sizes(
     module: &naga::Module,
     info: &naga::valid::ModuleInfo,
+    only: Option<&str>,
 ) -> anyhow::Result<()> {
     for (index, entry_point) in module.entry_points.iter().enumerate() {
+        if only.is_some_and(|name| name != entry_point.name) {
+            continue;
+        }
         info.get_entry_point(index)
             .check_inlined_size()
             .with_context(|| format!("Entry point `{}`", entry_point.name))?;
@@ -1069,7 +1074,7 @@ fn bulk_validate(args: &Args, params: &Parameters) -> anyhow::Result<()> {
 
         match validator.validate(&module) {
             Ok(info) => {
-                if let Err(error) = check_inlined_sizes(&module, &info) {
+                if let Err(error) = check_inlined_sizes(&module, &info, None) {
                     invalid.push(input_path.clone());
                     eprintln!("Error validating {input_path}:");
                     eprintln!("{error:#}");
