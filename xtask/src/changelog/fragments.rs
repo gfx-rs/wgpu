@@ -92,9 +92,36 @@ struct FrontMatter {
     #[serde(skip_serializing_if = "Option::is_none")]
     area: Option<Area>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    prs: Option<Vec<u64>>,
+    pr: Option<OneOrMany<u64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    authors: Option<Vec<String>>,
+    author: Option<OneOrMany<String>>,
+}
+
+/// A TOML value that is either one item or an array of items.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged, expecting = "expected one value or an array of values")]
+enum OneOrMany<T> {
+    One(T),
+    Many(Vec<T>),
+}
+
+impl<T> OneOrMany<T> {
+    fn as_slice(&self) -> &[T] {
+        match self {
+            Self::One(value) => std::slice::from_ref(value),
+            Self::Many(values) => values,
+        }
+    }
+}
+
+impl FrontMatter {
+    fn prs(&self) -> Option<&[u64]> {
+        self.pr.as_ref().map(OneOrMany::as_slice)
+    }
+
+    fn authors(&self) -> Option<&[String]> {
+        self.author.as_ref().map(OneOrMany::as_slice)
+    }
 }
 
 struct Fragment {
@@ -142,19 +169,19 @@ impl Fragment {
             } else {
                 ensure!(metadata.area.is_some(), "missing `area`");
             }
-            if let Some(prs) = &metadata.prs {
+            if let Some(prs) = metadata.prs() {
                 ensure!(
                     !prs.is_empty() && !prs.contains(&0),
-                    "`prs` must list positive PR numbers"
+                    "`pr` must hold positive PR numbers"
                 );
             }
-            if let Some(authors) = &metadata.authors {
+            if let Some(authors) = metadata.authors() {
                 ensure!(
                     !authors.is_empty()
                         && authors
                             .iter()
                             .all(|author| !author.is_empty() && !author.starts_with('@')),
-                    "`authors` must list GitHub usernames without the `@` prefix"
+                    "`author` must hold GitHub usernames without the `@` prefix"
                 );
             }
             Ok(Self {
@@ -215,8 +242,8 @@ pub(super) fn new(
     let metadata = FrontMatter {
         category,
         area,
-        prs: None,
-        authors: None,
+        pr: None,
+        author: None,
     };
     let header = toml::to_string(&metadata)?;
     let (label, prefix) = if category == Category::Major {
@@ -347,9 +374,25 @@ pub(super) fn preview(shell: &Shell, mut args: Arguments) -> Result<()> {
         ordered_fragments(shell, trunk.as_deref().unwrap_or("trunk"))?
     };
 
+    let credits = Credits::fetch(shell, &fragments)
+        .inspect_err(|error| eprintln!("warning: {error:#}; showing placeholders"))
+        .ok();
     let body = render(&fragments, |fragment| {
         let metadata = &fragment.metadata;
-        let mut credit = credit(metadata.prs.as_deref(), metadata.authors.as_deref());
+        let resolved = credits
+            .as_ref()
+            .map(|credits| resolve_credit(fragment, credits));
+        let mut credit = match resolved {
+            Some(Ok(credit)) => credit,
+            Some(Err(error)) => {
+                // Do not warn for a fragment that is not on trunk and has no `pr`.
+                if metadata.prs().is_some() || fragment.commit.is_some() {
+                    eprintln!("warning: {DIRECTORY}/{}: {error:#}", fragment.name);
+                }
+                credit(metadata.prs(), metadata.authors())
+            }
+            None => credit(metadata.prs(), metadata.authors()),
+        };
         if slugs {
             write!(credit, " [{}]", fragment.name.trim_end_matches(".md")).unwrap();
         }
@@ -510,12 +553,20 @@ fn render(
     let mut area = None;
     for fragment in fragments {
         let next_category = fragment.metadata.category;
+        let next_area = fragment.metadata.area;
+        // A heading after a list item needs a blank line.
+        if (category, area) != (Some(next_category), next_area)
+            && !output.is_empty()
+            && !output.ends_with("\n\n")
+        {
+            output.push('\n');
+        }
         if category != Some(next_category) {
             writeln!(output, "### {}\n", next_category.heading()).unwrap();
             category = Some(next_category);
             area = None;
         }
-        if let Some(next_area) = fragment.metadata.area.filter(|next| area != Some(*next)) {
+        if let Some(next_area) = next_area.filter(|next| area != Some(*next)) {
             writeln!(output, "#### {}\n", next_area.heading()).unwrap();
             area = Some(next_area);
         }
@@ -534,76 +585,162 @@ fn render(
             }
             writeln!(output, "\n  {credit}\n").unwrap();
         } else {
-            writeln!(output, "- {} {credit}\n", fragment.body).unwrap();
+            writeln!(output, "- {} {credit}", fragment.body).unwrap();
         }
     }
-    output.pop();
+    while output.ends_with("\n\n") {
+        output.pop();
+    }
     Ok(output)
 }
 
-/// Returns the number and author of the PR that merged `commit` into trunk.
-fn lookup_pull(shell: &Shell, commit: &str) -> Result<(u64, String)> {
-    let output = shell
-        .cmd("gh")
-        .args(["api", "--hostname", "github.com", "--paginate"])
-        .arg(format!("repos/{REPOSITORY}/commits/{commit}/pulls"))
-        .args([
-            "--jq",
-            &format!(".[] | select(.merged_at != null and .base.ref == \"trunk\" and .base.repo.full_name == \"{REPOSITORY}\") | \"\\(.number) \\(.user.login)\""),
-        ])
-        .read()
-        .with_context(|| format!("GitHub PR lookup failed for trunk commit {commit}"))?;
-    let mut pulls = output.lines();
-    let (number, author) = pulls
-        .next()
-        .and_then(|pull| pull.split_once(' '))
-        .with_context(|| {
-            format!("no merged trunk PR found for {commit}; set `prs` and `authors`")
-        })?;
-    ensure!(
-        pulls.next().is_none(),
-        "more than one merged trunk PR found for {commit}; set `prs` and `authors`"
-    );
-    Ok((number.parse()?, author.to_owned()))
+/// Credit data from GitHub.
+#[derive(Debug, Default)]
+struct Credits {
+    /// The merged trunk PRs that contain each commit, as number and author.
+    pulls: BTreeMap<String, Vec<(u64, String)>>,
+    /// The author of each PR.
+    authors: BTreeMap<u64, String>,
 }
 
-fn resolve_credit(shell: &Shell, fragment: &Fragment) -> Result<String> {
-    let metadata = &fragment.metadata;
-    let Some(prs) = metadata.prs.as_deref() else {
-        let commit = fragment
-            .commit
-            .as_deref()
-            .context("not found on trunk; update your trunk ref or set `prs`")?;
-        let (number, author) = lookup_pull(shell, commit)?;
-        let authors = metadata
-            .authors
-            .as_deref()
-            .unwrap_or(std::slice::from_ref(&author));
-        return Ok(credit(Some(&[number]), Some(authors)));
-    };
-
-    if let Some(authors) = &metadata.authors {
-        return Ok(credit(Some(prs), Some(authors)));
-    }
-
-    let mut authors = Vec::new();
-    for pr in prs {
-        let name = shell
-            .cmd("gh")
-            .args(["api", "--hostname", "github.com"])
-            .arg(format!("repos/{REPOSITORY}/pulls/{pr}"))
-            .args(["--jq", ".user.login"])
-            .read()
-            .with_context(|| format!("GitHub author lookup failed for PR #{pr}"))?;
-        ensure!(
-            !name.is_empty() && name != "null",
-            "no author found for PR #{pr}"
-        );
-        if !authors.contains(&name) {
-            authors.push(name);
+impl Credits {
+    /// Gets the credit that `fragments` do not set, with one GraphQL query.
+    fn fetch(shell: &Shell, fragments: &[Fragment]) -> Result<Self> {
+        let mut commits = BTreeSet::new();
+        let mut prs = BTreeSet::new();
+        for fragment in fragments {
+            let metadata = &fragment.metadata;
+            // Keep in sync with `resolve_credit`.
+            match (metadata.prs(), metadata.authors()) {
+                (Some(_), Some(_)) => {}
+                (Some(fragment_prs), None) => prs.extend(fragment_prs.iter().copied()),
+                (None, _) => commits.extend(fragment.commit.as_deref()),
+            }
         }
+        if commits.is_empty() && prs.is_empty() {
+            return Ok(Self::default());
+        }
+
+        let (owner, name) = REPOSITORY.split_once('/').unwrap();
+        let mut query = format!("query {{ repository(owner: \"{owner}\", name: \"{name}\") {{");
+        for commit in &commits {
+            write!(
+                query,
+                " c{commit}: object(oid: \"{commit}\") {{ ... on Commit {{ associatedPullRequests(first: 100) {{ nodes {{ number merged baseRefName baseRepository {{ nameWithOwner }} author {{ login __typename }} }} }} }} }}"
+            )
+            .unwrap();
+        }
+        for pr in &prs {
+            write!(
+                query,
+                " p{pr}: pullRequest(number: {pr}) {{ author {{ login __typename }} }}"
+            )
+            .unwrap();
+        }
+        query.push_str(" } }");
+        // gh fails when one node is missing, but the other nodes are still valid.
+        let output = shell
+            .cmd("gh")
+            .args(["api", "graphql", "--hostname", "github.com", "--input", "-"])
+            .stdin(serde_json::json!({ "query": query }).to_string())
+            .quiet()
+            .ignore_status()
+            .read()?;
+        let response = serde_json::from_str(&output).context("GitHub credit lookup failed")?;
+        Self::parse(&commits, &prs, &response)
     }
-    Ok(credit(Some(prs), Some(&authors)))
+
+    /// Reads a GraphQL response from `fetch`. A missing node gives no entry.
+    fn parse(
+        commits: &BTreeSet<&str>,
+        prs: &BTreeSet<u64>,
+        response: &serde_json::Value,
+    ) -> Result<Self> {
+        let repository = &response["data"]["repository"];
+        ensure!(
+            repository.is_object(),
+            "GitHub credit lookup failed: {}",
+            response["errors"]
+        );
+        let login = |item: &serde_json::Value| {
+            let author = &item["author"];
+            // GitHub shows a deleted account as `ghost`.
+            let login = author["login"].as_str().unwrap_or("ghost");
+            if author["__typename"] == "Bot" {
+                format!("{login}[bot]")
+            } else {
+                login.to_owned()
+            }
+        };
+
+        let mut credits = Self::default();
+        for &commit in commits {
+            let Some(nodes) =
+                repository[format!("c{commit}")]["associatedPullRequests"]["nodes"].as_array()
+            else {
+                continue;
+            };
+            let pulls = nodes
+                .iter()
+                .filter(|pull| {
+                    pull["merged"] == true
+                        && pull["baseRefName"] == "trunk"
+                        && pull["baseRepository"]["nameWithOwner"] == REPOSITORY
+                })
+                .filter_map(|pull| Some((pull["number"].as_u64()?, login(pull))))
+                .collect();
+            credits.pulls.insert(commit.to_owned(), pulls);
+        }
+        for &pr in prs {
+            let node = &repository[format!("p{pr}")];
+            if node.is_object() {
+                credits.authors.insert(pr, login(node));
+            }
+        }
+        Ok(credits)
+    }
+}
+
+fn resolve_credit(fragment: &Fragment, credits: &Credits) -> Result<String> {
+    let metadata = &fragment.metadata;
+    let (prs, pull_author) = match metadata.prs() {
+        Some(prs) => (prs.to_vec(), None),
+        None => {
+            let commit = fragment
+                .commit
+                .as_deref()
+                .context("not found on trunk; update your trunk ref or set `pr`")?;
+            let pulls = credits
+                .pulls
+                .get(commit)
+                .with_context(|| format!("commit {commit} not found on GitHub"))?;
+            let [(number, author)] = pulls.as_slice() else {
+                bail!(
+                    "found {} merged trunk PRs for {commit}; set `pr` and `author`",
+                    pulls.len()
+                );
+            };
+            (vec![*number], Some(author.clone()))
+        }
+    };
+    let authors = match (metadata.authors(), pull_author) {
+        (Some(authors), _) => authors.to_vec(),
+        (None, Some(author)) => vec![author],
+        (None, None) => {
+            let mut authors = Vec::new();
+            for pr in &prs {
+                let author = credits
+                    .authors
+                    .get(pr)
+                    .with_context(|| format!("no author found for PR #{pr}"))?;
+                if !authors.contains(author) {
+                    authors.push(author.clone());
+                }
+            }
+            authors
+        }
+    };
+    Ok(credit(Some(&prs), Some(&authors)))
 }
 
 /// Returns the offset in `changelog` of the end of the empty Unreleased section.
@@ -656,7 +793,8 @@ pub(super) fn release(shell: &Shell, mut args: Arguments) -> Result<()> {
         "commit changes to {CHANGELOG} and {DIRECTORY}/ before running release"
     );
     let fragments = ordered_fragments(shell, trunk.as_deref().unwrap_or("trunk"))?;
-    let body = render(&fragments, |fragment| resolve_credit(shell, fragment))?;
+    let credits = Credits::fetch(shell, &fragments)?;
+    let body = render(&fragments, |fragment| resolve_credit(fragment, &credits))?;
     let date = jiff::Timestamp::now()
         .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .date();
@@ -838,10 +976,185 @@ mod tests {
                 "odd character",
             ),
             ("+++\ncategory = \"major\"\n", "expected a closing"),
+            (
+                "+++\ncategory = \"major\"\npr = 0\n+++\n\n#### Entry",
+                "positive PR numbers",
+            ),
+            (
+                "+++\ncategory = \"major\"\npr = \"1\"\n+++\n\n#### Entry",
+                "expected one value or an array of values",
+            ),
+            (
+                "+++\ncategory = \"major\"\nauthor = [\"@name\"]\n+++\n\n#### Entry",
+                "without the `@` prefix",
+            ),
         ] {
             shell.write_file("changelog.d/example.md", text)?;
             let result = check(&shell, args(&["--allow-released-changes"])).unwrap_err();
             assert!(format!("{result:#}").contains(error), "{result:#}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn renders_tight_lists() -> Result<()> {
+        let shell = Shell::new()?;
+        let directory = shell.create_temp_dir()?;
+        shell.change_dir(directory.path());
+        shell.create_dir(DIRECTORY)?;
+
+        let mut fragments = Vec::new();
+        for (name, area, body) in [
+            ("a.md", "naga", "First."),
+            ("b.md", "naga", "Second."),
+            ("c.md", "vulkan", "Third.\n\nMore."),
+            ("d.md", "vulkan", "Fourth."),
+        ] {
+            shell.write_file(
+                format!("changelog.d/{name}"),
+                format!("+++\ncategory = \"added\"\narea = \"{area}\"\n+++\n\n{body}"),
+            )?;
+            fragments.push(Fragment::read(&shell, name.into())?);
+        }
+        assert_eq!(
+            render(&fragments, |_| Ok("By x.".into()))?,
+            "### Added/New Features\n\n#### naga\n\n- First. By x.\n- Second. By x.\n\n#### Vulkan\n\n- Third.\n\n  More.\n\n  By x.\n\n- Fourth. By x.\n"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn resolves_credit_from_github_data() {
+        let fragment = |pr: Option<&[u64]>, author: Option<&str>, commit: Option<&str>| Fragment {
+            name: "example.md".into(),
+            metadata: FrontMatter {
+                category: Category::Added,
+                area: Some(Area::General),
+                pr: pr.map(|prs| OneOrMany::Many(prs.to_vec())),
+                author: author.map(|author| OneOrMany::One(author.into())),
+            },
+            body: "Entry.".into(),
+            commit: commit.map(Into::into),
+        };
+        let credits = Credits {
+            pulls: BTreeMap::from([
+                ("one".into(), vec![(1, "first".into())]),
+                (
+                    "two".into(),
+                    vec![(1, "first".into()), (2, "second".into())],
+                ),
+                ("zero".into(), Vec::new()),
+            ]),
+            authors: BTreeMap::from([(1, "first".into()), (2, "first".into())]),
+        };
+        let link = |pr| format!("[#{pr}](https://github.com/gfx-rs/wgpu/pull/{pr})");
+
+        let resolve = |fragment| resolve_credit(&fragment, &credits);
+        assert_eq!(
+            resolve(fragment(None, None, Some("one"))).unwrap(),
+            format!("By @first in {}.", link(1))
+        );
+        assert_eq!(
+            resolve(fragment(None, Some("other"), Some("one"))).unwrap(),
+            format!("By @other in {}.", link(1))
+        );
+        assert_eq!(
+            resolve(fragment(Some(&[1, 2]), None, None)).unwrap(),
+            format!("By @first in {}, {}.", link(1), link(2))
+        );
+        assert_eq!(
+            resolve(fragment(Some(&[3]), Some("other"), None)).unwrap(),
+            format!("By @other in {}.", link(3))
+        );
+        for (fragment, error) in [
+            (fragment(None, None, None), "not found on trunk"),
+            (
+                fragment(None, None, Some("two")),
+                "found 2 merged trunk PRs",
+            ),
+            (
+                fragment(None, None, Some("zero")),
+                "found 0 merged trunk PRs",
+            ),
+            (fragment(None, None, Some("none")), "not found on GitHub"),
+            (
+                fragment(Some(&[3]), None, None),
+                "no author found for PR #3",
+            ),
+        ] {
+            let result = resolve(fragment).unwrap_err();
+            assert!(format!("{result:#}").contains(error), "{result:#}");
+        }
+    }
+
+    #[test]
+    fn parses_github_response() -> Result<()> {
+        let pull = |number: u64, merged: bool, base: &str| {
+            serde_json::json!({
+                "number": number,
+                "merged": merged,
+                "baseRefName": base,
+                "baseRepository": { "nameWithOwner": REPOSITORY },
+                "author": { "login": "first", "__typename": "User" },
+            })
+        };
+        let response = serde_json::json!({
+            "data": { "repository": {
+                "cone": { "associatedPullRequests": { "nodes": [
+                    pull(1, true, "trunk"),
+                    pull(2, false, "trunk"),
+                    pull(3, true, "v1"),
+                ] } },
+                "cmissing": null,
+                "p4": { "author": { "login": "renovate", "__typename": "Bot" } },
+                "p5": { "author": null },
+                "p6": null,
+            } },
+            "errors": [{ "type": "NOT_FOUND" }],
+        });
+        let credits = Credits::parse(
+            &BTreeSet::from(["one", "missing"]),
+            &BTreeSet::from([4, 5, 6]),
+            &response,
+        )?;
+        assert_eq!(
+            credits.pulls,
+            BTreeMap::from([("one".into(), vec![(1, "first".into())])])
+        );
+        assert_eq!(
+            credits.authors,
+            BTreeMap::from([(4, "renovate[bot]".into()), (5, "ghost".into())])
+        );
+
+        let response = serde_json::json!({ "data": null, "errors": [{ "type": "FORBIDDEN" }] });
+        let error = Credits::parse(&BTreeSet::new(), &BTreeSet::new(), &response).unwrap_err();
+        assert!(error.to_string().contains("FORBIDDEN"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn credits_one_or_many_prs_and_authors() -> Result<()> {
+        let shell = Shell::new()?;
+        let directory = shell.create_temp_dir()?;
+        shell.change_dir(directory.path());
+        shell.create_dir(DIRECTORY)?;
+
+        for (keys, expected) in [
+            (
+                "pr = 1\nauthor = \"name\"",
+                "By @name in [#1](https://github.com/gfx-rs/wgpu/pull/1).",
+            ),
+            (
+                "pr = [1, 2]\nauthor = [\"first\", \"second\"]",
+                "By @first, @second in [#1](https://github.com/gfx-rs/wgpu/pull/1), [#2](https://github.com/gfx-rs/wgpu/pull/2).",
+            ),
+        ] {
+            shell.write_file(
+                "changelog.d/example.md",
+                format!("+++\ncategory = \"major\"\n{keys}\n+++\n\n#### Entry"),
+            )?;
+            let metadata = Fragment::read(&shell, "example.md".into())?.metadata;
+            assert_eq!(credit(metadata.prs(), metadata.authors()), expected);
         }
         Ok(())
     }
@@ -870,7 +1183,7 @@ mod tests {
         git(&["commit", "-m", "Cut over"])?;
         git(&["branch", "v1"])?;
 
-        let header = "+++\ncategory = \"added\"\narea = \"metal\"\nprs = [1, 2]\nauthors = [\"first-author\", \"second-author\"]\n+++\n\n";
+        let header = "+++\ncategory = \"added\"\narea = \"metal\"\npr = [1, 2]\nauthor = [\"first-author\", \"second-author\"]\n+++\n\n";
         shell.write_file("changelog.d/z.md", format!("{header}Released entry."))?;
         git(&["add", DIRECTORY])?;
         git(&["commit", "-m", "Add released entry"])?;

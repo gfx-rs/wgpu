@@ -27,7 +27,8 @@ Commands:
   preview <slug> [--slugs]
   preview [--slugs] [--trunk <ref>]
     Validate and print one fragment, or all fragments as the Unreleased section.
-    Show only the attribution that the fragments set. Use no network access.
+    Use gh to find PRs and authors. Fragments that are not on trunk and do not
+    set pr show placeholders.
     Sort entries by trunk history. Fragments that are not on trunk come last.
     --slugs  Print the slug after each entry.
 
@@ -38,7 +39,7 @@ Commands:
 
   release <vX.Y.Z> [--trunk <ref>]
     Add a vX.Y.Z section with today's UTC date to CHANGELOG.md and delete the fragments.
-    Commit all fragments first. A fragment that is not on trunk must set prs.
+    Commit all fragments first. A fragment that is not on trunk must set pr.
     Use gh to find PRs and authors.
 
 Arguments:

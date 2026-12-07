@@ -69,7 +69,7 @@ Day of Release:
 ## Patch Release Process
 
 - Enumerate all PRs that haven't been backported yet. These use the `PR: needs back-porting` label. [GH Link](https://github.com/gfx-rs/wgpu/pulls?q=sort%3Aupdated-desc+is%3Apr+label%3A%22PR%3A+needs+back-porting%22)
-- Review the open PRs that target the release branch, then include the approved ones. A fragment that is not on trunk must set `prs`.
+- Review the open PRs that target the release branch, then include the approved ones. A fragment that is not on trunk must set `pr`.
 - On _your own branch_ based on the latest release branch, cherry-pick the PRs that need to be backported. Keep the original author of each commit.
 - Remove the `PR: needs back-porting` label from the PRs.
 - Run `cargo xtask changelog release vX.Y.Z`.
