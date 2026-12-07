@@ -694,6 +694,12 @@ pub trait Api: Clone + fmt::Debug + Sized + WasmNotSendSync + 'static {
 pub trait Instance: Sized + WasmNotSendSync {
     type A: Api;
 
+    /// The flags this instance was created with, which wgpu-core keeps when it
+    /// imports the instance. Backends that don't keep them return the default.
+    fn creation_flags(&self) -> wgt::InstanceFlags {
+        wgt::InstanceFlags::default()
+    }
+
     unsafe fn init(desc: &InstanceDescriptor<'_>) -> Result<Self, InstanceError>;
     unsafe fn create_surface(
         &self,

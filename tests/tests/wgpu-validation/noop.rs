@@ -131,3 +131,71 @@ fn draw_indirect_with_indirect_validation() {
     queue.submit([encoder.finish()]);
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
 }
+
+/// `Instance::from_hal` keeps the flags the HAL instance was created with.
+#[test]
+fn from_hal_keeps_instance_flags() {
+    use wgpu_hal::Instance as _;
+
+    for strict in [false, true] {
+        let mut flags = wgpu::InstanceFlags::empty();
+        flags.set(wgpu::InstanceFlags::STRICT_WEBGPU_COMPLIANCE, strict);
+        // SAFETY: The noop backend has no external state.
+        let instance = unsafe {
+            let hal = <wgpu_hal::api::Noop as wgpu_hal::Api>::Instance::init(
+                &wgpu_hal::InstanceDescriptor {
+                    name: "noop",
+                    flags,
+                    memory_budget_thresholds: Default::default(),
+                    backend_options: wgpu::BackendOptions {
+                        noop: wgpu::NoopBackendOptions::enabled(),
+                        ..Default::default()
+                    },
+                    telemetry: None,
+                    display: None,
+                },
+            )
+            .unwrap();
+            wgpu::Instance::from_hal::<wgpu_hal::api::Noop>(hal)
+        };
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let (device, _queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = texture.create_view(&Default::default());
+
+        // `DontCare` is only rejected under strict WebGPU compliance.
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    // SAFETY: The attachment's contents are never read.
+                    load: wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        encoder.finish();
+        let error = pollster::block_on(scope.pop());
+        assert_eq!(error.is_some(), strict, "strict = {strict}: {error:?}");
+    }
+}

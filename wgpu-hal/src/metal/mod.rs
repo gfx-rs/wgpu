@@ -150,6 +150,10 @@ impl Instance {
 impl crate::Instance for Instance {
     type A = Api;
 
+    fn creation_flags(&self) -> wgt::InstanceFlags {
+        self.flags
+    }
+
     unsafe fn init(desc: &crate::InstanceDescriptor<'_>) -> Result<Self, crate::InstanceError> {
         profiling::scope!("Init Metal Backend");
         // We do not enable metal validation based on the validation flags as it affects the entire

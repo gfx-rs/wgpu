@@ -14,6 +14,10 @@ use crate::{
 impl crate::Instance for super::Instance {
     type A = super::Api;
 
+    fn creation_flags(&self) -> wgt::InstanceFlags {
+        self.flags
+    }
+
     unsafe fn init(desc: &crate::InstanceDescriptor<'_>) -> Result<Self, crate::InstanceError> {
         profiling::scope!("Init DX12 Backend");
         let lib_main = D3D12Lib::new().map_err(|e| {
