@@ -46,7 +46,7 @@ Bottom level categories:
 
 #### General
 
-- Fail pipeline creation with an internal error if an entry point would contain more than `naga::valid::MAX_INLINED_FUNCTION_SIZE` (128Mi) statements and expressions if all of its calls were inlined. Nested calls could otherwise grow the inlined program exponentially and stall shader compilers that inline every call. Naga reports this size in `FunctionInfo::inlined_size`, but does not enforce the limit. By @inner-daemons in [#11044](https://github.com/gfx-rs/wgpu/pull/11044).
+- Fail pipeline creation with an internal error if an entry point would contain more than `naga::valid::MAX_INLINED_FUNCTION_SIZE` (128Mi) statements and expressions if all of its calls were inlined. Nested calls could otherwise grow the inlined program exponentially and stall shader compilers that inline every call. Naga's validator does not enforce the limit; call `FunctionInfo::check_inlined_size` on each entry point. By @inner-daemons in [#11044](https://github.com/gfx-rs/wgpu/pull/11044).
 
 #### naga
 

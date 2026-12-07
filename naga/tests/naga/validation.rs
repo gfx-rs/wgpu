@@ -2299,8 +2299,8 @@ fn spv_entry_point_name_too_long() {
     write_spv_with_entry_point_name_len(LONGEST_SPV_ENTRY_POINT_NAME_LEN + 1);
 }
 
-/// The inlined size of an entry point counts only the functions it calls, and
-/// the validator does not enforce [`valid::MAX_INLINED_FUNCTION_SIZE`].
+/// The inlined size of an entry point counts only the functions it calls. The
+/// validator accepts an entry point that fails `check_inlined_size`.
 #[test]
 fn inlined_size() {
     // Each `levelN` calls `levelN-1` twice, so the inlined size of `level63`
@@ -2320,10 +2320,16 @@ fn inlined_size() {
             .validate(&module)
             .unwrap();
         for (index, ep) in module.entry_points.iter().enumerate() {
-            let size = info.get_entry_point(index).inlined_size;
+            let ep_info = info.get_entry_point(index);
             match ep.name.as_str() {
-                "small" => assert!(size < 1000, "{size}"),
-                "big" => assert!(size > valid::MAX_INLINED_FUNCTION_SIZE, "{size}"),
+                "small" => {
+                    assert!(ep_info.inlined_size < 1000, "{}", ep_info.inlined_size);
+                    assert_eq!(ep_info.check_inlined_size(), Ok(()));
+                }
+                "big" => assert_eq!(
+                    ep_info.check_inlined_size(),
+                    Err(valid::InlinedSizeError(u64::MAX))
+                ),
                 _ => unreachable!(),
             }
         }

@@ -707,6 +707,10 @@ fn run() -> anyhow::Result<()> {
         info
     };
 
+    if let Some(ref info) = info {
+        check_inlined_sizes(&module, info)?;
+    }
+
     // If no output was requested, then report validation results and stop here.
     //
     // If the user asked for output, don't stop: some output formats (".txt",
@@ -724,6 +728,19 @@ fn run() -> anyhow::Result<()> {
         write_output(&module, &info, &params, output_path)?;
     }
 
+    Ok(())
+}
+
+/// Checks the inlined size of each entry point. The validator does not do this.
+fn check_inlined_sizes(
+    module: &naga::Module,
+    info: &naga::valid::ModuleInfo,
+) -> anyhow::Result<()> {
+    for (index, entry_point) in module.entry_points.iter().enumerate() {
+        info.get_entry_point(index)
+            .check_inlined_size()
+            .with_context(|| format!("Entry point `{}`", entry_point.name))?;
+    }
     Ok(())
 }
 
@@ -1046,14 +1063,23 @@ fn bulk_validate(args: &Args, params: &Parameters) -> anyhow::Result<()> {
         validator.subgroup_stages(naga::valid::ShaderStages::all());
         validator.subgroup_operations(naga::valid::SubgroupOperationSet::all());
 
-        if let Err(error) = validator.validate(&module) {
-            invalid.push(input_path.clone());
-            eprintln!("Error validating {input_path}:");
-            if let Some(input) = &input_text {
-                let filename = path.file_name().and_then(std::ffi::OsStr::to_str);
-                error.emit_to_stderr_with_path(input, filename.unwrap_or("input"));
-            } else {
-                print_err(&error);
+        match validator.validate(&module) {
+            Ok(info) => {
+                if let Err(error) = check_inlined_sizes(&module, &info) {
+                    invalid.push(input_path.clone());
+                    eprintln!("Error validating {input_path}:");
+                    eprintln!("{error:#}");
+                }
+            }
+            Err(error) => {
+                invalid.push(input_path.clone());
+                eprintln!("Error validating {input_path}:");
+                if let Some(input) = &input_text {
+                    let filename = path.file_name().and_then(std::ffi::OsStr::to_str);
+                    error.emit_to_stderr_with_path(input, filename.unwrap_or("input"));
+                } else {
+                    print_err(&error);
+                }
             }
         }
     }
