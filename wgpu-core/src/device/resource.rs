@@ -2692,19 +2692,6 @@ impl Device {
             pipeline::ShaderModuleSource::Naga(module) => (module, String::new()),
             pipeline::ShaderModuleSource::Dummy(_) => panic!("found `ShaderModuleSource::Dummy`"),
         };
-        for (_, var) in module.global_variables.iter() {
-            match var.binding {
-                Some(br) if br.group >= self.limits.max_bind_groups => {
-                    return Err(pipeline::CreateShaderModuleError::InvalidGroupIndex {
-                        bind: br,
-                        group: br.group,
-                        limit: self.limits.max_bind_groups,
-                    });
-                }
-                _ => continue,
-            };
-        }
-
         profiling::scope!("naga::validate");
         let debug_source =
             if self.instance_flags.contains(wgt::InstanceFlags::DEBUG) && !source.is_empty() {
