@@ -1447,18 +1447,29 @@ impl Writer {
                         has_point_size |=
                             *binding == crate::Binding::BuiltIn(crate::BuiltIn::PointSize);
                         let type_id = self.get_handle_type_id(result.ty);
+                        let in_block = Self::needs_output_block(iface.stage, binding);
                         let varying_id =
                             if *binding == crate::Binding::BuiltIn(crate::BuiltIn::MeshTaskSize) {
                                 0
                             } else {
-                                let varying_id = self.write_varying(
-                                    ir_module,
-                                    iface.stage,
-                                    class,
-                                    None,
-                                    result.ty,
-                                    binding,
-                                )?;
+                                let varying_id = if in_block {
+                                    self.write_output_block(
+                                        ir_module,
+                                        iface.stage,
+                                        None,
+                                        result.ty,
+                                        binding,
+                                    )?
+                                } else {
+                                    self.write_varying(
+                                        ir_module,
+                                        iface.stage,
+                                        class,
+                                        None,
+                                        result.ty,
+                                        binding,
+                                    )?
+                                };
                                 iface.varying_ids.push(varying_id);
                                 varying_id
                             };
@@ -1466,6 +1477,7 @@ impl Writer {
                             id: varying_id,
                             type_id,
                             built_in: binding.to_built_in(),
+                            in_block,
                         });
                     } else if let crate::TypeInner::Struct { ref members, .. } =
                         ir_module.types[result.ty].inner
@@ -1479,19 +1491,30 @@ impl Writer {
                             // This isn't an actual builtin in SPIR-V. It can only appear as the
                             // output of a task shader and the output is used when writing the
                             // entry point return, in which case the id is ignored anyway.
+                            let in_block = Self::needs_output_block(iface.stage, binding);
                             let varying_id = if *binding
                                 == crate::Binding::BuiltIn(crate::BuiltIn::MeshTaskSize)
                             {
                                 0
                             } else {
-                                let varying_id = self.write_varying(
-                                    ir_module,
-                                    iface.stage,
-                                    class,
-                                    name,
-                                    member.ty,
-                                    binding,
-                                )?;
+                                let varying_id = if in_block {
+                                    self.write_output_block(
+                                        ir_module,
+                                        iface.stage,
+                                        name,
+                                        member.ty,
+                                        binding,
+                                    )?
+                                } else {
+                                    self.write_varying(
+                                        ir_module,
+                                        iface.stage,
+                                        class,
+                                        name,
+                                        member.ty,
+                                        binding,
+                                    )?
+                                };
                                 iface.varying_ids.push(varying_id);
                                 varying_id
                             };
@@ -1499,6 +1522,7 @@ impl Writer {
                                 id: varying_id,
                                 type_id,
                                 built_in: binding.to_built_in(),
+                                in_block,
                             });
                         }
                     } else {
@@ -3072,6 +3096,67 @@ impl Writer {
     /// [`EntryPoint`]: crate::EntryPoint
     /// [`Input`]: spirv::StorageClass::Input
     /// [`Output`]: spirv::StorageClass::Output
+    fn needs_output_block(stage: crate::ShaderStage, binding: &crate::Binding) -> bool {
+        stage == crate::ShaderStage::Vertex
+            && matches!(
+                *binding,
+                crate::Binding::BuiltIn(
+                    crate::BuiltIn::ClipDistances | crate::BuiltIn::CullDistance
+                )
+            )
+    }
+
+    /// Declare a builtin output as the only member of a `Block`, as glslang does
+    /// with `gl_PerVertex`. Qualcomm's Adreno drivers ignore `ClipDistance` on a
+    /// plain `Output` variable.
+    fn write_output_block(
+        &mut self,
+        ir_module: &crate::Module,
+        stage: crate::ShaderStage,
+        debug_name: Option<&str>,
+        ty: Handle<crate::Type>,
+        binding: &crate::Binding,
+    ) -> Result<Word, Error> {
+        let class = spirv::StorageClass::Output;
+        let member_type_id = self.get_handle_type_id(ty);
+        let struct_id = self.id_gen.next();
+        Instruction::type_struct(struct_id, &[member_type_id])
+            .to_words(&mut self.logical_layout.declarations);
+        self.decorate(struct_id, spirv::Decoration::Block, &[]);
+        let pointer_type_id = self.id_gen.next();
+        Instruction::type_pointer(pointer_type_id, class, struct_id)
+            .to_words(&mut self.logical_layout.declarations);
+        let id = self.id_gen.next();
+        Instruction::variable(pointer_type_id, id, class, None)
+            .to_words(&mut self.logical_layout.declarations);
+
+        if self
+            .flags
+            .contains(WriterFlags::DEBUG | WriterFlags::LABEL_VARYINGS)
+        {
+            if let Some(name) = debug_name {
+                self.debugs.push(Instruction::name(id, name));
+            }
+        }
+
+        let BindingDecorations::BuiltIn(built_in, others) =
+            self.map_binding(ir_module, stage, class, ty, binding)?
+        else {
+            unreachable!("only builtins are declared in an output block");
+        };
+        self.annotations.push(Instruction::member_decorate(
+            struct_id,
+            0,
+            spirv::Decoration::BuiltIn,
+            &[built_in as u32],
+        ));
+        for other in others {
+            self.annotations
+                .push(Instruction::member_decorate(struct_id, 0, other, &[]));
+        }
+        Ok(id)
+    }
+
     fn write_varying(
         &mut self,
         ir_module: &crate::Module,
