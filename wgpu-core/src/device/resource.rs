@@ -5822,7 +5822,9 @@ mod tests {
         let flag = wgt::DownlevelFlags::UNRESTRICTED_INDEX_BUFFER;
         let capabilities = &mut Arc::get_mut(&mut adapter).unwrap().raw.capabilities;
         capabilities.downlevel.flags.remove(flag);
-        let (device, _queue) = adapter.request_device(&DeviceDescriptor::default()).unwrap();
+        let (device, _queue) = adapter
+            .request_device(&DeviceDescriptor::default())
+            .unwrap();
 
         let mut desc = resource::BufferDescriptor {
             label: None,
