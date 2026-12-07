@@ -3,6 +3,7 @@ name: CTS
 on:
   pull_request:
   # Runs on `trunk` to save the build caches that pull requests read.
+  # Jobs skip scheduled runs in forks.
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
@@ -35,6 +36,7 @@ concurrency:
 
 jobs:
   cts:
+    if: github.event_name != 'schedule' || github.repository_owner == 'gfx-rs'
     strategy:
       fail-fast: false
       matrix:
@@ -99,7 +101,7 @@ jobs:
           cargo -V
 
       - name: Install `cargo-llvm-cov`
-        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-llvm-cov
 
@@ -187,7 +189,7 @@ jobs:
 
       - name: Upload coverage report to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
-        if: steps.coverage.outcome == 'success'
+        if: steps.coverage.outcome == 'success' && github.repository_owner == 'gfx-rs'
         with:
           files: lcov.info
           token: ${{ secrets.CODECOV_TOKEN }}
