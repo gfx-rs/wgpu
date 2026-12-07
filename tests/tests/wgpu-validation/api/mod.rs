@@ -10,6 +10,7 @@ mod error_scopes;
 mod experimental;
 mod external_texture;
 mod immediates;
+mod inlined_size;
 mod instance;
 mod late_binding_size;
 mod mesh_shader;
