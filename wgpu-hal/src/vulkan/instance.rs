@@ -1157,6 +1157,10 @@ crate::adapter_options! {
 impl crate::Instance for super::Instance {
     type A = super::Api;
 
+    fn creation_flags(&self) -> wgt::InstanceFlags {
+        self.shared.flags
+    }
+
     unsafe fn init(desc: &crate::InstanceDescriptor<'_>) -> Result<Self, crate::InstanceError> {
         unsafe { Self::init_with_callback(desc, None) }
     }
