@@ -2375,7 +2375,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "which 8.0.6",
+ "which 8.0.7",
 ]
 
 [[package]]
