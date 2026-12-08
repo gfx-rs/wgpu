@@ -1,0 +1,6 @@
+error: invalid `switch` selector
+  ┌─ wgsl:4:12
+  │
+4 │     switch y {
+  │            ^ `switch` selector must be a scalar integer
+
