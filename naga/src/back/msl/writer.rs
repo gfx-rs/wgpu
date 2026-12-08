@@ -3492,7 +3492,12 @@ impl<W: Write> Writer<W> {
         let mut check_written = false;
 
         // Iterate over the access chain, handling each required bounds check.
-        for item in context.bounds_check_iter(chain) {
+        //
+        // `bounds_check_iter` starts at the outermost access. Check the innermost
+        // index first, so that the `&&` short-circuits before a later check
+        // reads `_buffer_sizes` with an index that is out of bounds.
+        let checks: Vec<_> = context.bounds_check_iter(chain).collect();
+        for item in checks.into_iter().rev() {
             let BoundsCheck {
                 base,
                 index,

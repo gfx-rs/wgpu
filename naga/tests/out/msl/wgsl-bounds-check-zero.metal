@@ -76,7 +76,7 @@ float index_twice(
     device Globals const& globals,
     constant _mslBufferSizes& _buffer_sizes
 ) {
-    float _e6 = uint(j) < 4 && uint(i_5) < 3 ? globals.m[i_5][j] : DefaultConstructible();
+    float _e6 = uint(i_5) < 3 && uint(j) < 4 ? globals.m[i_5][j] : DefaultConstructible();
     return _e6;
 }
 
@@ -159,7 +159,7 @@ void set_index_twice(
     device Globals& globals,
     constant _mslBufferSizes& _buffer_sizes
 ) {
-    if (uint(j_1) < 4 && uint(i_11) < 3) {
+    if (uint(i_11) < 3 && uint(j_1) < 4) {
         globals.m[i_11][j_1] = v_5;
     }
     return;
