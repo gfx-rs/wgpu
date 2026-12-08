@@ -119,6 +119,7 @@ fn ray_query_test(ctx: TestingContext, source: &str) {
 
 pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(BASIC);
+    tests.push(REINITIALIZE);
 }
 
 #[apply(gpu_test!)]
@@ -177,6 +178,56 @@ fn basic(ctx: TestingContext) {
         let intersection_2_valid = intersection_2.kind == 0;
 
         out = u32(intersection_1_valid && intersection_2_valid);
+    }
+    "
+    );
+}
+
+#[apply(gpu_test!)]
+static REINITIALIZE: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .features(Features::EXPERIMENTAL_RAY_QUERY)
+            .limits(Limits::defaults().using_minimum_supported_acceleration_structure_values())
+            .disable_mtl_shader_validation()
+            // Simple builds like this are likely to be affected by https://github.com/gfx-rs/wgpu/issues/9215
+            .expect_fail(FailureCase::backend(wgpu::Backends::METAL).flaky()),
+    )
+    .run_sync(reinitialize);
+
+// test that a ray query traverses again after it is initialized a second time
+// (https://github.com/gfx-rs/wgpu/issues/11156)
+fn reinitialize(ctx: TestingContext) {
+    ray_query_test(ctx,
+    "
+    enable wgpu_ray_query;
+
+    @group(0) @binding(0)
+    var acc_struct: acceleration_structure;
+
+    @group(0) @binding(1)
+    var<storage, read_write> out: u32;
+
+    @compute
+    @workgroup_size(1)
+    fn main() {
+        var rq: ray_query;
+
+        // First, trace negative z, which misses, so that the traversal finishes.
+        rayQueryInitialize(&rq, acc_struct, RayDesc(0u, 0xFFu, 0.001, 100000.0, vec3f(0.0, 0.0, 0.0), vec3f(0.0, 0.0, -1.0)));
+        while rayQueryProceed(&rq) {
+            rayQueryConfirmIntersection(&rq);
+        }
+        let miss_valid = rayQueryGetCommittedIntersection(&rq).kind == 0;
+
+        // Then trace positive z with the same query, which should hit.
+        rayQueryInitialize(&rq, acc_struct, RayDesc(0u, 0xFFu, 0.001, 100000.0, vec3f(0.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0)));
+        while rayQueryProceed(&rq) {
+            rayQueryConfirmIntersection(&rq);
+        }
+        let hit_valid = rayQueryGetCommittedIntersection(&rq).kind == 1;
+
+        out = u32(miss_valid && hit_valid);
     }
     "
     );
