@@ -1262,7 +1262,7 @@ impl Device {
         }
 
         if desc.usage.contains(wgt::BufferUsages::INDEX)
-            && desc.usage.contains(
+            && desc.usage.intersects(
                 wgt::BufferUsages::VERTEX
                     | wgt::BufferUsages::UNIFORM
                     | wgt::BufferUsages::INDIRECT

@@ -1,11 +1,8 @@
 name: changelog
 
 on:
+  # This is a required check, so it runs on every PR.
   pull_request:
-    paths:
-      - ".github/workflows/changelog.yml"
-      - "CHANGELOG.md"
-      - "xtask/**/*"
     types:
       - opened
       - synchronize
@@ -48,8 +45,10 @@ jobs:
           persist-credentials: false
 
       # NOTE: Keep label name(s) in sync. with `xtask`'s implementation.
-      - name: Run `cargo xtask changelog …`
+      # A Mergify merge queue draft does not have the labels of the queued PR.
+      # `.github/mergify.yml` checks the label before the PR can enter or stay in the queue.
+      - name: Run `cargo xtask changelog check`
         env:
           GITHUB_EVENT_PULL_REQUEST_BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
-          cargo xtask changelog "origin/${GITHUB_EVENT_PULL_REQUEST_BASE_REF}" ${{ contains(github.event.pull_request.labels.*.name, 'changelog: released entry changed') && '--allow-released-changes' || ''  }}
+          cargo xtask changelog check "origin/${GITHUB_EVENT_PULL_REQUEST_BASE_REF}" ${{ (contains(github.event.pull_request.labels.*.name, 'changelog: released entry changed') || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'mergify/merge-queue/'))) && '--allow-released-changes' || ''  }}

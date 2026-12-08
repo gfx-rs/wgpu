@@ -447,6 +447,7 @@ impl Writer {
             function.parameters.push(FunctionArgument {
                 instruction,
                 handle_id: idx as u32,
+                copy_id: None,
             });
             arg_ids.push(id);
         }

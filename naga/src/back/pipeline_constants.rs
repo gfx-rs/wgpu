@@ -864,9 +864,7 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
             ref mut result,
             ref mut predicate,
         } => {
-            if let Some(ref mut predicate) = *predicate {
-                adjust(predicate);
-            }
+            adjust(predicate);
             adjust(result);
         }
         Statement::SubgroupCollectiveOperation {

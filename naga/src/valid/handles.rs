@@ -851,7 +851,7 @@ impl super::Validator {
                 Ok(())
             }
             crate::Statement::SubgroupBallot { result, predicate } => {
-                validate_expr_opt(predicate)?;
+                validate_expr(predicate)?;
                 validate_expr(result)?;
                 Ok(())
             }
