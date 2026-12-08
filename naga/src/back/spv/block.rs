@@ -278,6 +278,50 @@ impl Writer {
 }
 
 impl BlockContext<'_> {
+    /// Whether `value`'s SPIR-V ID may be decorated with `FPRoundingMode RTE` on a
+    /// plain `OpStore` to `pointer`.
+    ///
+    /// SPIR-V §2.16.2 (and Vulkan `VUID-StandaloneSpirv-FPRoundingMode-04675`) allows
+    /// `FPRoundingMode` without float-controls capabilities only on a width-only
+    /// `OpFConvert` whose sole uses are `OpStore` `Object` operands to a 16-bit float
+    /// in `StorageBuffer` (etc.):
+    /// - `ref_count == 1` at [`Statement::Store`] ensures `OpStore` is the sole use,
+    ///   avoids duplicate `OpDecorate` ([`Writer::decorate`] does not deduplicate),
+    ///   and skips `Discarded` dead-tail blocks;
+    /// - [`Self::write_as_expression`] returns a fresh `OpFConvert` for `Scalar::F16`
+    ///   only from `F32 | F64` scalars/vectors (`F16` aliases its source; matrices
+    ///   wrap column converts in `OpCompositeConstruct`).
+    fn is_f16_narrowing_storage_store(
+        &self,
+        pointer: Handle<crate::Expression>,
+        value: Handle<crate::Expression>,
+    ) -> bool {
+        let crate::Expression::As {
+            expr,
+            target: crate::Scalar::F16,
+        } = self.ir_function.expressions[value]
+        else {
+            return false;
+        };
+        if self.fun_info[value].ref_count != 1 {
+            return false;
+        }
+        matches!(
+            *self.fun_info[expr].ty.inner_with(&self.ir_module.types),
+            crate::TypeInner::Scalar(crate::Scalar::F32 | crate::Scalar::F64)
+                | crate::TypeInner::Vector {
+                    scalar: crate::Scalar::F32 | crate::Scalar::F64,
+                    ..
+                }
+        ) && matches!(
+            self.fun_info[pointer]
+                .ty
+                .inner_with(&self.ir_module.types)
+                .pointer_space(),
+            Some(crate::AddressSpace::Storage { .. })
+        )
+    }
+
     /// Generates code to ensure that a loop is bounded. Should be called immediately
     /// after adding the OpLoopMerge instruction to `block`. This function will
     /// [`consume()`](crate::back::spv::Function::consume) `block` and append its
@@ -3897,11 +3941,9 @@ impl BlockContext<'_> {
                 }
                 Statement::Store { pointer, value } => {
                     let value_id = self.cached[value];
-                    match self.write_access_chain(
-                        pointer,
-                        &mut block,
-                        AccessTypeAdjustment::None,
-                    )? {
+                    let access =
+                        self.write_access_chain(pointer, &mut block, AccessTypeAdjustment::None)?;
+                    let is_plain_store = match access {
                         ExpressionPointer::Ready { pointer_id } => {
                             let atomic_space = match *self.fun_info[pointer]
                                 .ty
@@ -3929,6 +3971,7 @@ impl BlockContext<'_> {
                                 Instruction::store(pointer_id, value_id, None)
                             };
                             block.body.push(instruction);
+                            atomic_space.is_none()
                         }
                         ExpressionPointer::Conditional { condition, access } => {
                             let mut selection = Selection::start(&mut block, ());
@@ -3945,8 +3988,16 @@ impl BlockContext<'_> {
                             // Finish the in-bounds block and start the merge block. This
                             // is the block we'll leave current on return.
                             selection.finish(self, ());
+                            true
                         }
                     };
+                    if is_plain_store && self.is_f16_narrowing_storage_store(pointer, value) {
+                        self.writer.decorate(
+                            value_id,
+                            spirv::Decoration::FPRoundingMode,
+                            &[spirv::FPRoundingMode::RTE as Word],
+                        );
+                    }
                 }
                 Statement::ImageStore {
                     image,
