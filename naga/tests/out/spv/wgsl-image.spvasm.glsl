@@ -297,18 +297,18 @@ layout(location = 0) out float _509;
 void main()
 {
     float a = 0.0;
-    a += texture(sampler2DShadow(image_2d_depth, sampler_cmp), vec3(vec2(0.5), 0.5));
-    float _527 = float(0u);
-    a += texture(sampler2DArrayShadow(image_2d_array_depth, sampler_cmp), vec4(vec3(vec2(0.5), _527), 0.5));
-    float _533 = float(0);
-    a += texture(sampler2DArrayShadow(image_2d_array_depth, sampler_cmp), vec4(vec3(vec2(0.5), _533), 0.5));
-    a += texture(samplerCubeShadow(image_cube_depth, sampler_cmp), vec4(mix(vec3(0.5), vec3(0.0), isnan(vec3(0.5))), 0.5));
-    a += textureLod(sampler2DShadow(image_2d_depth, sampler_cmp), vec3(vec2(0.5), 0.5), 0.0);
-    float _550 = float(0u);
-    a += textureGrad(sampler2DArrayShadow(image_2d_array_depth, sampler_cmp), vec4(vec3(vec2(0.5), _550), 0.5), vec2(0.0), vec2(0.0));
-    float _556 = float(0);
-    a += textureGrad(sampler2DArrayShadow(image_2d_array_depth, sampler_cmp), vec4(vec3(vec2(0.5), _556), 0.5), vec2(0.0), vec2(0.0));
-    a += textureGrad(samplerCubeShadow(image_cube_depth, sampler_cmp), vec4(mix(vec3(0.5), vec3(0.0), isnan(vec3(0.5))), 0.5), vec3(0.0), vec3(0.0));
+    a += texture(sampler2DShadow(image_2d_depth, sampler_cmp), vec3(vec3(vec2(0.5), 0.5).xy, 0.5));
+    float _528 = float(0u);
+    a += texture(sampler2DArrayShadow(image_2d_array_depth, sampler_cmp), vec4(vec4(vec3(vec2(0.5), _528), 0.5).xyz, 0.5));
+    float _535 = float(0);
+    a += texture(sampler2DArrayShadow(image_2d_array_depth, sampler_cmp), vec4(vec4(vec3(vec2(0.5), _535), 0.5).xyz, 0.5));
+    a += texture(samplerCubeShadow(image_cube_depth, sampler_cmp), vec4(vec4(mix(vec3(0.5), vec3(0.0), isnan(vec3(0.5))), 0.5).xyz, 0.5));
+    a += textureLod(sampler2DShadow(image_2d_depth, sampler_cmp), vec3(vec3(vec2(0.5), 0.5).xy, 0.5), 0.0);
+    float _555 = float(0u);
+    a += textureGrad(sampler2DArrayShadow(image_2d_array_depth, sampler_cmp), vec4(vec4(vec3(vec2(0.5), _555), 0.5).xyz, 0.5), vec2(0.0), vec2(0.0));
+    float _562 = float(0);
+    a += textureGrad(sampler2DArrayShadow(image_2d_array_depth, sampler_cmp), vec4(vec4(vec3(vec2(0.5), _562), 0.5).xyz, 0.5), vec2(0.0), vec2(0.0));
+    a += textureGrad(samplerCubeShadow(image_cube_depth, sampler_cmp), vec4(vec4(mix(vec3(0.5), vec3(0.0), isnan(vec3(0.5))), 0.5).xyz, 0.5), vec3(0.0), vec3(0.0));
     _509 = a;
 }
 
@@ -341,11 +341,11 @@ layout(set = 1, binding = 2) uniform texture2D image_2d_depth;
 layout(set = 1, binding = 3) uniform texture2DArray image_2d_array_depth;
 layout(set = 1, binding = 4) uniform textureCube image_cube_depth;
 
-layout(location = 0) out vec4 _569;
+layout(location = 0) out vec4 _577;
 
 void main()
 {
-    _569 = (((textureGather(sampler2D(image_2d, sampler_reg), vec2(0.5), int(1u)) + textureGatherOffset(sampler2D(image_2d, sampler_reg), vec2(0.5), ivec2(3, 1), int(3u))) + textureGather(sampler2DShadow(image_2d_depth, sampler_cmp), vec2(0.5), 0.5)) + textureGatherOffset(sampler2DShadow(image_2d_depth, sampler_cmp), vec2(0.5), 0.5, ivec2(3, 1))) + (vec4(textureGather(usampler2D(image_2d_u32, sampler_reg), vec2(0.5))) + vec4(textureGather(isampler2D(image_2d_i32, sampler_reg), vec2(0.5))));
+    _577 = (((textureGather(sampler2D(image_2d, sampler_reg), vec2(0.5), int(1u)) + textureGatherOffset(sampler2D(image_2d, sampler_reg), vec2(0.5), ivec2(3, 1), int(3u))) + textureGather(sampler2DShadow(image_2d_depth, sampler_cmp), vec2(0.5), 0.5)) + textureGatherOffset(sampler2DShadow(image_2d_depth, sampler_cmp), vec2(0.5), 0.5, ivec2(3, 1))) + (vec4(textureGather(usampler2D(image_2d_u32, sampler_reg), vec2(0.5))) + vec4(textureGather(isampler2D(image_2d_i32, sampler_reg), vec2(0.5))));
 }
 
 
@@ -377,11 +377,11 @@ layout(set = 1, binding = 2) uniform texture2D image_2d_depth;
 layout(set = 1, binding = 3) uniform texture2DArray image_2d_array_depth;
 layout(set = 1, binding = 4) uniform textureCube image_cube_depth;
 
-layout(location = 0) out vec4 _603;
+layout(location = 0) out vec4 _611;
 
 void main()
 {
-    float _615 = float(1);
-    _603 = (vec4(texture(sampler2DShadow(image_2d_depth, sampler_reg), vec2(0.5)).x) + textureGather(sampler2DShadow(image_2d_depth, sampler_reg), vec2(0.5))) + vec4(textureLod(sampler2DShadow(image_2d_depth, sampler_reg), vec2(0.5), _615).x);
+    float _623 = float(1);
+    _611 = (vec4(texture(sampler2DShadow(image_2d_depth, sampler_reg), vec2(0.5)).x) + textureGather(sampler2DShadow(image_2d_depth, sampler_reg), vec2(0.5))) + vec4(textureLod(sampler2DShadow(image_2d_depth, sampler_reg), vec2(0.5), _623).x);
 }
 

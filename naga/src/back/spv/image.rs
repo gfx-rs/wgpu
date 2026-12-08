@@ -971,6 +971,32 @@ impl BlockContext<'_> {
             coordinates.value_id
         };
 
+        let depth_id = depth_ref.map(|handle| self.cached[handle]);
+
+        // Adreno ignores the Dref operand when the coordinate is a constant
+        // or uniform value. Repeat it after the coordinate, as glslang does.
+        let coordinates_id = match (depth_id, gather, coordinates.size) {
+            (Some(depth_id), None, size) if size != Some(crate::VectorSize::Quad) => {
+                let size = match size {
+                    None => crate::VectorSize::Bi,
+                    Some(crate::VectorSize::Bi) => crate::VectorSize::Tri,
+                    Some(_) => crate::VectorSize::Quad,
+                };
+                let type_id = self.get_numeric_type_id(NumericType::Vector {
+                    size,
+                    scalar: crate::Scalar::F32,
+                });
+                let id = self.gen_id();
+                block.body.push(Instruction::composite_construct(
+                    type_id,
+                    id,
+                    &[coordinates_id, depth_id],
+                ));
+                id
+            }
+            _ => coordinates_id,
+        };
+
         let sampled_image_id = self.gen_id();
         block.body.push(Instruction::sampled_image(
             sampled_image_type_id,
@@ -980,7 +1006,6 @@ impl BlockContext<'_> {
         ));
         let id = self.gen_id();
 
-        let depth_id = depth_ref.map(|handle| self.cached[handle]);
         let mut mask = spirv::ImageOperands::empty();
         mask.set(spirv::ImageOperands::CONST_OFFSET, offset.is_some());
 

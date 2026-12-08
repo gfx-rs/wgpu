@@ -1,7 +1,7 @@
 ; SPIR-V
 ; Version: 1.1
 ; Generator: rspirv
-; Bound: 621
+; Bound: 629
 OpCapability Shader
 OpCapability Image1D
 OpCapability Sampled1D
@@ -15,14 +15,14 @@ OpEntryPoint Vertex %220 "queries" %218
 OpEntryPoint Vertex %272 "levels_queries" %271
 OpEntryPoint Fragment %303 "texture_sample" %302
 OpEntryPoint Fragment %511 "texture_sample_comparison" %509
-OpEntryPoint Fragment %570 "gather" %569
-OpEntryPoint Fragment %604 "depth_no_comparison" %603
+OpEntryPoint Fragment %578 "gather" %577
+OpEntryPoint Fragment %612 "depth_no_comparison" %611
 OpExecutionMode %96 LocalSize 16 1 1
 OpExecutionMode %197 LocalSize 16 1 1
 OpExecutionMode %303 OriginUpperLeft
 OpExecutionMode %511 OriginUpperLeft
-OpExecutionMode %570 OriginUpperLeft
-OpExecutionMode %604 OriginUpperLeft
+OpExecutionMode %578 OriginUpperLeft
+OpExecutionMode %612 OriginUpperLeft
 %3 = OpString "image.wgsl"
 OpSource Unknown 0 %3 "@group(0) @binding(0)
 var image_mipmapped_src: texture_2d<u32>;
@@ -265,8 +265,8 @@ OpName %303 "texture_sample"
 OpName %320 "a"
 OpName %511 "texture_sample_comparison"
 OpName %516 "a"
-OpName %570 "gather"
-OpName %604 "depth_no_comparison"
+OpName %578 "gather"
+OpName %612 "depth_no_comparison"
 OpDecorate %28 DescriptorSet 0
 OpDecorate %28 Binding 0
 OpDecorate %30 DescriptorSet 0
@@ -320,8 +320,8 @@ OpDecorate %218 BuiltIn Position
 OpDecorate %271 BuiltIn Position
 OpDecorate %302 Location 0
 OpDecorate %509 Location 0
-OpDecorate %569 Location 0
-OpDecorate %603 Location 0
+OpDecorate %577 Location 0
+OpDecorate %611 Location 0
 %2 = OpTypeVoid
 %5 = OpTypeInt 32 0
 %4 = OpTypeImage %5 2D 0 0 0 1 Unknown
@@ -443,15 +443,15 @@ OpDecorate %603 Location 0
 %517 = OpTypePointer Function %8
 %518 = OpConstantNull  %8
 %521 = OpTypeSampledImage %25
-%526 = OpTypeSampledImage %26
-%539 = OpTypeSampledImage %27
-%569 = OpVariable  %219  Output
-%580 = OpConstant  %5  1
-%583 = OpConstant  %5  3
-%588 = OpTypeSampledImage %4
-%591 = OpTypeVector %15 4
-%592 = OpTypeSampledImage %18
-%603 = OpVariable  %219  Output
+%527 = OpTypeSampledImage %26
+%542 = OpTypeSampledImage %27
+%577 = OpVariable  %219  Output
+%588 = OpConstant  %5  1
+%591 = OpConstant  %5  3
+%596 = OpTypeSampledImage %4
+%599 = OpTypeVector %15 4
+%600 = OpTypeSampledImage %18
+%611 = OpVariable  %219  Output
 %68 = OpFunction  %14  None %69
 %70 = OpFunctionParameter  %14
 %71 = OpFunctionParameter  %14
@@ -1053,149 +1053,157 @@ OpLine %3 167 15
 OpLine %3 1 1
 %520 = OpLoad  %8  %516
 OpLine %3 170 5
-%522 = OpSampledImage  %521  %513 %512
-%523 = OpImageSampleDrefImplicitLod  %8  %522 %313 %311
-%524 = OpFAdd  %8  %520 %523
+%522 = OpCompositeConstruct  %314  %313 %311
+%523 = OpSampledImage  %521  %513 %512
+%524 = OpImageSampleDrefImplicitLod  %8  %523 %522 %311
+%525 = OpFAdd  %8  %520 %524
 OpLine %3 170 5
-OpStore %516 %524
+OpStore %516 %525
 OpLine %3 1 1
-%525 = OpLoad  %8  %516
+%526 = OpLoad  %8  %516
 OpLine %3 171 5
-%527 = OpConvertUToF  %8  %229
-%528 = OpCompositeConstruct  %314  %313 %527
-%529 = OpSampledImage  %526  %514 %512
-%530 = OpImageSampleDrefImplicitLod  %8  %529 %528 %311
-%531 = OpFAdd  %8  %525 %530
+%528 = OpConvertUToF  %8  %229
+%529 = OpCompositeConstruct  %314  %313 %528
+%530 = OpCompositeConstruct  %23  %529 %311
+%531 = OpSampledImage  %527  %514 %512
+%532 = OpImageSampleDrefImplicitLod  %8  %531 %530 %311
+%533 = OpFAdd  %8  %526 %532
 OpLine %3 171 5
-OpStore %516 %531
+OpStore %516 %533
 OpLine %3 1 1
-%532 = OpLoad  %8  %516
+%534 = OpLoad  %8  %516
 OpLine %3 172 5
-%533 = OpConvertSToF  %8  %75
-%534 = OpCompositeConstruct  %314  %313 %533
-%535 = OpSampledImage  %526  %514 %512
-%536 = OpImageSampleDrefImplicitLod  %8  %535 %534 %311
-%537 = OpFAdd  %8  %532 %536
+%535 = OpConvertSToF  %8  %75
+%536 = OpCompositeConstruct  %314  %313 %535
+%537 = OpCompositeConstruct  %23  %536 %311
+%538 = OpSampledImage  %527  %514 %512
+%539 = OpImageSampleDrefImplicitLod  %8  %538 %537 %311
+%540 = OpFAdd  %8  %534 %539
 OpLine %3 172 5
-OpStore %516 %537
+OpStore %516 %540
 OpLine %3 1 1
-%538 = OpLoad  %8  %516
+%541 = OpLoad  %8  %516
 OpLine %3 173 5
-%540 = OpIsNan  %428  %315
-%541 = OpSelect  %314  %540 %430 %315
-%542 = OpSampledImage  %539  %515 %512
-%543 = OpImageSampleDrefImplicitLod  %8  %542 %541 %311
-%544 = OpFAdd  %8  %538 %543
+%543 = OpIsNan  %428  %315
+%544 = OpSelect  %314  %543 %430 %315
+%545 = OpCompositeConstruct  %23  %544 %311
+%546 = OpSampledImage  %542  %515 %512
+%547 = OpImageSampleDrefImplicitLod  %8  %546 %545 %311
+%548 = OpFAdd  %8  %541 %547
 OpLine %3 173 5
-OpStore %516 %544
-OpLine %3 1 1
-%545 = OpLoad  %8  %516
-OpLine %3 174 5
-%546 = OpSampledImage  %521  %513 %512
-%547 = OpImageSampleDrefExplicitLod  %8  %546 %313 %311 Lod %212
-%548 = OpFAdd  %8  %545 %547
-OpLine %3 174 5
 OpStore %516 %548
 OpLine %3 1 1
 %549 = OpLoad  %8  %516
-OpLine %3 175 5
-%550 = OpConvertUToF  %8  %229
-%551 = OpCompositeConstruct  %314  %313 %550
-%552 = OpSampledImage  %526  %514 %512
-%553 = OpImageSampleDrefExplicitLod  %8  %552 %551 %311 Lod %212
-%554 = OpFAdd  %8  %549 %553
-OpLine %3 175 5
-OpStore %516 %554
+OpLine %3 174 5
+%550 = OpCompositeConstruct  %314  %313 %311
+%551 = OpSampledImage  %521  %513 %512
+%552 = OpImageSampleDrefExplicitLod  %8  %551 %550 %311 Lod %212
+%553 = OpFAdd  %8  %549 %552
+OpLine %3 174 5
+OpStore %516 %553
 OpLine %3 1 1
-%555 = OpLoad  %8  %516
-OpLine %3 176 5
-%556 = OpConvertSToF  %8  %75
-%557 = OpCompositeConstruct  %314  %313 %556
-%558 = OpSampledImage  %526  %514 %512
+%554 = OpLoad  %8  %516
+OpLine %3 175 5
+%555 = OpConvertUToF  %8  %229
+%556 = OpCompositeConstruct  %314  %313 %555
+%557 = OpCompositeConstruct  %23  %556 %311
+%558 = OpSampledImage  %527  %514 %512
 %559 = OpImageSampleDrefExplicitLod  %8  %558 %557 %311 Lod %212
-%560 = OpFAdd  %8  %555 %559
-OpLine %3 176 5
+%560 = OpFAdd  %8  %554 %559
+OpLine %3 175 5
 OpStore %516 %560
 OpLine %3 1 1
 %561 = OpLoad  %8  %516
-OpLine %3 177 5
-%562 = OpIsNan  %428  %315
-%563 = OpSelect  %314  %562 %430 %315
-%564 = OpSampledImage  %539  %515 %512
-%565 = OpImageSampleDrefExplicitLod  %8  %564 %563 %311 Lod %212
-%566 = OpFAdd  %8  %561 %565
-OpLine %3 177 5
-OpStore %516 %566
+OpLine %3 176 5
+%562 = OpConvertSToF  %8  %75
+%563 = OpCompositeConstruct  %314  %313 %562
+%564 = OpCompositeConstruct  %23  %563 %311
+%565 = OpSampledImage  %527  %514 %512
+%566 = OpImageSampleDrefExplicitLod  %8  %565 %564 %311 Lod %212
+%567 = OpFAdd  %8  %561 %566
+OpLine %3 176 5
+OpStore %516 %567
 OpLine %3 1 1
-%567 = OpLoad  %8  %516
-OpStore %509 %567
+%568 = OpLoad  %8  %516
+OpLine %3 177 5
+%569 = OpIsNan  %428  %315
+%570 = OpSelect  %314  %569 %430 %315
+%571 = OpCompositeConstruct  %23  %570 %311
+%572 = OpSampledImage  %542  %515 %512
+%573 = OpImageSampleDrefExplicitLod  %8  %572 %571 %311 Lod %212
+%574 = OpFAdd  %8  %568 %573
+OpLine %3 177 5
+OpStore %516 %574
+OpLine %3 1 1
+%575 = OpLoad  %8  %516
+OpStore %509 %575
 OpReturn
 OpFunctionEnd
-%570 = OpFunction  %2  None %97
-%568 = OpLabel
-%571 = OpLoad  %17  %45
-%572 = OpLoad  %4  %47
-%573 = OpLoad  %18  %48
-%574 = OpLoad  %24  %59
-%575 = OpLoad  %24  %61
-%576 = OpLoad  %25  %62
-OpBranch %577
-%577 = OpLabel
+%578 = OpFunction  %2  None %97
+%576 = OpLabel
+%579 = OpLoad  %17  %45
+%580 = OpLoad  %4  %47
+%581 = OpLoad  %18  %48
+%582 = OpLoad  %24  %59
+%583 = OpLoad  %24  %61
+%584 = OpLoad  %25  %62
+OpBranch %585
+%585 = OpLabel
 OpLine %3 183 14
 OpLine %3 185 15
-%578 = OpSampledImage  %330  %571 %574
-%579 = OpImageGather  %23  %578 %313 %580
+%586 = OpSampledImage  %330  %579 %582
+%587 = OpImageGather  %23  %586 %313 %588
 OpLine %3 186 22
-%581 = OpSampledImage  %330  %571 %574
-%582 = OpImageGather  %23  %581 %313 %583 ConstOffset %317
+%589 = OpSampledImage  %330  %579 %582
+%590 = OpImageGather  %23  %589 %313 %591 ConstOffset %317
 OpLine %3 187 21
-%584 = OpSampledImage  %521  %576 %575
-%585 = OpImageDrefGather  %23  %584 %313 %311
+%592 = OpSampledImage  %521  %584 %583
+%593 = OpImageDrefGather  %23  %592 %313 %311
 OpLine %3 188 28
-%586 = OpSampledImage  %521  %576 %575
-%587 = OpImageDrefGather  %23  %586 %313 %311 ConstOffset %317
+%594 = OpSampledImage  %521  %584 %583
+%595 = OpImageDrefGather  %23  %594 %313 %311 ConstOffset %317
 OpLine %3 190 13
-%589 = OpSampledImage  %588  %572 %574
-%590 = OpImageGather  %117  %589 %313 %229
+%597 = OpSampledImage  %596  %580 %582
+%598 = OpImageGather  %117  %597 %313 %229
 OpLine %3 191 13
-%593 = OpSampledImage  %592  %573 %574
-%594 = OpImageGather  %591  %593 %313 %229
+%601 = OpSampledImage  %600  %581 %582
+%602 = OpImageGather  %599  %601 %313 %229
 OpLine %3 192 13
-%595 = OpConvertUToF  %23  %590
-%596 = OpConvertSToF  %23  %594
-%597 = OpFAdd  %23  %595 %596
+%603 = OpConvertUToF  %23  %598
+%604 = OpConvertSToF  %23  %602
+%605 = OpFAdd  %23  %603 %604
 OpLine %3 194 12
-%598 = OpFAdd  %23  %579 %582
-%599 = OpFAdd  %23  %598 %585
-%600 = OpFAdd  %23  %599 %587
-%601 = OpFAdd  %23  %600 %597
-OpStore %569 %601
+%606 = OpFAdd  %23  %587 %590
+%607 = OpFAdd  %23  %606 %593
+%608 = OpFAdd  %23  %607 %595
+%609 = OpFAdd  %23  %608 %605
+OpStore %577 %609
 OpReturn
 OpFunctionEnd
-%604 = OpFunction  %2  None %97
-%602 = OpLabel
-%605 = OpLoad  %24  %59
-%606 = OpLoad  %25  %62
-OpBranch %607
-%607 = OpLabel
+%612 = OpFunction  %2  None %97
+%610 = OpLabel
+%613 = OpLoad  %24  %59
+%614 = OpLoad  %25  %62
+OpBranch %615
+%615 = OpLabel
 OpLine %3 199 14
 OpLine %3 201 15
-%608 = OpSampledImage  %521  %606 %605
-%609 = OpImageSampleImplicitLod  %23  %608 %313
-%610 = OpCompositeExtract  %8  %609 0
+%616 = OpSampledImage  %521  %614 %613
+%617 = OpImageSampleImplicitLod  %23  %616 %313
+%618 = OpCompositeExtract  %8  %617 0
 OpLine %3 202 22
-%611 = OpSampledImage  %521  %606 %605
-%612 = OpImageGather  %23  %611 %313 %229
+%619 = OpSampledImage  %521  %614 %613
+%620 = OpImageGather  %23  %619 %313 %229
 OpLine %3 203 21
-%613 = OpSampledImage  %521  %606 %605
-%615 = OpConvertSToF  %8  %86
-%614 = OpImageSampleExplicitLod  %23  %613 %313 Lod %615
-%616 = OpCompositeExtract  %8  %614 0
+%621 = OpSampledImage  %521  %614 %613
+%623 = OpConvertSToF  %8  %86
+%622 = OpImageSampleExplicitLod  %23  %621 %313 Lod %623
+%624 = OpCompositeExtract  %8  %622 0
 OpLine %3 201 15
-%617 = OpCompositeConstruct  %23  %610 %610 %610 %610
-%618 = OpFAdd  %23  %617 %612
-%619 = OpCompositeConstruct  %23  %616 %616 %616 %616
-%620 = OpFAdd  %23  %618 %619
-OpStore %603 %620
+%625 = OpCompositeConstruct  %23  %618 %618 %618 %618
+%626 = OpFAdd  %23  %625 %620
+%627 = OpCompositeConstruct  %23  %624 %624 %624 %624
+%628 = OpFAdd  %23  %626 %627
+OpStore %611 %628
 OpReturn
 OpFunctionEnd
