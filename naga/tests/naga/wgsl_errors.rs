@@ -7430,3 +7430,25 @@ fn f16_conversion_overflow() {
     check_success("enable f16; const x: f16 = f16(-65504i); const y: u32 = u32(x);");
     check_success("enable f16; const x: f16 = 65504; const y: f16 = f16(65519u);");
 }
+
+#[test]
+fn for_body_redeclares_initializer() {
+    check(
+        "
+        fn f() {
+            for (var i = 0; i < 4; i++) {
+                var i = 1;
+            }
+        }
+        ",
+        r#"error: redefinition of `i`
+  ┌─ wgsl:3:22
+  │
+3 │             for (var i = 0; i < 4; i++) {
+  │                      ^ previous definition of `i`
+4 │                 var i = 1;
+  │                     ^ redefinition of `i`
+
+"#,
+    );
+}
