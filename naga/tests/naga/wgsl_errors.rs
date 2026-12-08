@@ -1210,13 +1210,23 @@ fn recursion_depth_expression() {
 
 #[test]
 fn recursion_depth_template() {
-    check(
-        include_str!("deep-template.wgsl"),
-        r#"error: internal WGSL front end error
+    // In debug builds on Windows, the parser overflows the default 2 MB stack of a test
+    // thread before it reaches the recursion limit. Use a thread with a larger stack, as
+    // `too_many_unclosed_loops` does.
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024 * 4 /* MB */)
+        .spawn(|| {
+            check(
+                include_str!("deep-template.wgsl"),
+                r#"error: internal WGSL front end error
  = note: Parser recursion limit exceeded
 
 "#,
-    );
+            )
+        })
+        .unwrap()
+        .join()
+        .unwrap()
 }
 
 /// Check the result of validating a WGSL program against a pattern.
