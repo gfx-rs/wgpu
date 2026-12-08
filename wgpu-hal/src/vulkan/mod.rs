@@ -611,6 +611,18 @@ bitflags::bitflags!(
         /// [`Fence`]: super::Fence
         /// [`FencePool`]: super::FencePool
         const DISABLE_TIMELINE_SEMAPHORES = 1 << 4;
+        /// Clear buffers by copying from a zeroed buffer instead of with
+        /// `vkCmdFillBuffer`.
+        ///
+        /// Qualcomm's proprietary drivers get `vkCmdFillBuffer` wrong for some
+        /// ranges, and `vkCmdCopyBuffer` gets the same ranges right. Seen on an
+        /// Adreno 740: a 4 KiB fill at 1 MiB into an 8 MiB buffer writes nothing,
+        /// and a fill that reaches past the first 512 MiB of a buffer makes
+        /// `vkEndCommandBuffer` return `VK_INCOMPLETE`. Seen on an Adreno 540: a
+        /// 64 KiB fill at 4 KiB leaves its last 4 KiB unwritten, and a 4 KiB fill at
+        /// 1 MiB also changes bytes outside its range. wgpu-core zero-initializes
+        /// buffers with these clears.
+        const CLEAR_BUFFERS_WITH_COPIES = 1 << 5;
     }
 );
 
@@ -654,6 +666,10 @@ struct RenderPassKey {
     stencil_read_only: bool,
 }
 
+/// Size of [`DeviceShared::zero_buffer`]. Clears copy from it in chunks of this
+/// size. On Adreno 540 and 740, 256 KiB chunks are within 7% of 4 MiB ones.
+const ZERO_BUFFER_SIZE: u64 = 256 << 10;
+
 struct DeviceShared {
     raw: ash::Device,
     family_index: u32,
@@ -684,6 +700,10 @@ struct DeviceShared {
 
     empty_descriptor_set_layout: vk::DescriptorSetLayout,
 
+    /// A zeroed buffer of [`ZERO_BUFFER_SIZE`] bytes to clear from, for
+    /// [`Workarounds::CLEAR_BUFFERS_WITH_COPIES`].
+    zero_buffer: Option<(vk::Buffer, vk::DeviceMemory)>,
+
     /// The D3D12 device used for the DXGI interop swapchain, created lazily and shared by all
     /// DXGI surfaces configured against this device. See [`swapchain::InteropDevice`].
     #[cfg(windows)]
@@ -703,6 +723,12 @@ impl Drop for DeviceShared {
             self.raw
                 .destroy_descriptor_set_layout(self.empty_descriptor_set_layout, None)
         };
+        if let Some((buffer, memory)) = self.zero_buffer {
+            unsafe {
+                self.raw.destroy_buffer(buffer, None);
+                self.raw.free_memory(memory, None);
+            }
+        }
         if self.drop_guard.is_none() {
             unsafe { self.raw.destroy_device(None) };
         }

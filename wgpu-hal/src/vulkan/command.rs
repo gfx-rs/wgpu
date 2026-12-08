@@ -444,6 +444,22 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
     unsafe fn clear_buffer(&mut self, buffer: &super::Buffer, range: crate::MemoryRange) {
         let range_size = range.end - range.start;
+        if let Some((zero_buffer, _)) = self.device.zero_buffer {
+            let regions = (range.start..range.end)
+                .step_by(super::ZERO_BUFFER_SIZE as usize)
+                .map(|offset| vk::BufferCopy {
+                    src_offset: 0,
+                    dst_offset: offset,
+                    size: super::ZERO_BUFFER_SIZE.min(range.end - offset),
+                })
+                .collect::<alloc::vec::Vec<_>>();
+            unsafe {
+                self.device
+                    .raw
+                    .cmd_copy_buffer(self.active, zero_buffer, buffer.raw, &regions)
+            };
+            return;
+        }
         if self.device.workarounds.contains(
             super::Workarounds::FORCE_FILL_BUFFER_WITH_SIZE_GREATER_4096_ALIGNED_OFFSET_16,
         ) && range_size >= 4096
