@@ -78,11 +78,18 @@ pub fn install_agility_sdk(shell: &Shell) -> anyhow::Result<AgilitySDKInfo> {
     shell
         .cmd("curl.exe")
         .args([
-            "-L",
             "--fail",
+            "--show-error",
+            "-L",
             "--retry",
             "5",
             "--retry-all-errors",
+            "--retry-max-time",
+            "300",
+            "--connect-timeout",
+            "30",
+            "--max-time",
+            "120",
             &url,
             "-o",
             "target/agility-sdk.zip",
