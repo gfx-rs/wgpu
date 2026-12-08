@@ -126,11 +126,7 @@ static BASIC: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(
         TestParameters::default()
             .features(Features::EXPERIMENTAL_RAY_QUERY)
-            .limits(
-                Limits::defaults()
-                    .using_minimum_supported_acceleration_structure_values()
-                    .using_minimum_supported_ray_tracing_pipeline_values(),
-            )
+            .limits(Limits::defaults().using_minimum_supported_acceleration_structure_values())
             .disable_mtl_shader_validation()
             // Simple builds like this are likely to be affected by https://github.com/gfx-rs/wgpu/issues/9215
             .expect_fail(FailureCase::backend(wgpu::Backends::METAL).flaky()),
