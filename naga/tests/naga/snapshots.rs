@@ -1,3 +1,5 @@
+use alloc::borrow::Cow;
+
 use naga::compact::KeepUnused;
 use naga_test::*;
 
@@ -370,7 +372,7 @@ fn write_output_spv_inner(
     use naga::back::spv;
     use rspirv::binary::Disassemble;
     println!("Generating SPIR-V for {:?}", input.file_name);
-    let spv = spv::write_vec(module, info, options, pipeline_options).unwrap();
+    let spv = spv::write_vec(Cow::Borrowed(module), info, options, pipeline_options).unwrap();
     let dis = rspirv::dr::load_words(spv.clone())
         .expect("Produced invalid SPIR-V")
         .disassemble();
@@ -406,8 +408,9 @@ fn write_output_msl(
     options.bounds_check_policies = shared_options.bounds_checks_policies;
     options.mesh_shader_primitive_indices_clamp = shared_options.mesh_output_validation;
     options.task_dispatch_limits = shared_options.task_limits;
-    let (string, tr_info) = msl::write_string(&module, &info, &options, pipeline_options)
-        .unwrap_or_else(|err| panic!("Metal write failed: {err}"));
+    let (string, tr_info) =
+        msl::write_string(Cow::Borrowed(&module), &info, &options, pipeline_options)
+            .unwrap_or_else(|err| panic!("Metal write failed: {err}"));
 
     for (ep, result) in module.entry_points.iter().zip(tr_info.entry_point_names) {
         if let Err(error) = result {
@@ -446,14 +449,11 @@ fn write_output_glsl(
             .expect("override evaluation failed");
     let mut writer = glsl::Writer::new(
         &mut buffer,
-        &module,
-        &info,
         options,
         &pipeline_options,
         bounds_check_policies,
-    )
-    .expect("GLSL init failed");
-    writer.write().expect("GLSL write failed");
+    );
+    writer.write(module, &info).expect("GLSL write failed");
 
     let extension = format!("{ep_name}.{stage:?}.glsl");
     input.write_output_file("glsl", &extension, buffer, DIR_OUT);
@@ -484,7 +484,7 @@ fn write_output_hlsl(
     let pipeline_options = Default::default();
     let mut writer = hlsl::Writer::new(&mut buffer, &options, &pipeline_options);
     let reflection_info = writer
-        .write(&module, &info, frag_ep.as_ref())
+        .write(Cow::Borrowed(&module), &info, frag_ep.as_ref())
         .expect("HLSL write failed");
 
     input.write_output_file("hlsl", "hlsl", buffer, DIR_OUT);

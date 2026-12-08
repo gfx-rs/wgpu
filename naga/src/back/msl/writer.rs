@@ -1,4 +1,5 @@
 use alloc::{
+    borrow::Cow,
     format,
     string::{String, ToString},
     vec,
@@ -4833,11 +4834,13 @@ impl<W: Write> Writer<W> {
 
     pub fn write(
         &mut self,
-        module: &crate::Module,
+        module: Cow<'_, crate::Module>,
         info: &valid::ModuleInfo,
         options: &Options,
         pipeline_options: &PipelineOptions,
     ) -> Result<TranslationInfo, Error> {
+        let (module, info) = back::passes::run(module, info, &options.passes.into())?;
+        let (module, info) = (&*module, &*info);
         self.emit_int_div_checks = options.emit_int_div_checks;
         self.names.clear();
         self.namer.reset(
