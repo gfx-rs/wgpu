@@ -139,6 +139,7 @@ impl OsFeatures {
 #[derive(Debug)]
 pub struct Instance {
     flags: wgt::InstanceFlags,
+    options: wgt::MetalBackendOptions,
 }
 
 impl Instance {
@@ -154,7 +155,10 @@ impl crate::Instance for Instance {
         profiling::scope!("Init Metal Backend");
         // We do not enable metal validation based on the validation flags as it affects the entire
         // process. Instead, we enable the validation inside the test harness itself in tests/src/native.rs.
-        Ok(Instance { flags: desc.flags })
+        Ok(Instance {
+            flags: desc.flags,
+            options: desc.backend_options.metal.clone(),
+        })
     }
 
     unsafe fn create_surface(
@@ -193,9 +197,10 @@ impl crate::Instance for Instance {
     ) -> Vec<crate::ExposedAdapter<Api>> {
         let devices = objc2_metal::MTLCopyAllDevices();
         let instance_flags = self.flags;
+        let options = &self.options;
         let mut adapters: Vec<crate::ExposedAdapter<Api>> = devices
             .into_iter()
-            .map(|d| AdapterShared::expose(d, instance_flags))
+            .map(|d| AdapterShared::expose(d, instance_flags, options.clone()))
             .collect();
         adapters.sort_by_key(|ad| {
             (
@@ -416,7 +421,27 @@ struct AdapterShared {
     settings: Settings,
     presentation_timer: time::PresentationTimer,
     instance_flags: wgt::InstanceFlags,
+    options: wgt::MetalBackendOptions,
     use_debug_printf: atomic::AtomicBool,
+    in_flight_compilations: atomic::AtomicUsize,
+    #[cfg(target_os = "macos")]
+    concurrent_compilation_latched: atomic::AtomicBool,
+}
+
+const CONCURRENT_COMPILATION_BURST_THRESHOLD: usize = 4;
+
+struct CompilationGuard<'a> {
+    shared: Option<&'a AdapterShared>,
+}
+
+impl Drop for CompilationGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(shared) = self.shared {
+            shared
+                .in_flight_compilations
+                .fetch_sub(1, atomic::Ordering::Relaxed);
+        }
+    }
 }
 
 #[cfg(send_sync)]
@@ -427,6 +452,7 @@ impl AdapterShared {
         device: Retained<ProtocolObject<dyn MTLDevice>>,
         capabilities_query: &CapabilitiesQuery,
         instance_flags: wgt::InstanceFlags,
+        options: wgt::MetalBackendOptions,
     ) -> Self {
         let mut private_caps = capabilities_query.private_capabilities();
         // Firefox and Deno set `STRICT_WEBGPU_COMPLIANCE`; for them the ICB
@@ -447,7 +473,46 @@ impl AdapterShared {
             settings: Settings::default(),
             presentation_timer: time::PresentationTimer::new(),
             instance_flags,
+            options,
             use_debug_printf: atomic::AtomicBool::new(false),
+            in_flight_compilations: atomic::AtomicUsize::new(0),
+            #[cfg(target_os = "macos")]
+            concurrent_compilation_latched: atomic::AtomicBool::new(false),
+        }
+    }
+
+    fn enable_concurrent_compilation(&self) {
+        // MTLDevice is a process-wide singleton, so once we enable
+        // shouldMaximizeConcurrentCompilation we intentionally never turn it
+        // back off (turning it off could clobber other clients in the same
+        // process, and resetting it reclaims 0 MiB of MTLCompilerService RSS).
+        // This property is macOS 13.3+ only; never call it on iOS/tvOS/visionOS.
+        #[cfg(target_os = "macos")]
+        if available!(macos = 13.3)
+            && !self
+                .concurrent_compilation_latched
+                .swap(true, atomic::Ordering::AcqRel)
+            && adapter::is_valid_objc_call(
+                &self.device,
+                objc2::sel!(setShouldMaximizeConcurrentCompilation:),
+            )
+        {
+            self.device.setShouldMaximizeConcurrentCompilation(true);
+        }
+    }
+
+    fn begin_compilation(&self) -> CompilationGuard<'_> {
+        if self.options.concurrent_compilation == wgt::MetalConcurrentCompilation::OnBurst {
+            let in_flight = self
+                .in_flight_compilations
+                .fetch_add(1, atomic::Ordering::Relaxed)
+                + 1;
+            if in_flight >= CONCURRENT_COMPILATION_BURST_THRESHOLD {
+                self.enable_concurrent_compilation();
+            }
+            CompilationGuard { shared: Some(self) }
+        } else {
+            CompilationGuard { shared: None }
         }
     }
 
@@ -465,11 +530,12 @@ impl AdapterShared {
     fn expose(
         device: Retained<ProtocolObject<dyn MTLDevice>>,
         instance_flags: wgt::InstanceFlags,
+        options: wgt::MetalBackendOptions,
     ) -> crate::ExposedAdapter<Api> {
         autoreleasepool(|_| {
             let name = device.name().to_string();
             let capabilities_query = CapabilitiesQuery::new(&device);
-            let shared = AdapterShared::new(device, &capabilities_query, instance_flags);
+            let shared = AdapterShared::new(device, &capabilities_query, instance_flags, options);
             let capabilities = capabilities_query.capabilities(instance_flags);
             let features = capabilities_query.features(&capabilities);
             crate::ExposedAdapter {

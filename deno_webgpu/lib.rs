@@ -244,6 +244,7 @@ impl GPU {
               },
               gl: wgpu_types::GlBackendOptions::default(),
               vulkan: wgpu_types::VulkanBackendOptions::default(),
+              metal: wgpu_types::MetalBackendOptions::default(),
               noop: wgpu_types::NoopBackendOptions::default(),
             },
             display: None,

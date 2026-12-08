@@ -27,11 +27,11 @@ use super::{OsFeatures, TimestampQuerySupport};
 /// at runtime but doesn't declare the methods in its class. See
 /// <https://github.com/gfx-rs/wgpu/issues/10028>.
 #[cfg(debug_assertions)]
-fn is_valid_objc_call(device: &ProtocolObject<dyn MTLDevice>, sel: Sel) -> bool {
+pub(super) fn is_valid_objc_call(device: &ProtocolObject<dyn MTLDevice>, sel: Sel) -> bool {
     objc2::runtime::AnyObject::class(device.as_ref()).responds_to(sel)
 }
 #[cfg(not(debug_assertions))]
-fn is_valid_objc_call(_device: &ProtocolObject<dyn MTLDevice>, _sel: Sel) -> bool {
+pub(super) fn is_valid_objc_call(_device: &ProtocolObject<dyn MTLDevice>, _sel: Sel) -> bool {
     true
 }
 
@@ -147,6 +147,12 @@ impl crate::Adapter for super::Adapter {
             }
 
             let device = &self.shared.device;
+
+            if self.shared.options.concurrent_compilation
+                == wgt::MetalConcurrentCompilation::Enabled
+            {
+                self.shared.enable_concurrent_compilation();
+            }
 
             let cq_desc = MTLCommandQueueDescriptor::new();
             // SAFETY: MAX_COMMAND_BUFFERS is a reasonable number of buffers.
@@ -2104,5 +2110,99 @@ mod tests {
         assert!(render_icb_probe_allowed(false, OsType::Ios, tier2));
         assert!(!render_icb_probe_allowed(true, OsType::Macos, tier2));
         assert!(!render_icb_probe_allowed(true, OsType::Ios, tier2));
+    }
+
+    #[test]
+    fn concurrent_compilation_burst_and_explicit_modes() {
+        use crate::{Adapter as _, Instance as _};
+        #[cfg(target_os = "macos")]
+        use objc2_metal::MTLDevice as _;
+
+        let make_instance = |mode| unsafe {
+            super::super::Instance::init(&crate::InstanceDescriptor {
+                name: "test",
+                flags: wgt::InstanceFlags::empty(),
+                memory_budget_thresholds: wgt::MemoryBudgetThresholds::default(),
+                backend_options: wgt::BackendOptions {
+                    metal: wgt::MetalBackendOptions {
+                        concurrent_compilation: mode,
+                    },
+                    ..Default::default()
+                },
+                telemetry: None,
+                display: None,
+            })
+            .unwrap()
+        };
+
+        let disabled_instance = make_instance(wgt::MetalConcurrentCompilation::Disabled);
+        let adapters = unsafe { disabled_instance.enumerate_adapters(None) };
+        if adapters.is_empty() {
+            return;
+        }
+        let raw_dev = adapters[0].adapter.raw_device();
+        #[cfg(target_os = "macos")]
+        if objc2::available!(macos = 13.3)
+            && super::is_valid_objc_call(
+                raw_dev,
+                objc2::sel!(setShouldMaximizeConcurrentCompilation:),
+            )
+        {
+            raw_dev.setShouldMaximizeConcurrentCompilation(false);
+        }
+
+        // OnBurst stays false for < 4 concurrent compilations and latches true at 4.
+        let burst_instance = make_instance(wgt::MetalConcurrentCompilation::OnBurst);
+        let burst_adapters = unsafe { burst_instance.enumerate_adapters(None) };
+        let shared = &burst_adapters[0].adapter.shared;
+        {
+            let _g1 = shared.begin_compilation();
+            let _g2 = shared.begin_compilation();
+            let _g3 = shared.begin_compilation();
+            #[cfg(target_os = "macos")]
+            assert!(!shared
+                .concurrent_compilation_latched
+                .load(core::sync::atomic::Ordering::Acquire));
+            let _g4 = shared.begin_compilation();
+            #[cfg(target_os = "macos")]
+            if objc2::available!(macos = 13.3) {
+                assert!(shared
+                    .concurrent_compilation_latched
+                    .load(core::sync::atomic::Ordering::Acquire));
+                assert!(shared.device.shouldMaximizeConcurrentCompilation());
+            }
+        }
+
+        // Reset before testing Enabled.
+        #[cfg(target_os = "macos")]
+        if objc2::available!(macos = 13.3)
+            && super::is_valid_objc_call(
+                raw_dev,
+                objc2::sel!(setShouldMaximizeConcurrentCompilation:),
+            )
+        {
+            raw_dev.setShouldMaximizeConcurrentCompilation(false);
+        }
+
+        let enabled_instance = make_instance(wgt::MetalConcurrentCompilation::Enabled);
+        let enabled_adapters = unsafe { enabled_instance.enumerate_adapters(None) };
+        let _open = unsafe {
+            enabled_adapters[0].adapter.open(
+                enabled_adapters[0].features,
+                &enabled_adapters[0].capabilities.limits,
+                &wgt::MemoryHints::Performance,
+            )
+        }
+        .unwrap();
+        #[cfg(target_os = "macos")]
+        if objc2::available!(macos = 13.3) {
+            assert!(enabled_adapters[0]
+                .adapter
+                .raw_device()
+                .shouldMaximizeConcurrentCompilation());
+            raw_dev.setShouldMaximizeConcurrentCompilation(false);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = raw_dev;
     }
 }
