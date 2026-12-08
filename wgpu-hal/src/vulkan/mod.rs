@@ -611,6 +611,14 @@ bitflags::bitflags!(
         /// [`Fence`]: super::Fence
         /// [`FencePool`]: super::FencePool
         const DISABLE_TIMELINE_SEMAPHORES = 1 << 4;
+        /// Give `Rg8Unorm` textures their own memory allocation.
+        ///
+        /// Qualcomm's proprietary driver, seen on an Adreno 740, sometimes samples
+        /// wrong values from an `R8G8_UNORM` image that is suballocated from a
+        /// memory block that other resources used before, even after the image's
+        /// contents are written. The same images sample correctly when they have a
+        /// dedicated allocation.
+        const DEDICATED_RG8_IMAGES = 1 << 5;
     }
 );
 
