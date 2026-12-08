@@ -3962,7 +3962,16 @@ impl BlockContext<'_> {
                     let id = self.gen_id();
                     self.temp_list.clear();
                     for &argument in arguments {
-                        self.temp_list.push(self.cached[argument]);
+                        let copy_id = match self.ir_function.expressions[argument] {
+                            crate::Expression::FunctionArgument(index) => self
+                                .function
+                                .parameters
+                                .get(index as usize)
+                                .and_then(|parameter| parameter.copy_id),
+                            _ => None,
+                        };
+                        self.temp_list
+                            .push(copy_id.unwrap_or(self.cached[argument]));
                     }
 
                     let type_id = match result {

@@ -3111,6 +3111,13 @@ impl super::Adapter {
                 self.phd_capabilities.properties.vendor_id != crate::auxil::db::qualcomm::VENDOR,
             );
             flags.set(
+                spv::WriterFlags::COPY_MATRIX_PARAMETERS,
+                // Adreno device IDs hold the GPU generation in the top byte.
+                self.phd_capabilities
+                    .is_driver(vk::DriverId::QUALCOMM_PROPRIETARY)
+                    && self.phd_capabilities.properties.device_id >> 24 == 5,
+            );
+            flags.set(
                 spv::WriterFlags::FORCE_POINT_SIZE,
                 //Note: we could technically disable this when we are compiling separate entry points,
                 // and we know exactly that the primitive topology is not `PointList`.
