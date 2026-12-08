@@ -2,6 +2,8 @@
 //!
 //! There are also some validation tests in [`wgsl_errors`](super::wgsl_errors).
 
+use alloc::borrow::Cow;
+
 use naga::{
     ir::{self, Expression, Function, Module, Scalar},
     valid::{self, Capabilities, ModuleInfo, ValidationFlags},
@@ -822,17 +824,16 @@ fn no_flat_first_in_glsl() {
     };
     let mut glsl_writer = naga::back::glsl::Writer::new(
         String::new(),
-        &module,
-        &module_info,
         &options,
         &pipeline_options,
         Default::default(),
-    )
-    .unwrap();
+    );
 
-    let err = glsl_writer.write().expect_err(&format!(
-        "`{interpolate_attr}` should fail backend validation"
-    ));
+    let err = glsl_writer
+        .write(Cow::Borrowed(&module), &module_info)
+        .expect_err(&format!(
+            "`{interpolate_attr}` should fail backend validation"
+        ));
 
     assert!(matches!(
         err,
@@ -868,12 +869,11 @@ fn no_linear_interpolation_in_glsl_es() {
     };
     let err = naga::back::glsl::Writer::new(
         String::new(),
-        &module,
-        &module_info,
         &options,
         &pipeline_options,
         Default::default(),
     )
+    .write(Cow::Borrowed(&module), &module_info)
     .err()
     .unwrap_or_else(|| {
         panic!("`{interpolate_attr}` should fail backend validation on GLSL ES");
@@ -2280,7 +2280,7 @@ fn write_spv_with_entry_point_name_len(name_len: usize) -> Vec<u32> {
         .validate(&module)
         .unwrap();
 
-    naga::back::spv::write_vec(&module, &info, &Default::default(), None).unwrap()
+    naga::back::spv::write_vec(Cow::Borrowed(&module), &info, &Default::default(), None).unwrap()
 }
 
 /// Ensure we behave when entry-point name is at its limit.

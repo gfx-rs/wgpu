@@ -1,4 +1,5 @@
 use alloc::{
+    borrow::Cow,
     format,
     string::{String, ToString},
     vec::Vec,
@@ -339,11 +340,28 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
 
     pub fn write(
         &mut self,
-        module: &Module,
+        module: Cow<'_, Module>,
         module_info: &valid::ModuleInfo,
         fragment_entry_point: Option<&FragmentEntryPoint<'_>>,
     ) -> Result<super::ReflectionInfo, Error> {
+        let (module, module_info) = back::passes::run(
+            module,
+            module_info,
+            &back::passes::Passes {
+                inline: crate::inline::InlineStrategy::OnlyNeeded(
+                    crate::inline::InlineTarget::Hlsl,
+                ),
+                ..self.options.passes.into()
+            },
+        )?;
+        let (module, module_info) = (&*module, &*module_info);
         self.reset(module);
+
+        if let Some(name) =
+            crate::inline::find_needs_inline(module, crate::inline::InlineTarget::Hlsl)
+        {
+            return Err(Error::NeedsInline(name));
+        }
 
         if module.uses_mesh_shaders() && self.options.shader_model < ShaderModel::V6_5 {
             return Err(Error::ShaderModelTooLow(

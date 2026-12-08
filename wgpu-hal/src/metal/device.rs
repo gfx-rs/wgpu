@@ -1,4 +1,8 @@
-use alloc::{borrow::ToOwned as _, sync::Arc, vec::Vec};
+use alloc::{
+    borrow::{Cow, ToOwned as _},
+    sync::Arc,
+    vec::Vec,
+};
 use core::{mem::align_of, ptr::NonNull, sync::atomic};
 
 use bytemuck::TransparentWrapper;
@@ -232,6 +236,7 @@ impl super::Device {
                     },
                     inline_samplers: Default::default(),
                     spirv_cross_compatibility: false,
+                    passes: Default::default(),
                     fake_missing_bindings: false,
                     per_entry_point_map: naga::back::msl::EntryPointResourceMap::from([(
                         stage.entry_point.to_owned(),
@@ -279,7 +284,7 @@ impl super::Device {
                 };
 
                 let (source, info) = naga::back::msl::write_string(
-                    &module,
+                    Cow::Borrowed(&module),
                     &module_info,
                     &options,
                     &pipeline_options,
