@@ -25,20 +25,15 @@ layout(location = 1) in vec2 _p2vs_location1;
 layout(location = 0) in vec2 _p2vs_location0;
 layout(location = 0) smooth out vec2 _vs2fs_location0;
 
-void main_1() {
-    vec2 _e6 = a_uv_1;
-    v_uv = _e6;
-    vec2 _e7 = a_pos_1;
-    unnamed.gen_gl_Position = vec4(_e7.x, _e7.y, 0.0, 1.0);
-    return;
-}
-
 void main() {
     vec2 a_uv = _p2vs_location1;
     vec2 a_pos = _p2vs_location0;
     a_uv_1 = a_uv;
     a_pos_1 = a_pos;
-    main_1();
+    vec2 _e16 = a_uv_1;
+    v_uv = _e16;
+    vec2 _e17 = a_pos_1;
+    unnamed.gen_gl_Position = vec4(_e17.x, _e17.y, 0.0, 1.0);
     vec2 _e7 = v_uv;
     vec4 _e8 = unnamed.gen_gl_Position;
     VertexOutput _tmp_return = VertexOutput(_e7, _e8);

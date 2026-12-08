@@ -6,106 +6,128 @@ precision highp int;
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
 
-void control_flow() {
+void main() {
     int pos = 0;
-    memoryBarrierBuffer();
-    barrier();
-    memoryBarrierShared();
-    barrier();
-    memoryBarrierImage();
-    barrier();
+    bool local = false;
+    int i = 0;
+    bool local_1 = false;
+    bool local_2 = false;
+    int x = 0;
+    int x_1 = 0;
+    int y = 0;
+    int z = 0;
+    int x_2 = 0;
+    int y_1 = 0;
+    int z_1 = 0;
+    int w = 0;
+    int pos_1 = 0;
     do {
-        pos = 1;
+        pos = 0;
+        local = false;
+        memoryBarrierBuffer();
+        barrier();
+        memoryBarrierShared();
+        barrier();
+        memoryBarrierImage();
+        barrier();
+        do {
+            pos = 1;
+        } while(false);
+        int _e12 = pos;
+        switch(_e12) {
+            case 1: {
+                pos = 0;
+                break;
+            }
+            case 2: {
+                pos = 1;
+                break;
+            }
+            case 3:
+            case 4: {
+                pos = 2;
+                break;
+            }
+            case 5: {
+                pos = 3;
+                break;
+            }
+            default:
+            case 6: {
+                pos = 4;
+                break;
+            }
+        }
+        switch(0u) {
+            case 0u: {
+                break;
+            }
+            default: {
+                break;
+            }
+        }
+        int _e19 = pos;
+        switch(_e19) {
+            case 1: {
+                pos = 0;
+                break;
+            }
+            case 2: {
+                pos = 1;
+                break;
+            }
+            case 3: {
+                pos = 2;
+                break;
+            }
+            case 4: {
+                break;
+            }
+            default: {
+                pos = 3;
+                break;
+            }
+        }
+        int _e24 = pos;
+        switch(_e24) {
+            case 1: {
+                pos = 0;
+                local = true;
+                break;
+            }
+            case 2: {
+                pos = 1;
+                local = true;
+                break;
+            }
+            case 3:
+            case 4: {
+                pos = 2;
+                local = true;
+                break;
+            }
+            case 5:
+            case 6: {
+                pos = 3;
+                local = true;
+                break;
+            }
+            default: {
+                pos = 4;
+                local = true;
+                break;
+            }
+        }
+        bool _e35 = local;
+        if (_e35) {
+            break;
+        }
     } while(false);
-    int _e3 = pos;
-    switch(_e3) {
-        case 1: {
-            pos = 0;
-            break;
-        }
-        case 2: {
-            pos = 1;
-            break;
-        }
-        case 3:
-        case 4: {
-            pos = 2;
-            break;
-        }
-        case 5: {
-            pos = 3;
-            break;
-        }
-        default:
-        case 6: {
-            pos = 4;
-            break;
-        }
-    }
-    switch(0u) {
-        case 0u: {
-            break;
-        }
-        default: {
-            break;
-        }
-    }
-    int _e10 = pos;
-    switch(_e10) {
-        case 1: {
-            pos = 0;
-            break;
-        }
-        case 2: {
-            pos = 1;
-            break;
-        }
-        case 3: {
-            pos = 2;
-            break;
-        }
-        case 4: {
-            break;
-        }
-        default: {
-            pos = 3;
-            break;
-        }
-    }
-    int _e15 = pos;
-    switch(_e15) {
-        case 1: {
-            pos = 0;
-            return;
-        }
-        case 2: {
-            pos = 1;
-            return;
-        }
-        case 3:
-        case 4: {
-            pos = 2;
-            return;
-        }
-        case 5:
-        case 6: {
-            pos = 3;
-            return;
-        }
-        default: {
-            pos = 4;
-            return;
-        }
-    }
-}
-
-void switch_default_break(int i) {
+    i = 1;
+    int _e38 = i;
     do {
         break;
     } while(false);
-}
-
-void switch_case_break() {
     switch(0) {
         case 0: {
             break;
@@ -114,54 +136,68 @@ void switch_case_break() {
             break;
         }
     }
-    return;
-}
-
-void switch_selector_type_conversion() {
-    switch(0u) {
-        case 0u: {
+    do {
+        local_1 = false;
+        switch(0u) {
+            case 0u: {
+                break;
+            }
+            default: {
+                break;
+            }
+        }
+        switch(0u) {
+            case 0u: {
+                local_1 = true;
+                break;
+            }
+            default: {
+                local_1 = true;
+                break;
+            }
+        }
+        bool _e45 = local_1;
+        if (_e45) {
             break;
         }
-        default: {
+    } while(false);
+    do {
+        local_2 = false;
+        switch(0) {
+            case 0: {
+                local_2 = true;
+                break;
+            }
+            case 1: {
+                local_2 = true;
+                break;
+            }
+            case 2: {
+                local_2 = true;
+                break;
+            }
+            case 3: {
+                local_2 = true;
+                break;
+            }
+            case 4: {
+                local_2 = true;
+                break;
+            }
+            default: {
+                local_2 = true;
+                break;
+            }
+        }
+        bool _e51 = local_2;
+        if (_e51) {
             break;
         }
-    }
-    switch(0u) {
-        case 0u: {
-            return;
-        }
-        default: {
-            return;
-        }
-    }
-}
-
-void switch_const_expr_case_selectors() {
-    switch(0) {
-        case 0: {
-            return;
-        }
-        case 1: {
-            return;
-        }
-        case 2: {
-            return;
-        }
-        case 3: {
-            return;
-        }
-        case 4: {
-            return;
-        }
-        default: {
-            return;
-        }
-    }
-}
-
-void loop_switch_continue(int x) {
+    } while(false);
+    x = 1;
+    int _e54 = x;
     while(true) {
-        switch(x) {
+        switch(_e54) {
             case 1: {
                 continue;
             }
@@ -170,23 +206,25 @@ void loop_switch_continue(int x) {
             }
         }
     }
-    return;
-}
-
-void loop_switch_continue_nesting(int x_1, int y, int z) {
+    x_1 = 1;
+    int _e56 = x_1;
+    y = 2;
+    int _e58 = y;
+    z = 3;
+    int _e60 = z;
     while(true) {
-        switch(x_1) {
+        switch(_e56) {
             case 1: {
                 continue;
             }
             case 2: {
-                switch(y) {
+                switch(_e58) {
                     case 1: {
                         continue;
                     }
                     default: {
                         while(true) {
-                            switch(z) {
+                            switch(_e60) {
                                 case 1: {
                                     continue;
                                 }
@@ -228,13 +266,16 @@ void loop_switch_continue_nesting(int x_1, int y, int z) {
             continue;
         }
     }
-    return;
-}
-
-void loop_switch_omit_continue_variable_checks(int x_2, int y_1, int z_1, int w) {
-    int pos_1 = 0;
+    x_2 = 1;
+    int _e62 = x_2;
+    y_1 = 2;
+    int _e64 = y_1;
+    z_1 = 3;
+    int _e66 = z_1;
+    w = 4;
+    pos_1 = 0;
     while(true) {
-        switch(x_2) {
+        switch(_e62) {
             case 1: {
                 pos_1 = 1;
                 break;
@@ -245,17 +286,17 @@ void loop_switch_omit_continue_variable_checks(int x_2, int y_1, int z_1, int w)
         }
     }
     while(true) {
-        switch(x_2) {
+        switch(_e62) {
             case 1: {
                 break;
             }
             case 2: {
-                switch(y_1) {
+                switch(_e64) {
                     case 1: {
                         continue;
                     }
                     default: {
-                        switch(z_1) {
+                        switch(_e66) {
                             case 1: {
                                 pos_1 = 2;
                                 break;
@@ -274,18 +315,6 @@ void loop_switch_omit_continue_variable_checks(int x_2, int y_1, int z_1, int w)
             }
         }
     }
-    return;
-}
-
-void main() {
-    control_flow();
-    switch_default_break(1);
-    switch_case_break();
-    switch_selector_type_conversion();
-    switch_const_expr_case_selectors();
-    loop_switch_continue(1);
-    loop_switch_continue_nesting(1, 2, 3);
-    loop_switch_omit_continue_variable_checks(1, 2, 3, 4);
     return;
 }
 

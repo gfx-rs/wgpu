@@ -1,16 +1,16 @@
 ; SPIR-V
 ; Version: 1.4
 ; Generator: rspirv
-; Bound: 400
+; Bound: 405
 OpCapability Shader
 OpCapability RayQueryKHR
 OpExtension "SPV_KHR_ray_query"
 %1 = OpExtInstImport "GLSL.std.450"
 OpMemoryModel Logical GLSL450
-OpEntryPoint GLCompute %246 "main" %15 %17
-OpEntryPoint GLCompute %266 "main_candidate" %15
-OpExecutionMode %246 LocalSize 1 1 1
-OpExecutionMode %266 LocalSize 1 1 1
+OpEntryPoint GLCompute %22 "main" %16 %18
+OpEntryPoint GLCompute %271 "main_candidate" %16
+OpExecutionMode %22 LocalSize 1 1 1
+OpExecutionMode %271 LocalSize 1 1 1
 OpMemberDecorate %10 0 Offset 0
 OpMemberDecorate %10 1 Offset 4
 OpMemberDecorate %10 2 Offset 8
@@ -34,12 +34,12 @@ OpMemberDecorate %12 4 Offset 16
 OpMemberDecorate %12 5 Offset 32
 OpMemberDecorate %13 0 Offset 0
 OpMemberDecorate %13 1 Offset 16
-OpDecorate %15 DescriptorSet 0
-OpDecorate %15 Binding 0
-OpDecorate %17 DescriptorSet 0
-OpDecorate %17 Binding 1
-OpDecorate %18 Block
-OpMemberDecorate %18 0 Offset 0
+OpDecorate %16 DescriptorSet 0
+OpDecorate %16 Binding 0
+OpDecorate %18 DescriptorSet 0
+OpDecorate %18 Binding 1
+OpDecorate %19 Block
+OpMemberDecorate %19 0 Offset 0
 %2 = OpTypeVoid
 %3 = OpTypeFloat 32
 %4 = OpTypeVector %3 3
@@ -53,514 +53,521 @@ OpMemberDecorate %18 0 Offset 0
 %12 = OpTypeStruct %6 %6 %3 %3 %4 %4
 %13 = OpTypeStruct %6 %4
 %14 = OpTypeVector %3 4
-%16 = OpTypePointer UniformConstant %5
-%15 = OpVariable  %16  UniformConstant
-%18 = OpTypeStruct %13
-%19 = OpTypePointer StorageBuffer %18
-%17 = OpVariable  %19  StorageBuffer
-%26 = OpTypeFunction %10 %4 %4 %16
-%27 = OpConstant  %6  4
-%28 = OpConstant  %6  255
-%29 = OpConstant  %3  0.1
-%30 = OpConstant  %3  100
-%32 = OpTypePointer Function %11
-%33 = OpTypePointer Function %6
-%35 = OpConstant  %6  0
-%36 = OpTypePointer Function %3
-%38 = OpConstant  %3  0
-%41 = OpTypeFunction %2 %32 %5 %12 %33 %36
-%49 = OpTypeVector %8 3
-%70 = OpConstant  %6  256
-%73 = OpConstant  %6  512
-%78 = OpConstant  %6  16
-%81 = OpConstant  %6  32
-%90 = OpConstant  %6  1
-%93 = OpConstant  %6  2
-%96 = OpConstant  %6  64
-%99 = OpConstant  %6  128
-%128 = OpTypeVector %6 2
-%129 = OpTypePointer Function %128
-%130 = OpTypeVector %8 2
-%131 = OpConstantComposite  %128  %35 %35
-%132 = OpConstant  %6  4294967295
-%133 = OpConstantComposite  %128  %132 %132
-%146 = OpTypePointer Function %8
-%147 = OpTypeFunction %8 %32 %33
-%153 = OpConstantFalse  %8
-%164 = OpConstant  %6  6
-%172 = OpTypePointer Function %10
-%173 = OpTypePointer Function %9
-%174 = OpTypePointer Function %7
-%175 = OpTypeFunction %10 %32 %33
-%180 = OpConstantNull  %10
-%203 = OpConstant  %6  3
-%206 = OpConstant  %6  5
-%209 = OpConstant  %6  9
-%211 = OpConstant  %6  10
-%220 = OpConstant  %6  7
-%222 = OpConstant  %6  8
-%230 = OpTypeFunction %4 %4 %10
-%231 = OpConstant  %3  1
-%232 = OpConstant  %3  2.4
-%247 = OpTypeFunction %2
-%249 = OpTypePointer StorageBuffer %13
-%251 = OpConstantComposite  %4  %38 %38 %38
-%252 = OpConstantComposite  %4  %38 %231 %38
-%255 = OpTypePointer StorageBuffer %6
-%260 = OpTypePointer StorageBuffer %4
-%268 = OpConstantComposite  %12  %27 %28 %29 %30 %251 %252
-%269 = OpConstant  %3  10
-%326 = OpTypeFunction %2 %32 %33 %3 %36
-%367 = OpTypeFunction %2 %32 %33
-%42 = OpFunction  %2  None %41
-%43 = OpFunctionParameter  %32
-%44 = OpFunctionParameter  %5
-%45 = OpFunctionParameter  %12
-%46 = OpFunctionParameter  %33
-%47 = OpFunctionParameter  %36
-%48 = OpLabel
-%50 = OpCompositeExtract  %6  %45 0
-%51 = OpCompositeExtract  %6  %45 1
-%52 = OpCompositeExtract  %3  %45 2
-%53 = OpCompositeExtract  %3  %45 3
-%54 = OpCompositeExtract  %4  %45 4
-%55 = OpCompositeExtract  %4  %45 5
-%56 = OpFOrdLessThanEqual  %8  %52 %53
-%57 = OpFOrdGreaterThanEqual  %8  %52 %38
-%58 = OpIsInf  %49  %54
-%59 = OpAny  %8  %58
-%60 = OpIsNan  %49  %54
-%61 = OpAny  %8  %60
-%62 = OpLogicalOr  %8  %61 %59
-%63 = OpLogicalNot  %8  %62
-%64 = OpIsInf  %49  %55
-%65 = OpAny  %8  %64
-%66 = OpIsNan  %49  %55
-%67 = OpAny  %8  %66
-%68 = OpLogicalOr  %8  %67 %65
-%69 = OpLogicalNot  %8  %68
-%71 = OpBitwiseAnd  %6  %50 %70
-%72 = OpINotEqual  %8  %71 %35
-%74 = OpBitwiseAnd  %6  %50 %73
-%75 = OpINotEqual  %8  %74 %35
-%76 = OpLogicalAnd  %8  %75 %72
-%77 = OpLogicalNot  %8  %76
-%79 = OpBitwiseAnd  %6  %50 %78
-%80 = OpINotEqual  %8  %79 %35
-%82 = OpBitwiseAnd  %6  %50 %81
-%83 = OpINotEqual  %8  %82 %35
-%84 = OpLogicalAnd  %8  %83 %72
-%85 = OpLogicalAnd  %8  %83 %80
-%86 = OpLogicalAnd  %8  %80 %72
-%87 = OpLogicalOr  %8  %86 %84
+%15 = OpTypeVector %6 2
+%17 = OpTypePointer UniformConstant %5
+%16 = OpVariable  %17  UniformConstant
+%19 = OpTypeStruct %13
+%20 = OpTypePointer StorageBuffer %19
+%18 = OpVariable  %20  StorageBuffer
+%23 = OpTypeFunction %2
+%25 = OpTypePointer StorageBuffer %13
+%26 = OpConstant  %6  0
+%28 = OpConstant  %3  0
+%29 = OpConstantComposite  %4  %28 %28 %28
+%30 = OpConstant  %3  1
+%31 = OpConstantComposite  %4  %28 %30 %28
+%32 = OpConstant  %6  4
+%33 = OpConstant  %6  255
+%34 = OpConstant  %3  0.1
+%35 = OpConstant  %3  100
+%36 = OpConstant  %6  1
+%37 = OpConstantComposite  %15  %26 %26
+%38 = OpConstant  %3  2.4
+%39 = OpConstant  %6  4294967295
+%40 = OpConstantComposite  %15  %39 %39
+%42 = OpTypePointer Function %4
+%43 = OpConstantNull  %4
+%45 = OpConstantNull  %4
+%47 = OpTypePointer Function %11
+%48 = OpTypePointer Function %6
+%50 = OpTypePointer Function %3
+%53 = OpTypePointer Function %10
+%54 = OpConstantNull  %10
+%56 = OpConstantNull  %4
+%58 = OpConstantNull  %10
+%60 = OpConstantNull  %4
+%62 = OpTypePointer Function %15
+%67 = OpTypeFunction %2 %47 %5 %12 %48 %50
+%75 = OpTypeVector %8 3
+%96 = OpConstant  %6  256
+%99 = OpConstant  %6  512
+%104 = OpConstant  %6  16
+%107 = OpConstant  %6  32
+%118 = OpConstant  %6  2
+%121 = OpConstant  %6  64
+%124 = OpConstant  %6  128
+%161 = OpTypeVector %8 2
+%167 = OpTypePointer Function %8
+%168 = OpTypeFunction %8 %47 %48
+%174 = OpConstantFalse  %8
+%185 = OpConstant  %6  6
+%193 = OpTypePointer Function %9
+%194 = OpTypePointer Function %7
+%195 = OpTypeFunction %10 %47 %48
+%200 = OpConstantNull  %10
+%223 = OpConstant  %6  3
+%226 = OpConstant  %6  5
+%229 = OpConstant  %6  9
+%231 = OpConstant  %6  10
+%240 = OpConstant  %6  7
+%242 = OpConstant  %6  8
+%247 = OpTypePointer StorageBuffer %6
+%252 = OpTypePointer StorageBuffer %4
+%273 = OpConstantComposite  %12  %32 %33 %34 %35 %29 %31
+%274 = OpConstant  %3  10
+%331 = OpTypeFunction %2 %47 %48 %3 %50
+%372 = OpTypeFunction %2 %47 %48
+%68 = OpFunction  %2  None %67
+%69 = OpFunctionParameter  %47
+%70 = OpFunctionParameter  %5
+%71 = OpFunctionParameter  %12
+%72 = OpFunctionParameter  %48
+%73 = OpFunctionParameter  %50
+%74 = OpLabel
+%76 = OpCompositeExtract  %6  %71 0
+%77 = OpCompositeExtract  %6  %71 1
+%78 = OpCompositeExtract  %3  %71 2
+%79 = OpCompositeExtract  %3  %71 3
+%80 = OpCompositeExtract  %4  %71 4
+%81 = OpCompositeExtract  %4  %71 5
+%82 = OpFOrdLessThanEqual  %8  %78 %79
+%83 = OpFOrdGreaterThanEqual  %8  %78 %28
+%84 = OpIsInf  %75  %80
+%85 = OpAny  %8  %84
+%86 = OpIsNan  %75  %80
+%87 = OpAny  %8  %86
 %88 = OpLogicalOr  %8  %87 %85
 %89 = OpLogicalNot  %8  %88
-%91 = OpBitwiseAnd  %6  %50 %90
-%92 = OpINotEqual  %8  %91 %35
-%94 = OpBitwiseAnd  %6  %50 %93
-%95 = OpINotEqual  %8  %94 %35
-%97 = OpBitwiseAnd  %6  %50 %96
-%98 = OpINotEqual  %8  %97 %35
-%100 = OpBitwiseAnd  %6  %50 %99
-%101 = OpINotEqual  %8  %100 %35
-%102 = OpLogicalAnd  %8  %101 %92
-%103 = OpLogicalAnd  %8  %101 %95
-%104 = OpLogicalAnd  %8  %101 %98
-%105 = OpLogicalAnd  %8  %98 %92
-%106 = OpLogicalAnd  %8  %98 %95
-%107 = OpLogicalAnd  %8  %95 %92
-%108 = OpLogicalOr  %8  %107 %102
-%109 = OpLogicalOr  %8  %108 %103
-%110 = OpLogicalOr  %8  %109 %104
-%111 = OpLogicalOr  %8  %110 %105
-%112 = OpLogicalOr  %8  %111 %106
-%113 = OpLogicalNot  %8  %112
-%114 = OpLogicalAnd  %8  %113 %56
-%115 = OpLogicalAnd  %8  %114 %57
-%116 = OpLogicalAnd  %8  %115 %63
-%117 = OpLogicalAnd  %8  %116 %69
-%118 = OpLogicalAnd  %8  %117 %77
-%119 = OpLogicalAnd  %8  %118 %89
-OpStore %47 %53
-OpSelectionMerge %120 None
-OpBranchConditional %119 %122 %121
-%122 = OpLabel
-OpRayQueryInitializeKHR %43 %44 %50 %51 %54 %52 %55 %53
-OpStore %46 %90
-OpBranch %120
-%121 = OpLabel
-OpBranch %120
-%120 = OpLabel
+%90 = OpIsInf  %75  %81
+%91 = OpAny  %8  %90
+%92 = OpIsNan  %75  %81
+%93 = OpAny  %8  %92
+%94 = OpLogicalOr  %8  %93 %91
+%95 = OpLogicalNot  %8  %94
+%97 = OpBitwiseAnd  %6  %76 %96
+%98 = OpINotEqual  %8  %97 %26
+%100 = OpBitwiseAnd  %6  %76 %99
+%101 = OpINotEqual  %8  %100 %26
+%102 = OpLogicalAnd  %8  %101 %98
+%103 = OpLogicalNot  %8  %102
+%105 = OpBitwiseAnd  %6  %76 %104
+%106 = OpINotEqual  %8  %105 %26
+%108 = OpBitwiseAnd  %6  %76 %107
+%109 = OpINotEqual  %8  %108 %26
+%110 = OpLogicalAnd  %8  %109 %98
+%111 = OpLogicalAnd  %8  %109 %106
+%112 = OpLogicalAnd  %8  %106 %98
+%113 = OpLogicalOr  %8  %112 %110
+%114 = OpLogicalOr  %8  %113 %111
+%115 = OpLogicalNot  %8  %114
+%116 = OpBitwiseAnd  %6  %76 %36
+%117 = OpINotEqual  %8  %116 %26
+%119 = OpBitwiseAnd  %6  %76 %118
+%120 = OpINotEqual  %8  %119 %26
+%122 = OpBitwiseAnd  %6  %76 %121
+%123 = OpINotEqual  %8  %122 %26
+%125 = OpBitwiseAnd  %6  %76 %124
+%126 = OpINotEqual  %8  %125 %26
+%127 = OpLogicalAnd  %8  %126 %117
+%128 = OpLogicalAnd  %8  %126 %120
+%129 = OpLogicalAnd  %8  %126 %123
+%130 = OpLogicalAnd  %8  %123 %117
+%131 = OpLogicalAnd  %8  %123 %120
+%132 = OpLogicalAnd  %8  %120 %117
+%133 = OpLogicalOr  %8  %132 %127
+%134 = OpLogicalOr  %8  %133 %128
+%135 = OpLogicalOr  %8  %134 %129
+%136 = OpLogicalOr  %8  %135 %130
+%137 = OpLogicalOr  %8  %136 %131
+%138 = OpLogicalNot  %8  %137
+%139 = OpLogicalAnd  %8  %138 %82
+%140 = OpLogicalAnd  %8  %139 %83
+%141 = OpLogicalAnd  %8  %140 %89
+%142 = OpLogicalAnd  %8  %141 %95
+%143 = OpLogicalAnd  %8  %142 %103
+%144 = OpLogicalAnd  %8  %143 %115
+OpStore %73 %79
+OpSelectionMerge %145 None
+OpBranchConditional %144 %147 %146
+%147 = OpLabel
+OpRayQueryInitializeKHR %69 %70 %76 %77 %80 %78 %81 %79
+OpStore %72 %36
+OpBranch %145
+%146 = OpLabel
+OpBranch %145
+%145 = OpLabel
 OpReturn
 OpFunctionEnd
-%148 = OpFunction  %8  None %147
-%149 = OpFunctionParameter  %32
-%150 = OpFunctionParameter  %33
-%151 = OpLabel
-%152 = OpVariable  %146  Function %153
-%154 = OpLoad  %6  %150
-%157 = OpBitwiseAnd  %6  %154 %90
-%158 = OpINotEqual  %8  %157 %35
-%159 = OpBitwiseAnd  %6  %154 %27
-%160 = OpINotEqual  %8  %159 %35
-%161 = OpLogicalNot  %8  %160
-%162 = OpLogicalAnd  %8  %161 %158
-OpSelectionMerge %155 None
-OpBranchConditional %162 %156 %155
-%156 = OpLabel
-%163 = OpRayQueryProceedKHR  %8  %149
-OpStore %152 %163
-%165 = OpSelect  %6  %163 %93 %164
-%166 = OpBitwiseOr  %6  %154 %165
-OpStore %150 %166
-OpBranch %155
-%155 = OpLabel
-%167 = OpLoad  %8  %152
-OpReturnValue %167
+%169 = OpFunction  %8  None %168
+%170 = OpFunctionParameter  %47
+%171 = OpFunctionParameter  %48
+%172 = OpLabel
+%173 = OpVariable  %167  Function %174
+%175 = OpLoad  %6  %171
+%178 = OpBitwiseAnd  %6  %175 %36
+%179 = OpINotEqual  %8  %178 %26
+%180 = OpBitwiseAnd  %6  %175 %32
+%181 = OpINotEqual  %8  %180 %26
+%182 = OpLogicalNot  %8  %181
+%183 = OpLogicalAnd  %8  %182 %179
+OpSelectionMerge %176 None
+OpBranchConditional %183 %177 %176
+%177 = OpLabel
+%184 = OpRayQueryProceedKHR  %8  %170
+OpStore %173 %184
+%186 = OpSelect  %6  %184 %118 %185
+%187 = OpBitwiseOr  %6  %175 %186
+OpStore %171 %187
+OpBranch %176
+%176 = OpLabel
+%188 = OpLoad  %8  %173
+OpReturnValue %188
 OpFunctionEnd
-%176 = OpFunction  %10  None %175
-%177 = OpFunctionParameter  %32
-%178 = OpFunctionParameter  %33
-%179 = OpLabel
-%181 = OpVariable  %172  Function %180
-%182 = OpLoad  %6  %178
-%183 = OpBitwiseAnd  %6  %182 %93
-%184 = OpINotEqual  %8  %183 %35
-%185 = OpBitwiseAnd  %6  %182 %27
-%186 = OpINotEqual  %8  %185 %35
-%187 = OpLogicalAnd  %8  %186 %184
-OpSelectionMerge %189 None
-OpBranchConditional %187 %188 %189
-%188 = OpLabel
-%190 = OpRayQueryGetIntersectionTypeKHR  %6  %177 %90
-%191 = OpAccessChain  %33  %181 %35
-OpStore %191 %190
-%192 = OpINotEqual  %8  %190 %35
-OpSelectionMerge %194 None
-OpBranchConditional %192 %193 %194
-%193 = OpLabel
-%195 = OpRayQueryGetIntersectionInstanceCustomIndexKHR  %6  %177 %90
-%196 = OpRayQueryGetIntersectionInstanceIdKHR  %6  %177 %90
-%197 = OpRayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetKHR  %6  %177 %90
-%198 = OpRayQueryGetIntersectionGeometryIndexKHR  %6  %177 %90
-%199 = OpRayQueryGetIntersectionPrimitiveIndexKHR  %6  %177 %90
-%200 = OpRayQueryGetIntersectionObjectToWorldKHR  %9  %177 %90
-%201 = OpRayQueryGetIntersectionWorldToObjectKHR  %9  %177 %90
-%202 = OpAccessChain  %33  %181 %93
-OpStore %202 %195
-%204 = OpAccessChain  %33  %181 %203
-OpStore %204 %196
-%205 = OpAccessChain  %33  %181 %27
-OpStore %205 %197
-%207 = OpAccessChain  %33  %181 %206
-OpStore %207 %198
-%208 = OpAccessChain  %33  %181 %164
-OpStore %208 %199
-%210 = OpAccessChain  %173  %181 %209
-OpStore %210 %200
-%212 = OpAccessChain  %173  %181 %211
-OpStore %212 %201
-%213 = OpIEqual  %8  %190 %90
-%216 = OpRayQueryGetIntersectionTKHR  %3  %177 %90
-%217 = OpAccessChain  %36  %181 %90
-OpStore %217 %216
-OpSelectionMerge %215 None
-OpBranchConditional %213 %214 %215
+%196 = OpFunction  %10  None %195
+%197 = OpFunctionParameter  %47
+%198 = OpFunctionParameter  %48
+%199 = OpLabel
+%201 = OpVariable  %53  Function %200
+%202 = OpLoad  %6  %198
+%203 = OpBitwiseAnd  %6  %202 %118
+%204 = OpINotEqual  %8  %203 %26
+%205 = OpBitwiseAnd  %6  %202 %32
+%206 = OpINotEqual  %8  %205 %26
+%207 = OpLogicalAnd  %8  %206 %204
+OpSelectionMerge %209 None
+OpBranchConditional %207 %208 %209
+%208 = OpLabel
+%210 = OpRayQueryGetIntersectionTypeKHR  %6  %197 %36
+%211 = OpAccessChain  %48  %201 %26
+OpStore %211 %210
+%212 = OpINotEqual  %8  %210 %26
+OpSelectionMerge %214 None
+OpBranchConditional %212 %213 %214
+%213 = OpLabel
+%215 = OpRayQueryGetIntersectionInstanceCustomIndexKHR  %6  %197 %36
+%216 = OpRayQueryGetIntersectionInstanceIdKHR  %6  %197 %36
+%217 = OpRayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetKHR  %6  %197 %36
+%218 = OpRayQueryGetIntersectionGeometryIndexKHR  %6  %197 %36
+%219 = OpRayQueryGetIntersectionPrimitiveIndexKHR  %6  %197 %36
+%220 = OpRayQueryGetIntersectionObjectToWorldKHR  %9  %197 %36
+%221 = OpRayQueryGetIntersectionWorldToObjectKHR  %9  %197 %36
+%222 = OpAccessChain  %48  %201 %118
+OpStore %222 %215
+%224 = OpAccessChain  %48  %201 %223
+OpStore %224 %216
+%225 = OpAccessChain  %48  %201 %32
+OpStore %225 %217
+%227 = OpAccessChain  %48  %201 %226
+OpStore %227 %218
+%228 = OpAccessChain  %48  %201 %185
+OpStore %228 %219
+%230 = OpAccessChain  %193  %201 %229
+OpStore %230 %220
+%232 = OpAccessChain  %193  %201 %231
+OpStore %232 %221
+%233 = OpIEqual  %8  %210 %36
+%236 = OpRayQueryGetIntersectionTKHR  %3  %197 %36
+%237 = OpAccessChain  %50  %201 %36
+OpStore %237 %236
+OpSelectionMerge %235 None
+OpBranchConditional %233 %234 %235
+%234 = OpLabel
+%238 = OpRayQueryGetIntersectionBarycentricsKHR  %7  %197 %36
+%239 = OpRayQueryGetIntersectionFrontFaceKHR  %8  %197 %36
+%241 = OpAccessChain  %194  %201 %240
+OpStore %241 %238
+%243 = OpAccessChain  %167  %201 %242
+OpStore %243 %239
+OpBranch %235
+%235 = OpLabel
+OpBranch %214
 %214 = OpLabel
-%218 = OpRayQueryGetIntersectionBarycentricsKHR  %7  %177 %90
-%219 = OpRayQueryGetIntersectionFrontFaceKHR  %8  %177 %90
-%221 = OpAccessChain  %174  %181 %220
-OpStore %221 %218
-%223 = OpAccessChain  %146  %181 %222
-OpStore %223 %219
-OpBranch %215
-%215 = OpLabel
-OpBranch %194
-%194 = OpLabel
-OpBranch %189
-%189 = OpLabel
-%224 = OpLoad  %10  %181
-OpReturnValue %224
-OpFunctionEnd
-%25 = OpFunction  %10  None %26
-%21 = OpFunctionParameter  %4
-%22 = OpFunctionParameter  %4
-%23 = OpFunctionParameter  %16
-%20 = OpLabel
-%31 = OpVariable  %32  Function
-%34 = OpVariable  %33  Function %35
-%37 = OpVariable  %36  Function %38
-%134 = OpVariable  %129  Function %133
-%24 = OpLoad  %5  %23
-OpBranch %39
-%39 = OpLabel
-%40 = OpCompositeConstruct  %12  %27 %28 %29 %30 %21 %22
-%123 = OpFunctionCall  %2  %42 %31 %24 %40 %34 %37
-OpBranch %124
-%124 = OpLabel
-OpLoopMerge %125 %127 None
-OpBranch %135
-%135 = OpLabel
-%136 = OpLoad  %128  %134
-%137 = OpIEqual  %130  %131 %136
-%138 = OpAll  %8  %137
-OpSelectionMerge %139 None
-OpBranchConditional %138 %125 %139
-%139 = OpLabel
-%140 = OpCompositeExtract  %6  %136 1
-%141 = OpIEqual  %8  %140 %35
-%142 = OpSelect  %6  %141 %90 %35
-%143 = OpCompositeConstruct  %128  %142 %90
-%144 = OpISub  %128  %136 %143
-OpStore %134 %144
-OpBranch %126
-%126 = OpLabel
-%145 = OpFunctionCall  %8  %148 %31 %34
-OpSelectionMerge %168 None
-OpBranchConditional %145 %168 %169
-%169 = OpLabel
-OpBranch %125
-%168 = OpLabel
-OpBranch %170
-%170 = OpLabel
-OpBranch %171
-%171 = OpLabel
-OpBranch %127
-%127 = OpLabel
-OpBranch %124
-%125 = OpLabel
-%225 = OpFunctionCall  %10  %176 %31 %34
-OpReturnValue %225
-OpFunctionEnd
-%229 = OpFunction  %4  None %230
-%227 = OpFunctionParameter  %4
-%228 = OpFunctionParameter  %10
-%226 = OpLabel
-OpBranch %233
-%233 = OpLabel
-%234 = OpCompositeExtract  %9  %228 10
-%235 = OpCompositeConstruct  %14  %227 %231
-%236 = OpMatrixTimesVector  %4  %234 %235
-%237 = OpVectorShuffle  %7  %236 %236 0 1
-%238 = OpExtInst  %7  %1 Normalize %237
-%239 = OpVectorTimesScalar  %7  %238 %232
-%240 = OpCompositeExtract  %9  %228 9
-%241 = OpCompositeConstruct  %14  %239 %38 %231
-%242 = OpMatrixTimesVector  %4  %240 %241
-%243 = OpFSub  %4  %227 %242
-%244 = OpExtInst  %4  %1 Normalize %243
+OpBranch %209
+%209 = OpLabel
+%244 = OpLoad  %10  %201
 OpReturnValue %244
 OpFunctionEnd
-%246 = OpFunction  %2  None %247
-%245 = OpLabel
-%248 = OpLoad  %5  %15
-%250 = OpAccessChain  %249  %17 %35
-OpBranch %253
-%253 = OpLabel
-%254 = OpFunctionCall  %10  %25 %251 %252 %15
-%256 = OpCompositeExtract  %6  %254 0
-%257 = OpIEqual  %8  %256 %35
-%258 = OpSelect  %6  %257 %90 %35
-%259 = OpAccessChain  %255  %250 %35
-OpStore %259 %258
-%261 = OpCompositeExtract  %3  %254 1
-%262 = OpVectorTimesScalar  %4  %252 %261
-%263 = OpFunctionCall  %4  %229 %262 %254
-%264 = OpAccessChain  %260  %250 %90
-OpStore %264 %263
+%22 = OpFunction  %2  None %23
+%21 = OpLabel
+%59 = OpVariable  %42  Function %60
+%52 = OpVariable  %53  Function %54
+%41 = OpVariable  %42  Function %43
+%61 = OpVariable  %62  Function %40
+%55 = OpVariable  %42  Function %56
+%44 = OpVariable  %42  Function %45
+%57 = OpVariable  %53  Function %58
+%46 = OpVariable  %47  Function
+%49 = OpVariable  %48  Function %26
+%51 = OpVariable  %50  Function %28
+%24 = OpLoad  %5  %16
+%27 = OpAccessChain  %25  %18 %26
+OpBranch %63
+%63 = OpLabel
+OpStore %41 %29
+%64 = OpLoad  %4  %41
+OpStore %44 %31
+%65 = OpLoad  %4  %44
+%66 = OpCompositeConstruct  %12  %32 %33 %34 %35 %64 %65
+%148 = OpFunctionCall  %2  %68 %46 %24 %66 %49 %51
+OpBranch %149
+%149 = OpLabel
+OpLoopMerge %150 %152 None
+OpBranch %151
+%151 = OpLabel
+OpBranch %153
+%153 = OpLabel
+%155 = OpLoad  %15  %61
+%156 = OpCompositeExtract  %6  %155 1
+%157 = OpIEqual  %8  %156 %26
+%158 = OpSelect  %6  %157 %36 %26
+%159 = OpCompositeConstruct  %15  %158 %36
+%160 = OpISub  %15  %155 %159
+OpStore %61 %160
+%162 = OpIEqual  %161  %155 %37
+%163 = OpAll  %8  %162
+OpSelectionMerge %164 None
+OpBranchConditional %163 %165 %164
+%165 = OpLabel
+OpBranch %150
+%164 = OpLabel
+OpBranch %154
+%154 = OpLabel
+%166 = OpFunctionCall  %8  %169 %46 %49
+OpSelectionMerge %189 None
+OpBranchConditional %166 %189 %190
+%190 = OpLabel
+OpBranch %150
+%189 = OpLabel
+OpBranch %191
+%191 = OpLabel
+OpBranch %192
+%192 = OpLabel
+OpBranch %152
+%152 = OpLabel
+OpBranch %149
+%150 = OpLabel
+%245 = OpFunctionCall  %10  %196 %46 %49
+OpStore %52 %245
+%246 = OpLoad  %10  %52
+%248 = OpCompositeExtract  %6  %246 0
+%249 = OpIEqual  %8  %248 %26
+%250 = OpSelect  %6  %249 %36 %26
+%251 = OpAccessChain  %247  %27 %26
+OpStore %251 %250
+%253 = OpCompositeExtract  %3  %246 1
+%254 = OpVectorTimesScalar  %4  %31 %253
+OpStore %55 %254
+%255 = OpLoad  %4  %55
+OpStore %57 %246
+%256 = OpLoad  %10  %57
+%257 = OpCompositeExtract  %9  %256 10
+%258 = OpCompositeConstruct  %14  %255 %30
+%259 = OpMatrixTimesVector  %4  %257 %258
+%260 = OpVectorShuffle  %7  %259 %259 0 1
+%261 = OpExtInst  %7  %1 Normalize %260
+%262 = OpVectorTimesScalar  %7  %261 %38
+%263 = OpCompositeExtract  %9  %256 9
+%264 = OpCompositeConstruct  %14  %262 %28 %30
+%265 = OpMatrixTimesVector  %4  %263 %264
+%266 = OpFSub  %4  %255 %265
+%267 = OpExtInst  %4  %1 Normalize %266
+OpStore %59 %267
+%268 = OpLoad  %4  %59
+%269 = OpAccessChain  %252  %27 %36
+OpStore %269 %268
 OpReturn
 OpFunctionEnd
-%275 = OpFunction  %10  None %175
-%276 = OpFunctionParameter  %32
-%277 = OpFunctionParameter  %33
-%278 = OpLabel
-%279 = OpVariable  %172  Function %180
-%280 = OpLoad  %6  %277
-%281 = OpBitwiseAnd  %6  %280 %93
-%282 = OpINotEqual  %8  %281 %35
-%283 = OpBitwiseAnd  %6  %280 %27
-%284 = OpINotEqual  %8  %283 %35
-%285 = OpLogicalNot  %8  %284
-%286 = OpLogicalAnd  %8  %285 %282
-OpSelectionMerge %288 None
-OpBranchConditional %286 %287 %288
-%287 = OpLabel
-%289 = OpRayQueryGetIntersectionTypeKHR  %6  %276 %35
-%290 = OpIEqual  %8  %289 %35
-%291 = OpSelect  %6  %290 %90 %203
-%292 = OpAccessChain  %33  %279 %35
-OpStore %292 %291
-%293 = OpINotEqual  %8  %291 %35
-OpSelectionMerge %295 None
-OpBranchConditional %293 %294 %295
-%294 = OpLabel
-%296 = OpRayQueryGetIntersectionInstanceCustomIndexKHR  %6  %276 %35
-%297 = OpRayQueryGetIntersectionInstanceIdKHR  %6  %276 %35
-%298 = OpRayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetKHR  %6  %276 %35
-%299 = OpRayQueryGetIntersectionGeometryIndexKHR  %6  %276 %35
-%300 = OpRayQueryGetIntersectionPrimitiveIndexKHR  %6  %276 %35
-%301 = OpRayQueryGetIntersectionObjectToWorldKHR  %9  %276 %35
-%302 = OpRayQueryGetIntersectionWorldToObjectKHR  %9  %276 %35
-%303 = OpAccessChain  %33  %279 %93
-OpStore %303 %296
-%304 = OpAccessChain  %33  %279 %203
-OpStore %304 %297
-%305 = OpAccessChain  %33  %279 %27
-OpStore %305 %298
-%306 = OpAccessChain  %33  %279 %206
-OpStore %306 %299
-%307 = OpAccessChain  %33  %279 %164
-OpStore %307 %300
-%308 = OpAccessChain  %173  %279 %209
+%280 = OpFunction  %10  None %195
+%281 = OpFunctionParameter  %47
+%282 = OpFunctionParameter  %48
+%283 = OpLabel
+%284 = OpVariable  %53  Function %200
+%285 = OpLoad  %6  %282
+%286 = OpBitwiseAnd  %6  %285 %118
+%287 = OpINotEqual  %8  %286 %26
+%288 = OpBitwiseAnd  %6  %285 %32
+%289 = OpINotEqual  %8  %288 %26
+%290 = OpLogicalNot  %8  %289
+%291 = OpLogicalAnd  %8  %290 %287
+OpSelectionMerge %293 None
+OpBranchConditional %291 %292 %293
+%292 = OpLabel
+%294 = OpRayQueryGetIntersectionTypeKHR  %6  %281 %26
+%295 = OpIEqual  %8  %294 %26
+%296 = OpSelect  %6  %295 %36 %223
+%297 = OpAccessChain  %48  %284 %26
+OpStore %297 %296
+%298 = OpINotEqual  %8  %296 %26
+OpSelectionMerge %300 None
+OpBranchConditional %298 %299 %300
+%299 = OpLabel
+%301 = OpRayQueryGetIntersectionInstanceCustomIndexKHR  %6  %281 %26
+%302 = OpRayQueryGetIntersectionInstanceIdKHR  %6  %281 %26
+%303 = OpRayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetKHR  %6  %281 %26
+%304 = OpRayQueryGetIntersectionGeometryIndexKHR  %6  %281 %26
+%305 = OpRayQueryGetIntersectionPrimitiveIndexKHR  %6  %281 %26
+%306 = OpRayQueryGetIntersectionObjectToWorldKHR  %9  %281 %26
+%307 = OpRayQueryGetIntersectionWorldToObjectKHR  %9  %281 %26
+%308 = OpAccessChain  %48  %284 %118
 OpStore %308 %301
-%309 = OpAccessChain  %173  %279 %211
+%309 = OpAccessChain  %48  %284 %223
 OpStore %309 %302
-%310 = OpIEqual  %8  %291 %90
-OpSelectionMerge %312 None
-OpBranchConditional %310 %311 %312
-%311 = OpLabel
-%313 = OpRayQueryGetIntersectionTKHR  %3  %276 %35
-%314 = OpAccessChain  %36  %279 %90
-OpStore %314 %313
-%315 = OpRayQueryGetIntersectionBarycentricsKHR  %7  %276 %35
-%316 = OpRayQueryGetIntersectionFrontFaceKHR  %8  %276 %35
-%317 = OpAccessChain  %174  %279 %220
-OpStore %317 %315
-%318 = OpAccessChain  %146  %279 %222
-OpStore %318 %316
-OpBranch %312
-%312 = OpLabel
-OpBranch %295
-%295 = OpLabel
-OpBranch %288
-%288 = OpLabel
-%319 = OpLoad  %10  %279
-OpReturnValue %319
+%310 = OpAccessChain  %48  %284 %32
+OpStore %310 %303
+%311 = OpAccessChain  %48  %284 %226
+OpStore %311 %304
+%312 = OpAccessChain  %48  %284 %185
+OpStore %312 %305
+%313 = OpAccessChain  %193  %284 %229
+OpStore %313 %306
+%314 = OpAccessChain  %193  %284 %231
+OpStore %314 %307
+%315 = OpIEqual  %8  %296 %36
+OpSelectionMerge %317 None
+OpBranchConditional %315 %316 %317
+%316 = OpLabel
+%318 = OpRayQueryGetIntersectionTKHR  %3  %281 %26
+%319 = OpAccessChain  %50  %284 %36
+OpStore %319 %318
+%320 = OpRayQueryGetIntersectionBarycentricsKHR  %7  %281 %26
+%321 = OpRayQueryGetIntersectionFrontFaceKHR  %8  %281 %26
+%322 = OpAccessChain  %194  %284 %240
+OpStore %322 %320
+%323 = OpAccessChain  %167  %284 %242
+OpStore %323 %321
+OpBranch %317
+%317 = OpLabel
+OpBranch %300
+%300 = OpLabel
+OpBranch %293
+%293 = OpLabel
+%324 = OpLoad  %10  %284
+OpReturnValue %324
 OpFunctionEnd
-%327 = OpFunction  %2  None %326
-%328 = OpFunctionParameter  %32
-%329 = OpFunctionParameter  %33
-%330 = OpFunctionParameter  %3
-%331 = OpFunctionParameter  %36
-%332 = OpLabel
-%333 = OpVariable  %36  Function
-%334 = OpVariable  %36  Function
-%337 = OpLoad  %6  %329
-%338 = OpBitwiseAnd  %6  %337 %93
-%339 = OpINotEqual  %8  %338 %35
-%340 = OpBitwiseAnd  %6  %337 %27
-%341 = OpINotEqual  %8  %340 %35
-%342 = OpLogicalNot  %8  %341
-%343 = OpLogicalAnd  %8  %342 %339
-OpSelectionMerge %336 None
-OpBranchConditional %343 %335 %336
-%335 = OpLabel
-%344 = OpRayQueryGetIntersectionTypeKHR  %6  %328 %35
-%345 = OpIEqual  %8  %344 %90
-%346 = OpRayQueryGetRayTMinKHR  %3  %328
-%347 = OpRayQueryGetIntersectionTypeKHR  %6  %328 %90
-%348 = OpIEqual  %8  %347 %35
-OpSelectionMerge %349 None
-OpBranchConditional %348 %350 %351
-%350 = OpLabel
-%352 = OpLoad  %3  %331
-OpStore %334 %352
-OpBranch %349
-%351 = OpLabel
-%353 = OpRayQueryGetIntersectionTKHR  %3  %328 %90
-OpStore %334 %353
-OpBranch %349
-%349 = OpLabel
-%354 = OpFOrdGreaterThanEqual  %8  %330 %346
-%355 = OpLoad  %3  %334
-%356 = OpFOrdLessThanEqual  %8  %330 %355
-%357 = OpLogicalAnd  %8  %354 %356
-%358 = OpLogicalAnd  %8  %357 %345
-OpSelectionMerge %360 None
-OpBranchConditional %358 %359 %360
-%359 = OpLabel
-OpRayQueryGenerateIntersectionKHR %328 %330
-OpBranch %360
-%360 = OpLabel
-OpBranch %336
-%336 = OpLabel
-OpReturn
-OpFunctionEnd
-%368 = OpFunction  %2  None %367
-%369 = OpFunctionParameter  %32
-%370 = OpFunctionParameter  %33
-%371 = OpLabel
-%374 = OpLoad  %6  %370
-%375 = OpBitwiseAnd  %6  %374 %93
-%376 = OpINotEqual  %8  %375 %35
-%377 = OpBitwiseAnd  %6  %374 %27
-%378 = OpINotEqual  %8  %377 %35
-%379 = OpLogicalNot  %8  %378
-%380 = OpLogicalAnd  %8  %379 %376
-OpSelectionMerge %373 None
-OpBranchConditional %380 %372 %373
-%372 = OpLabel
-%381 = OpRayQueryGetIntersectionTypeKHR  %6  %369 %35
-%382 = OpIEqual  %8  %381 %35
-OpSelectionMerge %384 None
-OpBranchConditional %382 %383 %384
-%383 = OpLabel
-OpRayQueryConfirmIntersectionKHR %369
-OpBranch %384
-%384 = OpLabel
-OpBranch %373
-%373 = OpLabel
-OpReturn
-OpFunctionEnd
-%387 = OpFunction  %2  None %367
-%388 = OpFunctionParameter  %32
-%389 = OpFunctionParameter  %33
-%390 = OpLabel
-%391 = OpLoad  %6  %389
-%394 = OpBitwiseAnd  %6  %391 %93
-%395 = OpINotEqual  %8  %394 %35
-%396 = OpBitwiseAnd  %6  %391 %27
-%397 = OpINotEqual  %8  %396 %35
-%398 = OpLogicalNot  %8  %397
-%399 = OpLogicalAnd  %8  %398 %395
-OpSelectionMerge %392 None
-OpBranchConditional %399 %393 %392
-%393 = OpLabel
-OpRayQueryTerminateKHR %388
-OpBranch %392
-%392 = OpLabel
-OpReturn
-OpFunctionEnd
-%266 = OpFunction  %2  None %247
-%265 = OpLabel
-%270 = OpVariable  %32  Function
-%271 = OpVariable  %33  Function %35
-%272 = OpVariable  %36  Function %38
-%267 = OpLoad  %5  %15
-OpBranch %273
-%273 = OpLabel
-%274 = OpFunctionCall  %2  %42 %270 %267 %268 %271 %272
-%320 = OpFunctionCall  %10  %275 %270 %271
-%321 = OpCompositeExtract  %6  %320 0
-%322 = OpIEqual  %8  %321 %203
-OpSelectionMerge %323 None
-OpBranchConditional %322 %324 %325
-%324 = OpLabel
-%361 = OpFunctionCall  %2  %327 %270 %271 %269 %272
-OpReturn
-%325 = OpLabel
-%362 = OpCompositeExtract  %6  %320 0
-%363 = OpIEqual  %8  %362 %90
-OpSelectionMerge %364 None
-OpBranchConditional %363 %365 %366
-%365 = OpLabel
-%385 = OpFunctionCall  %2  %368 %270 %271
-OpReturn
-%366 = OpLabel
-%386 = OpFunctionCall  %2  %387 %270 %271
-OpReturn
+%332 = OpFunction  %2  None %331
+%333 = OpFunctionParameter  %47
+%334 = OpFunctionParameter  %48
+%335 = OpFunctionParameter  %3
+%336 = OpFunctionParameter  %50
+%337 = OpLabel
+%338 = OpVariable  %50  Function
+%339 = OpVariable  %50  Function
+%342 = OpLoad  %6  %334
+%343 = OpBitwiseAnd  %6  %342 %118
+%344 = OpINotEqual  %8  %343 %26
+%345 = OpBitwiseAnd  %6  %342 %32
+%346 = OpINotEqual  %8  %345 %26
+%347 = OpLogicalNot  %8  %346
+%348 = OpLogicalAnd  %8  %347 %344
+OpSelectionMerge %341 None
+OpBranchConditional %348 %340 %341
+%340 = OpLabel
+%349 = OpRayQueryGetIntersectionTypeKHR  %6  %333 %26
+%350 = OpIEqual  %8  %349 %36
+%351 = OpRayQueryGetRayTMinKHR  %3  %333
+%352 = OpRayQueryGetIntersectionTypeKHR  %6  %333 %36
+%353 = OpIEqual  %8  %352 %26
+OpSelectionMerge %354 None
+OpBranchConditional %353 %355 %356
+%355 = OpLabel
+%357 = OpLoad  %3  %336
+OpStore %339 %357
+OpBranch %354
+%356 = OpLabel
+%358 = OpRayQueryGetIntersectionTKHR  %3  %333 %36
+OpStore %339 %358
+OpBranch %354
+%354 = OpLabel
+%359 = OpFOrdGreaterThanEqual  %8  %335 %351
+%360 = OpLoad  %3  %339
+%361 = OpFOrdLessThanEqual  %8  %335 %360
+%362 = OpLogicalAnd  %8  %359 %361
+%363 = OpLogicalAnd  %8  %362 %350
+OpSelectionMerge %365 None
+OpBranchConditional %363 %364 %365
 %364 = OpLabel
-OpBranch %323
-%323 = OpLabel
+OpRayQueryGenerateIntersectionKHR %333 %335
+OpBranch %365
+%365 = OpLabel
+OpBranch %341
+%341 = OpLabel
+OpReturn
+OpFunctionEnd
+%373 = OpFunction  %2  None %372
+%374 = OpFunctionParameter  %47
+%375 = OpFunctionParameter  %48
+%376 = OpLabel
+%379 = OpLoad  %6  %375
+%380 = OpBitwiseAnd  %6  %379 %118
+%381 = OpINotEqual  %8  %380 %26
+%382 = OpBitwiseAnd  %6  %379 %32
+%383 = OpINotEqual  %8  %382 %26
+%384 = OpLogicalNot  %8  %383
+%385 = OpLogicalAnd  %8  %384 %381
+OpSelectionMerge %378 None
+OpBranchConditional %385 %377 %378
+%377 = OpLabel
+%386 = OpRayQueryGetIntersectionTypeKHR  %6  %374 %26
+%387 = OpIEqual  %8  %386 %26
+OpSelectionMerge %389 None
+OpBranchConditional %387 %388 %389
+%388 = OpLabel
+OpRayQueryConfirmIntersectionKHR %374
+OpBranch %389
+%389 = OpLabel
+OpBranch %378
+%378 = OpLabel
+OpReturn
+OpFunctionEnd
+%392 = OpFunction  %2  None %372
+%393 = OpFunctionParameter  %47
+%394 = OpFunctionParameter  %48
+%395 = OpLabel
+%396 = OpLoad  %6  %394
+%399 = OpBitwiseAnd  %6  %396 %118
+%400 = OpINotEqual  %8  %399 %26
+%401 = OpBitwiseAnd  %6  %396 %32
+%402 = OpINotEqual  %8  %401 %26
+%403 = OpLogicalNot  %8  %402
+%404 = OpLogicalAnd  %8  %403 %400
+OpSelectionMerge %397 None
+OpBranchConditional %404 %398 %397
+%398 = OpLabel
+OpRayQueryTerminateKHR %393
+OpBranch %397
+%397 = OpLabel
+OpReturn
+OpFunctionEnd
+%271 = OpFunction  %2  None %23
+%270 = OpLabel
+%275 = OpVariable  %47  Function
+%276 = OpVariable  %48  Function %26
+%277 = OpVariable  %50  Function %28
+%272 = OpLoad  %5  %16
+OpBranch %278
+%278 = OpLabel
+%279 = OpFunctionCall  %2  %68 %275 %272 %273 %276 %277
+%325 = OpFunctionCall  %10  %280 %275 %276
+%326 = OpCompositeExtract  %6  %325 0
+%327 = OpIEqual  %8  %326 %223
+OpSelectionMerge %328 None
+OpBranchConditional %327 %329 %330
+%329 = OpLabel
+%366 = OpFunctionCall  %2  %332 %275 %276 %274 %277
+OpReturn
+%330 = OpLabel
+%367 = OpCompositeExtract  %6  %325 0
+%368 = OpIEqual  %8  %367 %36
+OpSelectionMerge %369 None
+OpBranchConditional %368 %370 %371
+%370 = OpLabel
+%390 = OpFunctionCall  %2  %373 %275 %276
+OpReturn
+%371 = OpLabel
+%391 = OpFunctionCall  %2  %392 %275 %276
+OpReturn
+%369 = OpLabel
+OpBranch %328
+%328 = OpLabel
 OpReturn
 OpFunctionEnd

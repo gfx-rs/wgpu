@@ -22,56 +22,59 @@ struct _11
     bool _m1;
 };
 
-layout(set = 0, binding = 0, std430) buffer _13_12
+layout(set = 0, binding = 0, std430) buffer _14_13
 {
     int64_t _m0[128];
-} _12;
+} _13;
 
-layout(set = 0, binding = 1, std430) buffer _16_15
+layout(set = 0, binding = 1, std430) buffer _17_16
 {
     uint64_t _m0[128];
-} _15;
+} _16;
 
 void main()
 {
-    uint _27 = 0u;
-    int64_t _29 = 0l;
-    bool _32 = false;
-    uvec2 _46 = uvec2(4294967295u);
-    uvec2 _73 = uvec2(4294967295u);
+    uvec2 _41 = uvec2(4294967295u);
+    int64_t _33 = 0l;
+    uvec2 _39 = uvec2(4294967295u);
+    uint _31 = 0u;
+    bool _36 = false;
     for (;;)
     {
-        if (all(equal(uvec2(0u), _46)))
+        uvec2 _49 = _39;
+        _39 = _49 - uvec2(uint(_49.y == 0u), 1u);
+        if (all(equal(_49, uvec2(0u))))
         {
             break;
         }
-        _46 -= uvec2(uint(_46.y == 0u), 1u);
-        if (!(_27 < 128u))
+        if (!(_31 < 128u))
         {
             break;
         }
-        int64_t _66 = atomicAdd(_12._m0[_27], 0);
-        _29 = _66;
-        _32 = false;
+        int64_t _69 = atomicAdd(_13._m0[_31], 0);
+        _33 = _69;
+        _36 = false;
+        _41 = uvec2(4294967295u);
         for (;;)
         {
-            if (all(equal(uvec2(0u), _73)))
+            uvec2 _78 = _41;
+            _41 = _78 - uvec2(uint(_78.y == 0u), 1u);
+            if (all(equal(_78, uvec2(0u))))
             {
                 break;
             }
-            _73 -= uvec2(uint(_73.y == 0u), 1u);
-            if (!(!_32))
+            if (!(!_36))
             {
                 break;
             }
-            int64_t _93 = _29;
-            int64_t _96 = atomicCompSwap(_12._m0[_27], _93, _29 + 10l);
-            _10 _94 = _10(_96, _96 == _93);
-            _29 = _94._m0;
-            _32 = _94._m1;
+            int64_t _97 = _33;
+            int64_t _100 = atomicCompSwap(_13._m0[_31], _97, _33 + 10l);
+            _10 _98 = _10(_100, _100 == _97);
+            _33 = _98._m0;
+            _36 = _98._m1;
             continue;
         }
-        _27++;
+        _31++;
         continue;
     }
 }
@@ -101,56 +104,59 @@ struct _11
     bool _m1;
 };
 
-layout(set = 0, binding = 0, std430) buffer _13_12
+layout(set = 0, binding = 0, std430) buffer _14_13
 {
     int64_t _m0[128];
-} _12;
+} _13;
 
-layout(set = 0, binding = 1, std430) buffer _16_15
+layout(set = 0, binding = 1, std430) buffer _17_16
 {
     uint64_t _m0[128];
-} _15;
+} _16;
 
 void main()
 {
-    uint _107 = 0u;
-    uint64_t _108 = 0ul;
-    bool _111 = false;
     uvec2 _118 = uvec2(4294967295u);
-    uvec2 _143 = uvec2(4294967295u);
+    uint64_t _112 = 0ul;
+    uvec2 _117 = uvec2(4294967295u);
+    uint _111 = 0u;
+    bool _115 = false;
     for (;;)
     {
-        if (all(equal(uvec2(0u), _118)))
+        uvec2 _126 = _117;
+        _117 = _126 - uvec2(uint(_126.y == 0u), 1u);
+        if (all(equal(_126, uvec2(0u))))
         {
             break;
         }
-        _118 -= uvec2(uint(_118.y == 0u), 1u);
-        if (!(_107 < 128u))
+        if (!(_111 < 128u))
         {
             break;
         }
-        uint64_t _138 = atomicAdd(_15._m0[_107], 0);
-        _108 = _138;
-        _111 = false;
+        uint64_t _145 = atomicAdd(_16._m0[_111], 0);
+        _112 = _145;
+        _115 = false;
+        _118 = uvec2(4294967295u);
         for (;;)
         {
-            if (all(equal(uvec2(0u), _143)))
+            uvec2 _152 = _118;
+            _118 = _152 - uvec2(uint(_152.y == 0u), 1u);
+            if (all(equal(_152, uvec2(0u))))
             {
                 break;
             }
-            _143 -= uvec2(uint(_143.y == 0u), 1u);
-            if (!(!_111))
+            if (!(!_115))
             {
                 break;
             }
-            uint64_t _163 = _108;
-            uint64_t _166 = atomicCompSwap(_15._m0[_107], _163, _108 + 10ul);
-            _11 _164 = _11(_166, _166 == _163);
-            _108 = _164._m0;
-            _111 = _164._m1;
+            uint64_t _171 = _112;
+            uint64_t _174 = atomicCompSwap(_16._m0[_111], _171, _112 + 10ul);
+            _11 _172 = _11(_174, _174 == _171);
+            _112 = _172._m0;
+            _115 = _172._m1;
             continue;
         }
-        _107++;
+        _111++;
         continue;
     }
 }

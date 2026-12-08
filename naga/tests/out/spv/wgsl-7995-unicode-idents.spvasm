@@ -1,13 +1,13 @@
 ; SPIR-V
 ; Version: 1.1
 ; Generator: rspirv
-; Bound: 24
+; Bound: 21
 OpCapability Shader
 OpExtension "SPV_KHR_storage_buffer_storage_class"
 %1 = OpExtInstImport "GLSL.std.450"
 OpMemoryModel Logical GLSL450
-OpEntryPoint GLCompute %19 "main"
-OpExecutionMode %19 LocalSize 1 1 1
+OpEntryPoint GLCompute %8 "main"
+OpExecutionMode %8 LocalSize 1 1 1
 OpDecorate %4 NonWritable
 OpDecorate %4 DescriptorSet 0
 OpDecorate %4 Binding 0
@@ -18,26 +18,21 @@ OpMemberDecorate %5 0 Offset 0
 %5 = OpTypeStruct %3
 %6 = OpTypePointer StorageBuffer %5
 %4 = OpVariable  %6  StorageBuffer
-%9 = OpTypeFunction %3
+%9 = OpTypeFunction %2
 %10 = OpTypePointer StorageBuffer %3
 %12 = OpTypeInt 32 0
 %11 = OpConstant  %12  0
 %14 = OpConstant  %3  9001
-%20 = OpTypeFunction %2
-%8 = OpFunction  %3  None %9
+%16 = OpTypePointer Function %3
+%17 = OpConstantNull  %3
+%8 = OpFunction  %2  None %9
 %7 = OpLabel
+%15 = OpVariable  %16  Function %17
 %13 = OpAccessChain  %10  %4 %11
-OpBranch %15
-%15 = OpLabel
-%16 = OpLoad  %3  %13
-%17 = OpFAdd  %3  %16 %14
-OpReturnValue %17
-OpFunctionEnd
-%19 = OpFunction  %2  None %20
+OpBranch %18
 %18 = OpLabel
-%21 = OpAccessChain  %10  %4 %11
-OpBranch %22
-%22 = OpLabel
-%23 = OpFunctionCall  %3  %8
+%19 = OpLoad  %3  %13
+%20 = OpFAdd  %3  %19 %14
+OpStore %15 %20
 OpReturn
 OpFunctionEnd

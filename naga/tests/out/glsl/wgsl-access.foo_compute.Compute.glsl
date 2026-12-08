@@ -32,108 +32,77 @@ struct Outer {
     Inner om_nom_nom;
     uint thing;
 };
+struct Baz_std140_ {
+    vec2 m_0_;
+    vec2 m_1_;
+    vec2 m_2_;
+};
+struct mat4x2f32_std140_ {
+    vec2 c_0_;
+    vec2 c_1_;
+    vec2 c_2_;
+    vec2 c_3_;
+};
+struct MatCx2InArray_std140_ {
+    mat4x2f32_std140_ am[2];
+};
 
-float read_from_private(inout float foo_1) {
-    float _e1 = foo_1;
-    return _e1;
-}
-
-float test_arr_as_arg(float a[5][10]) {
-    return a[4][9];
-}
-
-void assign_through_ptr_fn(inout uint p) {
-    p = 42u;
-    return;
-}
-
-void assign_array_through_ptr_fn(inout vec4 foo_2[2]) {
-    foo_2 = vec4[2](vec4(1.0), vec4(2.0));
-    return;
-}
-
-void assign_through_ptr() {
-    uint val = 33u;
-    vec4 arr[2] = vec4[2](vec4(6.0), vec4(7.0));
-    assign_through_ptr_fn(val);
-    assign_array_through_ptr_fn(arr);
-    return;
-}
-
-uint fetch_arg_ptr_member(inout AssignToMember p_1) {
-    uint _e2 = p_1.x;
-    return _e2;
-}
-
-void assign_to_arg_ptr_member(inout AssignToMember p_2) {
-    p_2.x = 10u;
-    return;
-}
-
-uint fetch_arg_ptr_array_element(inout uint p_3[4]) {
-    uint _e2 = p_3[1];
-    return _e2;
-}
-
-void assign_to_arg_ptr_array_element(inout uint p_4[4]) {
-    p_4[1] = 10u;
-    return;
-}
-
-void assign_to_ptr_components() {
+void main() {
+    uint val = 0u;
+    vec4 arr[2] = vec4[2](vec4(0.0), vec4(0.0));
     AssignToMember s1_ = AssignToMember(0u);
     uint a1_[4] = uint[4](0u, 0u, 0u, 0u);
-    assign_to_arg_ptr_member(s1_);
-    uint _e1 = fetch_arg_ptr_member(s1_);
-    assign_to_arg_ptr_array_element(a1_);
-    uint _e3 = fetch_arg_ptr_array_element(a1_);
-    return;
-}
-
-bool index_ptr(bool value) {
+    uint local_3 = 0u;
+    uint local_4 = 0u;
+    bool value = false;
     bool a_1[1] = bool[1](false);
-    a_1 = bool[1](value);
-    bool _e4 = a_1[0];
-    return _e4;
-}
-
-int member_ptr() {
-    S s = S(42);
-    int _e4 = s.m;
-    return _e4;
-}
-
-int let_members_of_members() {
-    Inner inner_1 = Outer(Inner(0), 0u).om_nom_nom;
-    int delishus_1 = inner_1.delicious;
-    if ((Outer(Inner(0), 0u).thing != uint(delishus_1))) {
-    }
-    return Outer(Inner(0), 0u).om_nom_nom.delicious;
-}
-
-int var_members_of_members() {
+    bool local_5 = false;
+    S s = S(0);
+    int local_6 = 0;
+    int local_7 = 0;
     Outer thing = Outer(Inner(0), 0u);
     Inner inner = Inner(0);
     int delishus = 0;
-    Inner _e3 = thing.om_nom_nom;
-    inner = _e3;
-    int _e6 = inner.delicious;
-    delishus = _e6;
-    uint _e9 = thing.thing;
-    int _e10 = delishus;
-    if ((_e9 != uint(_e10))) {
+    int local_8 = 0;
+    val = 33u;
+    arr = vec4[2](vec4(6.0), vec4(7.0));
+    val = 42u;
+    arr = vec4[2](vec4(1.0), vec4(2.0));
+    s1_ = AssignToMember(0u);
+    a1_ = uint[4](0u, 0u, 0u, 0u);
+    local_3 = 0u;
+    local_4 = 0u;
+    s1_.x = 10u;
+    uint _e22 = s1_.x;
+    local_3 = _e22;
+    a1_[1] = 10u;
+    uint _e27 = a1_[1];
+    local_4 = _e27;
+    value = true;
+    bool _e38 = value;
+    a_1 = bool[1](false);
+    a_1 = bool[1](_e38);
+    bool _e42 = a_1[0];
+    local_5 = _e42;
+    s = S(42);
+    int _e49 = s.m;
+    local_6 = _e49;
+    if ((Outer(Inner(0), 0u).thing != uint(Outer(Inner(0), 0u).om_nom_nom.delicious))) {
     }
-    int _e15 = thing.om_nom_nom.delicious;
-    return _e15;
-}
-
-void main() {
-    assign_through_ptr();
-    assign_to_ptr_components();
-    bool _e1 = index_ptr(true);
-    int _e2 = member_ptr();
-    int _e3 = let_members_of_members();
-    int _e4 = var_members_of_members();
+    local_7 = Outer(Inner(0), 0u).om_nom_nom.delicious;
+    thing = Outer(Inner(0), 0u);
+    inner = Inner(0);
+    delishus = 0;
+    Inner _e65 = thing.om_nom_nom;
+    inner = _e65;
+    int _e68 = inner.delicious;
+    delishus = _e68;
+    uint _e71 = thing.thing;
+    int _e72 = delishus;
+    if ((_e71 != uint(_e72))) {
+    }
+    int _e77 = thing.om_nom_nom.delicious;
+    local_8 = _e77;
     return;
 }
 

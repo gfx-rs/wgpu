@@ -1,128 +1,155 @@
 #version 460
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
-void _5()
+void main()
 {
-    int _14 = 0;
-    memoryBarrierBuffer();
-    barrier();
-    barrier();
-    groupMemoryBarrier();
-    barrier();
+    uvec2 _59 = uvec2(4294967295u);
+    uvec2 _56 = uvec2(4294967295u);
+    int _51 = 0;
+    int _45 = 0;
+    int _39 = 0;
+    bool _33 = false;
+    bool _26 = false;
+    uvec2 _58 = uvec2(4294967295u);
+    uvec2 _55 = uvec2(4294967295u);
+    int _49 = 0;
+    int _43 = 0;
+    int _37 = 0;
+    bool _31 = false;
+    int _23 = 0;
+    uvec2 _57 = uvec2(4294967295u);
+    uvec2 _53 = uvec2(4294967295u);
+    int _47 = 0;
+    int _41 = 0;
+    int _35 = 0;
+    int _29 = 0;
     do
     {
-        _14 = 1;
+        _23 = 0;
+        _26 = false;
+        memoryBarrierBuffer();
+        barrier();
+        barrier();
+        groupMemoryBarrier();
+        barrier();
+        do
+        {
+            _23 = 1;
+            break;
+        } while(false);
+        switch (_23)
+        {
+            case 1:
+            {
+                _23 = 0;
+                break;
+            }
+            case 2:
+            {
+                _23 = 1;
+                break;
+            }
+            case 3:
+            case 4:
+            {
+                _23 = 2;
+                break;
+            }
+            case 5:
+            {
+                _23 = 3;
+                break;
+            }
+            default:
+            {
+                _23 = 4;
+                break;
+            }
+        }
+        switch (0u)
+        {
+            case 0u:
+            {
+                break;
+            }
+            default:
+            {
+                break;
+            }
+        }
+        switch (_23)
+        {
+            case 1:
+            {
+                _23 = 0;
+                break;
+            }
+            case 2:
+            {
+                _23 = 1;
+                break;
+            }
+            case 3:
+            {
+                _23 = 2;
+                break;
+            }
+            case 4:
+            {
+                break;
+            }
+            default:
+            {
+                _23 = 3;
+                break;
+            }
+        }
+        switch (_23)
+        {
+            case 1:
+            {
+                _23 = 0;
+                _26 = true;
+                break;
+            }
+            case 2:
+            {
+                _23 = 1;
+                _26 = true;
+                break;
+            }
+            case 3:
+            case 4:
+            {
+                _23 = 2;
+                _26 = true;
+                break;
+            }
+            case 5:
+            case 6:
+            {
+                _23 = 3;
+                _26 = true;
+                break;
+            }
+            default:
+            {
+                _23 = 4;
+                _26 = true;
+                break;
+            }
+        }
+        if (_26)
+        {
+            break;
+        }
         break;
     } while(false);
-    switch (_14)
-    {
-        case 1:
-        {
-            _14 = 0;
-            break;
-        }
-        case 2:
-        {
-            _14 = 1;
-            break;
-        }
-        case 3:
-        case 4:
-        {
-            _14 = 2;
-            break;
-        }
-        case 5:
-        {
-            _14 = 3;
-            break;
-        }
-        default:
-        {
-            _14 = 4;
-            break;
-        }
-    }
-    switch (0u)
-    {
-        case 0u:
-        {
-            break;
-        }
-        default:
-        {
-            break;
-        }
-    }
-    switch (_14)
-    {
-        case 1:
-        {
-            _14 = 0;
-            break;
-        }
-        case 2:
-        {
-            _14 = 1;
-            break;
-        }
-        case 3:
-        {
-            _14 = 2;
-            break;
-        }
-        case 4:
-        {
-            break;
-        }
-        default:
-        {
-            _14 = 3;
-            break;
-        }
-    }
-    switch (_14)
-    {
-        case 1:
-        {
-            _14 = 0;
-            return;
-        }
-        case 2:
-        {
-            _14 = 1;
-            return;
-        }
-        case 3:
-        case 4:
-        {
-            _14 = 2;
-            return;
-        }
-        case 5:
-        case 6:
-        {
-            _14 = 3;
-            return;
-        }
-        default:
-        {
-            _14 = 4;
-            return;
-        }
-    }
-}
-
-void _51(int _50)
-{
+    _29 = 1;
     do
     {
         break;
     } while(false);
-}
-
-void _57()
-{
     switch (0)
     {
         case 0:
@@ -134,76 +161,91 @@ void _57()
             break;
         }
     }
-}
-
-void _63()
-{
-    switch (0u)
+    do
     {
-        case 0u:
+        _31 = false;
+        switch (0u)
+        {
+            case 0u:
+            {
+                break;
+            }
+            default:
+            {
+                break;
+            }
+        }
+        switch (0u)
+        {
+            case 0u:
+            {
+                _31 = true;
+                break;
+            }
+            default:
+            {
+                _31 = true;
+                break;
+            }
+        }
+        if (_31)
         {
             break;
         }
-        default:
+        break;
+    } while(false);
+    do
+    {
+        _33 = false;
+        switch (0)
+        {
+            case 0:
+            {
+                _33 = true;
+                break;
+            }
+            case 1:
+            {
+                _33 = true;
+                break;
+            }
+            case 2:
+            {
+                _33 = true;
+                break;
+            }
+            case 3:
+            {
+                _33 = true;
+                break;
+            }
+            case 4:
+            {
+                _33 = true;
+                break;
+            }
+            default:
+            {
+                _33 = true;
+                break;
+            }
+        }
+        if (_33)
         {
             break;
         }
-    }
-    switch (0u)
-    {
-        case 0u:
-        {
-            return;
-        }
-        default:
-        {
-            return;
-        }
-    }
-}
-
-void _72()
-{
-    switch (0)
-    {
-        case 0:
-        {
-            return;
-        }
-        case 1:
-        {
-            return;
-        }
-        case 2:
-        {
-            return;
-        }
-        case 3:
-        {
-            return;
-        }
-        case 4:
-        {
-            return;
-        }
-        default:
-        {
-            return;
-        }
-    }
-}
-
-void _83(int _82)
-{
-    uvec2 _96 = uvec2(4294967295u);
+        break;
+    } while(false);
+    _35 = 1;
     for (;;)
     {
-        if (all(equal(uvec2(0u), _96)))
+        uvec2 _132 = _53;
+        _53 = _132 - uvec2(uint(_132.y == 0u), 1u);
+        if (all(equal(_132, uvec2(0u))))
         {
             break;
         }
-        _96 -= uvec2(uint(_96.y == 0u), 1u);
-        switch (_82)
+        switch (_35)
         {
             case 1:
             {
@@ -216,21 +258,18 @@ void _83(int _82)
         }
         continue;
     }
-}
-
-void _114(int _111, int _112, int _113)
-{
-    uvec2 _121 = uvec2(4294967295u);
-    uvec2 _143 = uvec2(4294967295u);
-    uvec2 _163 = uvec2(4294967295u);
+    _37 = 1;
+    _39 = 2;
+    _41 = 3;
     for (;;)
     {
-        if (all(equal(uvec2(0u), _121)))
+        uvec2 _155 = _55;
+        _55 = _155 - uvec2(uint(_155.y == 0u), 1u);
+        if (all(equal(_155, uvec2(0u))))
         {
             break;
         }
-        _121 -= uvec2(uint(_121.y == 0u), 1u);
-        switch (_111)
+        switch (_37)
         {
             case 1:
             {
@@ -238,7 +277,7 @@ void _114(int _111, int _112, int _113)
             }
             case 2:
             {
-                switch (_112)
+                switch (_39)
                 {
                     case 1:
                     {
@@ -246,14 +285,16 @@ void _114(int _111, int _112, int _113)
                     }
                     default:
                     {
+                        _56 = uvec2(4294967295u);
                         for (;;)
                         {
-                            if (all(equal(uvec2(0u), _143)))
+                            uvec2 _178 = _56;
+                            _56 = _178 - uvec2(uint(_178.y == 0u), 1u);
+                            if (all(equal(_178, uvec2(0u))))
                             {
                                 break;
                             }
-                            _143 -= uvec2(uint(_143.y == 0u), 1u);
-                            switch (_113)
+                            switch (_41)
                             {
                                 case 1:
                                 {
@@ -284,12 +325,13 @@ void _114(int _111, int _112, int _113)
     }
     for (;;)
     {
-        if (all(equal(uvec2(0u), _163)))
+        uvec2 _199 = _57;
+        _57 = _199 - uvec2(uint(_199.y == 0u), 1u);
+        if (all(equal(_199, uvec2(0u))))
         {
             break;
         }
-        _163 -= uvec2(uint(_163.y == 0u), 1u);
-        switch (_112)
+        switch (_39)
         {
             default:
             {
@@ -302,25 +344,24 @@ void _114(int _111, int _112, int _113)
         }
         continue;
     }
-}
-
-void _183(int _179, int _180, int _181, int _182)
-{
-    int _185 = 0;
-    uvec2 _191 = uvec2(4294967295u);
-    uvec2 _209 = uvec2(4294967295u);
+    _43 = 1;
+    _45 = 2;
+    _47 = 3;
+    _49 = 4;
+    _51 = 0;
     for (;;)
     {
-        if (all(equal(uvec2(0u), _191)))
+        uvec2 _222 = _58;
+        _58 = _222 - uvec2(uint(_222.y == 0u), 1u);
+        if (all(equal(_222, uvec2(0u))))
         {
             break;
         }
-        _191 -= uvec2(uint(_191.y == 0u), 1u);
-        switch (_179)
+        switch (_43)
         {
             case 1:
             {
-                _185 = 1;
+                _51 = 1;
                 break;
             }
             default:
@@ -332,12 +373,13 @@ void _183(int _179, int _180, int _181, int _182)
     }
     for (;;)
     {
-        if (all(equal(uvec2(0u), _209)))
+        uvec2 _241 = _59;
+        _59 = _241 - uvec2(uint(_241.y == 0u), 1u);
+        if (all(equal(_241, uvec2(0u))))
         {
             break;
         }
-        _209 -= uvec2(uint(_209.y == 0u), 1u);
-        switch (_179)
+        switch (_43)
         {
             case 1:
             {
@@ -345,7 +387,7 @@ void _183(int _179, int _180, int _181, int _182)
             }
             case 2:
             {
-                switch (_180)
+                switch (_45)
                 {
                     case 1:
                     {
@@ -353,11 +395,11 @@ void _183(int _179, int _180, int _181, int _182)
                     }
                     default:
                     {
-                        switch (_181)
+                        switch (_47)
                         {
                             case 1:
                             {
-                                _185 = 2;
+                                _51 = 2;
                                 break;
                             }
                             default:
@@ -377,17 +419,5 @@ void _183(int _179, int _180, int _181, int _182)
         }
         continue;
     }
-}
-
-void main()
-{
-    _5();
-    _51(1);
-    _57();
-    _63();
-    _72();
-    _83(1);
-    _114(1, 2, 3);
-    _183(1, 2, 3, 4);
 }
 

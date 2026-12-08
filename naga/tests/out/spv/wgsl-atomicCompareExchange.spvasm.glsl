@@ -16,56 +16,59 @@ struct _11
     bool _m1;
 };
 
-layout(set = 0, binding = 0, std430) buffer _13_12
+layout(set = 0, binding = 0, std430) buffer _14_13
 {
     int _m0[128];
-} _12;
+} _13;
 
-layout(set = 0, binding = 1, std430) buffer _16_15
+layout(set = 0, binding = 1, std430) buffer _17_16
 {
     uint _m0[128];
-} _15;
+} _16;
 
 void main()
 {
-    uint _27 = 0u;
-    int _29 = 0;
-    bool _32 = false;
-    uvec2 _46 = uvec2(4294967295u);
-    uvec2 _72 = uvec2(4294967295u);
+    uvec2 _41 = uvec2(4294967295u);
+    int _33 = 0;
+    uvec2 _39 = uvec2(4294967295u);
+    uint _31 = 0u;
+    bool _36 = false;
     for (;;)
     {
-        if (all(equal(uvec2(0u), _46)))
+        uvec2 _49 = _39;
+        _39 = _49 - uvec2(uint(_49.y == 0u), 1u);
+        if (all(equal(_49, uvec2(0u))))
         {
             break;
         }
-        _46 -= uvec2(uint(_46.y == 0u), 1u);
-        if (!(_27 < 128u))
+        if (!(_31 < 128u))
         {
             break;
         }
-        int _66 = atomicAdd(_12._m0[_27], 0);
-        _29 = _66;
-        _32 = false;
+        int _69 = atomicAdd(_13._m0[_31], 0);
+        _33 = _69;
+        _36 = false;
+        _41 = uvec2(4294967295u);
         for (;;)
         {
-            if (all(equal(uvec2(0u), _72)))
+            uvec2 _77 = _41;
+            _41 = _77 - uvec2(uint(_77.y == 0u), 1u);
+            if (all(equal(_77, uvec2(0u))))
             {
                 break;
             }
-            _72 -= uvec2(uint(_72.y == 0u), 1u);
-            if (!(!_32))
+            if (!(!_36))
             {
                 break;
             }
-            int _94 = _29;
-            int _97 = atomicCompSwap(_12._m0[_27], _94, floatBitsToInt(intBitsToFloat(_29) + 1.0));
-            _10 _95 = _10(_97, _97 == _94);
-            _29 = _95._m0;
-            _32 = _95._m1;
+            int _98 = _33;
+            int _101 = atomicCompSwap(_13._m0[_31], _98, floatBitsToInt(intBitsToFloat(_33) + 1.0));
+            _10 _99 = _10(_101, _101 == _98);
+            _33 = _99._m0;
+            _36 = _99._m1;
             continue;
         }
-        _27++;
+        _31++;
         continue;
     }
 }
@@ -89,56 +92,59 @@ struct _11
     bool _m1;
 };
 
-layout(set = 0, binding = 0, std430) buffer _13_12
+layout(set = 0, binding = 0, std430) buffer _14_13
 {
     int _m0[128];
-} _12;
+} _13;
 
-layout(set = 0, binding = 1, std430) buffer _16_15
+layout(set = 0, binding = 1, std430) buffer _17_16
 {
     uint _m0[128];
-} _15;
+} _16;
 
 void main()
 {
-    uint _107 = 0u;
-    uint _108 = 0u;
-    bool _110 = false;
     uvec2 _117 = uvec2(4294967295u);
-    uvec2 _142 = uvec2(4294967295u);
+    uint _112 = 0u;
+    uvec2 _116 = uvec2(4294967295u);
+    uint _111 = 0u;
+    bool _114 = false;
     for (;;)
     {
-        if (all(equal(uvec2(0u), _117)))
+        uvec2 _125 = _116;
+        _116 = _125 - uvec2(uint(_125.y == 0u), 1u);
+        if (all(equal(_125, uvec2(0u))))
         {
             break;
         }
-        _117 -= uvec2(uint(_117.y == 0u), 1u);
-        if (!(_107 < 128u))
+        if (!(_111 < 128u))
         {
             break;
         }
-        uint _137 = atomicAdd(_15._m0[_107], 0u);
-        _108 = _137;
-        _110 = false;
+        uint _144 = atomicAdd(_16._m0[_111], 0u);
+        _112 = _144;
+        _114 = false;
+        _117 = uvec2(4294967295u);
         for (;;)
         {
-            if (all(equal(uvec2(0u), _142)))
+            uvec2 _151 = _117;
+            _117 = _151 - uvec2(uint(_151.y == 0u), 1u);
+            if (all(equal(_151, uvec2(0u))))
             {
                 break;
             }
-            _142 -= uvec2(uint(_142.y == 0u), 1u);
-            if (!(!_110))
+            if (!(!_114))
             {
                 break;
             }
-            uint _164 = _108;
-            uint _167 = atomicCompSwap(_15._m0[_107], _164, floatBitsToUint(uintBitsToFloat(_108) + 1.0));
-            _11 _165 = _11(_167, _167 == _164);
-            _108 = _165._m0;
-            _110 = _165._m1;
+            uint _172 = _112;
+            uint _175 = atomicCompSwap(_16._m0[_111], _172, floatBitsToUint(uintBitsToFloat(_112) + 1.0));
+            _11 _173 = _11(_175, _175 == _172);
+            _112 = _173._m0;
+            _114 = _173._m1;
             continue;
         }
-        _107++;
+        _111++;
         continue;
     }
 }

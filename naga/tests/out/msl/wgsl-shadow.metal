@@ -33,22 +33,6 @@ struct type_9 {
 constant metal::float3 c_ambient = metal::float3(0.05, 0.05, 0.05);
 constant uint c_max_lights = 10u;
 
-float fetch_shadow(
-    uint light_id,
-    metal::float4 homogeneous_coords,
-    metal::depth2d_array<float, metal::access::sample> t_shadow,
-    metal::sampler sampler_shadow
-) {
-    if (homogeneous_coords.w <= 0.0) {
-        return 1.0;
-    }
-    metal::float2 flip_correction = metal::float2(0.5, -0.5);
-    float proj_correction = 1.0 / homogeneous_coords.w;
-    metal::float2 light_local = ((homogeneous_coords.xy * flip_correction) * proj_correction) + metal::float2(0.5, 0.5);
-    float _e24 = t_shadow.sample_compare(sampler_shadow, light_local, static_cast<int>(light_id), homogeneous_coords.z * proj_correction);
-    return _e24;
-}
-
 struct vs_mainInput {
     metal::int4 position [[attribute(0)]];
     metal::int4 normal [[attribute(1)]];
@@ -99,37 +83,61 @@ fragment fs_mainOutput fs_main(
     const VertexOutput in = { proj_position, varyings_1.world_normal, varyings_1.world_position };
     metal::float3 color = c_ambient;
     uint i = 0u;
+    uint light_id = {};
+    metal::float4 homogeneous_coords = {};
+    float local = {};
+    metal::uint2 loop_bound = metal::uint2(4294967295u);
     metal::float3 normal_1 = metal::normalize(in.world_normal);
-    uint2 loop_bound = uint2(4294967295u);
     bool loop_init = true;
     while(true) {
-        if (metal::all(loop_bound == uint2(0u))) { break; }
-        loop_bound -= uint2(loop_bound.y == 0u, 1u);
         if (!loop_init) {
-            uint _e40 = i;
-            i = _e40 + 1u;
+            uint _e77 = i;
+            i = _e77 + 1u;
         }
         loop_init = false;
-        uint _e7 = i;
-        uint _e11 = u_globals.num_lights.x;
-        if (_e7 < metal::min(_e11, c_max_lights)) {
+        {
+            metal::uint2 _e6 = loop_bound;
+            loop_bound = _e6 - metal::uint2((_e6.y == 0u) ? 1u : 0u, 1u);
+            if (metal::all(_e6 == metal::uint2(0u))) {
+                break;
+            }
+        }
+        uint _e16 = i;
+        uint _e20 = u_globals.num_lights.x;
+        if (_e16 < metal::min(_e20, c_max_lights)) {
         } else {
             break;
         }
         {
-            uint _e16 = i;
-            Light light = s_lights[_e16];
-            uint _e19 = i;
-            float _e23 = fetch_shadow(_e19, light.proj * in.world_position, t_shadow, sampler_shadow);
+            uint _e25 = i;
+            Light light = s_lights[_e25];
+            uint _e28 = i;
+            light_id = _e28;
+            uint _e33 = light_id;
+            homogeneous_coords = light.proj * in.world_position;
+            metal::float4 _e35 = homogeneous_coords;
+            switch(0) {
+                default: {
+                    if (_e35.w <= 0.0) {
+                        local = 1.0;
+                        break;
+                    }
+                    float _e44 = 1.0 / _e35.w;
+                    float _e57 = t_shadow.sample_compare(sampler_shadow, ((_e35.xy * metal::float2(0.5, -0.5)) * _e44) + metal::float2(0.5, 0.5), static_cast<int>(_e33), _e35.z * _e44);
+                    local = _e57;
+                    break;
+                }
+            }
+            float shadow = local;
             metal::float3 light_dir = metal::normalize(light.pos.xyz - in.world_position.xyz);
             float diffuse = metal::max(0.0, metal::dot(normal_1, light_dir));
-            metal::float3 _e33 = color;
-            color = _e33 + ((_e23 * diffuse) * light.color.xyz);
+            metal::float3 _e70 = color;
+            color = _e70 + ((shadow * diffuse) * light.color.xyz);
         }
     }
-    metal::float3 _e42 = color;
-    metal::float4 _e47 = u_entity.color;
-    return fs_mainOutput { metal::float4(_e42, 1.0) * _e47 };
+    metal::float3 _e79 = color;
+    metal::float4 _e84 = u_entity.color;
+    return fs_mainOutput { metal::float4(_e79, 1.0) * _e84 };
 }
 
 
@@ -152,35 +160,59 @@ fragment fs_main_without_storageOutput fs_main_without_storage(
     const VertexOutput in_1 = { proj_position_1, varyings_2.world_normal, varyings_2.world_position };
     metal::float3 color_1 = c_ambient;
     uint i_1 = 0u;
+    uint light_id_1 = {};
+    metal::float4 homogeneous_coords_1 = {};
+    float local_1 = {};
+    metal::uint2 loop_bound_1 = metal::uint2(4294967295u);
     metal::float3 normal_2 = metal::normalize(in_1.world_normal);
-    uint2 loop_bound_1 = uint2(4294967295u);
     bool loop_init_1 = true;
     while(true) {
-        if (metal::all(loop_bound_1 == uint2(0u))) { break; }
-        loop_bound_1 -= uint2(loop_bound_1.y == 0u, 1u);
         if (!loop_init_1) {
-            uint _e40 = i_1;
-            i_1 = _e40 + 1u;
+            uint _e77 = i_1;
+            i_1 = _e77 + 1u;
         }
         loop_init_1 = false;
-        uint _e7 = i_1;
-        uint _e11 = u_globals.num_lights.x;
-        if (_e7 < metal::min(_e11, c_max_lights)) {
+        {
+            metal::uint2 _e6 = loop_bound_1;
+            loop_bound_1 = _e6 - metal::uint2((_e6.y == 0u) ? 1u : 0u, 1u);
+            if (metal::all(_e6 == metal::uint2(0u))) {
+                break;
+            }
+        }
+        uint _e16 = i_1;
+        uint _e20 = u_globals.num_lights.x;
+        if (_e16 < metal::min(_e20, c_max_lights)) {
         } else {
             break;
         }
         {
-            uint _e16 = i_1;
-            Light light_1 = u_lights.inner[_e16];
-            uint _e19 = i_1;
-            float _e23 = fetch_shadow(_e19, light_1.proj * in_1.world_position, t_shadow, sampler_shadow);
+            uint _e25 = i_1;
+            Light light_1 = u_lights.inner[_e25];
+            uint _e28 = i_1;
+            light_id_1 = _e28;
+            uint _e33 = light_id_1;
+            homogeneous_coords_1 = light_1.proj * in_1.world_position;
+            metal::float4 _e35 = homogeneous_coords_1;
+            switch(0) {
+                default: {
+                    if (_e35.w <= 0.0) {
+                        local_1 = 1.0;
+                        break;
+                    }
+                    float _e44 = 1.0 / _e35.w;
+                    float _e57 = t_shadow.sample_compare(sampler_shadow, ((_e35.xy * metal::float2(0.5, -0.5)) * _e44) + metal::float2(0.5, 0.5), static_cast<int>(_e33), _e35.z * _e44);
+                    local_1 = _e57;
+                    break;
+                }
+            }
+            float shadow_1 = local_1;
             metal::float3 light_dir_1 = metal::normalize(light_1.pos.xyz - in_1.world_position.xyz);
             float diffuse_1 = metal::max(0.0, metal::dot(normal_2, light_dir_1));
-            metal::float3 _e33 = color_1;
-            color_1 = _e33 + ((_e23 * diffuse_1) * light_1.color.xyz);
+            metal::float3 _e70 = color_1;
+            color_1 = _e70 + ((shadow_1 * diffuse_1) * light_1.color.xyz);
         }
     }
-    metal::float3 _e42 = color_1;
-    metal::float4 _e47 = u_entity.color;
-    return fs_main_without_storageOutput { metal::float4(_e42, 1.0) * _e47 };
+    metal::float3 _e79 = color_1;
+    metal::float4 _e84 = u_entity.color;
+    return fs_main_without_storageOutput { metal::float4(_e79, 1.0) * _e84 };
 }

@@ -5,35 +5,28 @@
 using metal::uint;
 
 
-void f_u0028_b1_u003b(
-    thread bool& cond
+fragment void main_(
 ) {
-    uint2 loop_bound = uint2(4294967295u);
+    bool param = {};
+    metal::uint2 loop_bound = metal::uint2(4294967295u);
+    param = bool {};
+    param = false;
     bool loop_init = true;
     while(true) {
-        if (metal::all(loop_bound == uint2(0u))) { break; }
-        loop_bound -= uint2(loop_bound.y == 0u, 1u);
         if (!loop_init) {
-            bool _e1 = cond;
-            if (!(_e1)) {
+            bool _e2 = param;
+            if (!(_e2)) {
                 break;
             }
         }
         loop_init = false;
+        {
+            metal::uint2 _e11 = loop_bound;
+            loop_bound = _e11 - metal::uint2((_e11.y == 0u) ? 1u : 0u, 1u);
+            if (metal::all(_e11 == metal::uint2(0u))) {
+                break;
+            }
+        }
         continue;
     }
-    return;
-}
-
-void main_1(
-) {
-    bool param = {};
-    param = false;
-    f_u0028_b1_u003b(param);
-    return;
-}
-
-fragment void main_(
-) {
-    main_1();
 }

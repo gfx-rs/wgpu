@@ -39,29 +39,64 @@ const int wgpu_4492_ = -2147483648;
 shared uint a[64];
 
 
-void runtime_values() {
-    float f = 42.0;
-    int i = 43;
-    uint u = 44u;
-    float plus_fafaf = 3.0;
-    float plus_fafai = 3.0;
+void main() {
+    uint local_invocation_index = gl_LocalInvocationIndex;
+    float f = 0.0;
+    int i = 0;
+    uint u = 0u;
+    float plus_fafaf = 0.0;
+    float plus_fafai = 0.0;
     float plus_faf_f = 0.0;
-    float plus_faiaf = 3.0;
-    float plus_faiai = 3.0;
+    float plus_faiaf = 0.0;
+    float plus_faiai = 0.0;
     float plus_fai_f = 0.0;
     float plus_f_faf = 0.0;
     float plus_f_fai = 0.0;
     float plus_f_f_f = 0.0;
-    int plus_iaiai = 3;
+    int plus_iaiai = 0;
     int plus_iai_i = 0;
     int plus_i_iai = 0;
     int plus_i_i_i = 0;
-    uint plus_uaiai = 3u;
+    uint plus_uaiai = 0u;
     uint plus_uai_u = 0u;
     uint plus_u_uai = 0u;
     uint plus_u_u_u = 0u;
     int shl_iai_u = 0;
     int shr_iai_u = 0;
+    uint zero_init_index = 0u;
+    zero_init_index = local_invocation_index;
+    while(true) {
+        uint _e103 = zero_init_index;
+        if ((_e103 >= 64u)) {
+            break;
+        }
+        a[_e103] = 0u;
+        zero_init_index = (_e103 + 1u);
+    }
+    memoryBarrierShared();
+    barrier();
+    f = 42.0;
+    i = 43;
+    u = 44u;
+    plus_fafaf = 3.0;
+    plus_fafai = 3.0;
+    plus_faf_f = 0.0;
+    plus_faiaf = 3.0;
+    plus_faiai = 3.0;
+    plus_fai_f = 0.0;
+    plus_f_faf = 0.0;
+    plus_f_fai = 0.0;
+    plus_f_f_f = 0.0;
+    plus_iaiai = 3;
+    plus_iai_i = 0;
+    plus_i_iai = 0;
+    plus_i_i_i = 0;
+    plus_uaiai = 3u;
+    plus_uai_u = 0u;
+    plus_u_uai = 0u;
+    plus_u_u_u = 0u;
+    shl_iai_u = 0;
+    shr_iai_u = 0;
     float _e8 = f;
     plus_faf_f = (1.0 + _e8);
     float _e14 = f;
@@ -91,27 +126,6 @@ void runtime_values() {
     shl_iai_u = (1 << _e56);
     uint _e60 = u;
     shr_iai_u = (1 << _e60);
-    return;
-}
-
-void wgpu_4445_() {
-    return;
-}
-
-void wgpu_4435_() {
-    uint y = a[(1 - 1)];
-    return;
-}
-
-void main() {
-    if (gl_LocalInvocationID == uvec3(0u)) {
-        a = uint[64](0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
-    }
-    memoryBarrierShared();
-    barrier();
-    runtime_values();
-    wgpu_4445_();
-    wgpu_4435_();
     return;
 }
 

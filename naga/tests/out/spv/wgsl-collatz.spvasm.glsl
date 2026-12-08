@@ -16,19 +16,25 @@ uint naga_div(uint lhs, uint rhs)
     return lhs / ((rhs == 0u) ? 1u : rhs);
 }
 
-uint collatz_iterations(uint n_base)
+void main()
 {
-    uint n = 0u;
-    uint i = 0u;
     uvec2 loop_bound = uvec2(4294967295u);
+    uint n = 0u;
+    uint _48 = 0u;
+    uint n_base = 0u;
+    uint i = 0u;
+    n_base = v_indices.data[gl_GlobalInvocationID.x];
+    n = 0u;
+    i = 0u;
     n = n_base;
     for (;;)
     {
-        if (all(equal(uvec2(0u), loop_bound)))
+        uvec2 _66 = loop_bound;
+        loop_bound = _66 - uvec2(uint(_66.y == 0u), 1u);
+        if (all(equal(_66, uvec2(0u))))
         {
             break;
         }
-        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
         if (!(n > 1u))
         {
             break;
@@ -44,11 +50,7 @@ uint collatz_iterations(uint n_base)
         i++;
         continue;
     }
-    return i;
-}
-
-void main()
-{
-    v_indices.data[gl_GlobalInvocationID.x] = collatz_iterations(v_indices.data[gl_GlobalInvocationID.x]);
+    _48 = i;
+    v_indices.data[gl_GlobalInvocationID.x] = _48;
 }
 

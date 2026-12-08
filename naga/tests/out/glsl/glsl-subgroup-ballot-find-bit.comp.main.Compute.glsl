@@ -20,31 +20,29 @@ uint gen_gl_SubgroupInvocationID_1 = 0u;
 uint gen_gl_SubgroupSize_1 = 0u;
 
 
-void main_1() {
-    uvec4 mask = uvec4(0u);
-    uint lsb = 0u;
-    uint msb = 0u;
-    uint _e4 = gen_gl_SubgroupInvocationID_1;
-    uint _e5 = gen_gl_SubgroupSize_1;
-    mask = uvec4(_e4, _e5, 3u, 4u);
-    uvec4 _e10 = mask;
-    uint _e11 = subgroupBallotFindLSB(_e10);
-    lsb = _e11;
-    uvec4 _e13 = mask;
-    uint _e14 = subgroupBallotFindMSB(_e13);
-    msb = _e14;
-    uint _e16 = lsb;
-    uint _e17 = msb;
-    _group_0_binding_0_cs.result = (_e16 + _e17);
-    return;
-}
-
 void main() {
     uint gen_gl_SubgroupInvocationID = gl_SubgroupInvocationID;
     uint gen_gl_SubgroupSize = gl_SubgroupSize;
+    uvec4 mask = uvec4(0u);
+    uint lsb = 0u;
+    uint msb = 0u;
     gen_gl_SubgroupInvocationID_1 = gen_gl_SubgroupInvocationID;
     gen_gl_SubgroupSize_1 = gen_gl_SubgroupSize;
-    main_1();
+    mask = uvec4(0u);
+    lsb = 0u;
+    msb = 0u;
+    uint _e8 = gen_gl_SubgroupInvocationID_1;
+    uint _e9 = gen_gl_SubgroupSize_1;
+    mask = uvec4(_e8, _e9, 3u, 4u);
+    uvec4 _e14 = mask;
+    uint _e15 = subgroupBallotFindLSB(_e14);
+    lsb = _e15;
+    uvec4 _e17 = mask;
+    uint _e18 = subgroupBallotFindMSB(_e17);
+    msb = _e18;
+    uint _e20 = lsb;
+    uint _e21 = msb;
+    _group_0_binding_0_cs.result = (_e20 + _e21);
     return;
 }
 
