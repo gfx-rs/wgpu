@@ -1,7 +1,7 @@
 ; SPIR-V
 ; Version: 1.1
 ; Generator: rspirv
-; Bound: 412
+; Bound: 419
 OpCapability Shader
 OpCapability ImageQuery
 OpCapability ShaderNonUniform
@@ -61,24 +61,24 @@ OpDecorate %284 NonUniform
 OpDecorate %285 NonUniform
 OpDecorate %286 NonUniform
 OpDecorate %287 NonUniform
-OpDecorate %308 NonUniform
-OpDecorate %309 NonUniform
-OpDecorate %310 NonUniform
 OpDecorate %311 NonUniform
-OpDecorate %332 NonUniform
-OpDecorate %333 NonUniform
-OpDecorate %334 NonUniform
-OpDecorate %335 NonUniform
-OpDecorate %356 NonUniform
-OpDecorate %357 NonUniform
-OpDecorate %358 NonUniform
-OpDecorate %359 NonUniform
-OpDecorate %380 NonUniform
-OpDecorate %381 NonUniform
-OpDecorate %382 NonUniform
-OpDecorate %383 NonUniform
-OpDecorate %394 NonUniform
-OpDecorate %395 NonUniform
+OpDecorate %312 NonUniform
+OpDecorate %313 NonUniform
+OpDecorate %314 NonUniform
+OpDecorate %338 NonUniform
+OpDecorate %339 NonUniform
+OpDecorate %340 NonUniform
+OpDecorate %341 NonUniform
+OpDecorate %363 NonUniform
+OpDecorate %364 NonUniform
+OpDecorate %365 NonUniform
+OpDecorate %366 NonUniform
+OpDecorate %387 NonUniform
+OpDecorate %388 NonUniform
+OpDecorate %389 NonUniform
+OpDecorate %390 NonUniform
+OpDecorate %401 NonUniform
+OpDecorate %402 NonUniform
 %2 = OpTypeVoid
 %3 = OpTypeInt 32 0
 %4 = OpTypeStruct %3
@@ -154,7 +154,8 @@ OpDecorate %395 NonUniform
 %193 = OpTypePointer UniformConstant %10
 %196 = OpTypeVector %3 3
 %228 = OpTypePointer UniformConstant %12
-%387 = OpTypePointer UniformConstant %16
+%296 = OpTypeVector %5 3
+%394 = OpTypePointer UniformConstant %16
 %52 = OpFunction  %2  None %53
 %45 = OpLabel
 %68 = OpVariable  %69  Function %57
@@ -414,136 +415,142 @@ OpStore %72 %290
 %293 = OpLoad  %14  %292
 %294 = OpAccessChain  %98  %40 %55
 %295 = OpLoad  %18  %294
-%296 = OpSampledImage  %127  %293 %295
-%297 = OpImageSampleDrefImplicitLod  %5  %296 %61 %58
-%298 = OpFAdd  %5  %291 %297
-OpStore %70 %298
-%299 = OpLoad  %5  %70
-%300 = OpAccessChain  %122  %34 %77
-%301 = OpLoad  %14  %300
-%302 = OpAccessChain  %98  %40 %77
-%303 = OpLoad  %18  %302
-%304 = OpSampledImage  %127  %301 %303
-%305 = OpImageSampleDrefImplicitLod  %5  %304 %61 %58
-%306 = OpFAdd  %5  %299 %305
-OpStore %70 %306
-%307 = OpLoad  %5  %70
-%308 = OpAccessChain  %122  %34 %78
-%309 = OpLoad  %14  %308
-%310 = OpAccessChain  %98  %40 %78
-%311 = OpLoad  %18  %310
-%312 = OpSampledImage  %127  %309 %311
-%313 = OpImageSampleDrefImplicitLod  %5  %312 %61 %58
-%314 = OpFAdd  %5  %307 %313
-OpStore %70 %314
-%315 = OpLoad  %5  %70
-%316 = OpAccessChain  %122  %34 %55
-%317 = OpLoad  %14  %316
-%318 = OpAccessChain  %98  %40 %55
-%319 = OpLoad  %18  %318
-%320 = OpSampledImage  %127  %317 %319
-%321 = OpImageSampleDrefExplicitLod  %5  %320 %61 %58 Lod %58
-%322 = OpFAdd  %5  %315 %321
-OpStore %70 %322
-%323 = OpLoad  %5  %70
-%324 = OpAccessChain  %122  %34 %77
-%325 = OpLoad  %14  %324
-%326 = OpAccessChain  %98  %40 %77
-%327 = OpLoad  %18  %326
-%328 = OpSampledImage  %127  %325 %327
-%329 = OpImageSampleDrefExplicitLod  %5  %328 %61 %58 Lod %58
-%330 = OpFAdd  %5  %323 %329
-OpStore %70 %330
-%331 = OpLoad  %5  %70
-%332 = OpAccessChain  %122  %34 %78
-%333 = OpLoad  %14  %332
-%334 = OpAccessChain  %98  %40 %78
-%335 = OpLoad  %18  %334
-%336 = OpSampledImage  %127  %333 %335
-%337 = OpImageSampleDrefExplicitLod  %5  %336 %61 %58 Lod %58
-%338 = OpFAdd  %5  %331 %337
-OpStore %70 %338
-%339 = OpLoad  %22  %72
-%340 = OpAccessChain  %80  %28 %55
-%341 = OpLoad  %6  %340
-%342 = OpAccessChain  %98  %38 %55
-%343 = OpLoad  %18  %342
-%344 = OpSampledImage  %101  %341 %343
-%345 = OpImageSampleExplicitLod  %22  %344 %61 Grad %61 %61
-%346 = OpFAdd  %22  %339 %345
-OpStore %72 %346
-%347 = OpLoad  %22  %72
-%348 = OpAccessChain  %80  %28 %77
-%349 = OpLoad  %6  %348
-%350 = OpAccessChain  %98  %38 %77
-%351 = OpLoad  %18  %350
-%352 = OpSampledImage  %101  %349 %351
-%353 = OpImageSampleExplicitLod  %22  %352 %61 Grad %61 %61
-%354 = OpFAdd  %22  %347 %353
-OpStore %72 %354
-%355 = OpLoad  %22  %72
-%356 = OpAccessChain  %80  %28 %78
-%357 = OpLoad  %6  %356
-%358 = OpAccessChain  %98  %38 %78
-%359 = OpLoad  %18  %358
-%360 = OpSampledImage  %101  %357 %359
-%361 = OpImageSampleExplicitLod  %22  %360 %61 Grad %61 %61
-%362 = OpFAdd  %22  %355 %361
-OpStore %72 %362
-%363 = OpLoad  %22  %72
-%364 = OpAccessChain  %80  %28 %55
-%365 = OpLoad  %6  %364
-%366 = OpAccessChain  %98  %38 %55
-%367 = OpLoad  %18  %366
-%368 = OpSampledImage  %101  %365 %367
-%369 = OpImageSampleExplicitLod  %22  %368 %61 Lod %58
-%370 = OpFAdd  %22  %363 %369
-OpStore %72 %370
-%371 = OpLoad  %22  %72
-%372 = OpAccessChain  %80  %28 %77
-%373 = OpLoad  %6  %372
-%374 = OpAccessChain  %98  %38 %77
-%375 = OpLoad  %18  %374
-%376 = OpSampledImage  %101  %373 %375
-%377 = OpImageSampleExplicitLod  %22  %376 %61 Lod %58
-%378 = OpFAdd  %22  %371 %377
-OpStore %72 %378
-%379 = OpLoad  %22  %72
-%380 = OpAccessChain  %80  %28 %78
-%381 = OpLoad  %6  %380
-%382 = OpAccessChain  %98  %38 %78
-%383 = OpLoad  %18  %382
-%384 = OpSampledImage  %101  %381 %383
-%385 = OpImageSampleExplicitLod  %22  %384 %61 Lod %58
-%386 = OpFAdd  %22  %379 %385
-OpStore %72 %386
-%388 = OpAccessChain  %387  %36 %55
-%389 = OpLoad  %16  %388
-%390 = OpLoad  %22  %72
-OpImageWrite %389 %65 %390
-%391 = OpAccessChain  %387  %36 %77
-%392 = OpLoad  %16  %391
-%393 = OpLoad  %22  %72
-OpImageWrite %392 %65 %393
-%394 = OpAccessChain  %387  %36 %78
-%395 = OpLoad  %16  %394
-%396 = OpLoad  %22  %72
-OpImageWrite %395 %65 %396
-%397 = OpLoad  %23  %68
-%398 = OpLoad  %3  %66
-%399 = OpCompositeConstruct  %23  %398 %398
-%400 = OpIAdd  %23  %397 %399
-%401 = OpConvertUToF  %60  %400
-%402 = OpLoad  %22  %72
-%403 = OpCompositeExtract  %5  %401 0
-%404 = OpCompositeExtract  %5  %401 1
-%405 = OpCompositeExtract  %5  %401 0
-%406 = OpCompositeExtract  %5  %401 1
-%407 = OpCompositeConstruct  %22  %403 %404 %405 %406
-%408 = OpFAdd  %22  %402 %407
-%409 = OpLoad  %5  %70
-%410 = OpCompositeConstruct  %22  %409 %409 %409 %409
-%411 = OpFAdd  %22  %408 %410
-OpStore %50 %411
+%297 = OpCompositeConstruct  %296  %61 %58
+%298 = OpSampledImage  %127  %293 %295
+%299 = OpImageSampleDrefImplicitLod  %5  %298 %297 %58
+%300 = OpFAdd  %5  %291 %299
+OpStore %70 %300
+%301 = OpLoad  %5  %70
+%302 = OpAccessChain  %122  %34 %77
+%303 = OpLoad  %14  %302
+%304 = OpAccessChain  %98  %40 %77
+%305 = OpLoad  %18  %304
+%306 = OpCompositeConstruct  %296  %61 %58
+%307 = OpSampledImage  %127  %303 %305
+%308 = OpImageSampleDrefImplicitLod  %5  %307 %306 %58
+%309 = OpFAdd  %5  %301 %308
+OpStore %70 %309
+%310 = OpLoad  %5  %70
+%311 = OpAccessChain  %122  %34 %78
+%312 = OpLoad  %14  %311
+%313 = OpAccessChain  %98  %40 %78
+%314 = OpLoad  %18  %313
+%315 = OpCompositeConstruct  %296  %61 %58
+%316 = OpSampledImage  %127  %312 %314
+%317 = OpImageSampleDrefImplicitLod  %5  %316 %315 %58
+%318 = OpFAdd  %5  %310 %317
+OpStore %70 %318
+%319 = OpLoad  %5  %70
+%320 = OpAccessChain  %122  %34 %55
+%321 = OpLoad  %14  %320
+%322 = OpAccessChain  %98  %40 %55
+%323 = OpLoad  %18  %322
+%324 = OpCompositeConstruct  %296  %61 %58
+%325 = OpSampledImage  %127  %321 %323
+%326 = OpImageSampleDrefExplicitLod  %5  %325 %324 %58 Lod %58
+%327 = OpFAdd  %5  %319 %326
+OpStore %70 %327
+%328 = OpLoad  %5  %70
+%329 = OpAccessChain  %122  %34 %77
+%330 = OpLoad  %14  %329
+%331 = OpAccessChain  %98  %40 %77
+%332 = OpLoad  %18  %331
+%333 = OpCompositeConstruct  %296  %61 %58
+%334 = OpSampledImage  %127  %330 %332
+%335 = OpImageSampleDrefExplicitLod  %5  %334 %333 %58 Lod %58
+%336 = OpFAdd  %5  %328 %335
+OpStore %70 %336
+%337 = OpLoad  %5  %70
+%338 = OpAccessChain  %122  %34 %78
+%339 = OpLoad  %14  %338
+%340 = OpAccessChain  %98  %40 %78
+%341 = OpLoad  %18  %340
+%342 = OpCompositeConstruct  %296  %61 %58
+%343 = OpSampledImage  %127  %339 %341
+%344 = OpImageSampleDrefExplicitLod  %5  %343 %342 %58 Lod %58
+%345 = OpFAdd  %5  %337 %344
+OpStore %70 %345
+%346 = OpLoad  %22  %72
+%347 = OpAccessChain  %80  %28 %55
+%348 = OpLoad  %6  %347
+%349 = OpAccessChain  %98  %38 %55
+%350 = OpLoad  %18  %349
+%351 = OpSampledImage  %101  %348 %350
+%352 = OpImageSampleExplicitLod  %22  %351 %61 Grad %61 %61
+%353 = OpFAdd  %22  %346 %352
+OpStore %72 %353
+%354 = OpLoad  %22  %72
+%355 = OpAccessChain  %80  %28 %77
+%356 = OpLoad  %6  %355
+%357 = OpAccessChain  %98  %38 %77
+%358 = OpLoad  %18  %357
+%359 = OpSampledImage  %101  %356 %358
+%360 = OpImageSampleExplicitLod  %22  %359 %61 Grad %61 %61
+%361 = OpFAdd  %22  %354 %360
+OpStore %72 %361
+%362 = OpLoad  %22  %72
+%363 = OpAccessChain  %80  %28 %78
+%364 = OpLoad  %6  %363
+%365 = OpAccessChain  %98  %38 %78
+%366 = OpLoad  %18  %365
+%367 = OpSampledImage  %101  %364 %366
+%368 = OpImageSampleExplicitLod  %22  %367 %61 Grad %61 %61
+%369 = OpFAdd  %22  %362 %368
+OpStore %72 %369
+%370 = OpLoad  %22  %72
+%371 = OpAccessChain  %80  %28 %55
+%372 = OpLoad  %6  %371
+%373 = OpAccessChain  %98  %38 %55
+%374 = OpLoad  %18  %373
+%375 = OpSampledImage  %101  %372 %374
+%376 = OpImageSampleExplicitLod  %22  %375 %61 Lod %58
+%377 = OpFAdd  %22  %370 %376
+OpStore %72 %377
+%378 = OpLoad  %22  %72
+%379 = OpAccessChain  %80  %28 %77
+%380 = OpLoad  %6  %379
+%381 = OpAccessChain  %98  %38 %77
+%382 = OpLoad  %18  %381
+%383 = OpSampledImage  %101  %380 %382
+%384 = OpImageSampleExplicitLod  %22  %383 %61 Lod %58
+%385 = OpFAdd  %22  %378 %384
+OpStore %72 %385
+%386 = OpLoad  %22  %72
+%387 = OpAccessChain  %80  %28 %78
+%388 = OpLoad  %6  %387
+%389 = OpAccessChain  %98  %38 %78
+%390 = OpLoad  %18  %389
+%391 = OpSampledImage  %101  %388 %390
+%392 = OpImageSampleExplicitLod  %22  %391 %61 Lod %58
+%393 = OpFAdd  %22  %386 %392
+OpStore %72 %393
+%395 = OpAccessChain  %394  %36 %55
+%396 = OpLoad  %16  %395
+%397 = OpLoad  %22  %72
+OpImageWrite %396 %65 %397
+%398 = OpAccessChain  %394  %36 %77
+%399 = OpLoad  %16  %398
+%400 = OpLoad  %22  %72
+OpImageWrite %399 %65 %400
+%401 = OpAccessChain  %394  %36 %78
+%402 = OpLoad  %16  %401
+%403 = OpLoad  %22  %72
+OpImageWrite %402 %65 %403
+%404 = OpLoad  %23  %68
+%405 = OpLoad  %3  %66
+%406 = OpCompositeConstruct  %23  %405 %405
+%407 = OpIAdd  %23  %404 %406
+%408 = OpConvertUToF  %60  %407
+%409 = OpLoad  %22  %72
+%410 = OpCompositeExtract  %5  %408 0
+%411 = OpCompositeExtract  %5  %408 1
+%412 = OpCompositeExtract  %5  %408 0
+%413 = OpCompositeExtract  %5  %408 1
+%414 = OpCompositeConstruct  %22  %410 %411 %412 %413
+%415 = OpFAdd  %22  %409 %414
+%416 = OpLoad  %5  %70
+%417 = OpCompositeConstruct  %22  %416 %416 %416 %416
+%418 = OpFAdd  %22  %415 %417
+OpStore %50 %418
 OpReturn
 OpFunctionEnd
