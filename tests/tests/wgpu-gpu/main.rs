@@ -50,6 +50,7 @@ mod immediates;
 mod instance;
 mod life_cycle;
 mod mesh_shader;
+mod multisample_resolve;
 mod multiview;
 mod naga_capabilities;
 mod occlusion_query;
@@ -167,6 +168,7 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     regression::issue_10038::all_tests(&mut tests);
     regression::issue_11068::all_tests(&mut tests);
     render_pass_ownership::all_tests(&mut tests);
+    multisample_resolve::all_tests(&mut tests);
     render_target::all_tests(&mut tests);
     resource_descriptor_accessor::all_tests(&mut tests);
     resource_error::all_tests(&mut tests);
