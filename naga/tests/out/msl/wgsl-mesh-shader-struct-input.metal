@@ -45,12 +45,12 @@ metal::uint3 _ts_main(
 , uint subgroup_size
 , object_data TaskPayload& taskPayload
 ) {
-    if (index_1 == 0u) {
-        taskPayload = {};
+    const TaskInput input = { index_1, {}, group };
+    if (input.index == 0u) {
+        taskPayload = TaskPayload {};
     }
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     metal::threadgroup_barrier(metal::mem_flags::mem_object_data);
-    const TaskInput input = { index_1, {}, group };
     if (input.index == 0u) {
         taskPayload.group = input.group.x + subgroup_size;
     }
@@ -90,7 +90,7 @@ metal::uint3 _ts_index(
 , object_data TaskPayload& taskPayload
 ) {
     if (index == 0u) {
-        taskPayload = {};
+        taskPayload = TaskPayload {};
     }
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     metal::threadgroup_barrier(metal::mem_flags::mem_object_data);
@@ -138,12 +138,19 @@ void _ms_main(
 , object_data TaskPayload const& taskPayload
 , threadgroup MeshOutput& mesh_output
 ) {
-    if (index_2 == 0u) {
-        mesh_output = {};
+    const MeshInput input_1 = { index_2, {}, group_1 };
+    if (input_1.index < 3u) {
+        mesh_output.vertices.inner[input_1.index] = VertexOutput {};
+    }
+    if (input_1.index < 1u) {
+        mesh_output.primitives.inner[input_1.index] = PrimitiveOutput {};
+    }
+    if (input_1.index == 0u) {
+        mesh_output.vertex_count = 0u;
+        mesh_output.primitive_count = 0u;
     }
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     metal::threadgroup_barrier(metal::mem_flags::mem_object_data);
-    const MeshInput input_1 = { index_2, {}, group_1 };
     if (input_1.index == 0u) {
         mesh_output.vertex_count = 3u;
         mesh_output.primitive_count = 1u;
