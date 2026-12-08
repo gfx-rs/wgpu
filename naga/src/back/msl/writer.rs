@@ -3518,10 +3518,14 @@ impl<W: Write> Writer<W> {
                     let global = context.function.originating_global(base).ok_or_else(|| {
                         Error::GenericValidation("Could not find originating global".into())
                     })?;
-                    if matches!(
-                        context.module.types[context.module.global_variables[global].ty].inner,
-                        crate::TypeInner::BindingArray { .. }
-                    ) {
+                    // Only the index into the binding array itself is checked against the
+                    // binding array. An index into a runtime-sized array inside one of its
+                    // elements is checked against the length of that array.
+                    let mut base_ty = context.resolve_type(base);
+                    if let crate::TypeInner::Pointer { base, space: _ } = *base_ty {
+                        base_ty = &context.module.types[base].inner;
+                    }
+                    if matches!(*base_ty, crate::TypeInner::BindingArray { .. }) {
                         write!(
                             self.out,
                             "{} && _buffer_sizes.{}[",
