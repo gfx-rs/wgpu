@@ -1,0 +1,345 @@
+# Builds and runs the CTS on one platform. `cts.yml` calls this workflow for each platform.
+name: CTS platform
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+      backend:
+        type: string
+        required: true
+      shell:
+        type: string
+        required: true
+      shards:
+        description: JSON object with the shard count of each suite.
+        type: string
+        required: true
+    secrets:
+      CODECOV_TOKEN:
+        required: false
+
+env:
+  #
+  # Keep in sync with ci.yml
+  #
+
+  REPO_MSRV: "1.97.1"
+  CARGO_INCREMENTAL: false
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: full
+  RUSTFLAGS: -D warnings --cfg wgpu_validate_locks_debug
+  RUSTDOCFLAGS: -D warnings
+
+  #
+  # Runtime configuration
+  #
+
+  LVP_POISON_MEMORY: true # to test memory init; see docs/testing.md
+  # cts_runner uses dxc by default
+
+  #
+  # Workflow inputs
+  #
+
+  CTS_TARGET: ${{ inputs.target }}
+  CTS_BACKEND: ${{ inputs.backend }}
+
+jobs:
+  build:
+    name: Build
+    runs-on: ${{ inputs.os }}
+
+    defaults:
+      run:
+        # Substitution of ${{ inputs.shell }} appears not to work in per-step configuration
+        shell: ${{ inputs.shell }}
+
+    permissions: {}
+
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Repo MSRV toolchain
+        run: |
+          rustup toolchain install ${{ env.REPO_MSRV }} --no-self-update --profile=minimal --target $CTS_TARGET --component llvm-tools
+          rustup override set ${{ env.REPO_MSRV }}
+          cargo -V
+
+      - name: Install `cargo-llvm-cov`
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-llvm-cov
+
+      - name: caching
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # The version number can be incremented for cache busting.
+          prefix-key: v3-rust-${{ hashFiles('cts_runner/revision.txt') }}
+          env-vars: ImageVersion
+          save-if: ${{ github.ref == 'refs/heads/trunk' }}
+
+      # We enable line numbers for panics, but that's it
+      - name: disable debug
+        shell: bash
+        run: |
+          mkdir -p .cargo
+          cat <<EOF >> .cargo/config.toml
+          [profile.dev]
+          debug = "line-tables-only"
+          EOF
+
+      # Unlike regular `llvm-cov run`, which builds artifacts in `target/llvm-cov-target`,
+      # `llvm-cov show-env` uses the regular target directory for artifacts. Because of this,
+      # this job configures the `install-mesa` and `install-warp` actions with the regular
+      # target directory, not the `llvm-cov-target` directory.
+      #
+      # The `GITHUB_ENV` file is not subject to shell expansion, so we need to un-escape the
+      # `llvm-cov show-env` output.
+      - name: Set llvm-cov environment
+        shell: bash
+        run: |
+          cargo llvm-cov --no-cfg-coverage show-env | while read -r assignment; do
+            key="${assignment%%=*}"
+            eval "$assignment"
+            echo "$key=${!key}" >> "$GITHUB_ENV"
+          done
+
+      - name: (Windows) Install DXC
+        if: runner.os == 'Windows'
+        uses: $/.github/actions/install-dxc
+
+      # Note: `target-dir` is intentionally different from other jobs.
+      # See note above about `llvm-cov show-env`.
+      - name: (Windows) Install WARP
+        if: runner.os == 'Windows'
+        uses: $/.github/actions/install-warp
+        with:
+          target-dir: "target/debug"
+
+      # The system D3D12 runtime cannot create a device on the Blacksmith runners.
+      - name: (Windows) Install Agility SDK
+        if: runner.os == 'Windows'
+        uses: $/.github/actions/install-agility-sdk
+
+      - name: (Linux) Install Mesa
+        if: runner.os == 'Linux'
+        uses: $/.github/actions/install-mesa
+        with:
+          target-dir: "target/debug"
+
+      - name: Build cts_runner and xtask
+        shell: bash
+        run: cargo --locked build -p cts_runner -p wgpu-xtask
+
+      # `upload-artifact` does not keep the executable bit, so the `cts` job sets it again.
+      - name: Upload cts_runner and xtask
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cts-binaries-${{ inputs.target }}
+          path: |
+            target/debug/cts_runner${{ runner.os == 'Windows' && '.exe' || '' }}
+            target/debug/wgpu-xtask${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: error
+
+      # Some of these tests check stdout, so we explicitly set the backend
+      # to avoid getting EGL messages in the output.
+      - name: Test cts_runner
+        shell: bash
+        run: |
+          export LLVM_PROFILE_FILE=${{ github.workspace }}/target/wgpu-%p-%m.profraw
+          export DENO_WEBGPU_BACKEND=$CTS_BACKEND
+          cargo --locked test -p cts_runner
+
+      - name: Generate coverage report
+        id: coverage
+        continue-on-error: true
+        run: |
+          set -e
+
+          cargo --locked llvm-cov report --lcov --output-path lcov.info
+
+      - name: Upload coverage report to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
+        if: steps.coverage.outcome == 'success' && github.repository_owner == 'gfx-rs'
+        with:
+          files: lcov.info
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+  # Lists the shards of the `cts` job and finds the test times that balance them.
+  #
+  # The times come from the cache that the `result` job of `cts.yml` saves. The cache
+  # gives the newest entry of the same pull request, or else the newest entry of `trunk`.
+  # All shards read the times from one artifact, so that they compute the same assignment.
+  plan:
+    name: Plan
+    runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-26.04' }}
+
+    permissions: {}
+
+    outputs:
+      shards: ${{ steps.shards.outputs.shards }}
+
+    steps:
+      - name: List shards
+        id: shards
+        env:
+          SHARDS: ${{ inputs.shards }}
+        run: |
+          shards=$(jq -c '
+            . as $counts
+            | {
+                "API Operation": "^webgpu:api,operation,",
+                "API Validation": "^webgpu:api,validation,",
+                "Other": "!^webgpu:api,operation,|^webgpu:api,validation,"
+              }
+            | to_entries
+            | map({ suite: .key, filter: .value, count: ($counts[.key] // error("No shard count for \(.key)")) })
+            | map(.shard = range(1; .count + 1))
+          ' <<< "$SHARDS")
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+
+      # The key never matches, so the restore key selects the newest entry.
+      - name: Restore test times
+        id: times
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: timings
+          key: cts-timings-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: cts-timings-
+
+      - name: Record the source of the test times
+        env:
+          KEY: ${{ steps.times.outputs.cache-matched-key }}
+        run: |
+          mkdir -p timings
+          echo "Test times are from cache entry: ${KEY:-none}" | tee timings/source.txt
+
+      - name: Upload test times
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cts-plan-${{ inputs.target }}
+          path: timings
+
+  cts:
+    needs: [build, plan]
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.shards) }}
+
+    name: ${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.count }}
+    runs-on: ${{ inputs.os }}
+
+    defaults:
+      run:
+        # Substitution of ${{ inputs.shell }} appears not to work in per-step configuration
+        shell: ${{ inputs.shell }}
+
+    permissions: {}
+
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Repo MSRV toolchain
+        run: |
+          rustup toolchain install ${{ env.REPO_MSRV }} --no-self-update --profile=minimal --target $CTS_TARGET --component llvm-tools
+          rustup override set ${{ env.REPO_MSRV }}
+          cargo -V
+
+      - name: Install `cargo-llvm-cov`
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-llvm-cov
+
+      # Unlike regular `llvm-cov run`, which builds artifacts in `target/llvm-cov-target`,
+      # `llvm-cov show-env` uses the regular target directory for artifacts. Because of this,
+      # this job configures the `install-mesa` and `install-warp` actions with the regular
+      # target directory, not the `llvm-cov-target` directory.
+      #
+      # The `GITHUB_ENV` file is not subject to shell expansion, so we need to un-escape the
+      # `llvm-cov show-env` output.
+      - name: Set llvm-cov environment
+        shell: bash
+        run: |
+          cargo llvm-cov --no-cfg-coverage show-env | while read -r assignment; do
+            key="${assignment%%=*}"
+            eval "$assignment"
+            echo "$key=${!key}" >> "$GITHUB_ENV"
+          done
+
+      - name: (Windows) Install DXC
+        if: runner.os == 'Windows'
+        uses: $/.github/actions/install-dxc
+
+      # Note: `target-dir` is intentionally different from other jobs.
+      # See note above about `llvm-cov show-env`.
+      - name: (Windows) Install WARP
+        if: runner.os == 'Windows'
+        uses: $/.github/actions/install-warp
+        with:
+          target-dir: "target/debug"
+
+      # The system D3D12 runtime cannot create a device on the Blacksmith runners.
+      - name: (Windows) Install Agility SDK
+        if: runner.os == 'Windows'
+        uses: $/.github/actions/install-agility-sdk
+
+      - name: (Linux) Install Mesa
+        if: runner.os == 'Linux'
+        uses: $/.github/actions/install-mesa
+        with:
+          target-dir: "target/debug"
+
+      - name: Download cts_runner and xtask
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cts-binaries-${{ inputs.target }}
+          path: target/debug
+
+      - name: Download test times
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cts-plan-${{ inputs.target }}
+          path: timings
+
+      - name: Run CTS
+        shell: bash
+        run: |
+          exe=${{ runner.os == 'Windows' && '.exe' || '' }}
+          chmod +x target/debug/cts_runner$exe target/debug/wgpu-xtask$exe
+          cat timings/cts-timings-$CTS_TARGET-*/timings.tsv > timings-in.tsv || true
+          target/debug/wgpu-xtask$exe cts --llvm-cov --bin target/debug/cts_runner$exe --backend $CTS_BACKEND --filter '${{ matrix.filter }}' \
+            --shard ${{ matrix.shard }}/${{ matrix.count }} --timings timings-in.tsv --save-timings timings.tsv
+
+      - name: Upload test times
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cts-timings-${{ inputs.target }}-${{ strategy.job-index }}
+          path: timings.tsv
+
+      - name: Generate coverage report
+        id: coverage
+        continue-on-error: true
+        run: |
+          set -e
+
+          cargo --locked llvm-cov report --lcov --output-path lcov.info
+
+      - name: Upload coverage report to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
+        if: steps.coverage.outcome == 'success' && github.repository_owner == 'gfx-rs'
+        with:
+          files: lcov.info
+          token: ${{ secrets.CODECOV_TOKEN }}
