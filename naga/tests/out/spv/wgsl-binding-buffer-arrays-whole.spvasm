@@ -1,0 +1,79 @@
+; SPIR-V
+; Version: 1.1
+; Generator: rspirv
+; Bound: 47
+OpCapability Shader
+OpCapability ShaderNonUniform
+OpExtension "SPV_KHR_storage_buffer_storage_class"
+OpExtension "SPV_EXT_descriptor_indexing"
+%1 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %24 "main" %19 %22
+OpExecutionMode %24 OriginUpperLeft
+OpMemberDecorate %4 0 Offset 0
+OpMemberDecorate %4 1 Offset 4
+OpMemberDecorate %7 0 Offset 0
+OpDecorate %9 NonWritable
+OpDecorate %9 DescriptorSet 0
+OpDecorate %9 Binding 0
+OpDecorate %4 Block
+OpDecorate %13 DescriptorSet 0
+OpDecorate %13 Binding 1
+OpDecorate %4 Block
+OpDecorate %19 Location 0
+OpDecorate %19 Flat
+OpDecorate %22 Location 0
+OpDecorate %30 NonUniform
+OpDecorate %35 NonUniform
+%2 = OpTypeVoid
+%3 = OpTypeFloat 32
+%4 = OpTypeStruct %3 %3
+%5 = OpTypeRuntimeArray %4
+%6 = OpTypeInt 32 0
+%7 = OpTypeStruct %6
+%8 = OpTypeVector %3 4
+%11 = OpConstant  %6  4
+%10 = OpTypeArray %4 %11
+%12 = OpTypePointer StorageBuffer %10
+%9 = OpVariable  %12  StorageBuffer
+%13 = OpVariable  %12  StorageBuffer
+%15 = OpTypePointer Private %4
+%16 = OpConstantNull  %4
+%14 = OpVariable  %15  Private %16
+%20 = OpTypePointer Input %6
+%19 = OpVariable  %20  Input
+%23 = OpTypePointer Output %8
+%22 = OpVariable  %23  Output
+%25 = OpTypeFunction %2
+%26 = OpTypePointer StorageBuffer %5
+%29 = OpTypePointer StorageBuffer %4
+%32 = OpConstant  %6  0
+%37 = OpConstant  %6  1
+%39 = OpTypePointer Private %3
+%24 = OpFunction  %2  None %25
+%17 = OpLabel
+%21 = OpLoad  %6  %19
+%18 = OpCompositeConstruct  %7  %21
+OpBranch %27
+%27 = OpLabel
+%28 = OpCompositeExtract  %6  %18 0
+%30 = OpAccessChain  %29  %9 %28
+%31 = OpLoad  %4  %30
+OpStore %14 %31
+%33 = OpAccessChain  %29  %9 %32
+%34 = OpLoad  %4  %33
+%35 = OpAccessChain  %29  %13 %28
+OpStore %35 %34
+%36 = OpLoad  %4  %14
+%38 = OpAccessChain  %29  %13 %37
+OpStore %38 %36
+%40 = OpAccessChain  %39  %14 %32
+%41 = OpLoad  %3  %40
+%42 = OpAccessChain  %39  %14 %37
+%43 = OpLoad  %3  %42
+%44 = OpCompositeExtract  %3  %34 0
+%45 = OpCompositeExtract  %3  %34 1
+%46 = OpCompositeConstruct  %8  %41 %43 %44 %45
+OpStore %22 %46
+OpReturn
+OpFunctionEnd
