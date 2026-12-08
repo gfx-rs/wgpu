@@ -949,6 +949,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) -> Result<(), crate::DeviceError> {
         let mut vk_clear_values =
             ArrayVec::<vk::ClearValue, { super::MAX_TOTAL_ATTACHMENTS }>::new();
+        let mut ds_clear_aspects = vk::ImageAspectFlags::empty();
         let mut rp_key = super::RenderPassKey {
             colors: ArrayVec::default(),
             depth_stencil: None,
@@ -1010,9 +1011,20 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     stencil: ds.clear_value.1,
                 },
             });
+            let (depth_ops, stencil_ops) = if self
+                .device
+                .workarounds
+                .contains(super::Workarounds::SPLIT_DEPTH_STENCIL_CLEAR)
+                && ds.target.view.format.has_depth_aspect()
+                && ds.target.view.format.has_stencil_aspect()
+            {
+                split_depth_stencil_clear(ds.depth_ops, ds.stencil_ops, &mut ds_clear_aspects)
+            } else {
+                (ds.depth_ops, ds.stencil_ops)
+            };
             rp_key.depth_stencil = Some(super::DepthStencilAttachmentKey {
-                base: ds.target.make_attachment_key(ds.depth_ops),
-                stencil_ops: ds.stencil_ops,
+                base: ds.target.make_attachment_key(depth_ops),
+                stencil_ops,
             });
             fb_key.push_view(ds.target.view.identified_raw_view());
         }
@@ -1073,6 +1085,28 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 vk::SubpassContents::INLINE,
             );
         };
+        if let (false, Some(ds)) = (ds_clear_aspects.is_empty(), &desc.depth_stencil_attachment) {
+            let attachment = vk::ClearAttachment {
+                aspect_mask: ds_clear_aspects,
+                color_attachment: 0,
+                clear_value: vk::ClearValue {
+                    depth_stencil: vk::ClearDepthStencilValue {
+                        depth: ds.clear_value.0,
+                        stencil: ds.clear_value.1,
+                    },
+                },
+            };
+            let rect = vk::ClearRect {
+                rect: render_area,
+                base_array_layer: 0,
+                layer_count: 1,
+            };
+            unsafe {
+                self.device
+                    .raw
+                    .cmd_clear_attachments(self.active, &[attachment], &[rect])
+            };
+        }
 
         self.bind_point = vk::PipelineBindPoint::GRAPHICS;
 
@@ -1651,8 +1685,50 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 }
 
+/// For [`super::Workarounds::SPLIT_DEPTH_STENCIL_CLEAR`]: if one aspect is cleared and
+/// the other isn't, load both and return the aspect to clear inside the pass.
+fn split_depth_stencil_clear(
+    depth_ops: crate::AttachmentOps,
+    stencil_ops: crate::AttachmentOps,
+    clear_aspects: &mut vk::ImageAspectFlags,
+) -> (crate::AttachmentOps, crate::AttachmentOps) {
+    let load_instead = |ops: crate::AttachmentOps| {
+        (ops - crate::AttachmentOps::LOAD_CLEAR) | crate::AttachmentOps::LOAD
+    };
+    let depth_clear = depth_ops.contains(crate::AttachmentOps::LOAD_CLEAR);
+    let stencil_clear = stencil_ops.contains(crate::AttachmentOps::LOAD_CLEAR);
+    match (depth_clear, stencil_clear) {
+        (true, false) => {
+            *clear_aspects = vk::ImageAspectFlags::DEPTH;
+            (load_instead(depth_ops), stencil_ops)
+        }
+        (false, true) => {
+            *clear_aspects = vk::ImageAspectFlags::STENCIL;
+            (depth_ops, load_instead(stencil_ops))
+        }
+        _ => (depth_ops, stencil_ops),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn split_depth_stencil_clear_loads_both_aspects() {
+        use crate::AttachmentOps as Ops;
+        use ash::vk::ImageAspectFlags as Aspects;
+        let split = |depth, stencil| {
+            let mut aspects = Aspects::empty();
+            let ops = split_depth_stencil_clear(depth, stencil, &mut aspects);
+            (ops, aspects)
+        };
+        let clear = Ops::LOAD_CLEAR | Ops::STORE;
+        let load = Ops::LOAD | Ops::STORE;
+        assert_eq!(split(clear, load), ((load, load), Aspects::DEPTH));
+        assert_eq!(split(load, clear), ((load, load), Aspects::STENCIL));
+        assert_eq!(split(clear, clear), ((clear, clear), Aspects::empty()));
+        assert_eq!(split(load, load), ((load, load), Aspects::empty()));
+    }
+
     use super::*;
 
     #[test]
