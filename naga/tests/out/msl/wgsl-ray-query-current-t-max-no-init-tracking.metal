@@ -51,7 +51,8 @@ float closest_hit_t(
         rq.reset(ray,acc_struct, desc.cull_mask, params);
         naga_query_tmax_tracker_for_rq = desc.tmax;
     }
-    output.inner[0] = ray_query_get_current_t_max(rq, naga_query_tmax_tracker_for_rq);
+    float _e12 = ray_query_get_current_t_max(rq, naga_query_tmax_tracker_for_rq);
+    output.inner[0] = _e12;
     uint2 loop_bound = uint2(4294967295u);
     while(true) {
         if (metal::all(loop_bound == uint2(0u))) { break; }
@@ -63,7 +64,8 @@ float closest_hit_t(
             break;
         }
         {
-            if (hit_t <= ray_query_get_current_t_max(rq, naga_query_tmax_tracker_for_rq)) {
+            float _e14 = ray_query_get_current_t_max(rq, naga_query_tmax_tracker_for_rq);
+            if (hit_t <= _e14) {
                 {
                     float t = hit_t;
                     rq.commit_bounding_box_intersection(t);
@@ -71,7 +73,8 @@ float closest_hit_t(
             }
         }
     }
-    return ray_query_get_current_t_max(rq, naga_query_tmax_tracker_for_rq);
+    float _e16 = ray_query_get_current_t_max(rq, naga_query_tmax_tracker_for_rq);
+    return _e16;
 }
 
 [[max_total_threads_per_threadgroup(1)]] kernel void main_(

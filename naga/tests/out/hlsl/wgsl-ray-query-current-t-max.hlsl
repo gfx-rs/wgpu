@@ -69,7 +69,8 @@ float closest_hit_t(float3 origin, float3 dir, float hit_t)
             rq.TraceRayInline(acc_struct, naga_desc.flags, naga_desc.cull_mask, RayDescFromRayDesc_(naga_desc));
         }
     }
-    output.Store(0, asuint(GetCurrentTMax(rq, naga_query_init_tracker_for_rq)));
+    float _e12 = GetCurrentTMax(rq, naga_query_init_tracker_for_rq);
+    output.Store(0, asuint(_e12));
     uint2 loop_bound = uint2(4294967295u, 4294967295u);
     while(true) {
         if (all(loop_bound == uint2(0u, 0u))) { break; }
@@ -88,7 +89,8 @@ float closest_hit_t(float3 origin, float3 dir, float hit_t)
             break;
         }
         {
-            if ((hit_t <= GetCurrentTMax(rq, naga_query_init_tracker_for_rq))) {
+            float _e14 = GetCurrentTMax(rq, naga_query_init_tracker_for_rq);
+            if ((hit_t <= _e14)) {
                 if (((naga_query_init_tracker_for_rq & 2) == 2) && !((naga_query_init_tracker_for_rq & 4) == 4)) {
                     CANDIDATE_TYPE naga_kind = rq.CandidateType();
                     float naga_tmin = rq.RayTMin();
@@ -99,7 +101,8 @@ float closest_hit_t(float3 origin, float3 dir, float hit_t)
             }
         }
     }
-    return GetCurrentTMax(rq, naga_query_init_tracker_for_rq);
+    float _e16 = GetCurrentTMax(rq, naga_query_init_tracker_for_rq);
+    return _e16;
 }
 
 [numthreads(1, 1, 1)]
