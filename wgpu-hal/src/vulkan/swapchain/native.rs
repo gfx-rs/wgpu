@@ -614,6 +614,7 @@ impl Swapchain for NativeSwapchain {
                 },
                 identity,
                 present_transition: crate::vulkan::PresentTransition::PresentSrc,
+                resolve_with_command: false,
             },
             metadata: Box::new(NativeSurfaceTextureMetadata {
                 acquire_semaphores: acquire_semaphore_arc,
