@@ -7430,3 +7430,68 @@ fn f16_conversion_overflow() {
     check_success("enable f16; const x: f16 = f16(-65504i); const y: u32 = u32(x);");
     check_success("enable f16; const x: f16 = 65504; const y: f16 = f16(65519u);");
 }
+
+#[test]
+fn index_struct() {
+    check(
+        "
+        struct S { a: u32 }
+        fn f() {
+            let s = S(0);
+            let a = s[0];
+        }
+        ",
+        r#"error: a struct cannot be indexed; use a member access instead
+  ┌─ wgsl:5:21
+  │
+5 │             let a = s[0];
+  │                     ^ this has a struct type
+
+"#,
+    );
+    check(
+        "
+        struct S { a: u32 }
+        fn f() {
+            var s = S(0);
+            let a = s[0];
+        }
+        ",
+        r#"error: a struct cannot be indexed; use a member access instead
+  ┌─ wgsl:5:21
+  │
+5 │             let a = s[0];
+  │                     ^ this has a struct type
+
+"#,
+    );
+    check(
+        "
+        struct S { a: u32 }
+        fn f(p: ptr<function, S>) {
+            let a = p[0];
+        }
+        ",
+        r#"error: a struct cannot be indexed; use a member access instead
+  ┌─ wgsl:4:21
+  │
+4 │             let a = p[0];
+  │                     ^ this has a struct type
+
+"#,
+    );
+    check(
+        "
+        struct S { a: u32 }
+        const s = S(0);
+        const a = s[0];
+        ",
+        r#"error: a struct cannot be indexed; use a member access instead
+  ┌─ wgsl:4:19
+  │
+4 │         const a = s[0];
+  │                   ^ this has a struct type
+
+"#,
+    );
+}
