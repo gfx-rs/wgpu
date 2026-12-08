@@ -768,42 +768,16 @@ impl super::Device {
         &self,
         desc: &crate::PipelineLayoutDescriptor<super::BindGroupLayout>,
     ) -> super::BufferSizesLayout {
-        let base = desc.immediate_size.next_multiple_of(4);
-        let available = (self
-            .shared
-            .private_caps
-            .max_push_constants_size
-            .saturating_sub(base)
-            / 4) as usize;
-        let mut offsets = BTreeMap::new();
-        let mut groups = Vec::with_capacity(desc.bind_group_layouts.len());
-        let mut slot = 0usize;
-        for (group, layout) in desc.bind_group_layouts.iter().enumerate() {
-            let first_slot = slot;
-            for entry in layout
-                .iter()
-                .flat_map(|layout| layout.entries.iter())
-                .filter(|entry| is_sized_storage_buffer(entry))
-                .take(available.saturating_sub(first_slot))
-            {
-                offsets.insert(
-                    naga::ResourceBinding {
-                        group: group as u32,
-                        binding: entry.binding,
-                    },
-                    base + 4 * slot as u32,
-                );
-                slot += 1;
-            }
-            groups.push((base + 4 * first_slot as u32, slot - first_slot));
-        }
-        super::BufferSizesLayout {
-            naga: naga::back::spv::BufferSizes {
-                push_constant_size: base + 4 * slot as u32,
-                offsets,
-            },
-            groups,
-        }
+        let groups = desc
+            .bind_group_layouts
+            .iter()
+            .map(|layout| layout.map_or(&[][..], |layout| &layout.entries[..]))
+            .collect::<Vec<_>>();
+        buffer_sizes_layout(
+            desc.immediate_size,
+            self.shared.private_caps.max_push_constants_size,
+            &groups,
+        )
     }
 
     fn compile_stage(
@@ -3472,6 +3446,56 @@ struct ImageWithoutMemory {
 
 /// Whether `entry` is a storage buffer whose size shaders may need for
 /// [`super::Workarounds::BUFFER_SIZES_IN_PUSH_CONSTANTS`].
+/// Assigns each sized storage buffer of a pipeline layout a `u32` slot after the
+/// immediates, in bind group and binding order. Storage buffers that don't fit in
+/// `max_push_constants_size` get no slot and keep using `OpArrayLength`.
+fn buffer_sizes_layout(
+    immediate_size: u32,
+    max_push_constants_size: u32,
+    bind_groups: &[&[wgt::BindGroupLayoutEntry]],
+) -> super::BufferSizesLayout {
+    let base = immediate_size.next_multiple_of(4);
+    let available = (max_push_constants_size.saturating_sub(base) / 4) as usize;
+    let mut offsets = BTreeMap::new();
+    let mut groups = Vec::with_capacity(bind_groups.len());
+    let mut slot = 0usize;
+    let mut dropped = 0usize;
+    for (group, entries) in bind_groups.iter().enumerate() {
+        let first_slot = slot;
+        for entry in entries
+            .iter()
+            .filter(|entry| is_sized_storage_buffer(entry))
+        {
+            if slot == available {
+                dropped += 1;
+                continue;
+            }
+            offsets.insert(
+                naga::ResourceBinding {
+                    group: group as u32,
+                    binding: entry.binding,
+                },
+                base + 4 * slot as u32,
+            );
+            slot += 1;
+        }
+        groups.push((base + 4 * first_slot as u32, slot - first_slot));
+    }
+    if dropped != 0 {
+        log::warn!(
+            "{dropped} storage buffers of a pipeline layout have no room for their size in \
+             push constants and use OpArrayLength, which can crash Adreno 5xx drivers"
+        );
+    }
+    super::BufferSizesLayout {
+        naga: naga::back::spv::BufferSizes {
+            push_constant_size: base + 4 * slot as u32,
+            offsets,
+        },
+        groups,
+    }
+}
+
 fn is_sized_storage_buffer(entry: &wgt::BindGroupLayoutEntry) -> bool {
     entry.count.is_none()
         && matches!(
@@ -3481,4 +3505,83 @@ fn is_sized_storage_buffer(entry: &wgt::BindGroupLayoutEntry) -> bool {
                 ..
             }
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::buffer_sizes_layout;
+
+    fn entry(binding: u32, ty: wgt::BindingType) -> wgt::BindGroupLayoutEntry {
+        wgt::BindGroupLayoutEntry {
+            binding,
+            visibility: wgt::ShaderStages::all(),
+            ty,
+            count: None,
+        }
+    }
+
+    fn storage(binding: u32) -> wgt::BindGroupLayoutEntry {
+        entry(
+            binding,
+            wgt::BindingType::Buffer {
+                ty: wgt::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+        )
+    }
+
+    fn uniform(binding: u32) -> wgt::BindGroupLayoutEntry {
+        entry(
+            binding,
+            wgt::BindingType::Buffer {
+                ty: wgt::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+        )
+    }
+
+    fn offset(layout: &super::super::BufferSizesLayout, group: u32, binding: u32) -> Option<u32> {
+        layout
+            .naga
+            .offsets
+            .get(&naga::ResourceBinding { group, binding })
+            .copied()
+    }
+
+    #[test]
+    fn buffer_size_slots_follow_immediates_in_binding_order() {
+        let group0 = [storage(0), uniform(1), storage(3)];
+        let group1 = [uniform(0)];
+        let group2 = [storage(2)];
+        let layout = buffer_sizes_layout(6, 128, &[&group0, &group1, &group2]);
+        assert_eq!(offset(&layout, 0, 0), Some(8));
+        assert_eq!(offset(&layout, 0, 1), None);
+        assert_eq!(offset(&layout, 0, 3), Some(12));
+        assert_eq!(offset(&layout, 2, 2), Some(16));
+        assert_eq!(layout.groups, [(8, 2), (16, 0), (16, 1)]);
+        assert_eq!(layout.naga.push_constant_size, 20);
+    }
+
+    #[test]
+    fn buffer_size_slots_keep_offsets_across_layouts() {
+        let group0 = [storage(0), storage(1)];
+        let short = buffer_sizes_layout(0, 128, &[&group0]);
+        let long = buffer_sizes_layout(0, 128, &[&group0, &[storage(0)]]);
+        assert_eq!(short.groups[0], long.groups[0]);
+        assert_eq!(offset(&short, 0, 1), offset(&long, 0, 1));
+    }
+
+    #[test]
+    fn buffer_size_slots_stop_at_push_constant_limit() {
+        let group0 = [storage(0), storage(1), storage(2)];
+        let layout = buffer_sizes_layout(8, 16, &[&group0, &[storage(0)]]);
+        assert_eq!(offset(&layout, 0, 0), Some(8));
+        assert_eq!(offset(&layout, 0, 1), Some(12));
+        assert_eq!(offset(&layout, 0, 2), None);
+        assert_eq!(offset(&layout, 1, 0), None);
+        assert_eq!(layout.groups, [(8, 2), (16, 0)]);
+        assert_eq!(layout.naga.push_constant_size, 16);
+    }
 }

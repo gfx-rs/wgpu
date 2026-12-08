@@ -978,6 +978,9 @@ pub struct Writer {
     /// Where [`BufferSizes`] are read from, once declared: the push constant
     /// variable, the index of its `u32` array member, and that member's offset.
     buffer_sizes_var: Option<(Word, u32, u32)>,
+    /// How many immediate variables this module writes, for the selected entry
+    /// point if there is one.
+    written_immediates: usize,
     void_type: Word,
     tuple_of_u32s_ty_id: Option<Word>,
     //TODO: convert most of these into vectors, addressable by handle indices
@@ -1077,8 +1080,9 @@ bitflags::bitflags! {
         const PRINT_ON_TRACE_RAYS_FAIL = 0x40;
 
         /// Declare the [`NumWorkGroups`] input builtin in compute shaders that
-        /// don't use it. Qualcomm's Adreno 5xx driver skips an indirect dispatch
-        /// whose arguments an earlier dispatch wrote unless the shader declares it.
+        /// don't use it. Qualcomm's Adreno 5xx driver runs an indirect dispatch with
+        /// the arguments from before an earlier dispatch wrote them unless the
+        /// shader declares it.
         ///
         /// [`NumWorkGroups`]: crate::BuiltIn::NumWorkGroups
         const FORCE_NUM_WORKGROUPS = 0x80;
@@ -1178,10 +1182,11 @@ pub struct Options<'a> {
 /// Where the sizes of storage buffer bindings are read from, for drivers whose
 /// `OpArrayLength` is unreliable.
 ///
-/// The sizes are `u32` byte counts in the push constant block. If the module has
-/// an immediate variable, they are in a member after it, so the block can't hold
-/// sizes at offsets the immediate data covers. Bindings without a size, and
-/// modules with more than one immediate variable, still use `OpArrayLength`.
+/// The sizes are `u32` byte counts in the push constant block. If the entry point
+/// uses an immediate variable, they are in a member after it, so the block can't
+/// hold sizes at offsets the immediate data covers. Bindings without a size, and
+/// modules written with more than one immediate variable, still use
+/// `OpArrayLength`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct BufferSizes {
     /// Size of the push constant block, in bytes.

@@ -617,10 +617,12 @@ bitflags::bitflags!(
         /// dispatches, and crashes. Pass storage buffer binding sizes in push
         /// constants instead.
         const BUFFER_SIZES_IN_PUSH_CONSTANTS = 1 << 5;
-        /// Qualcomm's proprietary driver for Adreno 5xx GPUs skips an indirect
-        /// dispatch whose arguments an earlier dispatch in the same command buffer
-        /// wrote, if the shader reads push constants or uniform buffers but doesn't
-        /// declare the `NumWorkgroups` builtin. Declare it in every compute shader.
+        /// Qualcomm's proprietary driver for Adreno 5xx GPUs runs an indirect
+        /// dispatch with the arguments from before an earlier dispatch in the same
+        /// command buffer wrote them (zero workgroups the first time), unless the
+        /// shader declares the `NumWorkgroups` builtin. wgpu-core's indirect
+        /// validation writes the arguments that way. Declare it in every compute
+        /// shader.
         const FORCE_NUM_WORKGROUPS = 1 << 6;
     }
 );

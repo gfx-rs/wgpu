@@ -282,15 +282,11 @@ impl BlockContext<'_> {
             return Ok(None);
         };
         let push_constant_size = buffer_sizes.push_constant_size;
-        let has_immediates = self
-            .ir_module
-            .global_variables
-            .iter()
-            .any(|(_, var)| var.space == crate::AddressSpace::Immediate);
         let (var_id, member_index, member_offset) = match self.writer.buffer_sizes_var {
             Some(location) => location,
-            // The immediate variable's wrapper has no room for the sizes.
-            None if has_immediates => return Ok(None),
+            // The written immediate variable's wrapper has no room for the sizes, or
+            // there are several immediate variables.
+            None if self.writer.written_immediates != 0 => return Ok(None),
             None => self.writer.get_buffer_sizes_var(push_constant_size),
         };
         let Some(size_index) = size_offset.checked_sub(member_offset) else {

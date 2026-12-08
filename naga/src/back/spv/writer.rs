@@ -102,6 +102,7 @@ impl Writer {
             emit_int_div_checks: options.emit_int_div_checks,
             buffer_sizes: options.buffer_sizes.clone(),
             buffer_sizes_var: None,
+            written_immediates: 0,
             void_type,
             tuple_of_u32s_ty_id: None,
             lookup_type: crate::FastHashMap::default(),
@@ -194,6 +195,7 @@ impl Writer {
 
             // Initialized afresh:
             buffer_sizes_var: None,
+            written_immediates: 0,
             id_gen,
             void_type,
             tuple_of_u32s_ty_id: None,
@@ -3804,12 +3806,7 @@ impl Writer {
                         .map(|buffer_sizes| buffer_sizes.push_constant_size)
                         .filter(|_| {
                             global_variable.space == crate::AddressSpace::Immediate
-                                && ir_module
-                                    .global_variables
-                                    .iter()
-                                    .filter(|&(_, var)| var.space == crate::AddressSpace::Immediate)
-                                    .count()
-                                    == 1
+                                && self.written_immediates == 1
                         })
                     {
                         let offset = ir_module.types[global_variable.ty]
@@ -4120,6 +4117,16 @@ impl Writer {
                 }
             }
         }
+
+        self.written_immediates = ir_module
+            .global_variables
+            .iter()
+            .filter(|&(handle, var)| {
+                var.space == crate::AddressSpace::Immediate
+                    && ep_index
+                        .is_none_or(|index| !mod_info.get_entry_point(index)[handle].is_empty())
+            })
+            .count();
 
         // write all global variables
         for (handle, var) in ir_module.global_variables.iter() {

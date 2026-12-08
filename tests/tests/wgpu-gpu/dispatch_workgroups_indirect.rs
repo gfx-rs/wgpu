@@ -335,8 +335,9 @@ async fn run_test(ctx: &TestingContext, num_workgroups: &[u32; 3]) -> [u32; 3] {
     res.unwrap()
 }
 
-/// Make sure that an indirect dispatch runs a shader that reads a uniform buffer but
-/// not the `num_workgroups` builtin. Qualcomm's Adreno 5xx driver skipped it.
+/// Make sure that an indirect dispatch runs a shader that doesn't use the
+/// `num_workgroups` builtin. Qualcomm's Adreno 5xx driver ran it with the arguments
+/// from before wgpu-core's indirect validation wrote them, which were zero.
 #[apply(gpu_test!)]
 static UNIFORM_WITHOUT_NUM_WORKGROUPS: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(

@@ -2750,8 +2750,15 @@ impl super::Instance {
             incremental_present: phd_capabilities
                 .supports_extension(khr::incremental_present::NAME),
         };
+        let mut limits = phd_capabilities.to_wgpu_limits();
+        if workarounds.contains(super::Workarounds::BUFFER_SIZES_IN_PUSH_CONSTANTS) {
+            // Keep room after the immediates for a size per storage buffer of a stage.
+            limits.max_immediate_size = limits
+                .max_immediate_size
+                .saturating_sub(4 * limits.max_storage_buffers_per_shader_stage);
+        }
         let capabilities = crate::Capabilities {
-            limits: phd_capabilities.to_wgpu_limits(),
+            limits,
             alignments,
             downlevel: wgt::DownlevelCapabilities {
                 flags: downlevel_flags,
