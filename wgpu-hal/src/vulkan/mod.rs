@@ -611,6 +611,16 @@ bitflags::bitflags!(
         /// [`Fence`]: super::Fence
         /// [`FencePool`]: super::FencePool
         const DISABLE_TIMELINE_SEMAPHORES = 1 << 4;
+        /// Bounds-check storage and uniform buffer accesses in shaders even when
+        /// `robustBufferAccess2` is enabled.
+        ///
+        /// Qualcomm's proprietary driver (seen on an Adreno 740) drops a store to a
+        /// storage buffer, and returns zero from a load, when the index is a masked
+        /// value whose unmasked bits are out of range, such as `a[x & 0x3fffffff]`
+        /// with bit 31 of `x` set. Its robustness check appears to use the value
+        /// before the mask. wgpu-core's indirect draw validation shader indexes
+        /// like this, so indirect draws drew nothing.
+        const BOUNDS_CHECK_BUFFER_ACCESSES = 1 << 5;
     }
 );
 
