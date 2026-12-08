@@ -2170,10 +2170,7 @@ impl<'a, W: Write> Writer<'a, W> {
                 self.named_expressions.insert(result, res_name);
 
                 write!(self.out, "subgroupBallot(")?;
-                match predicate {
-                    Some(predicate) => self.write_expr(predicate, ctx)?,
-                    None => write!(self.out, "true")?,
-                }
+                self.write_expr(predicate, ctx)?;
                 writeln!(self.out, ");")?;
             }
             Statement::SubgroupCollectiveOperation {

@@ -19,30 +19,30 @@ uint global_3 = 0u;
 
 
 void function() {
-    uint _e5 = global_2;
-    uint _e6 = global_3;
+    uint _e6 = global_2;
+    uint _e7 = global_3;
     barrier();
-    uvec4 _e9 = subgroupBallot(((_e6 & 1u) == 1u));
-    uvec4 _e10 = subgroupBallot(true);
-    bool _e12 = subgroupAll((_e6 != 0u));
-    bool _e14 = subgroupAny((_e6 == 0u));
-    uint _e15 = subgroupAdd(_e6);
-    uint _e16 = subgroupMul(_e6);
-    uint _e17 = subgroupMin(_e6);
-    uint _e18 = subgroupMax(_e6);
-    uint _e19 = subgroupAnd(_e6);
-    uint _e20 = subgroupOr(_e6);
-    uint _e21 = subgroupXor(_e6);
-    uint _e22 = subgroupExclusiveAdd(_e6);
-    uint _e23 = subgroupExclusiveMul(_e6);
-    uint _e24 = subgroupInclusiveAdd(_e6);
-    uint _e25 = subgroupInclusiveMul(_e6);
-    uint _e26 = subgroupBroadcastFirst(_e6);
-    uint _e27 = subgroupBroadcast(_e6, 4u);
-    uint _e30 = subgroupShuffle(_e6, ((_e5 - 1u) - _e6));
-    uint _e31 = subgroupShuffleDown(_e6, 1u);
-    uint _e32 = subgroupShuffleUp(_e6, 1u);
-    uint _e34 = subgroupShuffleXor(_e6, (_e5 - 1u));
+    uvec4 _e10 = subgroupBallot(((_e7 & 1u) == 1u));
+    uvec4 _e11 = subgroupBallot(true);
+    bool _e13 = subgroupAll((_e7 != 0u));
+    bool _e15 = subgroupAny((_e7 == 0u));
+    uint _e16 = subgroupAdd(_e7);
+    uint _e17 = subgroupMul(_e7);
+    uint _e18 = subgroupMin(_e7);
+    uint _e19 = subgroupMax(_e7);
+    uint _e20 = subgroupAnd(_e7);
+    uint _e21 = subgroupOr(_e7);
+    uint _e22 = subgroupXor(_e7);
+    uint _e23 = subgroupExclusiveAdd(_e7);
+    uint _e24 = subgroupExclusiveMul(_e7);
+    uint _e25 = subgroupInclusiveAdd(_e7);
+    uint _e26 = subgroupInclusiveMul(_e7);
+    uint _e27 = subgroupBroadcastFirst(_e7);
+    uint _e28 = subgroupBroadcast(_e7, 4u);
+    uint _e31 = subgroupShuffle(_e7, ((_e6 - 1u) - _e7));
+    uint _e32 = subgroupShuffleDown(_e7, 1u);
+    uint _e33 = subgroupShuffleUp(_e7, 1u);
+    uint _e35 = subgroupShuffleXor(_e7, (_e6 - 1u));
     return;
 }
 

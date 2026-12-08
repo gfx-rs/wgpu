@@ -4945,7 +4945,7 @@ fn subgroup_capability() {
             &format!("
                 {stage_attr}
                 fn main() {{
-                    _ = subgroupBallot();
+                    _ = subgroupBallot(true);
                 }}
             "),
             Err(naga::valid::ValidationError::EntryPoint {
@@ -4970,7 +4970,7 @@ fn subgroup_capability() {
                 "
                 {stage_attr}
                 fn main() {{
-                    _ = subgroupBallot();
+                    _ = subgroupBallot(true);
                 }}
             "
             ),
@@ -4987,7 +4987,7 @@ fn subgroup_capability() {
             "
                 @vertex
                 fn main() -> @builtin(position) vec4<f32> {{
-                    _ = subgroupBallot();
+                    _ = subgroupBallot(true);
                     return vec4();
                 }}
             ":
@@ -4999,7 +4999,7 @@ fn subgroup_capability() {
         "
             @vertex
             fn main() -> @builtin(position) vec4<f32> {{
-                _ = subgroupBallot();
+                _ = subgroupBallot(true);
                 return vec4();
             }}
         ",
@@ -5088,6 +5088,23 @@ fn subgroup_capability() {
         }}
         ",
         Capabilities::SUBGROUP,
+    );
+}
+
+#[test]
+fn subgroup_ballot_requires_predicate() {
+    check(
+        "@compute @workgroup_size(1)
+        fn main() {
+            _ = subgroupBallot();
+        }",
+        r#"error: wrong number of arguments: expected 1, found 0
+  ┌─ wgsl:3:17
+  │
+3 │             _ = subgroupBallot();
+  │                 ^^^^^^^^^^^^^^ wrong number of arguments
+
+"#,
     );
 }
 

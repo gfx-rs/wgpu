@@ -1106,9 +1106,7 @@ impl<W: Write> Writer<W> {
                 self.named_expressions.insert(result, res_name);
 
                 write!(self.out, "subgroupBallot(")?;
-                if let Some(predicate) = predicate {
-                    self.write_expr(module, predicate, func_ctx)?;
-                }
+                self.write_expr(module, predicate, func_ctx)?;
                 writeln!(self.out, ");")?;
             }
             Statement::SubgroupCollectiveOperation {

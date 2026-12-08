@@ -4580,11 +4580,7 @@ impl<W: Write> Writer<W> {
                         self.out,
                         "{NAMESPACE}::uint4(as_type<{NAMESPACE}::uint2>((uint64_t){NAMESPACE}::simd_ballot("
                     )?;
-                    if let Some(predicate) = predicate {
-                        self.put_expression(predicate, &context.expression, true)?;
-                    } else {
-                        write!(self.out, "true")?;
-                    }
+                    self.put_expression(predicate, &context.expression, true)?;
                     writeln!(self.out, ")), 0, 0);")?;
                 }
                 crate::Statement::SubgroupCollectiveOperation {
