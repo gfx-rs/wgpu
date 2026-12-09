@@ -879,6 +879,10 @@ impl Frontend {
         proxy_writes: &mut Vec<ProxyWrite>,
         arguments: &mut Vec<Handle<Expression>>,
     ) -> Result<()> {
+        let is_derived_pointer = matches!(
+            ctx.expressions[original],
+            Expression::Access { .. } | Expression::AccessIndex { .. }
+        );
         let original_ty = ctx.resolve_type(original, meta)?;
         let original_pointer_space = original_ty.pointer_space();
 
@@ -894,15 +898,19 @@ impl Frontend {
                 },
                 Span::default(),
             )),
-            // If the argument is a pointer whose address space isn't `Function`, an
-            // indirection through a local variable is needed to align the address
-            // spaces of the call argument and the overload parameter.
-            TypeInner::Pointer { base, space } if space != AddressSpace::Function => Some(base),
+            // If the argument is a pointer whose address space isn't `Function`,
+            // or a derived pointer into part of a value, spill to a local
+            // variable so the call passes a whole `Function`-space pointer.
+            TypeInner::Pointer { base, space }
+                if space != AddressSpace::Function || is_derived_pointer =>
+            {
+                Some(base)
+            }
             TypeInner::ValuePointer {
                 size,
                 scalar,
                 space,
-            } if space != AddressSpace::Function => {
+            } if space != AddressSpace::Function || is_derived_pointer => {
                 let inner = match size {
                     Some(size) => TypeInner::Vector { size, scalar },
                     None => TypeInner::Scalar(scalar),

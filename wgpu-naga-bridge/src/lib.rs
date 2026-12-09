@@ -191,6 +191,10 @@ pub fn features_to_naga_capabilities(
         Caps::DEBUG_PRINTF,
         features.contains(wgt::Features::DEBUG_PRINTF),
     );
+    caps.set(
+        Caps::UNRESTRICTED_POINTER_PARAMETERS,
+        downlevel.contains(wgt::DownlevelFlags::UNRESTRICTED_POINTER_PARAMETERS),
+    );
     caps
 }
 

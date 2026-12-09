@@ -240,17 +240,23 @@ bitflags::bitflags! {
         /// Only useful together with [`Capabilities::RAY_TRACING_PIPELINE`], since
         /// hit objects exist only in ray tracing pipeline stages.
         const RAY_TRACING_INVOCATION_REORDER = 1 << 46;
-        /// Allow a pointer call argument that refers to a member or element
-        /// of a variable or parameter, rather than to the whole of it.
+        /// Allows function arguments to be pointers that refer to a struct
+        /// member or matrix/vector/array element, rather than to the entire
+        /// value.
         ///
-        /// Without this capability, each pointer call argument must have the
-        /// same memory view as its root identifier, as WGSL requires when the
-        /// [`unrestricted_pointer_parameters`] language extension is absent.
+        /// This capability is not the same as WGSL's
+        /// [`unrestricted_pointer_parameters`] language extension. The
+        /// capability only relaxes the "memory view" restriction described
+        /// above. Unlike the language extension, this capability does not allow
+        /// pointers to the storage, uniform, or workgroup address spaces to
+        /// appear in function arguments.
         ///
-        /// This is only part of that extension. It does not allow pointer
-        /// parameters in the `workgroup`, `storage`, or `uniform` address
-        /// spaces, and Naga does not claim to support
-        /// `unrestricted_pointer_parameters` on any backend.
+        /// As currently defined, the capability is supported on GLSL, HLSL, and
+        /// MSL, but not SPIR-V. Eventually, the
+        /// [`unrestricted_pointer_parameters`] language extension will be
+        /// supported on all backends by transforming the Naga module.
+        /// At that point, this capability may be removed, or may be redefined/
+        /// repurposed to describe which backends require the transformation.
         ///
         /// [`unrestricted_pointer_parameters`]: https://www.w3.org/TR/WGSL/#language_extension-unrestricted_pointer_parameters
         const UNRESTRICTED_POINTER_PARAMETERS = 1 << 47;

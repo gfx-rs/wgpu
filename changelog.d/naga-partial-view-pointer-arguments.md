@@ -1,6 +1,9 @@
 +++
-category = "bug-fixes"
+category = "changes"
 area = "naga"
 +++
 
-Reject function calls that pass a pointer to a struct member or array element during Naga validation, as WGSL requires without `unrestricted_pointer_parameters`, instead of letting them reach and panic in the SPIR-V backend. The MSL, HLSL, GLSL and WGSL backends keep accepting these partial memory views through the new `naga::valid::Capabilities::UNRESTRICTED_POINTER_PARAMETERS`, which does not cover the extension's other address spaces.
+Implement a subset of the `unrestricted_pointer_parameters` language extension on select backends.
+- MSL, HLSL, and GLSL support pointers to struct members or array elements as function arguments.
+- The SPIR-V backend now rejects such pointers with an error, rather than panicking.
+- Pointers to the storage, uniform, or workgroup address spaces are still not supported on any backend.
