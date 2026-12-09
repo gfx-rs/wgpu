@@ -1466,23 +1466,7 @@ impl Context<'_> {
                         },
                         Span::default(),
                     )?;
-                    let mut member_binding = member.binding.unwrap_or_else(|| binding.clone());
-                    self.arg_type_walker(
-                        member.name,
-                        &mut member_binding,
-                        member_pointer,
-                        member.ty,
-                        f,
-                    )?;
-                    if let (
-                        &mut crate::Binding::Location {
-                            ref mut location, ..
-                        },
-                        crate::Binding::Location { location: next, .. },
-                    ) = (&mut *binding, member_binding)
-                    {
-                        *location = next;
-                    }
+                    self.arg_type_walker(member.name, binding, member_pointer, member.ty, f)?;
                 }
             }
             ref inner => {
