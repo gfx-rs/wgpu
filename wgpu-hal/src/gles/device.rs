@@ -1282,8 +1282,11 @@ impl crate::Device for super::Device {
             unsafe { gl.bind_texture(target, Some(raw)) };
             //Note: this has to be done before defining the storage!
             match desc.format.sample_type(None, Some(self.shared.features)) {
+                // GLES 3.0 counts a depth texture with no compare mode incomplete unless its
+                // filters are `NEAREST`, and `texelFetch` from an incomplete texture reads zero.
                 Some(
                     wgt::TextureSampleType::Float { filterable: false }
+                    | wgt::TextureSampleType::Depth
                     | wgt::TextureSampleType::Uint
                     | wgt::TextureSampleType::Sint,
                 ) => {
