@@ -1366,6 +1366,29 @@ impl PhysicalDeviceProperties {
         self.driver.is_some_and(|driver| driver.driver_id == id)
     }
 
+    fn is_mesa_driver(&self) -> bool {
+        const MESA_KOSMICKRISP: vk::DriverId = vk::DriverId::from_raw(28);
+        const MESA_GFXSTREAM: vk::DriverId = vk::DriverId::from_raw(29);
+        self.driver.is_some_and(|driver| {
+            matches!(
+                driver.driver_id,
+                vk::DriverId::MESA_RADV
+                    | vk::DriverId::INTEL_OPEN_SOURCE_MESA
+                    | vk::DriverId::MESA_LLVMPIPE
+                    | vk::DriverId::MESA_TURNIP
+                    | vk::DriverId::MESA_V3DV
+                    | vk::DriverId::MESA_PANVK
+                    | vk::DriverId::MESA_VENUS
+                    | vk::DriverId::MESA_DOZEN
+                    | vk::DriverId::MESA_NVK
+                    | vk::DriverId::IMAGINATION_OPEN_SOURCE_MESA
+                    | vk::DriverId::MESA_AGXV
+                    | MESA_KOSMICKRISP
+                    | MESA_GFXSTREAM
+            )
+        })
+    }
+
     /// Map `requested_features` to the list of Vulkan extension strings required to create the logical device.
     fn get_required_extensions(&self, requested_features: wgt::Features) -> Vec<&'static CStr> {
         let mut extensions = Vec::new();
@@ -3116,6 +3139,10 @@ impl super::Adapter {
                 self.phd_capabilities
                     .is_driver(vk::DriverId::QUALCOMM_PROPRIETARY)
                     && self.phd_capabilities.properties.device_id >> 24 == 5,
+            );
+            flags.set(
+                spv::WriterFlags::REBUILD_MATRIX_PRODUCT_OPERAND,
+                self.phd_capabilities.is_mesa_driver(),
             );
             flags.set(
                 spv::WriterFlags::FORCE_POINT_SIZE,

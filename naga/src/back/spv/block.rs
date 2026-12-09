@@ -2238,7 +2238,7 @@ impl BlockContext<'_> {
         left: Handle<crate::Expression>,
         right: Handle<crate::Expression>,
     ) {
-        let left_id = self.cached[left];
+        let mut left_id = self.cached[left];
         let right_id = self.cached[right];
         let left_ty_inner = self.fun_info[left].ty.inner_with(&self.ir_module.types);
         let right_ty_inner = self.fun_info[right].ty.inner_with(&self.ir_module.types);
@@ -2279,7 +2279,29 @@ impl BlockContext<'_> {
                 spirv::Op::MatrixTimesScalar
             }
             (&Ti::Matrix { .. }, &Ti::Vector { .. }) => spirv::Op::MatrixTimesVector,
-            (&Ti::Matrix { .. }, &Ti::Matrix { .. }) => spirv::Op::MatrixTimesMatrix,
+            (
+                &Ti::Matrix {
+                    columns: left_columns,
+                    rows: left_rows,
+                    scalar,
+                },
+                &Ti::Matrix {
+                    columns: right_columns,
+                    rows: right_rows,
+                    ..
+                },
+            ) => {
+                if self
+                    .writer
+                    .flags
+                    .contains(WriterFlags::REBUILD_MATRIX_PRODUCT_OPERAND)
+                    && (left_columns != left_rows || right_columns != right_rows)
+                {
+                    left_id =
+                        self.write_rebuilt_matrix(block, left_id, left_columns, left_rows, scalar);
+                }
+                spirv::Op::MatrixTimesMatrix
+            }
             (&Ti::Vector { .. }, &Ti::Vector { .. }) | (&Ti::Scalar(_), &Ti::Scalar(_))
                 if left_ty_inner.scalar_kind() == Some(crate::ScalarKind::Float) =>
             {
@@ -3173,6 +3195,44 @@ impl BlockContext<'_> {
             result_id,
             &self.temp_list,
         ));
+    }
+
+    /// Return the id of a copy of `matrix_id` assembled from its columns.
+    ///
+    /// See [`WriterFlags::REBUILD_MATRIX_PRODUCT_OPERAND`].
+    fn write_rebuilt_matrix(
+        &mut self,
+        block: &mut Block,
+        matrix_id: Word,
+        columns: crate::VectorSize,
+        rows: crate::VectorSize,
+        scalar: crate::Scalar,
+    ) -> Word {
+        let column_type_id = self.get_numeric_type_id(NumericType::Vector { size: rows, scalar });
+        let column_ids: ArrayVec<Word, 4> = (0..columns as u32)
+            .map(|index| {
+                let column_id = self.gen_id();
+                block.body.push(Instruction::composite_extract(
+                    column_type_id,
+                    column_id,
+                    matrix_id,
+                    &[index],
+                ));
+                column_id
+            })
+            .collect();
+        let matrix_type_id = self.get_numeric_type_id(NumericType::Matrix {
+            columns,
+            rows,
+            scalar,
+        });
+        let id = self.gen_id();
+        block.body.push(Instruction::composite_construct(
+            matrix_type_id,
+            id,
+            &column_ids,
+        ));
+        id
     }
 
     /// Build the instructions for vector - scalar multiplication
