@@ -1488,6 +1488,19 @@ impl Context<'_> {
             ref inner => {
                 let mut leaf_binding = binding.clone();
                 leaf_binding.apply_default_interpolation(inner);
+                if let crate::Binding::Location {
+                    ref mut interpolation,
+                    ref mut sampling,
+                    ..
+                } = leaf_binding
+                {
+                    // `centroid` and `sample` have no effect on a flat value.
+                    if *interpolation.get_or_insert(crate::Interpolation::Flat)
+                        == crate::Interpolation::Flat
+                    {
+                        *sampling = None;
+                    }
+                }
                 let locations = match *inner {
                     TypeInner::Vector {
                         size: crate::VectorSize::Tri | crate::VectorSize::Quad,

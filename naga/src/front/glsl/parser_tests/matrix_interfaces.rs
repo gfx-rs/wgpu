@@ -127,3 +127,52 @@ fn matrix_output_locations() {
         .collect();
     assert_eq!(locations, [2, 3, 4, 5]);
 }
+
+#[test]
+fn integer_outputs_default_to_flat() {
+    let module = parse_and_validate(
+        r#"
+            #version 450
+            layout(location=0) out int scalar;
+            layout(location=1) out ivec2 array[2];
+            layout(location=3) out Block { uint index; vec2 uv; } block;
+            layout(location=5) centroid out int centroid_scalar;
+            layout(location=6) flat sample out vec2 flat_sample;
+            void main() {
+                centroid_scalar = 0;
+                flat_sample = vec2(0.0);
+                scalar = 0;
+                array[0] = ivec2(0);
+                array[1] = ivec2(0);
+                block.index = 0u;
+                block.uv = vec2(0.0);
+                gl_Position = vec4(0.0);
+            }
+        "#,
+        ShaderStage::Vertex,
+    );
+    let result = module.entry_points[0].function.result.as_ref().unwrap();
+    let crate::TypeInner::Struct { ref members, .. } = module.types[result.ty].inner else {
+        panic!("missing output struct")
+    };
+    let interpolations: vec::Vec<_> = members
+        .iter()
+        .filter_map(|m| match m.binding {
+            Some(crate::Binding::Location { interpolation, .. }) => interpolation,
+            _ => None,
+        })
+        .collect();
+    let flat = crate::Interpolation::Flat;
+    assert_eq!(
+        interpolations,
+        [
+            flat,
+            flat,
+            flat,
+            flat,
+            crate::Interpolation::Perspective,
+            flat,
+            flat
+        ]
+    );
+}
