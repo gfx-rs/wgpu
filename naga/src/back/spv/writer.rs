@@ -53,6 +53,9 @@ impl Function {
                 for local_var in self.force_loop_bounding_vars.iter() {
                     local_var.instruction.to_words(sink);
                 }
+                for local_var in self.parameter_copies.iter() {
+                    local_var.instruction.to_words(sink);
+                }
                 for internal_var in self.spilled_composites.values() {
                     internal_var.instruction.to_words(sink);
                 }
@@ -770,6 +773,7 @@ impl Writer {
             function.parameters.push(FunctionArgument {
                 instruction,
                 handle_id: 0,
+                copy_id: None,
             });
         }
 
@@ -968,6 +972,7 @@ impl Writer {
         function.parameters.push(FunctionArgument {
             instruction: Instruction::function_parameter(param_type_id, param_id),
             handle_id: 0,
+            copy_id: None,
         });
 
         let label_id = self.id_gen.next();
@@ -1201,6 +1206,7 @@ impl Writer {
         function.parameters.push(FunctionArgument {
             instruction: Instruction::function_parameter(matrix_type_id, matrix_param_id),
             handle_id: 0,
+            copy_id: None,
         });
         function.parameters.push(FunctionArgument {
             instruction: Instruction::function_parameter(
@@ -1208,6 +1214,7 @@ impl Writer {
                 column_index_param_id,
             ),
             handle_id: 0,
+            copy_id: None,
         });
         let function_type_id = self.get_function_type(LookupFunctionType {
             parameter_type_ids: vec![matrix_type_id, column_index_type_id],
@@ -1341,7 +1348,17 @@ impl Writer {
         let mut local_invocation_index_var_id = None;
         let mut local_invocation_index_id = None;
 
-        for argument in ir_function.arguments.iter() {
+        let forwarded_arguments = if interface.is_none()
+            && self.flags.contains(WriterFlags::COPY_MATRIX_PARAMETERS)
+        {
+            let mut forwarded = vec![false; ir_function.arguments.len()];
+            mark_forwarded_arguments(&ir_function.body, &ir_function.expressions, &mut forwarded);
+            forwarded
+        } else {
+            Vec::new()
+        };
+
+        for (index, argument) in ir_function.arguments.iter().enumerate() {
             let class = spirv::StorageClass::Input;
             let handle_ty = ir_module.types[argument.ty].inner.is_handle();
             let argument_type_id = if handle_ty {
@@ -1419,6 +1436,37 @@ impl Writer {
                         self.debugs.push(Instruction::name(argument_id, name));
                     }
                 }
+                let copy_id = if forwarded_arguments.get(index) == Some(&true)
+                    && matches!(
+                        ir_module.types[argument.ty].inner,
+                        crate::TypeInner::Matrix { .. }
+                    ) {
+                    let pointer_type_id =
+                        self.get_pointer_type_id(argument_type_id, spirv::StorageClass::Function);
+                    let variable_id = self.id_gen.next();
+                    function.parameter_copies.push(LocalVariable {
+                        id: variable_id,
+                        instruction: Instruction::variable(
+                            pointer_type_id,
+                            variable_id,
+                            spirv::StorageClass::Function,
+                            None,
+                        ),
+                    });
+                    prelude
+                        .body
+                        .push(Instruction::store(variable_id, argument_id, None));
+                    let copy_id = self.id_gen.next();
+                    prelude.body.push(Instruction::load(
+                        argument_type_id,
+                        copy_id,
+                        variable_id,
+                        None,
+                    ));
+                    Some(copy_id)
+                } else {
+                    None
+                };
                 function.parameters.push(FunctionArgument {
                     instruction,
                     handle_id: if handle_ty {
@@ -1433,6 +1481,7 @@ impl Writer {
                     } else {
                         0
                     },
+                    copy_id,
                 });
                 parameter_type_ids.push(argument_type_id);
             };
@@ -4132,6 +4181,51 @@ impl Writer {
             print_id,
             &operands,
         ));
+    }
+}
+
+/// Set `forwarded[i]` for each argument `i` of a function that `block` passes,
+/// unchanged, as an argument of a call.
+fn mark_forwarded_arguments(
+    block: &crate::Block,
+    expressions: &crate::Arena<crate::Expression>,
+    forwarded: &mut [bool],
+) {
+    for statement in block.iter() {
+        match *statement {
+            crate::Statement::Call { ref arguments, .. } => {
+                for &argument in arguments {
+                    if let crate::Expression::FunctionArgument(index) = expressions[argument] {
+                        forwarded[index as usize] = true;
+                    }
+                }
+            }
+            crate::Statement::Block(ref block) => {
+                mark_forwarded_arguments(block, expressions, forwarded)
+            }
+            crate::Statement::If {
+                ref accept,
+                ref reject,
+                ..
+            } => {
+                mark_forwarded_arguments(accept, expressions, forwarded);
+                mark_forwarded_arguments(reject, expressions, forwarded);
+            }
+            crate::Statement::Switch { ref cases, .. } => {
+                for case in cases {
+                    mark_forwarded_arguments(&case.body, expressions, forwarded);
+                }
+            }
+            crate::Statement::Loop {
+                ref body,
+                ref continuing,
+                ..
+            } => {
+                mark_forwarded_arguments(body, expressions, forwarded);
+                mark_forwarded_arguments(continuing, expressions, forwarded);
+            }
+            _ => {}
+        }
     }
 }
 

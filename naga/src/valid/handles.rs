@@ -672,7 +672,8 @@ impl super::Validator {
             | crate::Expression::RayQueryVertexPositions {
                 query,
                 committed: _,
-            } => {
+            }
+            | crate::Expression::RayQueryGetCurrentTMax { query } => {
                 handle.check_dep(query)?;
             }
             crate::Expression::HitObjectQuery {
@@ -851,7 +852,7 @@ impl super::Validator {
                 Ok(())
             }
             crate::Statement::SubgroupBallot { result, predicate } => {
-                validate_expr_opt(predicate)?;
+                validate_expr(predicate)?;
                 validate_expr(result)?;
                 Ok(())
             }

@@ -302,9 +302,35 @@ pub struct FunctionInfo {
     /// See [`DiagnosticFilterNode`] for details on how the tree is represented and used in
     /// validation.
     diagnostic_filter_leaf: Option<Handle<DiagnosticFilterNode>>,
+
+    /// Number of statements and expressions this function would contain if
+    /// every call it makes, directly or indirectly, were inlined.
+    ///
+    /// See [`MAX_INLINED_FUNCTION_SIZE`](super::MAX_INLINED_FUNCTION_SIZE).
+    pub inlined_size: u64,
 }
 
+/// An entry point is larger than [`MAX_INLINED_FUNCTION_SIZE`](super::MAX_INLINED_FUNCTION_SIZE).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "Inlining all calls would give more than {} statements and expressions",
+    super::MAX_INLINED_FUNCTION_SIZE
+)]
+pub struct InlinedSizeError;
+
 impl FunctionInfo {
+    /// Checks [`inlined_size`](Self::inlined_size) against
+    /// [`MAX_INLINED_FUNCTION_SIZE`](super::MAX_INLINED_FUNCTION_SIZE).
+    ///
+    /// Call this on each entry point before you compile it.
+    /// [`Validator::validate`](super::Validator::validate) does not.
+    pub const fn check_inlined_size(&self) -> Result<(), InlinedSizeError> {
+        if self.inlined_size > super::MAX_INLINED_FUNCTION_SIZE {
+            return Err(InlinedSizeError);
+        }
+        Ok(())
+    }
+
     pub const fn global_variable_count(&self) -> usize {
         self.global_uses.len()
     }
@@ -835,7 +861,8 @@ impl FunctionInfo {
             E::RayQueryGetIntersection {
                 query,
                 committed: _,
-            } => Uniformity {
+            }
+            | E::RayQueryGetCurrentTMax { query } => Uniformity {
                 non_uniform_result: self.add_ref(query),
                 requirements: UniformityRequirements::empty(),
             },
@@ -903,6 +930,9 @@ impl FunctionInfo {
 
         let mut combined_uniformity = FunctionUniformity::new();
         for statement in statements {
+            // Calls count too: inlining replaces them with argument and result
+            // glue, and counting them keeps chains of empty callees from summing to zero.
+            self.inlined_size = self.inlined_size.saturating_add(1);
             let uniformity = match *statement {
                 S::Emit(ref range) => {
                     let mut requirements = UniformityRequirements::empty();
@@ -1110,6 +1140,7 @@ impl FunctionInfo {
                         let _ = self.add_ref(argument);
                     }
                     let info = &other_functions[function.index()];
+                    self.inlined_size = self.inlined_size.saturating_add(info.inlined_size);
                     //Note: the result is validated by the Validator, not here
                     self.process_call(info, arguments, expression_arena)?
                 }
@@ -1165,9 +1196,7 @@ impl FunctionInfo {
                     result: _,
                     predicate,
                 } => {
-                    if let Some(predicate) = predicate {
-                        let _ = self.add_ref(predicate);
-                    }
+                    let _ = self.add_ref(predicate);
                     FunctionUniformity::new()
                 }
                 S::SubgroupCollectiveOperation {
@@ -1325,6 +1354,7 @@ impl ModuleInfo {
             sampling: crate::FastHashSet::default(),
             dual_source_blending: false,
             diagnostic_filter_leaf: fun.diagnostic_filter_leaf,
+            inlined_size: fun.expressions.len() as u64,
         };
         let resolve_context =
             ResolveContext::with_locals(module, &fun.local_variables, &fun.arguments);
@@ -1460,6 +1490,7 @@ fn uniform_control_flow() {
         sampling: crate::FastHashSet::default(),
         dual_source_blending: false,
         diagnostic_filter_leaf: None,
+        inlined_size: 0,
     };
     let resolve_context = ResolveContext {
         constants: &Arena::new(),

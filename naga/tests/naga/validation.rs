@@ -822,17 +822,16 @@ fn no_flat_first_in_glsl() {
     };
     let mut glsl_writer = naga::back::glsl::Writer::new(
         String::new(),
-        &module,
-        &module_info,
         &options,
         &pipeline_options,
         Default::default(),
-    )
-    .unwrap();
+    );
 
-    let err = glsl_writer.write().expect_err(&format!(
-        "`{interpolate_attr}` should fail backend validation"
-    ));
+    let err = glsl_writer
+        .write(&module, &module_info)
+        .expect_err(&format!(
+            "`{interpolate_attr}` should fail backend validation"
+        ));
 
     assert!(matches!(
         err,
@@ -868,12 +867,11 @@ fn no_linear_interpolation_in_glsl_es() {
     };
     let err = naga::back::glsl::Writer::new(
         String::new(),
-        &module,
-        &module_info,
         &options,
         &pipeline_options,
         Default::default(),
     )
+    .write(&module, &module_info)
     .err()
     .unwrap_or_else(|| {
         panic!("`{interpolate_attr}` should fail backend validation on GLSL ES");
@@ -2297,4 +2295,31 @@ fn spv_longest_entry_point_name() {
 )]
 fn spv_entry_point_name_too_long() {
     write_spv_with_entry_point_name_len(LONGEST_SPV_ENTRY_POINT_NAME_LEN + 1);
+}
+
+/// The inlined size of an entry point counts only the functions it calls. The
+/// validator accepts an entry point that fails `check_inlined_size`.
+#[test]
+fn inlined_size() {
+    // Each `levelN` calls `levelN-1` twice, so the inlined size of `level63`
+    // is more than 2^64.
+    let mut source = String::from("fn level0(p: ptr<function, f32>) { *p += 1.0; }\n");
+    for i in 1..64 {
+        let prev = i - 1;
+        source +=
+            &format!("fn level{i}(p: ptr<function, f32>) {{ level{prev}(p); level{prev}(p); }}\n");
+    }
+    source += "@compute @workgroup_size(1) fn small() { var x = 0.0; level4(&x); }\n";
+    source += "@compute @workgroup_size(1) fn big() { var x = 0.0; level63(&x); }\n";
+
+    let module = naga::front::wgsl::parse_str(&source).unwrap();
+    let info = valid::Validator::new(ValidationFlags::all(), Capabilities::default())
+        .validate(&module)
+        .unwrap();
+    assert_eq!(module.entry_points[0].name, "small");
+    assert_eq!(info.get_entry_point(0).check_inlined_size(), Ok(()));
+    assert_eq!(
+        info.get_entry_point(1).check_inlined_size(),
+        Err(valid::InlinedSizeError)
+    );
 }

@@ -2,10 +2,10 @@ use block2::StackBlock;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{ProtocolObject, Sel};
 use objc2::{available, sel};
-use objc2_foundation::{NSError, NSOperatingSystemVersion, NSProcessInfo, NSString};
+use objc2_foundation::{ns_string, NSError, NSOperatingSystemVersion, NSProcessInfo, NSString};
 use objc2_metal::{
-    MTLArgumentBuffersTier, MTLCommandQueueDescriptor, MTLCounterSamplingPoint, MTLDevice,
-    MTLFeatureSet, MTLGPUFamily, MTLIndirectAccelerationStructureInstanceDescriptor,
+    MTLArgumentBuffersTier, MTLCommandQueueDescriptor, MTLCompileOptions, MTLCounterSamplingPoint,
+    MTLDevice, MTLFeatureSet, MTLGPUFamily, MTLIndirectAccelerationStructureInstanceDescriptor,
     MTLLanguageVersion, MTLLogLevel, MTLLogState, MTLLogStateDescriptor, MTLPixelFormat,
     MTLReadWriteTextureTier,
 };
@@ -201,25 +201,27 @@ impl crate::Adapter for super::Adapter {
             let icb =
                 super::icb::IcbContext::new(&self.shared, Arc::clone(&counters)).map(Arc::new);
 
+            let queue = super::Queue {
+                shared: Arc::new(QueueShared {
+                    raw: queue,
+                    command_buffer_created_not_submitted: atomic::AtomicUsize::new(0),
+                    pending_waits: Mutex::new(Vec::new()),
+                    pending_signals: Mutex::new(Vec::new()),
+                    relay: OnceCell::new(),
+                }),
+                timestamp_period,
+                icb: icb.clone(),
+            };
+
             Ok(crate::OpenDevice {
                 device: super::Device {
                     shared: Arc::clone(&self.shared),
                     features,
                     counters,
                     limits: limits.clone(),
-                    icb: icb.clone(),
-                },
-                queue: super::Queue {
-                    shared: Arc::new(QueueShared {
-                        raw: queue,
-                        command_buffer_created_not_submitted: atomic::AtomicUsize::new(0),
-                        pending_waits: Mutex::new(Vec::new()),
-                        pending_signals: Mutex::new(Vec::new()),
-                        relay: OnceCell::new(),
-                    }),
-                    timestamp_period,
                     icb,
                 },
+                queue,
             })
         })
     }
@@ -736,6 +738,60 @@ const DEPTH_CLIP_MODE: &[MTLFeatureSet] = &[
     MTLFeatureSet::macOS_GPUFamily1_v1,
 ];
 
+// Legacy drivers on patched macOS installations can ship an older Metal compiler.
+#[allow(deprecated)]
+const MSL_VERSIONS: &[MTLLanguageVersion] = &[
+    MTLLanguageVersion::Version4_0,
+    MTLLanguageVersion::Version3_2,
+    MTLLanguageVersion::Version3_1,
+    MTLLanguageVersion::Version3_0,
+    MTLLanguageVersion::Version2_4,
+    MTLLanguageVersion::Version2_3,
+    MTLLanguageVersion::Version2_2,
+    MTLLanguageVersion::Version2_1,
+    MTLLanguageVersion::Version2_0,
+    MTLLanguageVersion::Version1_2,
+    MTLLanguageVersion::Version1_1,
+    MTLLanguageVersion::Version1_0,
+];
+
+#[allow(deprecated)]
+fn metal_language_version(version: wgt::MetalShadingLanguageVersion) -> MTLLanguageVersion {
+    match version {
+        wgt::MetalShadingLanguageVersion::Version1_0 => MTLLanguageVersion::Version1_0,
+        wgt::MetalShadingLanguageVersion::Version1_1 => MTLLanguageVersion::Version1_1,
+        wgt::MetalShadingLanguageVersion::Version1_2 => MTLLanguageVersion::Version1_2,
+        wgt::MetalShadingLanguageVersion::Version2_0 => MTLLanguageVersion::Version2_0,
+        wgt::MetalShadingLanguageVersion::Version2_1 => MTLLanguageVersion::Version2_1,
+        wgt::MetalShadingLanguageVersion::Version2_2 => MTLLanguageVersion::Version2_2,
+        wgt::MetalShadingLanguageVersion::Version2_3 => MTLLanguageVersion::Version2_3,
+        wgt::MetalShadingLanguageVersion::Version2_4 => MTLLanguageVersion::Version2_4,
+        wgt::MetalShadingLanguageVersion::Version3_0 => MTLLanguageVersion::Version3_0,
+        wgt::MetalShadingLanguageVersion::Version3_1 => MTLLanguageVersion::Version3_1,
+        wgt::MetalShadingLanguageVersion::Version3_2 => MTLLanguageVersion::Version3_2,
+        wgt::MetalShadingLanguageVersion::Version4_0 => MTLLanguageVersion::Version4_0,
+    }
+}
+
+fn select_msl_version(
+    os_version: MTLLanguageVersion,
+    options: &wgt::MetalBackendOptions,
+    oclp_root_patched: bool,
+    mut compile: impl FnMut(MTLLanguageVersion) -> bool,
+) -> Option<MTLLanguageVersion> {
+    if let Some(version) = options.msl_version {
+        let version = metal_language_version(version);
+        return (version <= os_version).then_some(version);
+    }
+    if !(options.probe_msl_version || oclp_root_patched) {
+        return Some(os_version);
+    }
+    MSL_VERSIONS
+        .iter()
+        .copied()
+        .find(|&version| version <= os_version && compile(version))
+}
+
 impl super::CapabilitiesQuery {
     fn supports_any(raw: &ProtocolObject<dyn MTLDevice>, features_sets: &[MTLFeatureSet]) -> bool {
         features_sets
@@ -746,6 +802,14 @@ impl super::CapabilitiesQuery {
 
     /// Query the capabilities of the device.
     pub fn new(device: &ProtocolObject<dyn MTLDevice>) -> Self {
+        Self::query(device, &wgt::MetalBackendOptions::default(), false).unwrap()
+    }
+
+    pub(super) fn query(
+        device: &ProtocolObject<dyn MTLDevice>,
+        options: &wgt::MetalBackendOptions,
+        oclp_root_patched: bool,
+    ) -> Option<Self> {
         // There are four different OSes we can target: macOS, iOS, tvOS and
         // visionOS. This can be detected using `cfg!(target_os = "ios")`, or
         // more conveniently using the `available!(...)` macro, which also
@@ -772,7 +836,13 @@ impl super::CapabilitiesQuery {
         let version = NSProcessInfo::processInfo().operatingSystemVersion();
         let os_type = super::OsType::new(version, device);
 
-        let family_check = available!(macos = 10.15, ios = 13.0, tvos = 13.0, visionos = 1.0);
+        let family_check = available!(
+            macos = 10.15,
+            ios = 13.0,
+            tvos = 13.0,
+            watchos = 11.0,
+            visionos = 1.0
+        );
         let metal3 = family_check && device.supportsFamily(MTLGPUFamily::Metal3);
         let metal4 = family_check && device.supportsFamily(MTLGPUFamily::Metal4);
         let mut sample_count_mask = crate::TextureFormatCapabilities::MULTISAMPLE_X4; // 1 and 4 samples are supported on all devices
@@ -786,8 +856,13 @@ impl super::CapabilitiesQuery {
             sample_count_mask |= crate::TextureFormatCapabilities::MULTISAMPLE_X16;
         }
 
-        let rw_texture_tier = if available!(macos = 10.13, ios = 11.0, tvos = 11.0, visionos = 1.0)
-        {
+        let rw_texture_tier = if available!(
+            macos = 10.13,
+            ios = 11.0,
+            tvos = 11.0,
+            watchos = 11.0,
+            visionos = 1.0
+        ) {
             device.readWriteTextureSupport()
         } else if available!(macos = 10.12) {
             if Self::supports_any(device, &[MTLFeatureSet::macOS_ReadWriteTextureTier2]) {
@@ -800,8 +875,13 @@ impl super::CapabilitiesQuery {
         };
 
         let mut timestamp_query_support = TimestampQuerySupport::empty();
-        if available!(macos = 11.0, ios = 14.0, tvos = 14.0, visionos = 1.0)
-            && device.supportsCounterSampling(MTLCounterSamplingPoint::AtStageBoundary)
+        if available!(
+            macos = 11.0,
+            ios = 14.0,
+            tvos = 14.0,
+            watchos = 11.0,
+            visionos = 1.0
+        ) && device.supportsCounterSampling(MTLCounterSamplingPoint::AtStageBoundary)
         {
             // If we don't support at stage boundary, don't support anything else.
             timestamp_query_support.insert(TimestampQuerySupport::STAGE_BOUNDARIES);
@@ -818,14 +898,38 @@ impl super::CapabilitiesQuery {
             // `TimestampQuerySupport::INSIDE_WGPU_PASSES` emerges from the other flags.
         }
 
-        let argument_buffers = available!(macos = 10.13, ios = 11.0, tvos = 11.0, visionos = 1.0)
-            .then(|| device.argumentBuffersSupport());
+        let argument_buffers = available!(
+            macos = 10.13,
+            ios = 11.0,
+            tvos = 11.0,
+            watchos = 11.0,
+            visionos = 1.0
+        )
+        .then(|| device.argumentBuffersSupport());
 
-        let msl_version = if available!(macos = 26.0, ios = 26.0, tvos = 26.0, visionos = 26.0) {
+        let os_msl_version = if available!(
+            macos = 26.0,
+            ios = 26.0,
+            tvos = 26.0,
+            watchos = 26.0,
+            visionos = 26.0
+        ) {
             MTLLanguageVersion::Version4_0
-        } else if available!(macos = 15.0, ios = 18.0, tvos = 18.0, visionos = 2.0) {
+        } else if available!(
+            macos = 15.0,
+            ios = 18.0,
+            tvos = 18.0,
+            watchos = 11.0,
+            visionos = 2.0
+        ) {
             MTLLanguageVersion::Version3_2
-        } else if available!(macos = 14.0, ios = 17.0, tvos = 17.0, visionos = 1.0) {
+        } else if available!(
+            macos = 14.0,
+            ios = 17.0,
+            tvos = 17.0,
+            watchos = 10.0,
+            visionos = 1.0
+        ) {
             MTLLanguageVersion::Version3_1
         } else if available!(macos = 13.0, ios = 16.0, tvos = 16.0, visionos = 1.0) {
             MTLLanguageVersion::Version3_0
@@ -846,6 +950,36 @@ impl super::CapabilitiesQuery {
         } else {
             MTLLanguageVersion::Version1_0
         };
+
+        let Some(msl_version) =
+            select_msl_version(os_msl_version, options, oclp_root_patched, |version| {
+                let source = ns_string!("kernel void wgpu_msl_probe() {}");
+                let compile_options = MTLCompileOptions::new();
+                compile_options.setLanguageVersion(version);
+                device
+                    .newLibraryWithSource_options_error(source, Some(&compile_options))
+                    .is_ok()
+            })
+        else {
+            if let Some(version) = options.msl_version {
+                log::warn!(
+                    "Skipping Metal adapter {:?}: requested MSL {version:?} exceeds OS maximum {os_msl_version:?}",
+                    device.name()
+                );
+            } else {
+                log::warn!(
+                    "Skipping Metal adapter {:?}: the compiler rejected every MSL version up to {os_msl_version:?}",
+                    device.name()
+                );
+            }
+            return None;
+        };
+        if options.msl_version.is_none() && msl_version < os_msl_version {
+            log::warn!(
+                "Metal adapter {:?}: using MSL {msl_version:?} instead of OS maximum {os_msl_version:?}",
+                device.name()
+            );
+        }
 
         let is_virtual = device.name().to_string().to_lowercase().contains("virtual");
 
@@ -874,11 +1008,15 @@ impl super::CapabilitiesQuery {
         // front; see `render_icb_probe_allowed`.
         let probe_allowed = render_icb_probe_allowed(is_virtual, os_type, argument_buffers);
         let indirect_command_buffers_rendering = probe_allowed
+            // MTLSimDevice aborts on `newIndirectCommandBufferWithDescriptor`
+            && !cfg!(target_abi = "sim")
+            // 32-bit watchOS aborts instead of failing the probe
+            && !cfg!(all(target_os = "watchos", target_pointer_width = "32"))
             && available!(
                 macos = 10.15,
                 ios = 13.0,
                 tvos = 13.0,
-                watchos = 6.0,
+                watchos = 11.0,
                 visionos = 1.0
             )
             && is_valid_objc_call(
@@ -906,18 +1044,35 @@ impl super::CapabilitiesQuery {
         let indirect_command_buffers_optimize =
             !(family_check && device.supportsFamily(MTLGPUFamily::Apple4));
 
-        let mesh_shaders = family_check
+        // The feature set tables have no watchOS entries. S8-class watches on
+        // watchOS 11 are the verified floor for indirect drawing.
+        let watchos_indirect_drawing =
+            available!(watchos = 11.0) && device.supportsFamily(MTLGPUFamily::Apple5);
+
+        let mesh_shaders = msl_version >= MTLLanguageVersion::Version3_0
+                && family_check
                 && (device.supportsFamily(MTLGPUFamily::Metal3)
                     || device.supportsFamily(MTLGPUFamily::Apple7)
                     || device.supportsFamily(MTLGPUFamily::Mac2))
                     // Mesh shaders don't work on virtual devices even if they should be supported. CI thing
                 && !is_virtual;
 
-        Self {
+        Some(Self {
             msl_version,
             // macOS 10.11 doesn't support read-write resources
-            fragment_rw_storage: available!(macos = 10.12, ios = 8.0, tvos = 8.0, visionos = 1.0),
-            read_write_texture_tier: rw_texture_tier,
+            fragment_rw_storage: msl_version >= MTLLanguageVersion::Version1_2
+                && available!(
+                    macos = 10.12,
+                    ios = 8.0,
+                    tvos = 8.0,
+                    watchos = 10.0,
+                    visionos = 1.0
+                ),
+            read_write_texture_tier: if msl_version >= MTLLanguageVersion::Version1_2 {
+                rw_texture_tier
+            } else {
+                MTLReadWriteTextureTier::TierNone
+            },
             msaa_desktop: os_type == super::OsType::Macos,
             msaa_apple3: (family_check && device.supportsFamily(MTLGPUFamily::Apple3))
                 || device.supportsFeatureSet(MTLFeatureSet::iOS_GPUFamily3_v4),
@@ -930,14 +1085,16 @@ impl super::CapabilitiesQuery {
             ),
             sampler_clamp_to_border: Self::supports_any(device, SAMPLER_CLAMP_TO_BORDER_SUPPORT),
             indirect_draw_dispatch: Self::supports_any(device, INDIRECT_DRAW_DISPATCH_SUPPORT)
+                || watchos_indirect_drawing
                 || cfg!(target_abi = "sim"),
             indirect_command_buffers_rendering,
             indirect_command_buffers_mesh,
             indirect_command_buffers_optimize,
-            base_vertex_first_instance_drawing: Self::supports_any(
+            base_vertex_first_instance_drawing: (Self::supports_any(
                 device,
                 BASE_VERTEX_FIRST_INSTANCE_SUPPORT,
-            ),
+            ) || watchos_indirect_drawing)
+                && msl_version >= MTLLanguageVersion::Version1_2,
             dual_source_blending: Self::supports_any(device, DUAL_SOURCE_BLEND_SUPPORT),
             low_power: os_type != super::OsType::Macos || device.isLowPower(),
             headless: os_type == super::OsType::Macos && device.isHeadless(),
@@ -1374,7 +1531,7 @@ impl super::CapabilitiesQuery {
                 && (metal3
                     || device.supportsFamily(MTLGPUFamily::Mac2)
                     || device.supportsFamily(MTLGPUFamily::Apple2)),
-        }
+        })
     }
 
     pub fn features(&self, capabilities: &crate::Capabilities) -> wgt::Features {
@@ -1385,6 +1542,7 @@ impl super::CapabilitiesQuery {
             | F::BGRA8UNORM_STORAGE
             | F::CLEAR_TEXTURE
             | F::CLIP_DISTANCES
+            | F::COMPUTE_PIPELINE_SUBGROUP_SIZE
             | F::DEPTH32FLOAT_STENCIL8
             | F::EXTERNAL_TEXTURE
             | F::FLOAT32_BLENDABLE
@@ -1403,7 +1561,10 @@ impl super::CapabilitiesQuery {
 
         features.set(F::TEXTURE_COMPONENT_SWIZZLE, self.texture_component_swizzle);
         features.set(F::FLOAT32_FILTERABLE, self.supports_float_filtering);
-        features.set(F::INDIRECT_FIRST_INSTANCE, self.indirect_draw_dispatch);
+        features.set(
+            F::INDIRECT_FIRST_INSTANCE,
+            self.indirect_draw_dispatch && self.msl_version >= MTLLanguageVersion::Version1_2,
+        );
         features.set(
             F::TIMESTAMP_QUERY,
             self.timestamp_query_support
@@ -1435,7 +1596,11 @@ impl super::CapabilitiesQuery {
         features.set(F::TEXTURE_COMPRESSION_ETC2, self.format_eac_etc);
 
         features.set(F::DEPTH_CLIP_CONTROL, self.supports_depth_clip_control);
-        features.set(F::PRIMITIVE_INDEX, self.supports_shader_primitive_index);
+        features.set(
+            F::PRIMITIVE_INDEX,
+            self.supports_shader_primitive_index
+                && self.msl_version >= MTLLanguageVersion::Version2_3,
+        );
 
         features.set(
             F::TEXTURE_BINDING_ARRAY
@@ -1501,12 +1666,17 @@ impl super::CapabilitiesQuery {
 
         features.set(
             F::SHADER_BARYCENTRICS,
-            self.shader_barycentrics && self.msl_version >= MTLLanguageVersion::Version2_2,
+            self.shader_barycentrics && self.msl_version >= MTLLanguageVersion::Version2_3,
         );
 
-        features.set(F::SHADER_PER_VERTEX, self.shader_per_vertex);
+        features.set(
+            F::SHADER_PER_VERTEX,
+            self.shader_per_vertex && self.msl_version >= MTLLanguageVersion::Version4_0,
+        );
 
-        if self.supports_simd_scoped_operations {
+        if self.supports_simd_scoped_operations
+            && self.msl_version >= MTLLanguageVersion::Version2_0
+        {
             features.insert(F::SUBGROUP | F::SUBGROUP_BARRIER);
         }
 
@@ -1525,11 +1695,16 @@ impl super::CapabilitiesQuery {
             self.supports_cooperative_matrix && self.msl_version >= MTLLanguageVersion::Version2_3,
         );
 
-        if self.supported_vertex_amplification_factor > 1 {
+        if self.supported_vertex_amplification_factor > 1
+            && self.msl_version >= MTLLanguageVersion::Version2_2
+        {
             features.insert(F::MULTIVIEW);
         }
 
-        features.set(F::EXPERIMENTAL_RAY_QUERY, self.supports_raytracing);
+        features.set(
+            F::EXPERIMENTAL_RAY_QUERY,
+            self.supports_raytracing && self.msl_version >= MTLLanguageVersion::Version2_4,
+        );
 
         features.set(F::MULTISAMPLE_ARRAY, self.supports_multisample_array);
         features.set(F::DEBUG_PRINTF, self.supports_debug_printf);
@@ -2047,5 +2222,102 @@ mod tests {
         assert!(render_icb_probe_allowed(false, OsType::Ios, tier2));
         assert!(!render_icb_probe_allowed(true, OsType::Macos, tier2));
         assert!(!render_icb_probe_allowed(true, OsType::Ios, tier2));
+    }
+}
+
+#[cfg(test)]
+mod msl_tests {
+    use super::{select_msl_version, MTLLanguageVersion as Msl, MSL_VERSIONS};
+    use alloc::vec::Vec;
+    use wgt::{MetalBackendOptions, MetalShadingLanguageVersion as Version};
+
+    #[test]
+    fn default_uses_os_version_without_probing() {
+        assert_eq!(
+            select_msl_version(
+                Msl::Version3_2,
+                &MetalBackendOptions::default(),
+                false,
+                |_| { panic!("default must not probe") }
+            ),
+            Some(Msl::Version3_2)
+        );
+    }
+
+    #[test]
+    fn either_trigger_probes_from_os_version_until_first_success() {
+        for (probe_msl_version, oclp_root_patched) in [(true, false), (false, true)] {
+            let options = MetalBackendOptions {
+                probe_msl_version,
+                ..Default::default()
+            };
+            let mut attempted = Vec::new();
+            let selected =
+                select_msl_version(Msl::Version3_2, &options, oclp_root_patched, |version| {
+                    attempted.push(version);
+                    version == Msl::Version3_1
+                });
+            assert_eq!(selected, Some(Msl::Version3_1));
+            assert_eq!(attempted, [Msl::Version3_2, Msl::Version3_1]);
+        }
+        assert!(MSL_VERSIONS.windows(2).all(|pair| pair[0] > pair[1]));
+    }
+
+    #[test]
+    fn supported_os_version_needs_only_one_probe() {
+        let mut attempts = 0;
+        assert_eq!(
+            select_msl_version(
+                Msl::Version3_2,
+                &MetalBackendOptions::default(),
+                true,
+                |_| {
+                    attempts += 1;
+                    true
+                }
+            ),
+            Some(Msl::Version3_2)
+        );
+        assert_eq!(attempts, 1);
+    }
+
+    #[test]
+    fn exact_version_takes_precedence_and_skips_probing() {
+        let options = MetalBackendOptions {
+            msl_version: Some(Version::Version3_1),
+            probe_msl_version: true,
+        };
+        assert_eq!(
+            select_msl_version(Msl::Version3_2, &options, true, |_| panic!(
+                "exact mode must not probe"
+            )),
+            Some(Msl::Version3_1)
+        );
+        assert_eq!(
+            select_msl_version(Msl::Version3_0, &options, true, |_| panic!(
+                "invalid exact mode must not probe"
+            )),
+            None
+        );
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn total_probe_failure_does_not_select_an_unverified_version() {
+        let mut attempted = Vec::new();
+        assert_eq!(
+            select_msl_version(
+                Msl::Version4_0,
+                &MetalBackendOptions::default(),
+                true,
+                |version| {
+                    attempted.push(version);
+                    false
+                }
+            ),
+            None
+        );
+        assert_eq!(attempted, MSL_VERSIONS);
+        assert_eq!(attempted.last(), Some(&Msl::Version1_0));
     }
 }

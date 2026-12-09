@@ -46,6 +46,11 @@ a [`Blas`] with AABBs, the "leaves" might not exist or might contain only a smal
 because there is no requirement to store the AABBs as this might require a third intersection type. However,
 the "branches" will probably be fairly closely approximating the AABBs to maintain fairly good trace performance.
 
+#### Coordinate systems and back faces
+
+Acceleration structures use a left handed coordinate system. This is not typically visible, but does affect the
+calculations of back faces. In this coordinate space, front faces are clockwise by default
+
 #### Building
 
 Building an acceleration structure is a slow operation as it is likely to require building a tree-like structure.
@@ -233,6 +238,14 @@ rayQueryGetCommittedIntersection(rq: ptr<function, ray_query<vertex_return>>) ->
 rayQueryGetCandidateIntersection(rq: ptr<function, ray_query>) -> RayIntersection
 // Overload.
 rayQueryGetCandidateIntersection(rq: ptr<function, ray_query<vertex_return>>) -> RayIntersection
+
+// - Returns the largest `t` that a new hit may have: the `t` of the latest committed hit, or the last
+//   `ray_desc.tmax` if there are no committed hits.
+// - Unlike `rayQueryGetCommittedIntersection`, this may be called before `rayQueryProceed` has returned false.
+// - If `rq` was not previously initialized, the call is discarded and `0.0` is returned.
+rayQueryGetCurrentTMax(rq: ptr<function, ray_query>) -> f32
+// Overload.
+rayQueryGetCurrentTMax(rq: ptr<function, ray_query<vertex_return>>) -> f32
 
 // - Returns the vertices of the hit triangle considered `Committed`.
 // - If `rq` was not previously initialized, the call is discarded.

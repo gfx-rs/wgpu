@@ -26,7 +26,9 @@ use crate::{
 // merge the corresponding matches over expressions and statements.
 
 use crate::span::{AddSpan as _, WithSpan};
-pub use analyzer::{ExpressionInfo, FunctionInfo, GlobalUse, Uniformity, UniformityRequirements};
+pub use analyzer::{
+    ExpressionInfo, FunctionInfo, GlobalUse, InlinedSizeError, Uniformity, UniformityRequirements,
+};
 pub use compose::ComposeError;
 pub use expression::{check_literal_value, LiteralError};
 pub use expression::{ConstExpressionError, ExpressionError};
@@ -39,6 +41,15 @@ use self::handles::InvalidHandleError;
 
 /// Maximum size of a type, in bytes.
 pub const MAX_TYPE_SIZE: u32 = i32::MAX as u32;
+
+/// Maximum number of statements and expressions an entry point may contain if
+/// every call it makes, directly or indirectly, were inlined.
+///
+/// Nested calls can grow the inlined size of a function exponentially in its
+/// source size. Many shader compilers inline all calls, so such a shader could
+/// stall them or exhaust their memory. The [`Validator`] does not enforce this
+/// limit. Use [`FunctionInfo::check_inlined_size`] on each entry point.
+pub const MAX_INLINED_FUNCTION_SIZE: u64 = 128 * 1024 * 1024;
 
 bitflags::bitflags! {
     /// Validation flags.
@@ -248,6 +259,7 @@ impl Capabilities {
             Self::SHADER_FLOAT16 => Some(Ext::F16),
             Self::FLOAT64 => Some(Ext::WgpuF64),
             Self::SHADER_INT16 => Some(Ext::WgpuInt16),
+            Self::SHADER_INT64 => Some(Ext::WgpuInt64),
             Self::CLIP_DISTANCES => Some(Ext::ClipDistances),
             Self::MESH_SHADER => Some(Ext::WgpuMeshShader),
             Self::RAY_QUERY => Some(Ext::WgpuRayQuery),

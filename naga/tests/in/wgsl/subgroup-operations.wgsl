@@ -10,7 +10,7 @@ fn main(
     @builtin(subgroup_invocation_id) subgroup_invocation_id: u32,
 ) {
     _ = subgroupBallot((subgroup_invocation_id & 1u) == 1u);
-    _ = subgroupBallot();
+    _ = subgroupBallot(true);
 
     _ = subgroupAll(subgroup_invocation_id != 0u);
     _ = subgroupAny(subgroup_invocation_id == 0u);
