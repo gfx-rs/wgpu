@@ -456,29 +456,22 @@ impl Drop for Device {
     }
 }
 
-/// Tile shapes that appear in `properties`, as `coop_mat{columns}x{rows}`.
-///
-/// A configuration with dimensions M, N, K contributes A as K×M, B as N×K, and C as N×M.
-fn cooperative_matrix_shapes(
-    properties: &[wgt::CooperativeMatrixProperties],
-) -> Vec<naga::valid::CooperativeMatrixShape> {
-    let mut shapes = Vec::new();
-    for prop in properties {
-        for (columns, rows) in [
-            (prop.k_size, prop.m_size),
-            (prop.n_size, prop.k_size),
-            (prop.n_size, prop.m_size),
-        ] {
-            let Some(shape) = naga::valid::CooperativeMatrixShape::from_dimensions(columns, rows)
-            else {
-                continue;
-            };
-            if !shapes.contains(&shape) {
-                shapes.push(shape);
-            }
-        }
+fn map_cooperative_matrix_properties(
+    properties: wgt::CooperativeMatrixProperties,
+) -> naga::valid::CooperativeMatrixConfiguration {
+    let scalar = |ty| match ty {
+        wgt::CooperativeScalarType::F16 => naga::Scalar::F16,
+        wgt::CooperativeScalarType::F32 => naga::Scalar::F32,
+        wgt::CooperativeScalarType::I32 => naga::Scalar::I32,
+        wgt::CooperativeScalarType::U32 => naga::Scalar::U32,
+    };
+    naga::valid::CooperativeMatrixConfiguration {
+        m: properties.m_size,
+        n: properties.n_size,
+        k: properties.k_size,
+        ab_scalar: scalar(properties.ab_type),
+        c_scalar: scalar(properties.cr_type),
     }
-    shapes
 }
 
 impl Device {
@@ -2750,9 +2743,12 @@ impl Device {
             self.downlevel.flags,
             naga::valid::ValidationFlags::all(),
         )
-        .cooperative_matrix_shapes(cooperative_matrix_shapes(
-            &self.adapter.cooperative_matrix_properties(),
-        ))
+        .cooperative_matrix_configurations(
+            self.adapter
+                .cooperative_matrix_properties()
+                .into_iter()
+                .map(map_cooperative_matrix_properties),
+        )
         .validate(&module)
         .map_err(|inner| {
             pipeline::CreateShaderModuleError::Validation(naga::error::ShaderError {

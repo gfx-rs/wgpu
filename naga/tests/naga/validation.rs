@@ -2325,65 +2325,161 @@ fn inlined_size() {
 }
 
 #[test]
-fn cooperative_matrix_shapes_come_from_the_caller() {
-    fn module(ty: &str) -> naga::Module {
-        naga::front::wgsl::parse_str(&format!(
-            "enable wgpu_cooperative_matrix;
+fn cooperative_matrix_configurations_come_from_the_caller() {
+    fn validate(
+        configurations: Option<&[valid::CooperativeMatrixConfiguration]>,
+        body: &str,
+    ) -> Result<valid::ModuleInfo, Box<naga::WithSpan<valid::ValidationError>>> {
+        let module = naga::front::wgsl::parse_str(&format!(
+            "enable f16;
+             enable wgpu_cooperative_matrix;
              @compute @workgroup_size(32)
-             fn main() {{
-                 var a: {ty}<f32, A>;
-             }}"
+             fn main() {{ {body} }}"
         ))
-        .unwrap()
+        .unwrap();
+        let mut validator = valid::Validator::new(
+            ValidationFlags::default(),
+            Capabilities::COOPERATIVE_MATRIX | Capabilities::SHADER_FLOAT16,
+        );
+        if let Some(configurations) = configurations {
+            validator.cooperative_matrix_configurations(configurations.iter().copied());
+        }
+        validator.validate(&module)
+    }
+    let unsupported_type = |result: Result<_, Box<naga::WithSpan<valid::ValidationError>>>| {
+        matches!(
+            result.unwrap_err().as_inner(),
+            valid::ValidationError::Type {
+                source: valid::TypeError::UnsupportedCooperativeMatrixType { .. },
+                ..
+            }
+        )
+    };
+
+    validate(None, "var a: coop_mat16x8<f32, A>;").expect("no restriction by default");
+    assert!(unsupported_type(validate(
+        Some(&[]),
+        "var a: coop_mat8x8<f32, A>;"
+    )));
+
+    // M=8, N=16, K=16: A is `coop_mat16x8`, B is `coop_mat16x16`, C is `coop_mat16x8`.
+    let rectangular = [valid::CooperativeMatrixConfiguration {
+        m: 8,
+        n: 16,
+        k: 16,
+        ab_scalar: naga::Scalar::F16,
+        c_scalar: naga::Scalar::F32,
+    }];
+    for ty in [
+        "coop_mat16x8<f16, A>",
+        "coop_mat16x16<f16, B>",
+        "coop_mat16x8<f32, C>",
+    ] {
+        validate(Some(&rectangular), &format!("var a: {ty};")).expect(ty);
+    }
+    for ty in [
+        // Wrong shape, wrong role, and wrong component type.
+        "coop_mat8x16<f16, A>",
+        "coop_mat16x16<f16, A>",
+        "coop_mat16x8<f32, A>",
+        "coop_mat16x8<f16, C>",
+    ] {
+        assert!(
+            unsupported_type(validate(Some(&rectangular), &format!("var a: {ty};"))),
+            "{ty}"
+        );
     }
 
-    let caps = Capabilities::COOPERATIVE_MATRIX;
-    valid::Validator::new(ValidationFlags::default(), caps)
-        .validate(&module("coop_mat16x8"))
-        .expect("COOPERATIVE_MATRIX starts with every IR shape");
+    fn multiply_add(a: &str, b: &str, c: &str) -> String {
+        format!(
+            "var a: {a};
+             var b: {b};
+             var c: {c};
+             c = coopMultiplyAdd(a, b, c);"
+        )
+    }
+    let unsupported_configuration = |result: Result<_, Box<naga::WithSpan<_>>>| {
+        matches!(
+            result.unwrap_err().as_inner(),
+            valid::ValidationError::EntryPoint {
+                source: valid::EntryPointError::Function(valid::FunctionError::Expression {
+                    source: valid::ExpressionError::UnsupportedCooperativeConfiguration(_),
+                    ..
+                }),
+                ..
+            }
+        )
+    };
+    validate(
+        Some(&rectangular),
+        &multiply_add(
+            "coop_mat16x8<f16, A>",
+            "coop_mat16x16<f16, B>",
+            "coop_mat16x8<f32, C>",
+        ),
+    )
+    .expect("M=8, N=16, K=16");
 
-    let err = valid::Validator::new(ValidationFlags::default(), caps)
-        .cooperative_matrix_shapes([])
-        .validate(&module("coop_mat8x8"))
-        .expect_err("an empty allow-list supports no shapes");
+    // These three have the A, B and C types of M=8, N=16, K=16 between them.
+    let others = [[8, 8, 16], [16, 16, 16], [8, 16, 8]].map(|[m, n, k]| {
+        valid::CooperativeMatrixConfiguration {
+            m,
+            n,
+            k,
+            ..rectangular[0]
+        }
+    });
+    assert!(unsupported_configuration(validate(
+        Some(&others),
+        &multiply_add(
+            "coop_mat16x8<f16, A>",
+            "coop_mat16x16<f16, B>",
+            "coop_mat16x8<f32, C>",
+        ),
+    )));
+
+    // The component type of a load comes from the pointer.
+    let load = |pointee| {
+        format!(
+            "var data: array<{pointee}, 256>;
+             let a = coopLoad<coop_mat16x8<f16, A>>(&data[0]);"
+        )
+    };
+    validate(Some(&rectangular), &load("f16")).expect("f16 load");
+    let err = validate(Some(&rectangular), &load("f32")).unwrap_err();
     assert!(matches!(
         err.as_inner(),
-        valid::ValidationError::Type {
-            source: valid::TypeError::UnsupportedCooperativeMatrixShape {
-                columns: 8,
-                rows: 8,
-            },
+        valid::ValidationError::EntryPoint {
+            source: valid::EntryPointError::Function(valid::FunctionError::Expression {
+                source: valid::ExpressionError::InvalidCooperativeLoadType(
+                    valid::TypeError::UnsupportedCooperativeMatrixType { .. }
+                ),
+                ..
+            }),
             ..
         }
     ));
 
-    let only_8x8 = [valid::CooperativeMatrixShape {
-        columns: naga::CooperativeSize::Eight,
-        rows: naga::CooperativeSize::Eight,
-    }];
-    valid::Validator::new(ValidationFlags::default(), caps)
-        .cooperative_matrix_shapes(only_8x8)
-        .validate(&module("coop_mat8x8"))
-        .expect("8x8 is in the allow-list");
-
-    for (ty, columns, rows) in [
-        ("coop_mat16x16", 16, 16),
-        ("coop_mat8x16", 8, 16),
-        ("coop_mat16x8", 16, 8),
-    ] {
-        let err = valid::Validator::new(ValidationFlags::default(), caps)
-            .cooperative_matrix_shapes(only_8x8)
-            .validate(&module(ty))
-            .expect_err("shape is absent from the allow-list");
-        assert!(matches!(
-            err.as_inner(),
-            valid::ValidationError::Type {
-                source: valid::TypeError::UnsupportedCooperativeMatrixShape {
-                    columns: got_columns,
-                    rows: got_rows,
-                },
-                ..
-            } if *got_columns == columns && *got_rows == rows
-        ));
-    }
+    // Each type is part of a configuration, but the three types are not one configuration.
+    let square = [naga::Scalar::F16, naga::Scalar::F32].map(|scalar| {
+        valid::CooperativeMatrixConfiguration {
+            m: 8,
+            n: 8,
+            k: 8,
+            ab_scalar: scalar,
+            c_scalar: scalar,
+        }
+    });
+    let square_multiply_add = |ab, c| {
+        multiply_add(
+            &format!("coop_mat8x8<{ab}, A>"),
+            &format!("coop_mat8x8<{ab}, B>"),
+            &format!("coop_mat8x8<{c}, C>"),
+        )
+    };
+    validate(Some(&square), &square_multiply_add("f16", "f16")).expect("f16 configuration");
+    assert!(unsupported_configuration(validate(
+        Some(&square),
+        &square_multiply_add("f16", "f32"),
+    )));
 }

@@ -412,8 +412,8 @@ Implementations must validate the following where possible:
   or builtins are used.
 - Tile sizes `(M, N, K)` and scalar types `(ab_type, cr_type)` match at least one
   [`CooperativeMatrixProperties`] entry for the current adapter/backend. Shader module
-  creation rejects a cooperative matrix type whose columns × rows shape does not appear
-  in those entries.
+  creation rejects a cooperative matrix type that is not the A, B or C matrix of an entry,
+  and a `coopMultiplyAdd` whose operands are not all from one entry.
 - Workgroup size, shader stage, and other pipeline configuration constraints required
   by the backend are satisfied.
 - The operands of `coopMultiplyAdd` have matching roles and are shaped M×K, K×N and M×N.
@@ -422,8 +422,6 @@ Implementations must validate the following where possible:
 The following are examples of **undefined behavior** (non-exhaustive):
 
 - Using cooperative matrix operations without enabling the WGSL extension.
-- Using a cooperative matrix type `(M, N, T, R)` not supported by
-  [`Adapter::cooperative_matrix_properties()`].
 - Executing `coopLoad` / `coopLoadT`, `coopStore` / `coopStoreT`, or `coopMultiplyAdd` in divergent
   control flow within the cooperating execution group.
 - Providing invalid, misaligned, or out-of-bounds pointers to any of the load/store builtins.

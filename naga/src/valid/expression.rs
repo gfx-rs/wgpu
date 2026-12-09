@@ -176,6 +176,10 @@ pub enum ExpressionError {
         a_scalar: crate::Scalar,
         b_scalar: crate::Scalar,
     },
+    #[error("Invalid type of cooperative load")]
+    InvalidCooperativeLoadType(#[source] super::TypeError),
+    #[error("cooperative multiply-add operands are not one supported configuration: {0:?}")]
+    UnsupportedCooperativeConfiguration(super::CooperativeMatrixConfiguration),
     #[error("Shift amount exceeds the bit width of {lhs_type:?}")]
     ShiftAmountTooLarge {
         lhs_type: crate::TypeInner,
@@ -1449,14 +1453,20 @@ impl super::Validator {
                 }
             },
             E::SubgroupBallotResult | E::SubgroupOperationResult { .. } => self.subgroup_stages,
-            E::CooperativeLoad { ref data, .. } => {
-                if resolver[data.pointer]
+            E::CooperativeLoad {
+                columns,
+                rows,
+                role,
+                ref data,
+            } => {
+                let scalar = resolver[data.pointer]
                     .pointer_base_type()
                     .and_then(|tr| tr.inner_with(&module.types).scalar())
-                    .is_none()
-                {
-                    return Err(ExpressionError::InvalidPointerType(data.pointer));
-                }
+                    .ok_or(ExpressionError::InvalidPointerType(data.pointer))?;
+                // The component type comes from the pointer, so the result can be
+                // a type that is not in the type arena.
+                self.validate_cooperative_matrix_type(columns, rows, scalar, role)
+                    .map_err(ExpressionError::InvalidCooperativeLoadType)?;
                 ShaderStages::COMPUTE
             }
             E::CooperativeMultiplyAdd { a, b, c } => {
@@ -1474,7 +1484,7 @@ impl super::Validator {
                 };
                 let (a_columns, a_rows, a_scalar) = operand(a, crate::CooperativeRole::A)?;
                 let (b_columns, b_rows, b_scalar) = operand(b, crate::CooperativeRole::B)?;
-                let (c_columns, c_rows, _) = operand(c, crate::CooperativeRole::C)?;
+                let (c_columns, c_rows, c_scalar) = operand(c, crate::CooperativeRole::C)?;
                 // A and B share one component type. C may be a wider accumulator.
                 if a_scalar != b_scalar {
                     return Err(ExpressionError::InvalidCooperativeComponentType {
@@ -1492,6 +1502,20 @@ impl super::Validator {
                         c_columns,
                         c_rows,
                     });
+                }
+                if let Some(ref configurations) = self.cooperative_matrix_configurations {
+                    let configuration = super::CooperativeMatrixConfiguration {
+                        m: a_rows,
+                        n: b_columns,
+                        k: a_columns,
+                        ab_scalar: a_scalar,
+                        c_scalar,
+                    };
+                    if !configurations.contains(&configuration) {
+                        return Err(ExpressionError::UnsupportedCooperativeConfiguration(
+                            configuration,
+                        ));
+                    }
                 }
                 ShaderStages::COMPUTE
             }

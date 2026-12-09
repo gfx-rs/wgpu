@@ -1141,7 +1141,7 @@ features! {
         /// - Metal (with MSL 2.3+ and Apple7+/Mac2+, using simdgroup matrix operations)
         /// - Vulkan (with [VK_KHR_cooperative_matrix](https://registry.khronos.org/vulkan/specs/latest/man/html/VK_KHR_cooperative_matrix.html))
         ///
-        /// The tile shapes a shader may use are the ones reported by the adapter's
+        /// A shader may use only the configurations reported by the adapter's
         /// [`CooperativeMatrixProperties`](crate::CooperativeMatrixProperties). `wgpu`
         /// passes that set to shader validation.
         ///
