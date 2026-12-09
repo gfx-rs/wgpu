@@ -142,6 +142,7 @@ impl crate::Instance for Context {
 
         let capabilities = crate::Capabilities {
             limits,
+            cooperative_matrix_properties: cooperative_matrix_properties(),
             ..CAPABILITIES
         };
 
@@ -195,6 +196,34 @@ pub const CAPABILITIES: crate::Capabilities = {
         ray_tracing_invocation_reorder_mode: wgt::RayTracingInvocationReorderMode::None,
     }
 };
+
+/// The cooperative matrix configurations that the Metal and Vulkan drivers report.
+fn cooperative_matrix_properties() -> Vec<wgt::CooperativeMatrixProperties> {
+    use wgt::CooperativeScalarType::{F16, F32};
+
+    let config =
+        |[m_size, n_size, k_size]: [u32; 3], ab_type, cr_type| wgt::CooperativeMatrixProperties {
+            m_size,
+            n_size,
+            k_size,
+            ab_type,
+            cr_type,
+            saturating_accumulation: false,
+        };
+    let mut properties = vec![config([8, 8, 8], F32, F32)];
+    for sizes in [
+        [8, 8, 8],
+        [8, 8, 16],
+        [8, 16, 16],
+        [16, 8, 8],
+        [16, 8, 16],
+        [16, 16, 16],
+    ] {
+        properties.push(config(sizes, F16, F16));
+        properties.push(config(sizes, F16, F32));
+    }
+    properties
+}
 
 impl crate::Surface for Context {
     type A = Api;
