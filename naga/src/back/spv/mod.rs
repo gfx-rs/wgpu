@@ -627,14 +627,6 @@ enum LookupRaytracingFunction {
     HitObjectGetIntersection,
 }
 
-#[derive(Debug)]
-enum Dimension {
-    Scalar,
-    Vector,
-    Matrix,
-    CooperativeMatrix,
-}
-
 /// Key used to look up an operation which we have wrapped in a helper
 /// function, which should be called instead of directly emitting code
 /// for the expression. See [`Writer::wrapped_functions`].

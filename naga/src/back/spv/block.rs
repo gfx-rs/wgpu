@@ -9,23 +9,13 @@ use spirv::Word;
 
 use super::{
     helpers::map_storage_class, index::BoundsCheckResult, selection::Selection, Block,
-    BlockContext, Dimension, Error, IdGenerator, Instruction, LocalType, LookupType, NumericType,
+    BlockContext, Error, IdGenerator, Instruction, LocalType, LookupType, NumericType,
     ResultMember, WrappedFunction, Writer, WriterFlags,
 };
 use crate::{
     arena::Handle, back::spv::helpers::is_uniform_matcx2_struct_member_access,
     proc::index::GuardedIndex, Statement,
 };
-
-fn get_dimension(type_inner: &crate::TypeInner) -> Dimension {
-    match *type_inner {
-        crate::TypeInner::Scalar(_) => Dimension::Scalar,
-        crate::TypeInner::Vector { .. } => Dimension::Vector,
-        crate::TypeInner::Matrix { .. } => Dimension::Matrix,
-        crate::TypeInner::CooperativeMatrix { .. } => Dimension::CooperativeMatrix,
-        _ => unreachable!(),
-    }
-}
 
 /// How to derive the type of `OpAccessChain` instructions from Naga IR.
 ///
@@ -2253,13 +2243,12 @@ impl BlockContext<'_> {
         let left_ty_inner = self.fun_info[left].ty.inner_with(&self.ir_module.types);
         let right_ty_inner = self.fun_info[right].ty.inner_with(&self.ir_module.types);
 
-        let left_dimension = get_dimension(left_ty_inner);
-        let right_dimension = get_dimension(right_ty_inner);
+        use crate::TypeInner as Ti;
 
         let mut reverse_operands = false;
 
-        let spirv_op = match (left_dimension, right_dimension) {
-            (Dimension::Scalar, Dimension::Vector) => {
+        let spirv_op = match (left_ty_inner, right_ty_inner) {
+            (&Ti::Scalar(_), &Ti::Vector { .. }) => {
                 self.write_vector_scalar_mult(
                     block,
                     id,
@@ -2270,7 +2259,7 @@ impl BlockContext<'_> {
                 );
                 return;
             }
-            (Dimension::Vector, Dimension::Scalar) => {
+            (&Ti::Vector { .. }, &Ti::Scalar(_)) => {
                 self.write_vector_scalar_mult(
                     block,
                     id,
@@ -2281,39 +2270,29 @@ impl BlockContext<'_> {
                 );
                 return;
             }
-            (Dimension::Vector, Dimension::Matrix) => {
-                spirv::Op::VectorTimesMatrix
-            }
-            (Dimension::Matrix, Dimension::Scalar)
-            | (Dimension::CooperativeMatrix, Dimension::Scalar) => {
+            (&Ti::Vector { .. }, &Ti::Matrix { .. }) => spirv::Op::VectorTimesMatrix,
+            (&Ti::Matrix { .. } | &Ti::CooperativeMatrix { .. }, &Ti::Scalar(_)) => {
                 spirv::Op::MatrixTimesScalar
             }
-            (Dimension::Scalar, Dimension::Matrix)
-            | (Dimension::Scalar, Dimension::CooperativeMatrix) => {
+            (&Ti::Scalar(_), &Ti::Matrix { .. } | &Ti::CooperativeMatrix { .. }) => {
                 reverse_operands = true;
                 spirv::Op::MatrixTimesScalar
             }
-            (Dimension::Matrix, Dimension::Vector) => {
-                spirv::Op::MatrixTimesVector
-            }
-            (Dimension::Matrix, Dimension::Matrix) => {
-                spirv::Op::MatrixTimesMatrix
-            }
-            (Dimension::Vector, Dimension::Vector)
-            | (Dimension::Scalar, Dimension::Scalar)
-                if left_ty_inner.scalar_kind()
-                    == Some(crate::ScalarKind::Float) =>
+            (&Ti::Matrix { .. }, &Ti::Vector { .. }) => spirv::Op::MatrixTimesVector,
+            (&Ti::Matrix { .. }, &Ti::Matrix { .. }) => spirv::Op::MatrixTimesMatrix,
+            (&Ti::Vector { .. }, &Ti::Vector { .. }) | (&Ti::Scalar(_), &Ti::Scalar(_))
+                if left_ty_inner.scalar_kind() == Some(crate::ScalarKind::Float) =>
             {
                 spirv::Op::FMul
             }
-            (Dimension::Vector, Dimension::Vector)
-            | (Dimension::Scalar, Dimension::Scalar) => spirv::Op::IMul,
-            (Dimension::CooperativeMatrix, Dimension::CooperativeMatrix)
+            (&Ti::Vector { .. }, &Ti::Vector { .. }) | (&Ti::Scalar(_), &Ti::Scalar(_)) => {
+                spirv::Op::IMul
+            }
             //Note: technically can do `FMul` but IR doesn't have matrix per-component multiplication
-            | (Dimension::CooperativeMatrix, _)
-            | (_, Dimension::CooperativeMatrix) => {
+            (&Ti::CooperativeMatrix { .. }, _) | (_, &Ti::CooperativeMatrix { .. }) => {
                 unimplemented!()
             }
+            _ => unreachable!(),
         };
 
         block.body.push(Instruction::binary(
