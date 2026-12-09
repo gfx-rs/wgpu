@@ -56,6 +56,25 @@ fn check_success(input: &str) {
     }
 }
 
+/// Calls a function on a thread with a stack size chosen to be big enough for these tests.
+///
+/// In debug builds on Windows, some of these parsing tests overflow the default 2 MB stack
+/// of a test thread before it reaches the recursion limit. Use this to avoid that.
+///
+/// To avoid redundant panics, don't unwrap the returned `Result`; return it from the test function.
+fn with_bigger_stack(f: impl FnOnce() + Send) -> ThreadResult {
+    std::thread::scope(|s| {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024 * 4 /* MiB */)
+            .spawn_scoped(s, f)
+            .unwrap()
+            .join()
+            .map_err(drop) // filter out the panic payload; we don't need to look at it twice
+    })
+}
+/// Return type from [`with_bigger_stack()`].
+type ThreadResult = Result<(), ()>;
+
 #[test]
 fn very_negative_integers() {
     // wgpu#4492
@@ -1209,24 +1228,16 @@ fn recursion_depth_expression() {
 }
 
 #[test]
-fn recursion_depth_template() {
-    // In debug builds on Windows, the parser overflows the default 2 MB stack of a test
-    // thread before it reaches the recursion limit. Use a thread with a larger stack, as
-    // `too_many_unclosed_loops` does.
-    std::thread::Builder::new()
-        .stack_size(1024 * 1024 * 4 /* MB */)
-        .spawn(|| {
-            check(
-                include_str!("deep-template.wgsl"),
-                r#"error: internal WGSL front end error
+fn recursion_depth_template() -> ThreadResult {
+    with_bigger_stack(|| {
+        check(
+            include_str!("deep-template.wgsl"),
+            r#"error: internal WGSL front end error
  = note: Parser recursion limit exceeded
 
 "#,
-            )
-        })
-        .unwrap()
-        .join()
-        .unwrap()
+        )
+    })
 }
 
 /// Check the result of validating a WGSL program against a pattern.
@@ -4131,7 +4142,7 @@ fn compaction_preserves_spans() {
 }
 
 #[test]
-fn limit_braced_statement_nesting() {
+fn limit_braced_statement_nesting() -> ThreadResult {
     let too_many_braces = "fn f() {{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{";
 
     let expected_diagnostic = r###"error: brace nesting limit reached
@@ -4144,19 +4155,11 @@ fn limit_braced_statement_nesting() {
 
 "###;
 
-    // In debug builds, we might actually overflow the stack before exercising this error case,
-    // depending on the platform and the `RUST_MIN_STACK` env. var. Use a thread with a custom
-    // stack size that works on all platforms.
-    std::thread::Builder::new()
-        .stack_size(1024 * 1024 * 2 /* MB */)
-        .spawn(|| check(too_many_braces, expected_diagnostic))
-        .unwrap()
-        .join()
-        .unwrap()
+    with_bigger_stack(|| check(too_many_braces, expected_diagnostic))
 }
 
 #[test]
-fn too_many_unclosed_loops() {
+fn too_many_unclosed_loops() -> ThreadResult {
     let too_many_braces = "fn f() {
        loop {
        loop {
@@ -4298,15 +4301,7 @@ fn too_many_unclosed_loops() {
 
 "###;
 
-    // In debug builds, we might actually overflow the stack before exercising this error case,
-    // depending on the platform and the `RUST_MIN_STACK` env. var. Use a thread with a custom
-    // stack size that works on all platforms.
-    std::thread::Builder::new()
-        .stack_size(1024 * 1024 * 2 /* MB */)
-        .spawn(|| check(too_many_braces, expected_diagnostic))
-        .unwrap()
-        .join()
-        .unwrap()
+    with_bigger_stack(|| check(too_many_braces, expected_diagnostic))
 }
 
 #[test]
