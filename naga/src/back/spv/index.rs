@@ -5,7 +5,7 @@ Bounds-checking for SPIR-V output.
 use super::{
     helpers::{global_needs_wrapper, map_storage_class},
     selection::Selection,
-    Block, BlockContext, Error, IdGenerator, Instruction, Word,
+    Block, BlockContext, Error, Function, Instruction, Word, Writer,
 };
 use crate::{
     arena::Handle,
@@ -477,7 +477,7 @@ impl BlockContext<'_> {
         emit_load: F,
     ) -> Word
     where
-        F: FnOnce(&mut IdGenerator, &mut Block) -> Word,
+        F: FnOnce(&mut Writer, &mut Function, &mut Block) -> Word,
     {
         // For the out-of-bounds case, we produce a zero value.
         let null_id = self.writer.get_constant_null(result_type);
@@ -500,7 +500,7 @@ impl BlockContext<'_> {
         selection.if_true(self, condition, null_id);
 
         // The in-bounds path. Perform the access and the load.
-        let loaded_value = emit_load(&mut self.writer.id_gen, selection.block());
+        let loaded_value = emit_load(self.writer, self.function, selection.block());
 
         selection.finish(self, loaded_value)
     }
@@ -599,9 +599,9 @@ impl BlockContext<'_> {
                     result_type_id,
                     condition_id,
                     block,
-                    |id_gen, block| {
+                    |writer, _function, block| {
                         // The in-bounds path. Generate the access.
-                        let element_id = id_gen.next();
+                        let element_id = writer.id_gen.next();
                         block.body.push(Instruction::vector_extract_dynamic(
                             result_type_id,
                             element_id,

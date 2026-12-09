@@ -81,6 +81,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+naga = { workspace = true, features = ["wgsl-in"] }
 winit.workspace = true
 approx.workspace = true
 glam.workspace = true

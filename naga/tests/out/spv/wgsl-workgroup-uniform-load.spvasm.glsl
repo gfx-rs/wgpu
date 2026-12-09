@@ -11,9 +11,9 @@ void main()
     }
     barrier();
     barrier();
-    int _33 = _8[gl_WorkGroupID.x];
+    int _34 = _8[gl_WorkGroupID.x];
     barrier();
-    if (_33 > 10)
+    if (_34 > 10)
     {
         barrier();
         return;

@@ -79,21 +79,26 @@ impl super::Writer {
         let Some(ref mesh_info) = iface.mesh_info else {
             return Ok(());
         };
-        // Collect the members in the output structs
-        let out_members: Vec<MeshReturnMember> =
-            match &ir_module.types[ir_module.global_variables[mesh_info.output_variable].ty] {
-                &crate::Type {
-                    inner: crate::TypeInner::Struct { ref members, .. },
-                    ..
-                } => members
-                    .iter()
-                    .map(|a| MeshReturnMember {
-                        ty_id: self.get_handle_type_id(a.ty),
+        // Use `Workgroup` layout for `output_variable` and `Output` members so copies stay direct
+        // (no `OpCopyLogical`) and composite outputs like `clip_distances` omit `ArrayStride`.
+        let out_members: Vec<MeshReturnMember> = match &ir_module.types
+            [ir_module.global_variables[mesh_info.output_variable].ty]
+        {
+            &crate::Type {
+                inner: crate::TypeInner::Struct { ref members, .. },
+                ..
+            } => members
+                .iter()
+                .map(|a| {
+                    let canonical = self.get_handle_type_id(a.ty);
+                    MeshReturnMember {
+                        ty_id: self.get_memory_type_id(canonical, spirv::StorageClass::Workgroup),
                         binding: a.binding.clone().unwrap(),
-                    })
-                    .collect(),
-                _ => unreachable!(),
-            };
+                    }
+                })
+                .collect(),
+            _ => unreachable!(),
+        };
         let vertex_array_type_id = out_members
             .iter()
             .find(|a| a.binding == crate::Binding::BuiltIn(crate::BuiltIn::Vertices))
@@ -110,9 +115,12 @@ impl super::Writer {
                 ..
             } => members
                 .iter()
-                .map(|a| MeshReturnMember {
-                    ty_id: self.get_handle_type_id(a.ty),
-                    binding: a.binding.clone().unwrap(),
+                .map(|a| {
+                    let canonical = self.get_handle_type_id(a.ty);
+                    MeshReturnMember {
+                        ty_id: self.get_memory_type_id(canonical, spirv::StorageClass::Workgroup),
+                        binding: a.binding.clone().unwrap(),
+                    }
                 })
                 .collect(),
             _ => unreachable!(),
@@ -123,9 +131,12 @@ impl super::Writer {
                 ..
             } => members
                 .iter()
-                .map(|a| MeshReturnMember {
-                    ty_id: self.get_handle_type_id(a.ty),
-                    binding: a.binding.clone().unwrap(),
+                .map(|a| {
+                    let canonical = self.get_handle_type_id(a.ty);
+                    MeshReturnMember {
+                        ty_id: self.get_memory_type_id(canonical, spirv::StorageClass::Workgroup),
+                        binding: a.binding.clone().unwrap(),
+                    }
                 })
                 .collect(),
             _ => unreachable!(),

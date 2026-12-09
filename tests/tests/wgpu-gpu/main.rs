@@ -95,6 +95,7 @@ mod transition_resources;
 mod vertex_formats;
 mod vertex_indices;
 mod vertex_state;
+mod workgroup_layout;
 mod write_texture;
 mod zero_init;
 
@@ -196,6 +197,7 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     vertex_formats::all_tests(&mut tests);
     vertex_indices::all_tests(&mut tests);
     vertex_state::all_tests(&mut tests);
+    workgroup_layout::all_tests(&mut tests);
     write_texture::all_tests(&mut tests);
     zero_init::all_tests(&mut tests);
     naga_capabilities::all_tests(&mut tests);
