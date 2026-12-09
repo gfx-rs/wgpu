@@ -1,7 +1,19 @@
-use alloc::{borrow::ToOwned as _, sync::Arc, vec::Vec};
-use core::{mem::align_of, ptr::NonNull, sync::atomic};
+use alloc::{
+    borrow::{Cow, ToOwned as _},
+    boxed::Box,
+    sync::Arc,
+    vec::Vec,
+};
+use core::{
+    fmt,
+    hash::{Hash, Hasher as _},
+    mem::align_of,
+    ptr::NonNull,
+    sync::atomic,
+};
 
 use bytemuck::TransparentWrapper;
+use hashbrown::HashMap;
 use objc2::{
     available,
     rc::{autoreleasepool, Retained},
@@ -158,11 +170,110 @@ const fn convert_vertex_format_to_naga(format: wgt::VertexFormat) -> nt::VertexF
     }
 }
 
+/// Maximum number of compiled `MTLLibrary` entries retained per device.
+const MAX_CACHED_LIBRARIES: usize = 256;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct MtlLibraryKey {
+    msl_hash: u64,
+    msl_len: usize,
+    language_version: usize,
+    preserve_invariance: bool,
+    enable_logging: bool,
+}
+
+struct CachedMtlLibrary {
+    source: Box<str>,
+    library: Retained<ProtocolObject<dyn MTLLibrary>>,
+    last_used: u64,
+}
+
+#[derive(Default)]
+pub(super) struct MtlLibraryCache {
+    entries: HashMap<MtlLibraryKey, CachedMtlLibrary>,
+    tick: u64,
+}
+
+impl fmt::Debug for MtlLibraryCache {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MtlLibraryCache")
+            .field("len", &self.entries.len())
+            .finish()
+    }
+}
+
+impl MtlLibraryCache {
+    fn key(
+        source: &str,
+        msl_version: MTLLanguageVersion,
+        preserve_invariance: bool,
+        enable_logging: bool,
+    ) -> MtlLibraryKey {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        source.hash(&mut hasher);
+        MtlLibraryKey {
+            msl_hash: hasher.finish(),
+            msl_len: source.len(),
+            language_version: msl_version.0,
+            preserve_invariance,
+            enable_logging,
+        }
+    }
+
+    fn get(
+        &mut self,
+        key: MtlLibraryKey,
+        source: &str,
+    ) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
+        let tick = &mut self.tick;
+        let entry = self.entries.get_mut(&key)?;
+        if entry.source.as_ref() != source {
+            return None;
+        }
+        *tick = tick.wrapping_add(1);
+        entry.last_used = *tick;
+        Some(entry.library.clone())
+    }
+
+    fn insert_or_get(
+        &mut self,
+        key: MtlLibraryKey,
+        source: &str,
+        library: Retained<ProtocolObject<dyn MTLLibrary>>,
+    ) -> Retained<ProtocolObject<dyn MTLLibrary>> {
+        if let Some(existing) = self.get(key, source) {
+            return existing;
+        }
+        if self.entries.len() >= MAX_CACHED_LIBRARIES {
+            if let Some(evict_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(k, _)| *k)
+            {
+                self.entries.remove(&evict_key);
+            }
+        }
+        self.tick = self.tick.wrapping_add(1);
+        let last_used = self.tick;
+        self.entries.insert(
+            key,
+            CachedMtlLibrary {
+                source: source.into(),
+                library: library.clone(),
+                last_used,
+            },
+        );
+        library
+    }
+}
+
 /// Compile MSL source with the options this backend uses for every library
 /// it builds itself, whether naga-generated or hand-written.
-pub(super) fn compile_msl_library(
+pub(super) fn compile_msl_library_with_invariance(
     device: &ProtocolObject<dyn MTLDevice>,
     msl_version: MTLLanguageVersion,
+    preserve_invariance: bool,
     enable_logging: bool,
     source: &str,
 ) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, Retained<NSError>> {
@@ -170,7 +281,7 @@ pub(super) fn compile_msl_library(
     options.setLanguageVersion(msl_version);
 
     // https://developer.apple.com/documentation/metal/mtlcompileoptions/preserveinvariance
-    if available!(macos = 11.0, ios = 13.0, tvos = 14.0, visionos = 1.0) {
+    if preserve_invariance && available!(macos = 11.0, ios = 13.0, tvos = 14.0, visionos = 1.0) {
         options.setPreserveInvariance(true);
     }
 
@@ -182,7 +293,311 @@ pub(super) fn compile_msl_library(
     device.newLibraryWithSource_options_error(&NSString::from_str(source), Some(&options))
 }
 
+/// Compile MSL source with the options this backend uses for every library
+/// it builds itself, whether naga-generated or hand-written.
+pub(super) fn compile_msl_library(
+    device: &ProtocolObject<dyn MTLDevice>,
+    msl_version: MTLLanguageVersion,
+    enable_logging: bool,
+    source: &str,
+) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, Retained<NSError>> {
+    compile_msl_library_with_invariance(device, msl_version, true, enable_logging, source)
+}
+
+fn collect_stage_bindings(
+    module: &naga::Module,
+    module_info: &naga::valid::ModuleInfo,
+    ep_index: usize,
+    ep_resources: &naga::back::msl::EntryPointResources,
+    layout: &super::PipelineLayout,
+    has_vertex_pulling: bool,
+) -> (Vec<u32>, Vec<(naga::ResourceBinding, u32)>, usize) {
+    let ep_info = &module_info.get_entry_point(ep_index);
+    let mut wg_memory_sizes = Vec::new();
+    let mut sized_bindings = Vec::new();
+    let mut ep_uses_sized_binding = false;
+    let mut immutable_buffer_mask = 0;
+    for (var_handle, var) in module.global_variables.iter() {
+        match var.space {
+            naga::AddressSpace::WorkGroup if !ep_info[var_handle].is_empty() => {
+                let size = module.types[var.ty].inner.size(module.to_ctx());
+                wg_memory_sizes.push(size);
+            }
+            naga::AddressSpace::Uniform | naga::AddressSpace::Storage { .. } => {
+                let br = match var.binding {
+                    Some(br) => br,
+                    None => continue,
+                };
+                let storage_access_store = match var.space {
+                    naga::AddressSpace::Storage { access } => {
+                        access.contains(naga::StorageAccess::STORE)
+                    }
+                    _ => false,
+                };
+
+                // check for an immutable buffer
+                if !ep_info[var_handle].is_empty() && !storage_access_store {
+                    let slot = ep_resources.resources[&br].buffer.unwrap();
+                    immutable_buffer_mask |= 1 << slot;
+                }
+
+                if module.types[var.ty]
+                    .inner
+                    .needs_host_buffer_byte_size(&module.types)
+                {
+                    if !ep_info[var_handle].is_empty() {
+                        ep_uses_sized_binding = true;
+                    }
+                    let n = match module.types[var.ty].inner {
+                        naga::TypeInner::BindingArray { size, .. } => {
+                            let from_shader = match size {
+                                naga::ArraySize::Constant(n) => n.get(),
+                                naga::ArraySize::Pending(_) | naga::ArraySize::Dynamic => 0,
+                            };
+                            let from_layout = layout
+                                .binding_array_length_map
+                                .get(&br)
+                                .copied()
+                                .unwrap_or(0);
+                            from_shader.max(from_layout).max(1)
+                        }
+                        _ => 1,
+                    };
+                    sized_bindings.extend((0..n).map(|i| (br, i)));
+                }
+            }
+            _ => {}
+        }
+    }
+    if !ep_uses_sized_binding && !has_vertex_pulling {
+        sized_bindings.clear();
+    }
+    (wg_memory_sizes, sized_bindings, immutable_buffer_mask)
+}
+
 impl super::Device {
+    fn msl_options(
+        &self,
+        runtime_checks: wgt::ShaderRuntimeChecks,
+        zero_initialize_workgroup_memory: bool,
+        per_entry_point_map: naga::back::msl::EntryPointResourceMap,
+    ) -> naga::back::msl::Options {
+        let bounds_check_policy = if runtime_checks.bounds_checks {
+            naga::proc::BoundsCheckPolicy::Restrict
+        } else {
+            naga::proc::BoundsCheckPolicy::Unchecked
+        };
+
+        naga::back::msl::Options {
+            lang_version: match self.shared.private_caps.msl_version {
+                #[allow(deprecated)]
+                MTLLanguageVersion::Version1_0 => (1, 0),
+                MTLLanguageVersion::Version1_1 => (1, 1),
+                MTLLanguageVersion::Version1_2 => (1, 2),
+                MTLLanguageVersion::Version2_0 => (2, 0),
+                MTLLanguageVersion::Version2_1 => (2, 1),
+                MTLLanguageVersion::Version2_2 => (2, 2),
+                MTLLanguageVersion::Version2_3 => (2, 3),
+                MTLLanguageVersion::Version2_4 => (2, 4),
+                MTLLanguageVersion::Version3_0 => (3, 0),
+                MTLLanguageVersion::Version3_1 => (3, 1),
+                MTLLanguageVersion::Version3_2 => (3, 2),
+                MTLLanguageVersion::Version4_0 => (4, 0),
+                // Newer version, fall back to 4.0
+                _ => (4, 0),
+            },
+            inline_samplers: Default::default(),
+            spirv_cross_compatibility: false,
+            fake_missing_bindings: false,
+            per_entry_point_map,
+            bounds_check_policies: naga::proc::BoundsCheckPolicies {
+                index: bounds_check_policy,
+                buffer: bounds_check_policy,
+                image_load: bounds_check_policy,
+                // TODO: support bounds checks on binding arrays
+                binding_array: naga::proc::BoundsCheckPolicy::Unchecked,
+            },
+            zero_initialize_workgroup_memory,
+            force_loop_bounding: runtime_checks.force_loop_bounding,
+            task_dispatch_limits: runtime_checks.task_shader_dispatch_tracking.then_some(
+                naga::back::TaskDispatchLimits {
+                    max_mesh_workgroups_per_dim: self.limits.max_mesh_workgroups_per_dimension,
+                    max_mesh_workgroups_total: self.limits.max_mesh_workgroup_total_count,
+                },
+            ),
+            mesh_shader_primitive_indices_clamp: runtime_checks.mesh_shader_primitive_indices_clamp,
+            emit_int_div_checks: runtime_checks.int_div_checks,
+            ray_query_initialization_tracking: runtime_checks.ray_query_initialization_tracking,
+        }
+    }
+
+    fn get_or_compile_msl_library(
+        &self,
+        preserve_invariance: bool,
+        enable_logging: bool,
+        source: &str,
+    ) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, Retained<NSError>> {
+        let msl_version = self.shared.private_caps.msl_version;
+        let key = MtlLibraryCache::key(source, msl_version, preserve_invariance, enable_logging);
+        if let Some(library) = { self.library_cache.lock().get(key, source) } {
+            return Ok(library);
+        }
+        // Compile outside the lock so concurrent pipeline compilations scale across threads.
+        let library = compile_msl_library_with_invariance(
+            &self.shared.device,
+            msl_version,
+            preserve_invariance,
+            enable_logging,
+            source,
+        )?;
+        Ok(self
+            .library_cache
+            .lock()
+            .insert_or_get(key, source, library))
+    }
+
+    fn can_combine_vf(
+        vertex_stage: &crate::ProgrammableStage<super::ShaderModule>,
+        fragment_stage: &crate::ProgrammableStage<super::ShaderModule>,
+    ) -> bool {
+        if !core::ptr::eq(vertex_stage.module, fragment_stage.module)
+            || vertex_stage.entry_point == fragment_stage.entry_point
+            || !vertex_stage.constants.is_empty()
+            || !fragment_stage.constants.is_empty()
+            || vertex_stage.zero_initialize_workgroup_memory
+                != fragment_stage.zero_initialize_workgroup_memory
+        {
+            return false;
+        }
+        let ShaderModuleSource::Naga(ref naga_shader) = vertex_stage.module.source else {
+            return false;
+        };
+        if !naga_shader.module.overrides.is_empty() || naga_shader.module.entry_points.len() != 2 {
+            return false;
+        }
+        let has_vs =
+            naga_shader.module.entry_points.iter().any(|ep| {
+                ep.stage == naga::ShaderStage::Vertex && ep.name == vertex_stage.entry_point
+            });
+        let has_fs = naga_shader.module.entry_points.iter().any(|ep| {
+            ep.stage == naga::ShaderStage::Fragment && ep.name == fragment_stage.entry_point
+        });
+        has_vs && has_fs
+    }
+
+    fn load_vertex_fragment_combined(
+        &self,
+        vertex_stage: &crate::ProgrammableStage<super::ShaderModule>,
+        fragment_stage: &crate::ProgrammableStage<super::ShaderModule>,
+        vertex_buffer_mappings: &[naga::back::msl::VertexBufferMapping],
+        layout: &super::PipelineLayout,
+        primitive_class: MTLPrimitiveTopologyClass,
+    ) -> Result<(CompiledShader, CompiledShader), crate::PipelineError> {
+        let ShaderModuleSource::Naga(ref naga_shader) = vertex_stage.module.source else {
+            unreachable!()
+        };
+        let stage_bits = wgt::ShaderStages::VERTEX | wgt::ShaderStages::FRAGMENT;
+        let per_entry_point_map = naga::back::msl::EntryPointResourceMap::from([
+            (
+                vertex_stage.entry_point.to_owned(),
+                layout.per_stage_map[naga::ShaderStage::Vertex].clone(),
+            ),
+            (
+                fragment_stage.entry_point.to_owned(),
+                layout.per_stage_map[naga::ShaderStage::Fragment].clone(),
+            ),
+        ]);
+        let options = self.msl_options(
+            vertex_stage.module.runtime_checks,
+            vertex_stage.zero_initialize_workgroup_memory,
+            per_entry_point_map,
+        );
+        let pipeline_options = naga::back::msl::PipelineOptions {
+            entry_point: None,
+            allow_and_force_point_size: matches!(primitive_class, MTLPrimitiveTopologyClass::Point),
+            vertex_pulling_transform: true,
+            vertex_buffer_mappings: vertex_buffer_mappings.to_vec(),
+            binding_array_length_map: layout.binding_array_length_map.clone(),
+        };
+
+        let (source, info) = naga::back::msl::write_string(
+            &naga_shader.module,
+            &naga_shader.info,
+            &options,
+            &pipeline_options,
+        )
+        .map_err(|e| crate::PipelineError::Linkage(stage_bits, format!("MSL: {e:?}")))?;
+
+        log::debug!(
+            "Naga generated combined V+F shader for '{vs}' + '{fs}'\n{source}",
+            vs = vertex_stage.entry_point,
+            fs = fragment_stage.entry_point,
+        );
+
+        let library = self
+            .get_or_compile_msl_library(
+                true,
+                self.shared.use_debug_printf.load(atomic::Ordering::Relaxed),
+                &source,
+            )
+            .map_err(|err| {
+                log::debug!("Naga generated shader:\n{source}");
+                crate::PipelineError::Linkage(stage_bits, format!("Metal: {err}"))
+            })?;
+
+        let build_stage = |stage: &crate::ProgrammableStage<super::ShaderModule>,
+                           naga_stage: naga::ShaderStage|
+         -> Result<CompiledShader, crate::PipelineError> {
+            let stage_bit = map_naga_stage(naga_stage);
+            let ep_index = naga_shader
+                .module
+                .entry_points
+                .iter()
+                .position(|ep| ep.stage == naga_stage && ep.name == stage.entry_point)
+                .ok_or(crate::PipelineError::EntryPoint(naga_stage))?;
+            let ep = &naga_shader.module.entry_points[ep_index];
+            let translated_ep_name = info.entry_point_names[ep_index]
+                .as_ref()
+                .map_err(|e| crate::PipelineError::Linkage(stage_bit, format!("{e}")))?;
+
+            let wg_size = MTLSize {
+                width: ep.workgroup_size[0] as _,
+                height: ep.workgroup_size[1] as _,
+                depth: ep.workgroup_size[2] as _,
+            };
+            let function = library
+                .newFunctionWithName(&NSString::from_str(translated_ep_name))
+                .ok_or_else(|| {
+                    log::error!("Function '{translated_ep_name}' does not exist");
+                    crate::PipelineError::EntryPoint(naga_stage)
+                })?;
+
+            let has_vertex_pulling =
+                naga_stage == naga::ShaderStage::Vertex && !vertex_buffer_mappings.is_empty();
+            let (wg_memory_sizes, sized_bindings, immutable_buffer_mask) = collect_stage_bindings(
+                &naga_shader.module,
+                &naga_shader.info,
+                ep_index,
+                &layout.per_stage_map[naga_stage],
+                layout,
+                has_vertex_pulling,
+            );
+
+            Ok(CompiledShader {
+                library: library.clone(),
+                function,
+                wg_size,
+                wg_memory_sizes,
+                sized_bindings,
+                immutable_buffer_mask,
+            })
+        };
+
+        let vs = build_stage(vertex_stage, naga::ShaderStage::Vertex)?;
+        let fs = build_stage(fragment_stage, naga::ShaderStage::Fragment)?;
+        Ok((vs, fs))
+    }
+
     fn load_shader(
         &self,
         stage: &crate::ProgrammableStage<super::ShaderModule>,
@@ -194,78 +609,35 @@ impl super::Device {
         match stage.module.source {
             ShaderModuleSource::Naga(ref naga_shader) => {
                 let stage_bit = map_naga_stage(naga_stage);
-                let (module, module_info) = naga::back::pipeline_constants::process_overrides(
-                    &naga_shader.module,
-                    &naga_shader.info,
-                    Some((naga_stage, stage.entry_point)),
-                    stage.constants,
-                )
-                .map_err(|e| {
-                    crate::PipelineError::PipelineConstants(stage_bit, format!("MSL: {e:?}"))
-                })?;
-
-                let ep_resources = &layout.per_stage_map[naga_stage];
-
-                let bounds_check_policy = if stage.module.runtime_checks.bounds_checks {
-                    naga::proc::BoundsCheckPolicy::Restrict
+                let (module, module_info) = if stage.constants.is_empty()
+                    && naga_shader.module.overrides.is_empty()
+                    && naga_shader.module.entry_points.len() <= 1
+                {
+                    (
+                        Cow::Borrowed(&*naga_shader.module),
+                        Cow::Borrowed(&naga_shader.info),
+                    )
                 } else {
-                    naga::proc::BoundsCheckPolicy::Unchecked
+                    naga::back::pipeline_constants::process_overrides(
+                        &naga_shader.module,
+                        &naga_shader.info,
+                        Some((naga_stage, stage.entry_point)),
+                        stage.constants,
+                    )
+                    .map_err(|e| {
+                        crate::PipelineError::PipelineConstants(stage_bit, format!("MSL: {e:?}"))
+                    })?
                 };
 
-                let options = naga::back::msl::Options {
-                    lang_version: match self.shared.private_caps.msl_version {
-                        #[allow(deprecated)]
-                        MTLLanguageVersion::Version1_0 => (1, 0),
-                        MTLLanguageVersion::Version1_1 => (1, 1),
-                        MTLLanguageVersion::Version1_2 => (1, 2),
-                        MTLLanguageVersion::Version2_0 => (2, 0),
-                        MTLLanguageVersion::Version2_1 => (2, 1),
-                        MTLLanguageVersion::Version2_2 => (2, 2),
-                        MTLLanguageVersion::Version2_3 => (2, 3),
-                        MTLLanguageVersion::Version2_4 => (2, 4),
-                        MTLLanguageVersion::Version3_0 => (3, 0),
-                        MTLLanguageVersion::Version3_1 => (3, 1),
-                        MTLLanguageVersion::Version3_2 => (3, 2),
-                        MTLLanguageVersion::Version4_0 => (4, 0),
-                        // Newer version, fall back to 3.2
-                        _ => (4, 0),
-                    },
-                    inline_samplers: Default::default(),
-                    spirv_cross_compatibility: false,
-                    fake_missing_bindings: false,
-                    per_entry_point_map: naga::back::msl::EntryPointResourceMap::from([(
+                let ep_resources = &layout.per_stage_map[naga_stage];
+                let options = self.msl_options(
+                    stage.module.runtime_checks,
+                    stage.zero_initialize_workgroup_memory,
+                    naga::back::msl::EntryPointResourceMap::from([(
                         stage.entry_point.to_owned(),
                         ep_resources.clone(),
                     )]),
-                    bounds_check_policies: naga::proc::BoundsCheckPolicies {
-                        index: bounds_check_policy,
-                        buffer: bounds_check_policy,
-                        image_load: bounds_check_policy,
-                        // TODO: support bounds checks on binding arrays
-                        binding_array: naga::proc::BoundsCheckPolicy::Unchecked,
-                    },
-                    zero_initialize_workgroup_memory: stage.zero_initialize_workgroup_memory,
-                    force_loop_bounding: stage.module.runtime_checks.force_loop_bounding,
-                    task_dispatch_limits: stage
-                        .module
-                        .runtime_checks
-                        .task_shader_dispatch_tracking
-                        .then_some(naga::back::TaskDispatchLimits {
-                            max_mesh_workgroups_per_dim: self
-                                .limits
-                                .max_mesh_workgroups_per_dimension,
-                            max_mesh_workgroups_total: self.limits.max_mesh_workgroup_total_count,
-                        }),
-                    mesh_shader_primitive_indices_clamp: stage
-                        .module
-                        .runtime_checks
-                        .mesh_shader_primitive_indices_clamp,
-                    emit_int_div_checks: stage.module.runtime_checks.int_div_checks,
-                    ray_query_initialization_tracking: stage
-                        .module
-                        .runtime_checks
-                        .ray_query_initialization_tracking,
-                };
+                );
 
                 let pipeline_options = naga::back::msl::PipelineOptions {
                     entry_point: Some((naga_stage, stage.entry_point.to_owned())),
@@ -291,16 +663,16 @@ impl super::Device {
                     ep = stage.entry_point,
                 );
 
-                let library = compile_msl_library(
-                    &self.shared.device,
-                    self.shared.private_caps.msl_version,
-                    self.shared.use_debug_printf.load(atomic::Ordering::Relaxed),
-                    &source,
-                )
-                .map_err(|err| {
-                    log::debug!("Naga generated shader:\n{source}");
-                    crate::PipelineError::Linkage(stage_bit, format!("Metal: {err}"))
-                })?;
+                let library = self
+                    .get_or_compile_msl_library(
+                        true,
+                        self.shared.use_debug_printf.load(atomic::Ordering::Relaxed),
+                        &source,
+                    )
+                    .map_err(|err| {
+                        log::debug!("Naga generated shader:\n{source}");
+                        crate::PipelineError::Linkage(stage_bit, format!("Metal: {err}"))
+                    })?;
 
                 let ep_index = module
                     .entry_points
@@ -325,61 +697,15 @@ impl super::Device {
                         crate::PipelineError::EntryPoint(naga_stage)
                     })?;
 
-                // collect sizes indices, immutable buffers, and work group memory sizes
-                let ep_info = &module_info.get_entry_point(ep_index);
-                let mut wg_memory_sizes = Vec::new();
-                let mut sized_bindings = Vec::new();
-                let mut immutable_buffer_mask = 0;
-                for (var_handle, var) in module.global_variables.iter() {
-                    match var.space {
-                        naga::AddressSpace::WorkGroup if !ep_info[var_handle].is_empty() => {
-                            let size = module.types[var.ty].inner.size(module.to_ctx());
-                            wg_memory_sizes.push(size);
-                        }
-                        naga::AddressSpace::Uniform | naga::AddressSpace::Storage { .. } => {
-                            let br = match var.binding {
-                                Some(br) => br,
-                                None => continue,
-                            };
-                            let storage_access_store = match var.space {
-                                naga::AddressSpace::Storage { access } => {
-                                    access.contains(naga::StorageAccess::STORE)
-                                }
-                                _ => false,
-                            };
-
-                            // check for an immutable buffer
-                            if !ep_info[var_handle].is_empty() && !storage_access_store {
-                                let slot = ep_resources.resources[&br].buffer.unwrap();
-                                immutable_buffer_mask |= 1 << slot;
-                            }
-
-                            if module.types[var.ty]
-                                .inner
-                                .needs_host_buffer_byte_size(&module.types)
-                            {
-                                let n = match module.types[var.ty].inner {
-                                    naga::TypeInner::BindingArray { size, .. } => {
-                                        let from_shader = match size {
-                                            naga::ArraySize::Constant(n) => n.get(),
-                                            naga::ArraySize::Pending(_)
-                                            | naga::ArraySize::Dynamic => 0,
-                                        };
-                                        let from_layout = layout
-                                            .binding_array_length_map
-                                            .get(&br)
-                                            .copied()
-                                            .unwrap_or(0);
-                                        from_shader.max(from_layout).max(1)
-                                    }
-                                    _ => 1,
-                                };
-                                sized_bindings.extend((0..n).map(|i| (br, i)));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+                let (wg_memory_sizes, sized_bindings, immutable_buffer_mask) =
+                    collect_stage_bindings(
+                        &module,
+                        &module_info,
+                        ep_index,
+                        ep_resources,
+                        layout,
+                        !vertex_buffer_mappings.is_empty(),
+                    );
 
                 Ok(CompiledShader {
                     library,
@@ -484,6 +810,7 @@ impl super::Device {
             counters,
             limits: limits.clone(),
             icb,
+            library_cache: Default::default(),
         }
     }
 
@@ -1583,6 +1910,7 @@ impl crate::Device for super::Device {
             let vs_info;
             let ts_info;
             let ms_info;
+            let mut combined_fs = None;
 
             // Create the pipeline descriptor and do vertex/mesh pipeline specific setup
             let descriptor = match desc.vertex_processor {
@@ -1639,15 +1967,34 @@ impl crate::Device for super::Device {
                         vertex_buffer_mappings.push(mapping);
                     }
 
-                    // Setup vertex shader
+                    // Setup vertex (and combined fragment when eligible) shader
                     {
-                        let vs = self.load_shader(
-                            vertex_stage,
-                            &vertex_buffer_mappings,
-                            desc.layout,
-                            primitive_class,
-                            naga::ShaderStage::Vertex,
-                        )?;
+                        let combined = match desc.fragment_stage {
+                            Some(ref fragment_stage)
+                                if Self::can_combine_vf(vertex_stage, fragment_stage) =>
+                            {
+                                let (vs, fs) = self.load_vertex_fragment_combined(
+                                    vertex_stage,
+                                    fragment_stage,
+                                    &vertex_buffer_mappings,
+                                    desc.layout,
+                                    primitive_class,
+                                )?;
+                                combined_fs = Some(fs);
+                                Some(vs)
+                            }
+                            _ => None,
+                        };
+                        let vs = match combined {
+                            Some(vs) => vs,
+                            None => self.load_shader(
+                                vertex_stage,
+                                &vertex_buffer_mappings,
+                                desc.layout,
+                                primitive_class,
+                                naga::ShaderStage::Vertex,
+                            )?,
+                        };
 
                         descriptor.setVertexFunction(Some(&vs.function));
 
@@ -1808,13 +2155,17 @@ impl crate::Device for super::Device {
             // Fragment shader
             let fs_info = match desc.fragment_stage {
                 Some(ref stage) => {
-                    let fs = self.load_shader(
-                        stage,
-                        &[],
-                        desc.layout,
-                        primitive_class,
-                        naga::ShaderStage::Fragment,
-                    )?;
+                    let is_combined = combined_fs.is_some();
+                    let fs = match combined_fs {
+                        Some(fs) => fs,
+                        None => self.load_shader(
+                            stage,
+                            &[],
+                            desc.layout,
+                            primitive_class,
+                            naga::ShaderStage::Fragment,
+                        )?,
+                    };
 
                     unsafe { descriptor.setFragmentFunction(Some(&fs.function)) };
                     if supports_mutability {
@@ -1824,11 +2175,24 @@ impl crate::Device for super::Device {
                         );
                     }
 
+                    // Combined V+F MSL emits a single `struct _mslBufferSizes` shared by
+                    // both entry points, so when the fragment stage reads `_buffer_sizes`
+                    // its byte length must also cover any vertex buffer size fields.
+                    let fs_vertex_buffer_mappings = if is_combined && !fs.sized_bindings.is_empty()
+                    {
+                        vs_info
+                            .as_ref()
+                            .map(|vs| Arc::clone(&vs.vertex_buffer_mappings))
+                            .unwrap_or_default()
+                    } else {
+                        Default::default()
+                    };
+
                     Some(super::PipelineStageInfo {
                         immediates: desc.layout.immediates_infos.fs,
                         sizes_slot: desc.layout.per_stage_map.fs.sizes_buffer,
                         sized_bindings: fs.sized_bindings,
-                        vertex_buffer_mappings: Default::default(),
+                        vertex_buffer_mappings: fs_vertex_buffer_mappings,
                         library: Some(fs.library),
                         raw_wg_size: MTLSize {
                             width: 0,
@@ -2375,5 +2739,150 @@ impl crate::Device for super::Device {
         // TODO: see https://github.com/gfx-rs/wgpu/issues/7460
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Adapter as _, Device as _, Instance as _};
+
+    #[test]
+    fn mtl_library_cache_hits_evicts_and_combines_vf() {
+        let instance = unsafe {
+            super::super::Instance::init(&crate::InstanceDescriptor {
+                name: "test",
+                flags: wgt::InstanceFlags::empty(),
+                memory_budget_thresholds: wgt::MemoryBudgetThresholds::default(),
+                backend_options: wgt::BackendOptions::default(),
+                telemetry: None,
+                display: None,
+            })
+            .unwrap()
+        };
+        let adapters = unsafe { instance.enumerate_adapters(None) };
+        if adapters.is_empty() {
+            return;
+        }
+        let open = unsafe {
+            adapters[0].adapter.open(
+                adapters[0].features,
+                &adapters[0].capabilities.limits,
+                &wgt::MemoryHints::Performance,
+            )
+        }
+        .unwrap();
+        let dev = &open.device;
+
+        // 1. Direct cache hit vs miss across options & LRU eviction.
+        let src_a = "kernel void k_a(device uint* x [[buffer(0)]]) { *x = 1u; }";
+        let lib_a1 = dev.get_or_compile_msl_library(false, false, src_a).unwrap();
+        let lib_a2 = dev.get_or_compile_msl_library(false, false, src_a).unwrap();
+        assert_eq!(Retained::as_ptr(&lib_a1), Retained::as_ptr(&lib_a2));
+
+        let lib_a_inv = dev.get_or_compile_msl_library(true, false, src_a).unwrap();
+        assert_ne!(Retained::as_ptr(&lib_a1), Retained::as_ptr(&lib_a_inv));
+        assert_eq!(dev.library_cache.lock().entries.len(), 2);
+
+        // 2. Combined V+F shares one MTLLibrary across vs_info and fs_info, and a second pipeline hits cache.
+        let wgsl = "
+            @vertex fn vs_main(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
+                return vec4<f32>(f32(vi), 0.0, 0.0, 1.0);
+            }
+            @fragment fn fs_main() -> @location(0) vec4<f32> {
+                return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+            }
+        ";
+        let module = naga::front::wgsl::parse_str(wgsl).unwrap();
+        let info = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+        let shader_mod = unsafe {
+            dev.create_shader_module(
+                &crate::ShaderModuleDescriptor {
+                    label: None,
+                    runtime_checks: wgt::ShaderRuntimeChecks::default(),
+                },
+                crate::ShaderInput::Naga(crate::NagaShader {
+                    module: Cow::Owned(module),
+                    info,
+                    debug_source: None,
+                }),
+            )
+        }
+        .unwrap();
+        let layout = unsafe {
+            dev.create_pipeline_layout(&crate::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[],
+                immediate_size: 0,
+                flags: crate::PipelineLayoutFlags::empty(),
+            })
+        }
+        .unwrap();
+
+        let make_pipe = |blend| unsafe {
+            dev.create_render_pipeline(&crate::RenderPipelineDescriptor {
+                label: None,
+                layout: &layout,
+                vertex_processor: crate::VertexProcessor::Standard {
+                    vertex_buffers: &[],
+                    vertex_stage: crate::ProgrammableStage {
+                        module: &shader_mod,
+                        entry_point: "vs_main",
+                        constants: &Default::default(),
+                        zero_initialize_workgroup_memory: true,
+                    },
+                },
+                primitive: wgt::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgt::MultisampleState::default(),
+                fragment_stage: Some(crate::ProgrammableStage {
+                    module: &shader_mod,
+                    entry_point: "fs_main",
+                    constants: &Default::default(),
+                    zero_initialize_workgroup_memory: true,
+                }),
+                color_targets: &[Some(wgt::ColorTargetState {
+                    format: wgt::TextureFormat::Rgba8Unorm,
+                    blend,
+                    write_mask: wgt::ColorWrites::ALL,
+                })],
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+
+        let p1 = make_pipe(None).unwrap();
+        let vs_lib1 = p1.vs_info.as_ref().unwrap().library.as_ref().unwrap();
+        let fs_lib1 = p1.fs_info.as_ref().unwrap().library.as_ref().unwrap();
+        assert_eq!(Retained::as_ptr(vs_lib1), Retained::as_ptr(fs_lib1));
+        assert_eq!(dev.library_cache.lock().entries.len(), 3);
+
+        let p2 = make_pipe(Some(wgt::BlendState::ALPHA_BLENDING)).unwrap();
+        let vs_lib2 = p2.vs_info.as_ref().unwrap().library.as_ref().unwrap();
+        assert_eq!(Retained::as_ptr(vs_lib1), Retained::as_ptr(vs_lib2));
+        assert_eq!(dev.library_cache.lock().entries.len(), 3);
+
+        unsafe {
+            dev.destroy_render_pipeline(p1);
+            dev.destroy_render_pipeline(p2);
+            dev.destroy_pipeline_layout(layout);
+            dev.destroy_shader_module(shader_mod);
+        }
+
+        // 3. Bounded LRU eviction caps at MAX_CACHED_LIBRARIES.
+        let mut cache = MtlLibraryCache::default();
+        for i in 0..(MAX_CACHED_LIBRARIES + 10) {
+            let s = format!("src_{i}");
+            let k = MtlLibraryCache::key(&s, MTLLanguageVersion::Version3_0, false, false);
+            cache.insert_or_get(k, &s, lib_a1.clone());
+        }
+        assert_eq!(cache.entries.len(), MAX_CACHED_LIBRARIES);
+        let evicted = MtlLibraryCache::key("src_0", MTLLanguageVersion::Version3_0, false, false);
+        assert!(cache.get(evicted, "src_0").is_none());
     }
 }

@@ -5150,47 +5150,64 @@ impl Device {
         // Validate and compile each programmable shader stage.
         let mut compiler =
             StageCompiler::new(self, pipeline_layout, io, Some(desc.primitive.topology));
-        let vertex_stage;
-        let task_stage;
-        let mesh_stage;
+        let (vertex_stage, task_stage, mesh_stage, fragment_stage) =
+            match (&desc.vertex, &desc.fragment) {
+                (pipeline::RenderPipelineVertexProcessor::Vertex(vertex), Some(fragment)) => {
+                    let vs_validation = validation::ShaderStageForValidation::Vertex {
+                        topology: desc.primitive.topology,
+                        compare_function: desc.depth_stencil.as_ref().and_then(|d| d.depth_compare),
+                    };
+                    let fs_validation = validation::ShaderStageForValidation::Fragment {
+                        dual_source_blending,
+                        has_depth_attachment,
+                    };
+                    let (vs, fs) = compiler.compile_vertex_and_fragment(
+                        &vertex.stage,
+                        vs_validation,
+                        &fragment.stage,
+                        fs_validation,
+                    )?;
+                    (Some(vs), None, None, Some(fs))
+                }
+                (pipeline::RenderPipelineVertexProcessor::Vertex(vertex), None) => {
+                    let stage = validation::ShaderStageForValidation::Vertex {
+                        topology: desc.primitive.topology,
+                        compare_function: desc.depth_stencil.as_ref().and_then(|d| d.depth_compare),
+                    };
+                    (
+                        Some(compiler.compile(&vertex.stage, stage)?),
+                        None,
+                        None,
+                        None,
+                    )
+                }
+                (pipeline::RenderPipelineVertexProcessor::Mesh(task, mesh), fragment) => {
+                    self.require_features(wgt::Features::EXPERIMENTAL_MESH_SHADER)?;
 
-        match desc.vertex {
-            pipeline::RenderPipelineVertexProcessor::Vertex(ref vertex) => {
-                let stage = validation::ShaderStageForValidation::Vertex {
-                    topology: desc.primitive.topology,
-                    compare_function: desc.depth_stencil.as_ref().and_then(|d| d.depth_compare),
-                };
-                vertex_stage = Some(compiler.compile(&vertex.stage, stage)?);
-                task_stage = None;
-                mesh_stage = None;
-            }
-            pipeline::RenderPipelineVertexProcessor::Mesh(ref task, ref mesh) => {
-                self.require_features(wgt::Features::EXPERIMENTAL_MESH_SHADER)?;
-
-                vertex_stage = None;
-                task_stage = match task {
-                    Some(task) => Some(
+                    let ts = match task {
+                        Some(task) => Some(
+                            compiler
+                                .compile(&task.stage, validation::ShaderStageForValidation::Task)?,
+                        ),
+                        None => None,
+                    };
+                    let ms = Some(
                         compiler
-                            .compile(&task.stage, validation::ShaderStageForValidation::Task)?,
-                    ),
-                    None => None,
-                };
-                mesh_stage = Some(
-                    compiler.compile(&mesh.stage, validation::ShaderStageForValidation::Mesh)?,
-                );
-            }
-        }
-
-        let fragment_stage = match desc.fragment {
-            Some(ref fragment) => {
-                let stage = validation::ShaderStageForValidation::Fragment {
-                    dual_source_blending,
-                    has_depth_attachment,
-                };
-                Some(compiler.compile(&fragment.stage, stage)?)
-            }
-            None => None,
-        };
+                            .compile(&mesh.stage, validation::ShaderStageForValidation::Mesh)?,
+                    );
+                    let fs = match fragment {
+                        Some(fragment) => {
+                            let stage = validation::ShaderStageForValidation::Fragment {
+                                dual_source_blending,
+                                has_depth_attachment,
+                            };
+                            Some(compiler.compile(&fragment.stage, stage)?)
+                        }
+                        None => None,
+                    };
+                    (None, ts, ms, fs)
+                }
+            };
 
         // Extract the information the `StageCompiler` has accumulated about the
         // overall pipeline.
