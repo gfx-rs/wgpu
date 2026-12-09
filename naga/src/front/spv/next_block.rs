@@ -2540,6 +2540,48 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     block.push(crate::Statement::MemoryBarrier(flags), span);
                     emitter.start(ctx.expressions);
                 }
+                Op::CopyLogical => {
+                    inst.expect(4)?;
+                    let result_type_id = self.next()?;
+                    let result_id = self.next()?;
+                    let operand_id = self.next()?;
+
+                    let lookup = self.lookup_expression.lookup(operand_id)?;
+                    let target = self.lookup_type.lookup(result_type_id)?.handle;
+                    let source = self.lookup_type.lookup(lookup.type_id)?.handle;
+                    // SPIR-V §3.3.12 requires distinct struct/fixed-array IDs; check before
+                    // `copy_logical`, whose `source == target` fast path accepts any type.
+                    if result_type_id == lookup.type_id
+                        || !matches!(
+                            ctx.module.types[source].inner,
+                            crate::TypeInner::Struct { .. }
+                                | crate::TypeInner::Array {
+                                    size: crate::ArraySize::Constant(_),
+                                    ..
+                                }
+                        )
+                    {
+                        return Err(Error::InvalidOperand);
+                    }
+                    let value = get_expr_handle!(operand_id, lookup);
+                    let handle = ctx.copy_logical(
+                        &mut self.logical_copy,
+                        source,
+                        target,
+                        value,
+                        &mut emitter,
+                        &mut block,
+                        span,
+                    )?;
+                    self.lookup_expression.insert(
+                        result_id,
+                        LookupExpression {
+                            handle,
+                            type_id: result_type_id,
+                            block_id,
+                        },
+                    );
+                }
                 Op::CopyObject => {
                     inst.expect(4)?;
                     let result_type_id = self.next()?;
