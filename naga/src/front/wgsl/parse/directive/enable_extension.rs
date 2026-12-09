@@ -31,6 +31,7 @@ pub(crate) struct EnableExtensions {
     per_vertex: bool,
     wgpu_binding_array: bool,
     debug_printf: bool,
+    view_instancing: bool,
 }
 
 impl EnableExtensions {
@@ -53,6 +54,7 @@ impl EnableExtensions {
             wgpu_binding_array: false,
             debug_printf: false,
             wgpu_f64: false,
+            view_instancing: false,
         }
     }
 
@@ -82,6 +84,7 @@ impl EnableExtensions {
             ImplementedEnableExtension::WgpuBindingArray => &mut self.wgpu_binding_array,
             ImplementedEnableExtension::WgpuDebugPrintf => &mut self.debug_printf,
             ImplementedEnableExtension::WgpuF64 => &mut self.wgpu_f64,
+            ImplementedEnableExtension::ViewInstancing => &mut self.view_instancing,
         };
         *field = true;
     }
@@ -110,6 +113,7 @@ impl EnableExtensions {
             ImplementedEnableExtension::WgpuPerVertex => self.per_vertex,
             ImplementedEnableExtension::WgpuBindingArray => self.wgpu_binding_array,
             ImplementedEnableExtension::WgpuDebugPrintf => self.debug_printf,
+            ImplementedEnableExtension::ViewInstancing => self.view_instancing,
         }
     }
 
@@ -169,6 +173,7 @@ impl EnableExtension {
     const INT16: &'static str = "wgpu_int16";
     const INT64: &'static str = "wgpu_int64";
     const DEBUG_PRINTF: &'static str = "wgpu_debug_printf";
+    const VIEW_INSTANCING: &'static str = "view_instancing";
 
     /// Convert from a sentinel word in WGSL into its associated [`EnableExtension`], if possible.
     pub(crate) fn from_ident(word: &str, span: Span) -> Result<'_, Self> {
@@ -201,6 +206,7 @@ impl EnableExtension {
             Self::INT16 => Self::Implemented(ImplementedEnableExtension::WgpuInt16),
             Self::INT64 => Self::Implemented(ImplementedEnableExtension::WgpuInt64),
             Self::DEBUG_PRINTF => Self::Implemented(ImplementedEnableExtension::WgpuDebugPrintf),
+            Self::VIEW_INSTANCING => Self::Implemented(ImplementedEnableExtension::ViewInstancing),
             _ => return Err(Box::new(Error::UnknownEnableExtension(span, word))),
         })
     }
@@ -230,6 +236,7 @@ impl EnableExtension {
                 ImplementedEnableExtension::WgpuInt16 => Self::INT16,
                 ImplementedEnableExtension::WgpuInt64 => Self::INT64,
                 ImplementedEnableExtension::WgpuDebugPrintf => Self::DEBUG_PRINTF,
+                ImplementedEnableExtension::ViewInstancing => Self::VIEW_INSTANCING,
             },
             Self::Unimplemented(kind) => match kind {
                 UnimplementedEnableExtension::Subgroups => Self::SUBGROUPS,
@@ -295,6 +302,8 @@ pub enum ImplementedEnableExtension {
     WgpuInt64,
     /// Enables the `wgpu_debug_printf` extension, allows using `debugPrintf`, native only.
     WgpuDebugPrintf,
+    /// Enables the draft WebGPU `view_instancing` extension (`@builtin(view_index)`).
+    ViewInstancing,
 }
 
 impl ImplementedEnableExtension {
@@ -317,6 +326,7 @@ impl ImplementedEnableExtension {
         Self::WgpuInt16,
         Self::WgpuInt64,
         Self::WgpuDebugPrintf,
+        Self::ViewInstancing,
     ];
 
     /// Returns slice of all variants of [`ImplementedEnableExtension`].
@@ -353,6 +363,7 @@ impl ImplementedEnableExtension {
             Self::WgpuInt16 => C::SHADER_INT16,
             Self::WgpuInt64 => C::SHADER_INT64,
             Self::WgpuDebugPrintf => C::DEBUG_PRINTF,
+            Self::ViewInstancing => C::MULTIVIEW,
         }
     }
 }
@@ -384,4 +395,17 @@ impl UnimplementedEnableExtension {
             Self::Subgroups => 5555,
         }
     }
+}
+
+#[test]
+fn test_view_instancing_enable_extension() {
+    let src = "enable view_instancing;\n@vertex fn vs(@builtin(view_index) vi: u32) -> @builtin(position) vec4<f32> { return vec4<f32>(f32(vi), 0.0, 0.0, 1.0); }";
+    let module = crate::front::wgsl::parse_str(src).expect("enable view_instancing should parse");
+    let mut validator = crate::valid::Validator::new(
+        crate::valid::ValidationFlags::all(),
+        crate::valid::Capabilities::MULTIVIEW,
+    );
+    validator
+        .validate(&module)
+        .expect("view_instancing shader should validate with MULTIVIEW");
 }
