@@ -1128,12 +1128,6 @@ impl BlockContext<'_> {
                     ));
                 } else {
                     let left_ty_inner = self.fun_info[left].ty.inner_with(&self.ir_module.types);
-                    let right_ty_inner = self.fun_info[right].ty.inner_with(&self.ir_module.types);
-
-                    let left_dimension = get_dimension(left_ty_inner);
-                    let right_dimension = get_dimension(right_ty_inner);
-
-                    let mut reverse_operands = false;
 
                     let spirv_op = match op {
                         crate::BinaryOperator::Add => match *left_ty_inner {
@@ -1196,67 +1190,9 @@ impl BlockContext<'_> {
                             _ => unimplemented!(),
                         },
                         crate::BinaryOperator::Multiply => {
-                            match (left_dimension, right_dimension) {
-                                (Dimension::Scalar, Dimension::Vector) => {
-                                    self.write_vector_scalar_mult(
-                                        block,
-                                        id,
-                                        result_type_id,
-                                        right_id,
-                                        left_id,
-                                        right_ty_inner,
-                                    );
-
-                                    self.cached[expr_handle] = id;
-                                    return Ok(());
-                                }
-                                (Dimension::Vector, Dimension::Scalar) => {
-                                    self.write_vector_scalar_mult(
-                                        block,
-                                        id,
-                                        result_type_id,
-                                        left_id,
-                                        right_id,
-                                        left_ty_inner,
-                                    );
-
-                                    self.cached[expr_handle] = id;
-                                    return Ok(());
-                                }
-                                (Dimension::Vector, Dimension::Matrix) => {
-                                    spirv::Op::VectorTimesMatrix
-                                }
-                                (Dimension::Matrix, Dimension::Scalar)
-                                | (Dimension::CooperativeMatrix, Dimension::Scalar) => {
-                                    spirv::Op::MatrixTimesScalar
-                                }
-                                (Dimension::Scalar, Dimension::Matrix)
-                                | (Dimension::Scalar, Dimension::CooperativeMatrix) => {
-                                    reverse_operands = true;
-                                    spirv::Op::MatrixTimesScalar
-                                }
-                                (Dimension::Matrix, Dimension::Vector) => {
-                                    spirv::Op::MatrixTimesVector
-                                }
-                                (Dimension::Matrix, Dimension::Matrix) => {
-                                    spirv::Op::MatrixTimesMatrix
-                                }
-                                (Dimension::Vector, Dimension::Vector)
-                                | (Dimension::Scalar, Dimension::Scalar)
-                                    if left_ty_inner.scalar_kind()
-                                        == Some(crate::ScalarKind::Float) =>
-                                {
-                                    spirv::Op::FMul
-                                }
-                                (Dimension::Vector, Dimension::Vector)
-                                | (Dimension::Scalar, Dimension::Scalar) => spirv::Op::IMul,
-                                (Dimension::CooperativeMatrix, Dimension::CooperativeMatrix)
-                                //Note: technically can do `FMul` but IR doesn't have matrix per-component multiplication
-                                | (Dimension::CooperativeMatrix, _)
-                                | (_, Dimension::CooperativeMatrix) => {
-                                    unimplemented!()
-                                }
-                            }
+                            self.write_multiply(block, id, result_type_id, left, right);
+                            self.cached[expr_handle] = id;
+                            return Ok(());
                         }
                         crate::BinaryOperator::Divide => match left_ty_inner.scalar_kind() {
                             Some(crate::ScalarKind::Sint) => spirv::Op::SDiv,
@@ -1344,8 +1280,8 @@ impl BlockContext<'_> {
                         spirv_op,
                         result_type_id,
                         id,
-                        if reverse_operands { right_id } else { left_id },
-                        if reverse_operands { left_id } else { right_id },
+                        left_id,
+                        right_id,
                     ));
                 }
                 id
@@ -2290,6 +2226,94 @@ impl BlockContext<'_> {
 
         self.cached[expr_handle] = id;
         Ok(())
+    }
+
+    /// Write a SPIR-V instruction for a [`Multiply`] expression, `left * right`.
+    ///
+    /// [`Multiply`]: crate::BinaryOperator::Multiply
+    fn write_multiply(
+        &mut self,
+        block: &mut Block,
+        id: Word,
+        result_type_id: Word,
+        left: Handle<crate::Expression>,
+        right: Handle<crate::Expression>,
+    ) {
+        let left_id = self.cached[left];
+        let right_id = self.cached[right];
+        let left_ty_inner = self.fun_info[left].ty.inner_with(&self.ir_module.types);
+        let right_ty_inner = self.fun_info[right].ty.inner_with(&self.ir_module.types);
+
+        let left_dimension = get_dimension(left_ty_inner);
+        let right_dimension = get_dimension(right_ty_inner);
+
+        let mut reverse_operands = false;
+
+        let spirv_op = match (left_dimension, right_dimension) {
+            (Dimension::Scalar, Dimension::Vector) => {
+                self.write_vector_scalar_mult(
+                    block,
+                    id,
+                    result_type_id,
+                    right_id,
+                    left_id,
+                    right_ty_inner,
+                );
+                return;
+            }
+            (Dimension::Vector, Dimension::Scalar) => {
+                self.write_vector_scalar_mult(
+                    block,
+                    id,
+                    result_type_id,
+                    left_id,
+                    right_id,
+                    left_ty_inner,
+                );
+                return;
+            }
+            (Dimension::Vector, Dimension::Matrix) => {
+                spirv::Op::VectorTimesMatrix
+            }
+            (Dimension::Matrix, Dimension::Scalar)
+            | (Dimension::CooperativeMatrix, Dimension::Scalar) => {
+                spirv::Op::MatrixTimesScalar
+            }
+            (Dimension::Scalar, Dimension::Matrix)
+            | (Dimension::Scalar, Dimension::CooperativeMatrix) => {
+                reverse_operands = true;
+                spirv::Op::MatrixTimesScalar
+            }
+            (Dimension::Matrix, Dimension::Vector) => {
+                spirv::Op::MatrixTimesVector
+            }
+            (Dimension::Matrix, Dimension::Matrix) => {
+                spirv::Op::MatrixTimesMatrix
+            }
+            (Dimension::Vector, Dimension::Vector)
+            | (Dimension::Scalar, Dimension::Scalar)
+                if left_ty_inner.scalar_kind()
+                    == Some(crate::ScalarKind::Float) =>
+            {
+                spirv::Op::FMul
+            }
+            (Dimension::Vector, Dimension::Vector)
+            | (Dimension::Scalar, Dimension::Scalar) => spirv::Op::IMul,
+            (Dimension::CooperativeMatrix, Dimension::CooperativeMatrix)
+            //Note: technically can do `FMul` but IR doesn't have matrix per-component multiplication
+            | (Dimension::CooperativeMatrix, _)
+            | (_, Dimension::CooperativeMatrix) => {
+                unimplemented!()
+            }
+        };
+
+        block.body.push(Instruction::binary(
+            spirv_op,
+            result_type_id,
+            id,
+            if reverse_operands { right_id } else { left_id },
+            if reverse_operands { left_id } else { right_id },
+        ));
     }
 
     /// Helper which generates [`Bitcast`] expressions.
