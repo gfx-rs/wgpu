@@ -103,6 +103,7 @@ mod image;
 mod index;
 mod instructions;
 mod layout;
+mod memory_layout;
 mod mesh_shader;
 mod ray;
 mod reclaimable;
@@ -124,6 +125,7 @@ use thiserror::Error;
 use crate::arena::{Handle, HandleVec};
 use crate::back::TaskDispatchLimits;
 use crate::proc::{BoundsCheckPolicies, TypeResolution};
+use memory_layout::LayoutTables;
 
 #[derive(Clone)]
 struct PhysicalLayout {
@@ -258,7 +260,8 @@ struct Function {
     /// Map from a local variable that is a ray query to its tracker for the t max.
     ray_query_t_max_tracker_variables:
         crate::FastHashMap<Handle<crate::LocalVariable>, LocalVariable>,
-    /// List of local variables used as a counters to ensure that all loops are bounded.
+    /// List of local variables used as internal loop counters (loop bounding and
+    /// pre-1.4 array layout conversion helpers).
     force_loop_bounding_vars: Vec<LocalVariable>,
     /// Variables holding copies of matrix parameters, see [`WriterFlags::COPY_MATRIX_PARAMETERS`].
     parameter_copies: Vec<LocalVariable>,
@@ -278,6 +281,10 @@ struct Function {
     /// [`Access`]: crate::Expression::Access
     /// [`AccessIndex`]: crate::Expression::AccessIndex
     spilled_composites: crate::FastIndexMap<Handle<crate::Expression>, LocalVariable>,
+
+    /// Temporary `StorageClass::Function` variables keyed by SPIR-V value type ID,
+    /// reused across `*Function`-pointer layout conversion helper calls.
+    layout_temporaries: crate::FastIndexMap<Word, LocalVariable>,
 
     /// A set of expressions that are either in [`spilled_composites`] or refer
     /// to some component/element of such.
@@ -978,6 +985,7 @@ pub struct Writer {
     tuple_of_u32s_ty_id: Option<Word>,
     //TODO: convert most of these into vectors, addressable by handle indices
     lookup_type: crate::FastHashMap<LookupType, Word>,
+    layout: LayoutTables,
     lookup_function: crate::FastHashMap<Handle<crate::Function>, Word>,
     lookup_function_type: crate::FastHashMap<LookupFunctionType, Word>,
     /// Operations which have been wrapped in a helper function. The value is
