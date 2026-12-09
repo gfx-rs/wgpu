@@ -165,6 +165,10 @@ pub fn adapter_info() -> wgt::AdapterInfo {
     wgt::AdapterInfo {
         name: String::from("noop wgpu backend"),
         driver: String::from("wgpu"),
+        queue_families: vec![wgt::QueueFamilyInfo {
+            capabilities: wgt::QueueFlags::all(),
+            num_queues: 1,
+        }],
         ..wgt::AdapterInfo::new(wgt::DeviceType::Cpu, wgt::Backend::Noop)
     }
 }
@@ -256,6 +260,7 @@ impl crate::Adapter for Context {
         features: wgt::Features,
         _limits: &wgt::Limits,
         _memory_hints: &wgt::MemoryHints,
+        _queue_family: u32,
     ) -> DeviceResult<crate::OpenDevice<Api>> {
         Ok(crate::OpenDevice {
             device: Context {

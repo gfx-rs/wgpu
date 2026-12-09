@@ -119,6 +119,7 @@ impl crate::Adapter for super::Adapter {
         features: wgt::Features,
         limits: &wgt::Limits,
         _memory_hints: &wgt::MemoryHints,
+        _queue_family: u32,
     ) -> Result<crate::OpenDevice<super::Api>, crate::DeviceError> {
         autoreleasepool(|_| {
             #[cfg(debug_assertions)]

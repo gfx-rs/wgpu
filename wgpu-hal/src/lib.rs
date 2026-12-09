@@ -823,11 +823,15 @@ pub trait Surface: WasmNotSendSync {
 pub trait Adapter: WasmNotSendSync {
     type A: Api;
 
+    /// Open a device with a single queue from `queue_family`.
+    ///
+    /// `queue_family` must be an index into [`wgt::AdapterInfo::queue_families`].
     unsafe fn open(
         &self,
         features: wgt::Features,
         limits: &wgt::Limits,
         memory_hints: &wgt::MemoryHints,
+        queue_family: u32,
     ) -> Result<OpenDevice<Self::A>, DeviceError>;
 
     /// Return the set of supported capabilities for a texture format.

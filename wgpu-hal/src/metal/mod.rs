@@ -490,6 +490,10 @@ impl AdapterShared {
                     subgroup_min_size: 4,
                     subgroup_max_size: 64,
                     transient_saves_memory: Some(shared.private_caps.supports_memoryless_storage),
+                    queue_families: vec![wgt::QueueFamilyInfo {
+                        capabilities: wgt::QueueFlags::all(),
+                        num_queues: 1,
+                    }],
                     ..wgt::AdapterInfo::new(shared.private_caps.device_type(), wgt::Backend::Metal)
                 },
                 features,
