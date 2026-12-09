@@ -1,0 +1,88 @@
+; SPIR-V
+; Version: 1.0
+; Generator: rspirv
+; Bound: 72
+OpCapability Shader
+OpCapability Float16
+OpCapability StorageBuffer16BitAccess
+OpCapability UniformAndStorageBuffer16BitAccess
+OpCapability StorageInputOutput16
+OpCapability Int16
+OpExtension "SPV_KHR_16bit_storage"
+%1 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %23 "main"
+OpExecutionMode %23 LocalSize 1 1 1
+%2 = OpTypeVoid
+%3 = OpTypeFloat 32
+%4 = OpTypeVector %3 2
+%5 = OpTypeFloat 16
+%6 = OpTypeVector %5 3
+%7 = OpConstant  %3  1.5
+%8 = OpConstant  %3  -1.5
+%9 = OpConstantComposite  %4  %7 %8
+%10 = OpConstant  %5  0.000000000000000000000000000000000000000022241
+%11 = OpConstant  %5  0.000000000000000000000000000000000000000068159
+%12 = OpConstant  %5  0.000000000000000000000000000000000000000043365
+%13 = OpConstantComposite  %6  %10 %11 %12
+%15 = OpTypePointer Private %3
+%14 = OpVariable  %15  Private %7
+%17 = OpTypePointer Private %4
+%16 = OpVariable  %17  Private %9
+%19 = OpTypePointer Private %5
+%18 = OpVariable  %19  Private %10
+%21 = OpTypePointer Private %6
+%20 = OpVariable  %21  Private %13
+%24 = OpTypeFunction %2
+%27 = OpTypeInt 16 1
+%28 = OpConstant  %3  -32768
+%29 = OpConstant  %3  32767
+%33 = OpTypeInt 16 0
+%34 = OpConstant  %3  0
+%35 = OpConstant  %3  65535
+%39 = OpTypeVector %27 2
+%40 = OpConstantComposite  %4  %28 %28
+%41 = OpConstantComposite  %4  %29 %29
+%45 = OpTypeVector %33 2
+%46 = OpConstantComposite  %4  %34 %34
+%47 = OpConstantComposite  %4  %35 %35
+%51 = OpConstant  %5  0.000000000000000000000000000000000000000088966
+%52 = OpConstant  %5  0.000000000000000000000000000000000000000043046
+%56 = OpConstant  %5  0
+%57 = OpConstant  %5  0.000000000000000000000000000000000000000044481
+%61 = OpTypeVector %27 3
+%62 = OpConstantComposite  %6  %51 %51 %51
+%63 = OpConstantComposite  %6  %52 %52 %52
+%67 = OpTypeVector %33 3
+%68 = OpConstantComposite  %6  %56 %56 %56
+%69 = OpConstantComposite  %6  %57 %57 %57
+%23 = OpFunction  %2  None %24
+%22 = OpLabel
+OpBranch %25
+%25 = OpLabel
+%26 = OpLoad  %3  %14
+%30 = OpExtInst  %3  %1 FClamp %26 %28 %29
+%31 = OpConvertFToS  %27  %30
+%32 = OpLoad  %3  %14
+%36 = OpExtInst  %3  %1 FClamp %32 %34 %35
+%37 = OpConvertFToU  %33  %36
+%38 = OpLoad  %4  %16
+%42 = OpExtInst  %4  %1 FClamp %38 %40 %41
+%43 = OpConvertFToS  %39  %42
+%44 = OpLoad  %4  %16
+%48 = OpExtInst  %4  %1 FClamp %44 %46 %47
+%49 = OpConvertFToU  %45  %48
+%50 = OpLoad  %5  %18
+%53 = OpExtInst  %5  %1 FClamp %50 %51 %52
+%54 = OpConvertFToS  %27  %53
+%55 = OpLoad  %5  %18
+%58 = OpExtInst  %5  %1 FClamp %55 %56 %57
+%59 = OpConvertFToU  %33  %58
+%60 = OpLoad  %6  %20
+%64 = OpExtInst  %6  %1 FClamp %60 %62 %63
+%65 = OpConvertFToS  %61  %64
+%66 = OpLoad  %6  %20
+%70 = OpExtInst  %6  %1 FClamp %66 %68 %69
+%71 = OpConvertFToU  %67  %70
+OpReturn
+OpFunctionEnd

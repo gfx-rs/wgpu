@@ -28,7 +28,7 @@ struct StorageCompatible {
 };
 
 static const uint16_t constant_variable = uint16_t(20);
-static const int16_t f16_to_i16_clamped = int16_t(32767);
+static const int16_t f16_to_i16_clamped = int16_t(32752);
 
 static int16_t private_variable = int16_t(1);
 cbuffer input_uniform : register(b0) { UniformCompatible input_uniform; }

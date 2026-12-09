@@ -2509,7 +2509,7 @@ impl<'a> ConstantEvaluator<'a> {
                         Literal::U32(v) => v as i16,
                         Literal::F32(v) => v.clamp(i16::MIN as f32, i16::MAX as f32) as i16,
                         Literal::F16(v) => {
-                            f16::to_f32(v).clamp(i16::MIN as f32, i16::MAX as f32) as i16
+                            f16::to_f32(v.clamp(i16::min_float(), i16::max_float())) as i16
                         }
                         Literal::Bool(v) => v as i16,
                         Literal::F64(v) => v.clamp(i16::min_float(), i16::max_float()) as i16,
@@ -2525,7 +2525,7 @@ impl<'a> ConstantEvaluator<'a> {
                         Literal::U32(v) => v as u16,
                         Literal::F32(v) => v.clamp(u16::MIN as f32, u16::MAX as f32) as u16,
                         Literal::F16(v) => {
-                            f16::to_f32(v).clamp(u16::MIN as f32, u16::MAX as f32) as u16
+                            f16::to_f32(v.clamp(u16::min_float(), u16::max_float())) as u16
                         }
                         Literal::Bool(v) => v as u16,
                         Literal::F64(v) => v.clamp(u16::min_float(), u16::max_float()) as u16,
