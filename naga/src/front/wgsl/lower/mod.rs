@@ -3814,7 +3814,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
 
                     (
                         ir::Expression::RayQueryGetCurrentTMax { query },
-                        MustUse::No,
+                        MustUse::Yes,
                     )
                 }
                 "subgroupBallot" => {
