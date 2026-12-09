@@ -1,0 +1,8 @@
+targets = "SPIRV"
+capabilities = """
+  BUFFER_BINDING_ARRAY
+  | STORAGE_BUFFER_BINDING_ARRAY
+"""
+
+[spv]
+version = [1, 1]

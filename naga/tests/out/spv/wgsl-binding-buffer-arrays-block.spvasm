@@ -1,0 +1,79 @@
+; SPIR-V
+; Version: 1.1
+; Generator: rspirv
+; Bound: 52
+OpCapability Shader
+OpExtension "SPV_KHR_storage_buffer_storage_class"
+%1 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %31 "main" %28
+OpExecutionMode %31 LocalSize 1 1 1
+OpMemberDecorate %4 0 Offset 0
+OpMemberDecorate %4 1 Offset 4
+OpMemberDecorate %6 0 Offset 0
+OpDecorate %11 NonWritable
+OpDecorate %11 DescriptorSet 0
+OpDecorate %11 Binding 0
+OpDecorate %4 Block
+OpDecorate %13 DescriptorSet 0
+OpDecorate %13 Binding 1
+OpDecorate %14 DescriptorSet 0
+OpDecorate %14 Binding 2
+OpDecorate %6 Block
+OpDecorate %28 BuiltIn WorkgroupId
+%2 = OpTypeVoid
+%3 = OpTypeInt 32 0
+%4 = OpTypeStruct %3 %3
+%5 = OpTypeVector %3 4
+%6 = OpTypeStruct %5
+%8 = OpConstant  %3  2
+%7 = OpTypeArray %4 %8
+%9 = OpTypeArray %6 %8
+%10 = OpTypeVector %3 3
+%12 = OpTypePointer StorageBuffer %7
+%11 = OpVariable  %12  StorageBuffer
+%13 = OpVariable  %12  StorageBuffer
+%15 = OpTypePointer Uniform %9
+%14 = OpVariable  %15  Uniform
+%17 = OpTypeFunction %3 %3 %3
+%21 = OpTypeBool
+%22 = OpConstant  %3  0
+%24 = OpConstant  %3  1
+%29 = OpTypePointer Input %10
+%28 = OpVariable  %29  Input
+%32 = OpTypeFunction %2
+%36 = OpTypePointer StorageBuffer %4
+%40 = OpTypePointer Uniform %6
+%41 = OpTypePointer Uniform %5
+%42 = OpTypePointer Uniform %3
+%16 = OpFunction  %3  None %17
+%18 = OpFunctionParameter  %3
+%19 = OpFunctionParameter  %3
+%20 = OpLabel
+%23 = OpIEqual  %21  %19 %22
+%25 = OpSelect  %3  %23 %24 %19
+%26 = OpUMod  %3  %18 %25
+OpReturnValue %26
+OpFunctionEnd
+%31 = OpFunction  %2  None %32
+%27 = OpLabel
+%30 = OpLoad  %10  %28
+OpBranch %33
+%33 = OpLabel
+%34 = OpCompositeExtract  %3  %30 0
+%35 = OpFunctionCall  %3  %16 %34 %8
+%37 = OpAccessChain  %36  %11 %35
+%38 = OpLoad  %4  %37
+%39 = OpCompositeExtract  %3  %38 0
+%43 = OpAccessChain  %42  %14 %35 %22 %22
+%44 = OpLoad  %3  %43
+%45 = OpIMul  %3  %39 %44
+%46 = OpCompositeExtract  %3  %38 1
+%47 = OpAccessChain  %42  %14 %24 %22 %24
+%48 = OpLoad  %3  %47
+%49 = OpIMul  %3  %46 %48
+%50 = OpCompositeConstruct  %4  %45 %49
+%51 = OpAccessChain  %36  %13 %35
+OpStore %51 %50
+OpReturn
+OpFunctionEnd
