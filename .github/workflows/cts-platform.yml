@@ -4,6 +4,10 @@ name: CTS platform
 on:
   workflow_call:
     inputs:
+      platform:
+        description: Name of the calling job in `cts.yml`. `cts_shards.py plan` finds the history of the platform by this name.
+        type: string
+        required: true
       os:
         type: string
         required: true
@@ -14,10 +18,6 @@ on:
         type: string
         required: true
       shell:
-        type: string
-        required: true
-      shards:
-        description: JSON object with the shard count of each suite.
         type: string
         required: true
     secrets:
@@ -181,7 +181,7 @@ jobs:
           files: lcov.info
           token: ${{ secrets.CODECOV_TOKEN }}
 
-  # Lists the shards of the `cts` job and finds the test times that balance them.
+  # Chooses the shard count of the `cts` job and finds the test times that balance the shards.
   #
   # The times come from the cache that the `result` job of `cts.yml` saves. The cache
   # gives the newest entry of the same pull request, or else the newest entry of `trunk`.
@@ -196,23 +196,11 @@ jobs:
       shards: ${{ steps.shards.outputs.shards }}
 
     steps:
-      - name: List shards
-        id: shards
-        env:
-          SHARDS: ${{ inputs.shards }}
-        run: |
-          shards=$(jq -c '
-            . as $counts
-            | {
-                "API Operation": "^webgpu:api,operation,",
-                "API Validation": "^webgpu:api,validation,",
-                "Other": "!^webgpu:api,operation,|^webgpu:api,validation,"
-              }
-            | to_entries
-            | map({ suite: .key, filter: .value, count: ($counts[.key] // error("No shard count for \(.key)")) })
-            | map(.shard = range(1; .count + 1))
-          ' <<< "$SHARDS")
-          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+      - name: checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
 
       # The key never matches, so the restore key selects the newest entry.
       - name: Restore test times
@@ -230,6 +218,14 @@ jobs:
           mkdir -p timings
           echo "Test times are from cache entry: ${KEY:-none}" | tee timings/source.txt
 
+      - name: List shards
+        id: shards
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          shards=$(python3 .github/scripts/cts_shards.py plan "$PLATFORM" timings)
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+
       - name: Upload test times
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -243,7 +239,8 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.shards) }}
 
-    name: ${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.count }}
+    # `cts_shards.py` reads this name.
+    name: Shard ${{ matrix.shard }}/${{ matrix.count }}
     runs-on: ${{ inputs.os }}
 
     defaults:
@@ -321,13 +318,14 @@ jobs:
           name: cts-plan-${{ inputs.target }}
           path: timings
 
+      # `cts_shards.py` reads the time of this step.
       - name: Run CTS
         shell: bash
         run: |
           exe=${{ runner.os == 'Windows' && '.exe' || '' }}
           chmod +x target/debug/cts_runner$exe target/debug/wgpu-xtask$exe
           cat timings/cts-timings-$CTS_TARGET-*/timings.tsv > timings-in.tsv || true
-          target/debug/wgpu-xtask$exe cts --llvm-cov --bin target/debug/cts_runner$exe --backend $CTS_BACKEND --filter '${{ matrix.filter }}' \
+          target/debug/wgpu-xtask$exe cts --llvm-cov --bin target/debug/cts_runner$exe --backend $CTS_BACKEND \
             --shard ${{ matrix.shard }}/${{ matrix.count }} --timings timings-in.tsv --save-timings timings.tsv
 
       - name: Upload test times
