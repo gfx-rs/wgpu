@@ -467,15 +467,13 @@ impl Frontend {
                         _ => None,
                     });
 
-                let mut binding = Binding::Location {
+                let binding = Binding::Location {
                     location,
                     interpolation,
                     sampling,
                     blend_src,
                     per_primitive: false,
                 };
-
-                binding.apply_default_interpolation(&ctx.module.types[ty].inner);
 
                 let idx = self.entry_args.len();
                 self.entry_args.push(EntryArg {
