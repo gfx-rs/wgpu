@@ -2213,6 +2213,26 @@ impl BlockContext<'_> {
                 ));
                 id
             }
+            crate::Expression::RayQueryGetCurrentTMax { query } => {
+                let query_id = self.cached[query];
+                let trackers = *self
+                    .ray_query_tracker_expr
+                    .get(&query)
+                    .expect("not a cached ray query");
+                let func_id = self.writer.write_ray_query_get_current_t_max();
+                let id = self.gen_id();
+                block.body.push(Instruction::function_call(
+                    result_type_id,
+                    id,
+                    func_id,
+                    &[
+                        query_id,
+                        trackers.initialized_tracker,
+                        trackers.t_max_tracker,
+                    ],
+                ));
+                id
+            }
             crate::Expression::HitObjectQuery { hit_object, query } => {
                 self.write_hit_object_query(hit_object, query, block)?
             }
@@ -3962,7 +3982,16 @@ impl BlockContext<'_> {
                     let id = self.gen_id();
                     self.temp_list.clear();
                     for &argument in arguments {
-                        self.temp_list.push(self.cached[argument]);
+                        let copy_id = match self.ir_function.expressions[argument] {
+                            crate::Expression::FunctionArgument(index) => self
+                                .function
+                                .parameters
+                                .get(index as usize)
+                                .and_then(|parameter| parameter.copy_id),
+                            _ => None,
+                        };
+                        self.temp_list
+                            .push(copy_id.unwrap_or(self.cached[argument]));
                     }
 
                     let type_id = match result {
@@ -4246,10 +4275,7 @@ impl BlockContext<'_> {
                 Statement::RayQuery { query, ref fun } => {
                     self.write_ray_query_function(query, fun, &mut block);
                 }
-                Statement::SubgroupBallot {
-                    result,
-                    ref predicate,
-                } => {
+                Statement::SubgroupBallot { result, predicate } => {
                     self.write_subgroup_ballot(predicate, result, &mut block)?;
                 }
                 Statement::SubgroupCollectiveOperation {

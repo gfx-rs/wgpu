@@ -142,6 +142,7 @@ impl crate::Instance for Context {
 
         let capabilities = crate::Capabilities {
             limits,
+            cooperative_matrix_properties: cooperative_matrix_properties(),
             ..CAPABILITIES
         };
 
@@ -164,6 +165,10 @@ pub fn adapter_info() -> wgt::AdapterInfo {
     wgt::AdapterInfo {
         name: String::from("noop wgpu backend"),
         driver: String::from("wgpu"),
+        queue_families: vec![wgt::QueueFamilyInfo {
+            capabilities: wgt::QueueFlags::all(),
+            num_queues: 1,
+        }],
         ..wgt::AdapterInfo::new(wgt::DeviceType::Cpu, wgt::Backend::Noop)
     }
 }
@@ -196,6 +201,34 @@ pub const CAPABILITIES: crate::Capabilities = {
     }
 };
 
+/// The cooperative matrix configurations that the Metal and Vulkan drivers report.
+fn cooperative_matrix_properties() -> Vec<wgt::CooperativeMatrixProperties> {
+    use wgt::CooperativeScalarType::{F16, F32};
+
+    let config =
+        |[m_size, n_size, k_size]: [u32; 3], ab_type, cr_type| wgt::CooperativeMatrixProperties {
+            m_size,
+            n_size,
+            k_size,
+            ab_type,
+            cr_type,
+            saturating_accumulation: false,
+        };
+    let mut properties = vec![config([8, 8, 8], F32, F32)];
+    for sizes in [
+        [8, 8, 8],
+        [8, 8, 16],
+        [8, 16, 16],
+        [16, 8, 8],
+        [16, 8, 16],
+        [16, 16, 16],
+    ] {
+        properties.push(config(sizes, F16, F16));
+        properties.push(config(sizes, F16, F32));
+    }
+    properties
+}
+
 impl crate::Surface for Context {
     type A = Api;
 
@@ -227,6 +260,7 @@ impl crate::Adapter for Context {
         features: wgt::Features,
         _limits: &wgt::Limits,
         _memory_hints: &wgt::MemoryHints,
+        _queue_family: u32,
     ) -> DeviceResult<crate::OpenDevice<Api>> {
         Ok(crate::OpenDevice {
             device: Context {

@@ -1234,14 +1234,24 @@ impl dispatch::DeviceInterface for CoreDevice {
         &self,
         desc: &crate::PipelineLayoutDescriptor<'_>,
     ) -> dispatch::DispatchPipelineLayout {
-        // Limit is always less or equal to hal::MAX_BIND_GROUPS, so this is always right
-        // Guards following ArrayVec
-        assert!(
-            desc.bind_group_layouts.len() <= wgc::MAX_BIND_GROUPS,
-            "Bind group layout count {} exceeds device bind group limit {}",
-            desc.bind_group_layouts.len(),
-            wgc::MAX_BIND_GROUPS
-        );
+        // Guards the following ArrayVec; wgpu-core checks the device limit.
+        if desc.bind_group_layouts.len() > wgc::MAX_BIND_GROUPS {
+            self.wgpu_device.handle_error(
+                wgc::binding_model::CreatePipelineLayoutError::TooManyGroups {
+                    actual: desc.bind_group_layouts.len(),
+                    max: self.wgpu_device.limits().max_bind_groups as usize,
+                },
+                desc.label,
+                "Device::create_pipeline_layout",
+            );
+            return CorePipelineLayout {
+                wgpu_pipeline_layout: wgc::binding_model::PipelineLayout::invalid(
+                    self.wgpu_device.clone(),
+                    String::from(desc.label.unwrap_or_default()),
+                ),
+            }
+            .into();
+        }
 
         let temp_layouts = desc
             .bind_group_layouts
@@ -1267,6 +1277,25 @@ impl dispatch::DeviceInterface for CoreDevice {
         desc: &crate::RenderPipelineDescriptor<'_>,
     ) -> dispatch::DispatchRenderPipeline {
         use wgc::pipeline as pipe;
+
+        // Guards the following ArrayVec; wgpu-core checks the device limit.
+        if desc.vertex.buffers.len() > wgc::MAX_VERTEX_BUFFERS {
+            self.wgpu_device.handle_error(
+                pipe::CreatePipelineError::from(pipe::RenderError::TooManyVertexBuffers {
+                    given: desc.vertex.buffers.len() as u32,
+                    limit: self.wgpu_device.limits().max_vertex_buffers,
+                }),
+                desc.label,
+                "Device::create_render_pipeline",
+            );
+            return CoreRenderPipeline {
+                wgpu_render_pipeline: pipe::RenderPipeline::invalid(
+                    self.wgpu_device.clone(),
+                    String::from(desc.label.unwrap_or_default()),
+                ),
+            }
+            .into();
+        }
 
         let vertex_buffers: ArrayVec<_, { wgc::MAX_VERTEX_BUFFERS }> = desc
             .vertex
