@@ -201,25 +201,27 @@ impl crate::Adapter for super::Adapter {
             let icb =
                 super::icb::IcbContext::new(&self.shared, Arc::clone(&counters)).map(Arc::new);
 
+            let queue = super::Queue {
+                shared: Arc::new(QueueShared {
+                    raw: queue,
+                    command_buffer_created_not_submitted: atomic::AtomicUsize::new(0),
+                    pending_waits: Mutex::new(Vec::new()),
+                    pending_signals: Mutex::new(Vec::new()),
+                    relay: OnceCell::new(),
+                }),
+                timestamp_period,
+                icb: icb.clone(),
+            };
+
             Ok(crate::OpenDevice {
                 device: super::Device {
                     shared: Arc::clone(&self.shared),
                     features,
                     counters,
                     limits: limits.clone(),
-                    icb: icb.clone(),
-                },
-                queue: super::Queue {
-                    shared: Arc::new(QueueShared {
-                        raw: queue,
-                        command_buffer_created_not_submitted: atomic::AtomicUsize::new(0),
-                        pending_waits: Mutex::new(Vec::new()),
-                        pending_signals: Mutex::new(Vec::new()),
-                        relay: OnceCell::new(),
-                    }),
-                    timestamp_period,
                     icb,
                 },
+                queue,
             })
         })
     }
