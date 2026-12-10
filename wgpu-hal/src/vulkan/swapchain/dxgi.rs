@@ -776,7 +776,11 @@ impl Surface for DxgiSurface {
                     vk::ExternalMemoryHandleTypeFlags::D3D12_RESOURCE,
                     &desc,
                 )
-            }?;
+            }
+            .map_err(|err| {
+                log::error!("Unable to import swapchain texture: {err}");
+                crate::SurfaceError::Other("texture import error")
+            })?;
             // `destroy_back_buffers` uses `destroy_texture`, which decrements the counter.
             unsafe { device.add_raw_texture(&texture) };
 
