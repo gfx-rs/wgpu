@@ -28,6 +28,7 @@ pub(super) fn supports_render_icb(
         msl_version,
         super::device::MslLibraryOptions {
             enable_logging: false,
+            preserve_non_finite_floats: true,
         },
         PROBE_SHADER,
     ) {

@@ -161,6 +161,8 @@ const fn convert_vertex_format_to_naga(format: wgt::VertexFormat) -> nt::VertexF
 /// Options for [`compile_msl_library`].
 pub(super) struct MslLibraryOptions {
     pub enable_logging: bool,
+    /// See [`wgt::ShaderRuntimeChecks::preserve_non_finite_floats`].
+    pub preserve_non_finite_floats: bool,
 }
 
 /// Compile MSL source with the options this backend uses for every library
@@ -171,7 +173,10 @@ pub(super) fn compile_msl_library(
     library_options: MslLibraryOptions,
     source: &str,
 ) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, Retained<NSError>> {
-    let MslLibraryOptions { enable_logging } = library_options;
+    let MslLibraryOptions {
+        enable_logging,
+        preserve_non_finite_floats,
+    } = library_options;
 
     let options = MTLCompileOptions::new();
     options.setLanguageVersion(msl_version);
@@ -181,11 +186,14 @@ pub(super) fn compile_msl_library(
         options.setPreserveInvariance(true);
     }
 
-    if available!(macos = 15.0, ios = 18.0, tvos = 18.0, visionos = 2.0) {
-        options.setMathMode(MTLMathMode::Relaxed);
-    } else {
-        #[allow(deprecated)]
-        options.setFastMathEnabled(false);
+    // NOTE: Keep this in sync with the docs of `wgt::ShaderRuntimeChecks::preserve_non_finite_floats`.
+    if preserve_non_finite_floats {
+        if available!(macos = 15.0, ios = 18.0, tvos = 18.0, visionos = 2.0) {
+            options.setMathMode(MTLMathMode::Relaxed);
+        } else {
+            #[allow(deprecated)]
+            options.setFastMathEnabled(false);
+        }
     }
 
     // Shader logging (`debugPrintf`) is only wanted for user shaders.
@@ -313,6 +321,10 @@ impl super::Device {
                             .shared
                             .use_debug_printf
                             .load(atomic::Ordering::Relaxed),
+                        preserve_non_finite_floats: stage
+                            .module
+                            .runtime_checks
+                            .preserve_non_finite_floats,
                     },
                     &source,
                 )

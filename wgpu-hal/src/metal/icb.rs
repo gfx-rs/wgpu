@@ -202,6 +202,7 @@ impl IcbCommandPipelines {
             shared.private_caps.msl_version,
             super::device::MslLibraryOptions {
                 enable_logging: false,
+                preserve_non_finite_floats: true,
             },
             source,
         )
