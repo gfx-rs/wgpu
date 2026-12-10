@@ -3979,18 +3979,19 @@ impl Writer {
         if self.flags.contains(WriterFlags::DEBUG) {
             if let Some(debug_info) = debug_info.as_ref() {
                 let source_file_id = self.id_gen.next();
-                self.debugs
+                self.debug_strings
                     .push(Instruction::string(debug_info.file_name, source_file_id));
 
                 debug_info_inner = Some(DebugInfoInner {
                     source_code: debug_info.source_code,
                     source_file_id,
                 });
-                self.debugs.append(&mut Instruction::source_auto_continued(
-                    debug_info.language,
-                    0,
-                    &debug_info_inner,
-                ));
+                self.debug_strings
+                    .append(&mut Instruction::source_auto_continued(
+                        debug_info.language,
+                        0,
+                        &debug_info_inner,
+                    ));
             }
         }
 
