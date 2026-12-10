@@ -116,7 +116,7 @@ wgpu-core-deps-wasm = { version = "31.0.0", path = "./wgpu-core/platform-deps/wa
 wgpu-core-deps-emscripten = { version = "31.0.0", path = "./wgpu-core/platform-deps/emscripten" }
 
 anyhow = { version = "1.0.87", default-features = false }
-approx = "0.5"
+approx = "0.7"
 arbitrary = "1.4.2"
 argh = "0.1.13"
 arrayvec = { version = "0.7.1", default-features = false }

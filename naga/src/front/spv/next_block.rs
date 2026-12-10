@@ -6,9 +6,8 @@ use alloc::{format, vec, vec::Vec};
 
 use crate::front::spv::{
     convert::{map_binary_operator, map_relational_fun},
-    image, resolve_constant, BlockContext, Body, BodyFragment, Constant, Error, Frontend,
-    LookupExpression, LookupHelper as _, LookupLoadOverride, MergeBlockInformation, PhiExpression,
-    SignAnchor,
+    image, resolve_constant, BlockContext, Body, BodyFragment, Error, Frontend, LookupExpression,
+    LookupHelper as _, LookupLoadOverride, MergeBlockInformation, PhiExpression, SignAnchor,
 };
 use crate::Handle;
 
@@ -2571,25 +2570,8 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         .filter(|exec_scope| *exec_scope == spirv::Scope::Subgroup as u32)
                         .ok_or(Error::InvalidBarrierScope(exec_scope_id))?;
 
-                    let predicate = if self
-                        .lookup_constant
-                        .lookup(predicate_id)
-                        .ok()
-                        .filter(|predicate_const| match predicate_const.inner {
-                            Constant::Constant(constant) => matches!(
-                                ctx.gctx().global_expressions[ctx.gctx().constants[constant].init],
-                                crate::Expression::Literal(crate::Literal::Bool(true)),
-                            ),
-                            Constant::Override(_) => false,
-                        })
-                        .is_some()
-                    {
-                        None
-                    } else {
-                        let predicate_lookup = self.lookup_expression.lookup(predicate_id)?;
-                        let predicate_handle = get_expr_handle!(predicate_id, predicate_lookup);
-                        Some(predicate_handle)
-                    };
+                    let predicate_lookup = self.lookup_expression.lookup(predicate_id)?;
+                    let predicate = get_expr_handle!(predicate_id, predicate_lookup);
 
                     block.extend(emitter.finish(ctx.expressions));
                     let result_handle = ctx

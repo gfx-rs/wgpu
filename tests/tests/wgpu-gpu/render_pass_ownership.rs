@@ -54,7 +54,12 @@ static RENDER_PASS_RESOURCE_OWNERSHIP: GpuTestConfiguration = GpuTestConfigurati
         TestParameters::default()
             .test_features_limits()
             // https://github.com/gfx-rs/wgpu/issues/9187
-            .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: floats[0] >= 2.0")),
+            .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: floats[0] >= 2.0"))
+            // Exposed by https://github.com/gfx-rs/wgpu/pull/11225
+            .expect_fail(
+                FailureCase::backend(wgpu::Backends::DX12)
+                    .validation_error("RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED"),
+            ),
     )
     .run_async(render_pass_resource_ownership);
 

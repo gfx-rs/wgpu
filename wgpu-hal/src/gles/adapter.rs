@@ -188,6 +188,10 @@ impl super::Adapter {
             name: renderer_orig,
             vendor: vendor_id,
             driver_info: version,
+            queue_families: vec![wgt::QueueFamilyInfo {
+                capabilities: wgt::QueueFlags::all(),
+                num_queues: 1,
+            }],
             ..wgt::AdapterInfo::new(inferred_device_type, wgt::Backend::Gl)
         }
     }
@@ -1123,6 +1127,7 @@ impl crate::Adapter for super::Adapter {
         features: wgt::Features,
         _limits: &wgt::Limits,
         _memory_hints: &wgt::MemoryHints,
+        _queue_family: u32,
     ) -> Result<crate::OpenDevice<super::Api>, crate::DeviceError> {
         let gl = &self.shared.context.lock();
         unsafe { gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1) };

@@ -1,46 +1,6 @@
 # Change Log
 
-<!--
-Please add your PR to the changelog! Choose from a top level and bottom
-level category, then write your changes like follows:
-
-- Describe your change in a user friendly format. By @yourslug in [#99999](https://github.com/gfx-rs/wgpu/pull/99999)
-
-You can add additional user facing information if it's a major breaking change. You can use the following to help:
-
-```diff
-- Old code
-+ New code
-```
-
-Top level categories:
-
-- Major changes
-- Added/New Features
-- Changes
-- Bug Fixes (that don't change API)
-- Performance
-- Documentation
-- Dependency Updates
-- deno_webgpu
-- Examples
-- Testing/Internal
-
-Bottom level categories:
-
-- General
-- naga
-- Validation
-- DX12
-- Vulkan
-- Metal
-- GLES / OpenGL
-- WebGPU
-- Emscripten
-- Hal
--->
-
-## Unreleased
+## [Unreleased](changelog.d/)
 
 ### Bug Fixes
 
@@ -507,6 +467,7 @@ By @cwfitzgerald in [#8388](https://github.com/gfx-rs/wgpu/pull/8388).
 - Fix the Metal fence value sometimes going backwards and `wait` sometimes reporting a lost device. By @uael in [#10570](https://github.com/gfx-rs/wgpu/pull/10570).
 - Skip the render ICB probe on Macs with Tier 1 argument buffers, such as Haswell and Broadwell Intel GPUs. Compiling its kernel crashed the Metal shader compiler, which stalled device creation for about 10 seconds. By @ErkoRisthein in [#10927](https://github.com/gfx-rs/wgpu/pull/10927).
 - Fix `AccelerationStructureGeometryFlags::NO_DUPLICATE_ANY_HIT_INVOCATION` being ignored when building BLASes on Metal. By @JMS55 in [#11168](https://github.com/gfx-rs/wgpu/pull/11168).
+- Fix an abort in `Adapter::request_device` in the iOS simulator. By @atlv24 in [#11209](https://github.com/gfx-rs/wgpu/pull/XXXXX).
 
 #### GLES
 
@@ -5751,7 +5712,7 @@ DeviceDescriptor {
 
 ### Examples
 
-- Fix conserative-raster low res target getting zero sized on resize by @Wumpf in [#2318](https://github.com/gfx-rs/wgpu/pull/2318)
+- Fix conservative-raster low res target getting zero sized on resize by @Wumpf in [#2318](https://github.com/gfx-rs/wgpu/pull/2318)
 - Replace run-wasm-example.sh with aliased rust crate (xtask) by @rukai in [#2346](https://github.com/gfx-rs/wgpu/pull/2346)
 - Get cargo-run-wasm from crates.io by @rukai in [#2415](https://github.com/gfx-rs/wgpu/pull/2415)
 - Fix msaa-line example's unnecessary MSAA data store by @jinleili in [#2421](https://github.com/gfx-rs/wgpu/pull/2421)

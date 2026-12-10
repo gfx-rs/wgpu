@@ -300,6 +300,10 @@ impl super::Adapter {
             subgroup_min_size: features1.WaveLaneCountMin,
             subgroup_max_size: features1.WaveLaneCountMax,
             transient_saves_memory: Some(false),
+            queue_families: vec![wgt::QueueFamilyInfo {
+                capabilities: wgt::QueueFlags::all(),
+                num_queues: 1,
+            }],
             limit_bucket: None,
         };
 
@@ -1173,6 +1177,7 @@ impl crate::Adapter for super::Adapter {
         features: wgt::Features,
         limits: &wgt::Limits,
         memory_hints: &wgt::MemoryHints,
+        _queue_family: u32,
     ) -> Result<crate::OpenDevice<super::Api>, crate::DeviceError> {
         let queue: Direct3D12::ID3D12CommandQueue = {
             profiling::scope!("ID3D12Device::CreateCommandQueue");

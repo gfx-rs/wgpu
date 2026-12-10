@@ -28,6 +28,7 @@ pub trait DynAdapter: DynResource {
         features: wgt::Features,
         limits: &wgt::Limits,
         memory_hints: &wgt::MemoryHints,
+        queue_family: u32,
     ) -> Result<DynOpenDevice, DeviceError>;
 
     /// Dynamic version of [Adapter::texture_format_capabilities]
@@ -61,10 +62,13 @@ impl<A: Adapter + DynResource> DynAdapter for A {
         features: wgt::Features,
         limits: &wgt::Limits,
         memory_hints: &wgt::MemoryHints,
+        queue_family: u32,
     ) -> Result<DynOpenDevice, DeviceError> {
-        unsafe { A::open(self, features, limits, memory_hints) }.map(|open_device| DynOpenDevice {
-            device: Box::new(open_device.device),
-            queue: Box::new(open_device.queue),
+        unsafe { A::open(self, features, limits, memory_hints, queue_family) }.map(|open_device| {
+            DynOpenDevice {
+                device: Box::new(open_device.device),
+                queue: Box::new(open_device.queue),
+            }
         })
     }
 
