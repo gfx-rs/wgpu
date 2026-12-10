@@ -45,21 +45,30 @@ uint16_t3 naga_f2u16(half3 value) {
 [numthreads(1, 1, 1)]
 void main()
 {
+    int16_t i_f = (int16_t)0;
+    uint16_t u_f = (uint16_t)0;
+    int16_t2 i_f2_ = (int16_t2)0;
+    uint16_t2 u_f2_ = (uint16_t2)0;
+    int16_t i_h = (int16_t)0;
+    uint16_t u_h = (uint16_t)0;
+    int16_t3 i_h3_ = (int16_t3)0;
+    uint16_t3 u_h3_ = (uint16_t3)0;
+
     float _e1 = f;
-    int16_t i_f = naga_f2i16(_e1);
-    float _e4 = f;
-    uint16_t u_f = naga_f2u16(_e4);
-    float2 _e7 = f2_;
-    int16_t2 i_f2_ = naga_f2i16(_e7);
-    float2 _e10 = f2_;
-    uint16_t2 u_f2_ = naga_f2u16(_e10);
-    half _e13 = h;
-    int16_t i_h = naga_f2i16(_e13);
-    half _e16 = h;
-    uint16_t u_h = naga_f2u16(_e16);
-    half3 _e19 = h3_;
-    int16_t3 i_h3_ = naga_f2i16(_e19);
-    half3 _e22 = h3_;
-    uint16_t3 u_h3_ = naga_f2u16(_e22);
+    i_f = naga_f2i16(_e1);
+    float _e5 = f;
+    u_f = naga_f2u16(_e5);
+    float2 _e9 = f2_;
+    i_f2_ = naga_f2i16(_e9);
+    float2 _e13 = f2_;
+    u_f2_ = naga_f2u16(_e13);
+    half _e17 = h;
+    i_h = naga_f2i16(_e17);
+    half _e21 = h;
+    u_h = naga_f2u16(_e21);
+    half3 _e25 = h3_;
+    i_h3_ = naga_f2i16(_e25);
+    half3 _e29 = h3_;
+    u_h3_ = naga_f2u16(_e29);
     return;
 }
