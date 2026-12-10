@@ -132,6 +132,7 @@ impl Global {
                             custom_data: instance.custom_index,
                             mask: instance.mask,
                             intersection_index: 0,
+                            flags: wgt::AccelerationStructureInstanceFlags::empty(),
                         })
                     })
                     .collect(),
