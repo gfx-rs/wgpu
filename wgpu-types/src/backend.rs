@@ -1,7 +1,7 @@
 //! [`Backend`], [`Backends`], and backend-specific options.
 
 use alloc::string::{String, ToString};
-use core::{hash::Hash, str::FromStr};
+use core::{hash::Hash, num::NonZeroU32, str::FromStr};
 
 use macro_rules_attribute::derive;
 
@@ -858,7 +858,7 @@ impl Dx12SwapchainKind {
 /// Configuration for the Vulkan backend.
 ///
 /// Part of [`BackendOptions`].
-#[derive(Clone, Debug, Eq, PartialEq, ConstDefault!)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VulkanBackendOptions {
     /// Which kind of swapchain to use.
     pub swapchain_kind: VulkanSwapchainKind,
@@ -870,25 +870,61 @@ pub struct VulkanBackendOptions {
     ///
     /// [`swapchain_kind`]: Self::swapchain_kind
     pub agility_sdk: Option<Dx12AgilitySDK>,
+    /// Over how many resets of a command encoder to decide which of its command buffers to free.
+    ///
+    /// A command encoder keeps the command buffers it allocated for reuse after it is reset,
+    /// which wgpu does once the work recorded with it has finished. Every this many resets, the
+    /// command buffers that went unused at every one of those resets are freed and the
+    /// encoder's command pool is trimmed, returning their memory to the driver.
+    ///
+    /// - A smaller window returns memory sooner, but when the amount recorded varies between
+    ///   submissions, command buffers are freed and then allocated again, costing CPU time.
+    /// - A larger window avoids that churn, but each pooled command encoder keeps enough
+    ///   command buffers for its busiest recording in the window.
+    /// - `1` keeps only what the last recording used. This suits applications that submit
+    ///   rarely and then sit idle: encoders are only reset when submitted work finishes, so with
+    ///   a larger window an idle application keeps its recent peak until it submits again.
+    ///
+    /// The best value depends on the application's submission pattern, so it is worth tuning.
+    /// In particular, the window should cover the gap between periodic heavy recordings so
+    /// bursts do not churn command-buffer allocations. Defaults to
+    /// [`Self::DEFAULT_COMMAND_POOL_TRIM_WINDOW`].
+    ///
+    /// Can also be set with the `WGPU_VULKAN_COMMAND_POOL_TRIM_WINDOW` environment variable.
+    pub command_pool_trim_window: NonZeroU32,
 }
 
 impl VulkanBackendOptions {
-    /// Choose Vulkan backend options by calling `from_env` on every field.
+    /// The default for [`Self::command_pool_trim_window`]: 64 resets.
+    pub const DEFAULT_COMMAND_POOL_TRIM_WINDOW: NonZeroU32 = NonZeroU32::new(64).unwrap();
+
+    /// This function is identical to [`Default::default()`] except that it is a `const fn`.
+    pub const fn default() -> Self {
+        <Self as crate::macros::ConstDefaultHelper>::DEFAULT
+    }
+
+    /// Choose Vulkan backend options by calling `from_env` on every field that has one, and reading
+    /// [`Self::command_pool_trim_window`] as [`Self::with_env()`] does.
     ///
     /// See those methods for more information.
     #[must_use]
     pub fn from_env_or_default() -> Self {
         let swapchain_kind = VulkanSwapchainKind::from_env().unwrap_or_default();
         let agility_sdk = Dx12AgilitySDK::from_env();
+        let command_pool_trim_window = Self::command_pool_trim_window_from_env()
+            .unwrap_or(Self::DEFAULT_COMMAND_POOL_TRIM_WINDOW);
         Self {
             swapchain_kind,
             agility_sdk,
+            command_pool_trim_window,
         }
     }
 
     /// Takes the given options, modifies them based on the environment variables, and returns the result.
     ///
-    /// This is equivalent to calling `with_env` on every field.
+    /// This is equivalent to calling `with_env` on every field, and reads
+    /// `WGPU_VULKAN_COMMAND_POOL_TRIM_WINDOW`, a positive integer, into
+    /// [`Self::command_pool_trim_window`]. Other values of that variable are ignored.
     #[must_use]
     pub fn with_env(self) -> Self {
         let swapchain_kind = self.swapchain_kind.with_env();
@@ -896,10 +932,33 @@ impl VulkanBackendOptions {
             .agility_sdk
             .map(|sdk| sdk.with_env())
             .or_else(Dx12AgilitySDK::from_env);
+        let command_pool_trim_window =
+            Self::command_pool_trim_window_from_env().unwrap_or(self.command_pool_trim_window);
         Self {
             swapchain_kind,
             agility_sdk,
+            command_pool_trim_window,
         }
+    }
+
+    fn command_pool_trim_window_from_env() -> Option<NonZeroU32> {
+        crate::env::var("WGPU_VULKAN_COMMAND_POOL_TRIM_WINDOW")?
+            .parse()
+            .ok()
+    }
+}
+
+impl crate::macros::ConstDefaultHelper for VulkanBackendOptions {
+    const DEFAULT: Self = Self {
+        swapchain_kind: VulkanSwapchainKind::default(),
+        agility_sdk: None,
+        command_pool_trim_window: Self::DEFAULT_COMMAND_POOL_TRIM_WINDOW,
+    };
+}
+
+impl Default for VulkanBackendOptions {
+    fn default() -> Self {
+        <Self as crate::macros::ConstDefaultHelper>::DEFAULT
     }
 }
 
