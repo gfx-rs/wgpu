@@ -613,6 +613,20 @@ bitflags::bitflags!(
         /// [`Fence`]: super::Fence
         /// [`FencePool`]: super::FencePool
         const DISABLE_TIMELINE_SEMAPHORES = 1 << 4;
+        /// Poll timeline semaphores for waits with a timeout, instead of calling
+        /// `vkWaitSemaphores`. Waits without a timeout still call it.
+        ///
+        /// Qualcomm's Windows driver ignores every nonzero timeout of `vkWaitSemaphores`.
+        /// The wait returns only once the semaphore reaches the value, so `Device::poll`
+        /// with a timeout blocks until the work completes. Binary fences honor their timeout,
+        /// but [`FencePool`] calls `vkGetFenceStatus` for every pending submission, and that
+        /// call is slow there for fences behind a wait. Polling the timeline semaphore is
+        /// cheaper. Observed with driver build `0eb8636cd3` of 2026-06-30 on an Adreno X1-45
+        /// (Windows 11 ARM). The Android driver honours the timeout (build `fa5d856e9e` of
+        /// 2023-07-24 on an Adreno 650), so this is only set on Windows.
+        ///
+        /// [`FencePool`]: super::FencePool
+        const POLL_TIMED_SEMAPHORE_WAITS = 1 << 5;
     }
 );
 
