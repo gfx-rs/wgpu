@@ -2,12 +2,6 @@
 
 ## [Unreleased](changelog.d/)
 
-### Bug Fixes
-
-#### General
-
-- Make tlas instance index numbering in the shader line up with the documentation when the array had a `None` followed by a `Some`. By @Vecvec in [#10838](https://github.com/gfx-rs/wgpu/pull/10838).
-
 ## v31.0.1 (2026-12-04)
 
 ### Bug Fixes
