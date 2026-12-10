@@ -2496,12 +2496,16 @@ impl Device {
             self.require_features(wgt::Features::ADDRESS_MODE_CLAMP_TO_ZERO)?;
         }
 
-        if desc.lod_min_clamp < 0.0 {
+        // The range comparisons below cannot reject NaN (every comparison
+        // with NaN is false) or +infinity, which satisfies both of them,
+        // so check finiteness first. -infinity is non-finite, but would
+        // also fail the range comparisons.
+        if !desc.lod_min_clamp.is_finite() || desc.lod_min_clamp < 0.0 {
             return Err(resource::CreateSamplerError::InvalidLodMinClamp(
                 desc.lod_min_clamp,
             ));
         }
-        if desc.lod_max_clamp < desc.lod_min_clamp {
+        if !desc.lod_max_clamp.is_finite() || desc.lod_max_clamp < desc.lod_min_clamp {
             return Err(resource::CreateSamplerError::InvalidLodMaxClamp {
                 lod_min_clamp: desc.lod_min_clamp,
                 lod_max_clamp: desc.lod_max_clamp,
