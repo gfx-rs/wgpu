@@ -1183,6 +1183,7 @@ impl crate::Adapter for super::Adapter {
                 temp_query_results: Mutex::new(Vec::new()),
                 draw_buffer_count: AtomicU8::new(1),
                 current_index_buffer: Mutex::new(None),
+                index_scratch: Mutex::new(None),
             },
         })
     }
