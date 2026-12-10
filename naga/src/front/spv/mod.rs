@@ -1120,20 +1120,18 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                 let type_id = lconst.type_id;
                 let handle = match lconst.inner {
                     Constant::Constant(c) => {
-                        let mut evaluator = crate::proc::ConstantEvaluator::for_wgsl_module(
+                        let mut evaluator = crate::proc::ConstantEvaluator::for_spv_module(
                             module,
                             tracker,
                             &mut self.layouter,
-                            true,
                         );
                         evaluator.try_eval_and_append(crate::Expression::Constant(c), span)?
                     }
                     Constant::Override(o) => {
-                        let mut evaluator = crate::proc::ConstantEvaluator::for_wgsl_module(
+                        let mut evaluator = crate::proc::ConstantEvaluator::for_spv_module(
                             module,
                             tracker,
                             &mut self.layouter,
-                            true,
                         );
                         evaluator.try_eval_and_append(crate::Expression::Override(o), span)?
                     }
@@ -1170,11 +1168,10 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                 ref mut module,
                 ref mut tracker,
             } => {
-                let mut evaluator = crate::proc::ConstantEvaluator::for_wgsl_module(
+                let mut evaluator = crate::proc::ConstantEvaluator::for_spv_module(
                     module,
                     tracker,
                     &mut self.layouter,
-                    true,
                 );
                 Ok(evaluator.try_eval_and_append(expr, span)?)
             }

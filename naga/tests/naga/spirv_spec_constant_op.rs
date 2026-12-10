@@ -510,7 +510,7 @@ fn comparisons_logical_and_select() {
         spirv::Op::IEqual,
         [Operand::IdRef(spec_val), Operand::IdRef(spec_val)],
     );
-    let ine = spec_op(
+    let int_ne = spec_op(
         &mut b,
         bool_ty,
         spirv::Op::INotEqual,
@@ -518,7 +518,7 @@ fn comparisons_logical_and_select() {
     );
 
     let all_cmp = [
-        eq_bool, ne_bool, sgt, sge, slt, sle, ult, ule, ugt, uge, ieq, ine,
+        eq_bool, ne_bool, sgt, sge, slt, sle, ult, ule, ugt, uge, ieq, int_ne,
     ]
     .into_iter()
     .reduce(|acc, x| {

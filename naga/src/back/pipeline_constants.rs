@@ -219,11 +219,10 @@ pub fn process_overrides<'a>(
             }
             expr => expr,
         };
-        let mut evaluator = ConstantEvaluator::for_wgsl_module(
+        let mut evaluator = ConstantEvaluator::for_pipeline_constants_module(
             &mut module,
             &mut global_expression_kind_tracker,
             &mut layouter,
-            false,
         );
         adjust_expr(&adjusted_global_expressions, &mut expr);
         let h = evaluator.try_eval_and_append(expr, span)?;
@@ -447,14 +446,13 @@ fn process_function(
             );
         }
         adjust_expr(&adjusted_local_expressions, &mut expr);
-        let mut evaluator = ConstantEvaluator::for_wgsl_function(
+        let mut evaluator = ConstantEvaluator::for_pipeline_constants_function(
             module,
             &mut function.expressions,
             &mut local_expression_kind_tracker,
             layouter,
             &mut emitter,
             &mut block,
-            false,
         );
         let h = evaluator.try_eval_and_append(expr, span)?;
         adjusted_local_expressions.insert(old_h, h);

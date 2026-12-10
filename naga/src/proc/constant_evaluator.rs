@@ -649,6 +649,9 @@ where
 enum Behavior<'a> {
     Wgsl(WgslRestrictions<'a>),
     Glsl(GlslRestrictions<'a>),
+    /// Like `Wgsl`, with 64-bit integer binary evaluation and 64-bit shift counts
+    /// enabled for SPIR-V `OpSpecConstantOp` and pipeline override specialization.
+    Spv(WgslRestrictions<'a>),
 }
 
 impl Behavior<'_> {
@@ -657,8 +660,13 @@ impl Behavior<'_> {
         matches!(
             self,
             &Behavior::Wgsl(WgslRestrictions::Runtime(_))
+                | &Behavior::Spv(WgslRestrictions::Runtime(_))
                 | &Behavior::Glsl(GlslRestrictions::Runtime(_))
         )
+    }
+
+    const fn eval_int64_binary_ops(&self) -> bool {
+        matches!(self, &Behavior::Spv(_))
     }
 }
 
@@ -1005,6 +1013,37 @@ impl<'a> ConstantEvaluator<'a> {
         )
     }
 
+    /// Return a [`ConstantEvaluator`] for module-scope SPIR-V `OpSpecConstantOp`
+    /// evaluation.
+    #[cfg(feature = "spv-in")]
+    pub(crate) const fn for_spv_module(
+        module: &'a mut crate::Module,
+        global_expression_kind_tracker: &'a mut ExpressionKindTracker,
+        layouter: &'a mut crate::proc::Layouter,
+    ) -> Self {
+        Self::for_module(
+            Behavior::Spv(WgslRestrictions::Override),
+            module,
+            global_expression_kind_tracker,
+            layouter,
+        )
+    }
+
+    /// Return a [`ConstantEvaluator`] for module-scope pipeline constant
+    /// specialization.
+    pub(crate) const fn for_pipeline_constants_module(
+        module: &'a mut crate::Module,
+        global_expression_kind_tracker: &'a mut ExpressionKindTracker,
+        layouter: &'a mut crate::proc::Layouter,
+    ) -> Self {
+        Self::for_module(
+            Behavior::Spv(WgslRestrictions::Const(None)),
+            module,
+            global_expression_kind_tracker,
+            layouter,
+        )
+    }
+
     /// Return a [`ConstantEvaluator`] that will add expressions to `module`'s
     /// constant expression arena.
     ///
@@ -1063,6 +1102,32 @@ impl<'a> ConstantEvaluator<'a> {
             } else {
                 WgslRestrictions::Runtime(local_data)
             }),
+            types: &mut module.types,
+            constants: &module.constants,
+            overrides: &module.overrides,
+            expressions,
+            expression_kind_tracker: local_expression_kind_tracker,
+            layouter,
+        }
+    }
+
+    /// Return a [`ConstantEvaluator`] for function-scope pipeline constant
+    /// specialization.
+    pub(crate) const fn for_pipeline_constants_function(
+        module: &'a mut crate::Module,
+        expressions: &'a mut Arena<Expression>,
+        local_expression_kind_tracker: &'a mut ExpressionKindTracker,
+        layouter: &'a mut crate::proc::Layouter,
+        emitter: &'a mut super::Emitter,
+        block: &'a mut crate::Block,
+    ) -> Self {
+        let local_data = FunctionLocalData {
+            global_expressions: &module.global_expressions,
+            emitter,
+            block,
+        };
+        Self {
+            behavior: Behavior::Spv(WgslRestrictions::Runtime(local_data)),
             types: &mut module.types,
             constants: &module.constants,
             overrides: &module.overrides,
@@ -1193,10 +1258,12 @@ impl<'a> ConstantEvaluator<'a> {
                 }
             }
             ExpressionKind::Override => match self.behavior {
-                Behavior::Wgsl(WgslRestrictions::Override | WgslRestrictions::Runtime(_)) => {
+                Behavior::Wgsl(WgslRestrictions::Override | WgslRestrictions::Runtime(_))
+                | Behavior::Spv(WgslRestrictions::Override | WgslRestrictions::Runtime(_)) => {
                     Ok(self.append_expr(expr, span, ExpressionKind::Override))
                 }
-                Behavior::Wgsl(WgslRestrictions::Const(_)) => {
+                Behavior::Wgsl(WgslRestrictions::Const(_))
+                | Behavior::Spv(WgslRestrictions::Const(_)) => {
                     Err(ConstantEvaluatorError::OverrideExpr)
                 }
 
@@ -1223,6 +1290,7 @@ impl<'a> ConstantEvaluator<'a> {
         matches!(
             self.behavior,
             Behavior::Wgsl(WgslRestrictions::Const(None) | WgslRestrictions::Override)
+                | Behavior::Spv(WgslRestrictions::Const(None) | WgslRestrictions::Override)
                 | Behavior::Glsl(GlslRestrictions::Const)
         )
     }
@@ -1230,6 +1298,10 @@ impl<'a> ConstantEvaluator<'a> {
     const fn function_local_data(&self) -> Option<&FunctionLocalData<'a>> {
         match self.behavior {
             Behavior::Wgsl(
+                WgslRestrictions::Runtime(ref function_local_data)
+                | WgslRestrictions::Const(Some(ref function_local_data)),
+            )
+            | Behavior::Spv(
                 WgslRestrictions::Runtime(ref function_local_data)
                 | WgslRestrictions::Const(Some(ref function_local_data)),
             )
@@ -1341,7 +1413,7 @@ impl<'a> ConstantEvaluator<'a> {
                 self.relational(fun, argument, span)
             }
             Expression::ArrayLength(expr) => match self.behavior {
-                Behavior::Wgsl(_) => Err(ConstantEvaluatorError::ArrayLength),
+                Behavior::Wgsl(_) | Behavior::Spv(_) => Err(ConstantEvaluatorError::ArrayLength),
                 Behavior::Glsl(_) => {
                     let expr = self.check_and_get(expr)?;
                     self.array_length(expr, span)
@@ -2952,24 +3024,34 @@ impl<'a> ConstantEvaluator<'a> {
                                 .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
                             _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
                         }),
-                        (Literal::I16(a), Literal::U64(b)) => Literal::I16(match op {
-                            BinaryOperator::ShiftLeft => {
-                                let shift = u32::try_from(b)
-                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
-                                if (if a.is_negative() { !a } else { a }).leading_zeros() <= shift {
-                                    return Err(ConstantEvaluatorError::Overflow("<<".to_string()));
+                        (Literal::I16(a), Literal::U64(b))
+                            if self.behavior.eval_int64_binary_ops() =>
+                        {
+                            Literal::I16(match op {
+                                BinaryOperator::ShiftLeft => {
+                                    let shift = u32::try_from(b).map_err(|_| {
+                                        ConstantEvaluatorError::ShiftedMoreThan32Bits
+                                    })?;
+                                    if (if a.is_negative() { !a } else { a }).leading_zeros()
+                                        <= shift
+                                    {
+                                        return Err(ConstantEvaluatorError::Overflow(
+                                            "<<".to_string(),
+                                        ));
+                                    }
+                                    a.checked_shl(shift)
+                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
                                 }
-                                a.checked_shl(shift)
-                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
-                            }
-                            BinaryOperator::ShiftRight => {
-                                let shift = u32::try_from(b)
-                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
-                                a.checked_shr(shift)
-                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
-                            }
-                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
-                        }),
+                                BinaryOperator::ShiftRight => {
+                                    let shift = u32::try_from(b).map_err(|_| {
+                                        ConstantEvaluatorError::ShiftedMoreThan32Bits
+                                    })?;
+                                    a.checked_shr(shift)
+                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
+                                }
+                                _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                            })
+                        }
                         (Literal::U16(a), Literal::U16(b)) => Literal::U16(match op {
                             BinaryOperator::Add => a.wrapping_add(b),
                             BinaryOperator::Subtract => a.wrapping_sub(b),
@@ -2997,24 +3079,30 @@ impl<'a> ConstantEvaluator<'a> {
                                 .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
                             _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
                         }),
-                        (Literal::U16(a), Literal::U64(b)) => Literal::U16(match op {
-                            BinaryOperator::ShiftLeft => {
-                                let shift = u32::try_from(b)
-                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
-                                a.checked_mul(
-                                    1u16.checked_shl(shift)
-                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
-                                )
-                                .ok_or(ConstantEvaluatorError::Overflow("<<".to_string()))?
-                            }
-                            BinaryOperator::ShiftRight => {
-                                let shift = u32::try_from(b)
-                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
-                                a.checked_shr(shift)
-                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
-                            }
-                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
-                        }),
+                        (Literal::U16(a), Literal::U64(b))
+                            if self.behavior.eval_int64_binary_ops() =>
+                        {
+                            Literal::U16(match op {
+                                BinaryOperator::ShiftLeft => {
+                                    let shift = u32::try_from(b).map_err(|_| {
+                                        ConstantEvaluatorError::ShiftedMoreThan32Bits
+                                    })?;
+                                    a.checked_mul(
+                                        1u16.checked_shl(shift)
+                                            .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
+                                    )
+                                    .ok_or(ConstantEvaluatorError::Overflow("<<".to_string()))?
+                                }
+                                BinaryOperator::ShiftRight => {
+                                    let shift = u32::try_from(b).map_err(|_| {
+                                        ConstantEvaluatorError::ShiftedMoreThan32Bits
+                                    })?;
+                                    a.checked_shr(shift)
+                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
+                                }
+                                _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                            })
+                        }
                         (Literal::I32(a), Literal::I32(b)) => Literal::I32(match op {
                             BinaryOperator::Add => a.wrapping_add(b),
                             BinaryOperator::Subtract => a.wrapping_sub(b),
@@ -3051,24 +3139,34 @@ impl<'a> ConstantEvaluator<'a> {
                                 .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
                             _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
                         }),
-                        (Literal::I32(a), Literal::U64(b)) => Literal::I32(match op {
-                            BinaryOperator::ShiftLeft => {
-                                let shift = u32::try_from(b)
-                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
-                                if (if a.is_negative() { !a } else { a }).leading_zeros() <= shift {
-                                    return Err(ConstantEvaluatorError::Overflow("<<".to_string()));
+                        (Literal::I32(a), Literal::U64(b))
+                            if self.behavior.eval_int64_binary_ops() =>
+                        {
+                            Literal::I32(match op {
+                                BinaryOperator::ShiftLeft => {
+                                    let shift = u32::try_from(b).map_err(|_| {
+                                        ConstantEvaluatorError::ShiftedMoreThan32Bits
+                                    })?;
+                                    if (if a.is_negative() { !a } else { a }).leading_zeros()
+                                        <= shift
+                                    {
+                                        return Err(ConstantEvaluatorError::Overflow(
+                                            "<<".to_string(),
+                                        ));
+                                    }
+                                    a.checked_shl(shift)
+                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
                                 }
-                                a.checked_shl(shift)
-                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
-                            }
-                            BinaryOperator::ShiftRight => {
-                                let shift = u32::try_from(b)
-                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
-                                a.checked_shr(shift)
-                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
-                            }
-                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
-                        }),
+                                BinaryOperator::ShiftRight => {
+                                    let shift = u32::try_from(b).map_err(|_| {
+                                        ConstantEvaluatorError::ShiftedMoreThan32Bits
+                                    })?;
+                                    a.checked_shr(shift)
+                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
+                                }
+                                _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                            })
+                        }
                         (Literal::U32(a), Literal::U32(b)) => Literal::U32(match op {
                             BinaryOperator::Add => a.wrapping_add(b),
                             BinaryOperator::Subtract => a.wrapping_sub(b),
@@ -3093,120 +3191,156 @@ impl<'a> ConstantEvaluator<'a> {
                                 .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
                             _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
                         }),
-                        (Literal::U32(a), Literal::U64(b)) => Literal::U32(match op {
-                            BinaryOperator::ShiftLeft => {
-                                let shift = u32::try_from(b)
-                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
-                                a.checked_mul(
-                                    1u32.checked_shl(shift)
-                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
-                                )
-                                .ok_or(ConstantEvaluatorError::Overflow("<<".to_string()))?
-                            }
-                            BinaryOperator::ShiftRight => {
-                                let shift = u32::try_from(b)
-                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
-                                a.checked_shr(shift)
-                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
-                            }
-                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
-                        }),
-                        (Literal::I64(a), Literal::I64(b)) => Literal::I64(match op {
-                            BinaryOperator::Add => a.wrapping_add(b),
-                            BinaryOperator::Subtract => a.wrapping_sub(b),
-                            BinaryOperator::Multiply => a.wrapping_mul(b),
-                            BinaryOperator::Divide => a.checked_div(b).ok_or_else(|| {
-                                if b == 0 {
-                                    ConstantEvaluatorError::DivisionByZero
-                                } else {
-                                    ConstantEvaluatorError::Overflow("division".into())
+                        (Literal::U32(a), Literal::U64(b))
+                            if self.behavior.eval_int64_binary_ops() =>
+                        {
+                            Literal::U32(match op {
+                                BinaryOperator::ShiftLeft => {
+                                    let shift = u32::try_from(b).map_err(|_| {
+                                        ConstantEvaluatorError::ShiftedMoreThan32Bits
+                                    })?;
+                                    a.checked_mul(
+                                        1u32.checked_shl(shift)
+                                            .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
+                                    )
+                                    .ok_or(ConstantEvaluatorError::Overflow("<<".to_string()))?
                                 }
-                            })?,
-                            BinaryOperator::Modulo => a.checked_rem(b).ok_or_else(|| {
-                                if b == 0 {
-                                    ConstantEvaluatorError::RemainderByZero
-                                } else {
-                                    ConstantEvaluatorError::Overflow("remainder".into())
+                                BinaryOperator::ShiftRight => {
+                                    let shift = u32::try_from(b).map_err(|_| {
+                                        ConstantEvaluatorError::ShiftedMoreThan32Bits
+                                    })?;
+                                    a.checked_shr(shift)
+                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
                                 }
-                            })?,
-                            BinaryOperator::And => a & b,
-                            BinaryOperator::ExclusiveOr => a ^ b,
-                            BinaryOperator::InclusiveOr => a | b,
-                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
-                        }),
-                        (Literal::I64(a), Literal::U32(b)) => Literal::I64(match op {
-                            BinaryOperator::ShiftLeft => {
-                                if (if a.is_negative() { !a } else { a }).leading_zeros() <= b {
-                                    return Err(ConstantEvaluatorError::Overflow("<<".to_string()));
+                                _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                            })
+                        }
+                        (Literal::I64(a), Literal::I64(b))
+                            if self.behavior.eval_int64_binary_ops() =>
+                        {
+                            Literal::I64(match op {
+                                BinaryOperator::Add => a.wrapping_add(b),
+                                BinaryOperator::Subtract => a.wrapping_sub(b),
+                                BinaryOperator::Multiply => a.wrapping_mul(b),
+                                BinaryOperator::Divide => a.checked_div(b).ok_or_else(|| {
+                                    if b == 0 {
+                                        ConstantEvaluatorError::DivisionByZero
+                                    } else {
+                                        ConstantEvaluatorError::Overflow("division".into())
+                                    }
+                                })?,
+                                BinaryOperator::Modulo => a.checked_rem(b).ok_or_else(|| {
+                                    if b == 0 {
+                                        ConstantEvaluatorError::RemainderByZero
+                                    } else {
+                                        ConstantEvaluatorError::Overflow("remainder".into())
+                                    }
+                                })?,
+                                BinaryOperator::And => a & b,
+                                BinaryOperator::ExclusiveOr => a ^ b,
+                                BinaryOperator::InclusiveOr => a | b,
+                                _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                            })
+                        }
+                        (Literal::I64(a), Literal::U32(b))
+                            if self.behavior.eval_int64_binary_ops() =>
+                        {
+                            Literal::I64(match op {
+                                BinaryOperator::ShiftLeft => {
+                                    if (if a.is_negative() { !a } else { a }).leading_zeros() <= b {
+                                        return Err(ConstantEvaluatorError::Overflow(
+                                            "<<".to_string(),
+                                        ));
+                                    }
+                                    a.checked_shl(b)
+                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
                                 }
-                                a.checked_shl(b)
-                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
-                            }
-                            BinaryOperator::ShiftRight => a
-                                .checked_shr(b)
-                                .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
-                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
-                        }),
-                        (Literal::U64(a), Literal::U64(b)) => Literal::U64(match op {
-                            BinaryOperator::Add => a.wrapping_add(b),
-                            BinaryOperator::Subtract => a.wrapping_sub(b),
-                            BinaryOperator::Multiply => a.wrapping_mul(b),
-                            BinaryOperator::Divide => a
-                                .checked_div(b)
-                                .ok_or(ConstantEvaluatorError::DivisionByZero)?,
-                            BinaryOperator::Modulo => a
-                                .checked_rem(b)
-                                .ok_or(ConstantEvaluatorError::RemainderByZero)?,
-                            BinaryOperator::And => a & b,
-                            BinaryOperator::ExclusiveOr => a ^ b,
-                            BinaryOperator::InclusiveOr => a | b,
-                            BinaryOperator::ShiftLeft => {
-                                let shift = u32::try_from(b)
-                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
-                                a.checked_mul(
-                                    1u64.checked_shl(shift)
-                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
-                                )
-                                .ok_or(ConstantEvaluatorError::Overflow("<<".to_string()))?
-                            }
-                            BinaryOperator::ShiftRight => {
-                                let shift = u32::try_from(b)
-                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
-                                a.checked_shr(shift)
-                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
-                            }
-                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
-                        }),
-                        (Literal::U64(a), Literal::U32(b)) => Literal::U64(match op {
-                            BinaryOperator::ShiftLeft => a
-                                .checked_mul(
-                                    1u64.checked_shl(b)
-                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
-                                )
-                                .ok_or(ConstantEvaluatorError::Overflow("<<".to_string()))?,
-                            BinaryOperator::ShiftRight => a
-                                .checked_shr(b)
-                                .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
-                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
-                        }),
-                        (Literal::I64(a), Literal::U64(b)) => Literal::I64(match op {
-                            BinaryOperator::ShiftLeft => {
-                                let shift = u32::try_from(b)
-                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
-                                if (if a.is_negative() { !a } else { a }).leading_zeros() <= shift {
-                                    return Err(ConstantEvaluatorError::Overflow("<<".to_string()));
+                                BinaryOperator::ShiftRight => a
+                                    .checked_shr(b)
+                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
+                                _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                            })
+                        }
+                        (Literal::U64(a), Literal::U64(b))
+                            if self.behavior.eval_int64_binary_ops() =>
+                        {
+                            Literal::U64(match op {
+                                BinaryOperator::Add => a.wrapping_add(b),
+                                BinaryOperator::Subtract => a.wrapping_sub(b),
+                                BinaryOperator::Multiply => a.wrapping_mul(b),
+                                BinaryOperator::Divide => a
+                                    .checked_div(b)
+                                    .ok_or(ConstantEvaluatorError::DivisionByZero)?,
+                                BinaryOperator::Modulo => a
+                                    .checked_rem(b)
+                                    .ok_or(ConstantEvaluatorError::RemainderByZero)?,
+                                BinaryOperator::And => a & b,
+                                BinaryOperator::ExclusiveOr => a ^ b,
+                                BinaryOperator::InclusiveOr => a | b,
+                                BinaryOperator::ShiftLeft => {
+                                    let shift = u32::try_from(b).map_err(|_| {
+                                        ConstantEvaluatorError::ShiftedMoreThan32Bits
+                                    })?;
+                                    a.checked_mul(
+                                        1u64.checked_shl(shift)
+                                            .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
+                                    )
+                                    .ok_or(ConstantEvaluatorError::Overflow("<<".to_string()))?
                                 }
-                                a.checked_shl(shift)
-                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
-                            }
-                            BinaryOperator::ShiftRight => {
-                                let shift = u32::try_from(b)
-                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
-                                a.checked_shr(shift)
-                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
-                            }
-                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
-                        }),
+                                BinaryOperator::ShiftRight => {
+                                    let shift = u32::try_from(b).map_err(|_| {
+                                        ConstantEvaluatorError::ShiftedMoreThan32Bits
+                                    })?;
+                                    a.checked_shr(shift)
+                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
+                                }
+                                _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                            })
+                        }
+                        (Literal::U64(a), Literal::U32(b))
+                            if self.behavior.eval_int64_binary_ops() =>
+                        {
+                            Literal::U64(match op {
+                                BinaryOperator::ShiftLeft => a
+                                    .checked_mul(
+                                        1u64.checked_shl(b)
+                                            .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
+                                    )
+                                    .ok_or(ConstantEvaluatorError::Overflow("<<".to_string()))?,
+                                BinaryOperator::ShiftRight => a
+                                    .checked_shr(b)
+                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
+                                _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                            })
+                        }
+                        (Literal::I64(a), Literal::U64(b))
+                            if self.behavior.eval_int64_binary_ops() =>
+                        {
+                            Literal::I64(match op {
+                                BinaryOperator::ShiftLeft => {
+                                    let shift = u32::try_from(b).map_err(|_| {
+                                        ConstantEvaluatorError::ShiftedMoreThan32Bits
+                                    })?;
+                                    if (if a.is_negative() { !a } else { a }).leading_zeros()
+                                        <= shift
+                                    {
+                                        return Err(ConstantEvaluatorError::Overflow(
+                                            "<<".to_string(),
+                                        ));
+                                    }
+                                    a.checked_shl(shift)
+                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
+                                }
+                                BinaryOperator::ShiftRight => {
+                                    let shift = u32::try_from(b).map_err(|_| {
+                                        ConstantEvaluatorError::ShiftedMoreThan32Bits
+                                    })?;
+                                    a.checked_shr(shift)
+                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
+                                }
+                                _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                            })
+                        }
                         (Literal::F32(a), Literal::F32(b)) => Literal::F32(match op {
                             BinaryOperator::Add => a + b,
                             BinaryOperator::Subtract => a - b,
@@ -3830,6 +3964,10 @@ impl<'a> ConstantEvaluator<'a> {
     ) -> Handle<Expression> {
         let h = match self.behavior {
             Behavior::Wgsl(
+                WgslRestrictions::Runtime(ref mut function_local_data)
+                | WgslRestrictions::Const(Some(ref mut function_local_data)),
+            )
+            | Behavior::Spv(
                 WgslRestrictions::Runtime(ref mut function_local_data)
                 | WgslRestrictions::Const(Some(ref mut function_local_data)),
             )
