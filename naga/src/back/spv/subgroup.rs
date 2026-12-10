@@ -4,7 +4,7 @@ use crate::{arena::Handle, TypeInner};
 impl BlockContext<'_> {
     pub(super) fn write_subgroup_ballot(
         &mut self,
-        predicate: &Option<Handle<crate::Expression>>,
+        predicate: Handle<crate::Expression>,
         result: Handle<crate::Expression>,
         block: &mut Block,
     ) -> Result<(), Error> {
@@ -17,11 +17,7 @@ impl BlockContext<'_> {
             scalar: crate::Scalar::U32,
         });
         let exec_scope_id = self.get_index_constant(spirv::Scope::Subgroup as u32);
-        let predicate = if let Some(predicate) = *predicate {
-            self.cached[predicate]
-        } else {
-            self.writer.get_constant_scalar(crate::Literal::Bool(true))
-        };
+        let predicate = self.cached[predicate];
         let id = self.gen_id();
         block.body.push(Instruction::group_non_uniform_ballot(
             vec4_u32_type_id,

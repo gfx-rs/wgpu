@@ -885,6 +885,7 @@ impl super::Validator {
                             | Ex::Bitcast { .. }
                             | Ex::ArrayLength(_)
                             | Ex::RayQueryGetIntersection { .. }
+                            | Ex::RayQueryGetCurrentTMax { .. }
                             | Ex::RayQueryVertexPositions { .. }
                             | Ex::HitObjectQuery { .. }
                             | Ex::CooperativeLoad { .. }
@@ -1666,20 +1667,18 @@ impl super::Validator {
                         )
                         .with_span_static(span, "support for this operation is not present"));
                     }
-                    if let Some(predicate) = predicate {
-                        let predicate_inner =
-                            context.resolve_type_inner(predicate, &self.valid_expression_set)?;
-                        if !matches!(
-                            *predicate_inner,
-                            crate::TypeInner::Scalar(crate::Scalar::BOOL,)
-                        ) {
-                            log::error!(
-                                "Subgroup ballot predicate type {predicate_inner:?} expected bool"
-                            );
-                            return Err(SubgroupError::InvalidOperand(predicate)
-                                .with_span_handle(predicate, context.expressions)
-                                .into_other());
-                        }
+                    let predicate_inner =
+                        context.resolve_type_inner(predicate, &self.valid_expression_set)?;
+                    if !matches!(
+                        *predicate_inner,
+                        crate::TypeInner::Scalar(crate::Scalar::BOOL,)
+                    ) {
+                        log::error!(
+                            "Subgroup ballot predicate type {predicate_inner:?} expected bool"
+                        );
+                        return Err(SubgroupError::InvalidOperand(predicate)
+                            .with_span_handle(predicate, context.expressions)
+                            .into_other());
                     }
                     self.emit_expression(result, context)?;
                 }

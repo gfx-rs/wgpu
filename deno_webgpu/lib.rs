@@ -49,6 +49,12 @@ pub const UNSTABLE_FEATURE_NAME: &str = "webgpu";
 
 pub const DX12_COMPILER_ENV_VAR: &str = "DENO_WEBGPU_DX12_COMPILER";
 pub const STRICT_COMPLIANCE_ENV_VAR: &str = "DENO_WEBGPU_STRICT_COMPLIANCE";
+pub const DX12_AGILITY_SDK_PATH_ENV_VAR: &str =
+  "DENO_WEBGPU_DX12_AGILITY_SDK_PATH";
+pub const DX12_AGILITY_SDK_VERSION_ENV_VAR: &str =
+  "DENO_WEBGPU_DX12_AGILITY_SDK_VERSION";
+pub const DX12_AGILITY_SDK_REQUIRE_ENV_VAR: &str =
+  "DENO_WEBGPU_DX12_AGILITY_SDK_REQUIRE";
 
 #[allow(clippy::print_stdout)]
 pub fn print_linker_flags(name: &str) {
@@ -185,6 +191,24 @@ impl GPU {
     let dx12_compiler = std::env::var(DX12_COMPILER_ENV_VAR)
       .ok()
       .and_then(|s| s.parse().ok());
+    let dx12_agility_sdk = std::env::var(DX12_AGILITY_SDK_PATH_ENV_VAR)
+      .ok()
+      .zip(
+        std::env::var(DX12_AGILITY_SDK_VERSION_ENV_VAR)
+          .ok()
+          .and_then(|s| s.parse().ok()),
+      )
+      .map(|(sdk_path, sdk_version)| wgpu_types::Dx12AgilitySDK {
+        sdk_version,
+        sdk_path,
+        on_load_failure: if std::env::var(DX12_AGILITY_SDK_REQUIRE_ENV_VAR)
+          .is_ok_and(|value| value == "1")
+        {
+          wgpu_types::Dx12AgilitySDKLoadFailure::Error
+        } else {
+          wgpu_types::Dx12AgilitySDKLoadFailure::Fallback
+        },
+      });
     let backends = std::env::var("DENO_WEBGPU_BACKEND").map_or_else(
       |_| wgpu_types::Backends::all(),
       |s| wgpu_types::Backends::from_comma_list(&s),
@@ -215,11 +239,13 @@ impl GPU {
               dx12: wgpu_types::Dx12BackendOptions {
                 shader_compiler: dx12_compiler
                   .unwrap_or(wgpu_types::Dx12Compiler::Fxc),
+                agility_sdk: dx12_agility_sdk,
                 ..Default::default()
               },
               gl: wgpu_types::GlBackendOptions::default(),
               vulkan: wgpu_types::VulkanBackendOptions::default(),
               noop: wgpu_types::NoopBackendOptions::default(),
+              metal: wgpu_types::MetalBackendOptions::default(),
             },
             display: None,
           },

@@ -3751,6 +3751,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                     let fun = ir::RayQueryFunction::GenerateIntersection { hit_t };
                     let rctx = ctx.runtime_expression_ctx(function_span)?;
                     rctx.block
+                        .extend(rctx.emitter.finish(&rctx.function.expressions));
+                    rctx.emitter.start(&rctx.function.expressions);
+                    rctx.block
                         .push(ir::Statement::RayQuery { query, fun }, function_span);
                     return Ok(None);
                 }
@@ -3804,13 +3807,19 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                         MustUse::No,
                     )
                 }
+                "rayQueryGetCurrentTMax" => {
+                    let mut args = ctx.prepare_args(arguments, 1, function_span);
+                    let query = self.ray_query_pointer(args.next()?, ctx)?;
+                    args.finish()?;
+
+                    (
+                        ir::Expression::RayQueryGetCurrentTMax { query },
+                        MustUse::Yes,
+                    )
+                }
                 "subgroupBallot" => {
-                    let mut args = ctx.prepare_args(arguments, 0, function_span);
-                    let predicate = if arguments.len() == 1 {
-                        Some(self.expression(args.next()?, ctx)?)
-                    } else {
-                        None
-                    };
+                    let mut args = ctx.prepare_args(arguments, 1, function_span);
+                    let predicate = self.expression(args.next()?, ctx)?;
                     args.finish()?;
 
                     let result =

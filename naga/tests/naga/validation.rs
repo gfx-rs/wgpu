@@ -484,6 +484,104 @@ fn builtin_sign_unsigned_arg() {
     ));
 }
 
+/// `GLSL.std.450` trigonometric, exponential and logarithmic instructions
+/// accept only 16- and 32-bit floats, so `f64` arguments must be rejected.
+#[test]
+fn builtin_transcendental_f64_arg() {
+    use naga::{MathFunction, Type, TypeInner};
+
+    fn variant(
+        fun_kind: MathFunction,
+        scalar: Scalar,
+    ) -> Result<ModuleInfo, Box<valid::ValidationError>> {
+        let span = naga::Span::default();
+        let mut module = Module::default();
+        let ty = module.types.insert(
+            Type {
+                name: None,
+                inner: TypeInner::Scalar(scalar),
+            },
+            span,
+        );
+
+        let mut fun = Function {
+            result: Some(naga::ir::FunctionResult { ty, binding: None }),
+            ..Function::default()
+        };
+        let ex_zero = fun.expressions.append(Expression::ZeroValue(ty), span);
+        let arg1 = (fun_kind.argument_count() == 2).then_some(ex_zero);
+        let ex_math = fun.expressions.append(
+            Expression::Math {
+                fun: fun_kind,
+                arg: ex_zero,
+                arg1,
+                arg2: None,
+                arg3: None,
+            },
+            span,
+        );
+
+        fun.body.push(
+            naga::Statement::Emit(naga::Range::new_from_bounds(ex_math, ex_math)),
+            span,
+        );
+        fun.body.push(
+            naga::Statement::Return {
+                value: Some(ex_math),
+            },
+            span,
+        );
+
+        module.functions.append(fun, span);
+
+        valid::Validator::new(ValidationFlags::default(), Capabilities::all())
+            .validate(&module)
+            .map_err(|err| Box::new(err.into_inner()))
+    }
+
+    variant(MathFunction::Sqrt, Scalar::F64).expect("f64 sqrt should validate");
+    for fun_kind in [
+        MathFunction::Sin,
+        MathFunction::Cos,
+        MathFunction::Tan,
+        MathFunction::Asin,
+        MathFunction::Acos,
+        MathFunction::Atan,
+        MathFunction::Sinh,
+        MathFunction::Cosh,
+        MathFunction::Tanh,
+        MathFunction::Asinh,
+        MathFunction::Acosh,
+        MathFunction::Atanh,
+        MathFunction::Atan2,
+        MathFunction::Radians,
+        MathFunction::Degrees,
+        MathFunction::Exp,
+        MathFunction::Exp2,
+        MathFunction::Log,
+        MathFunction::Log2,
+        MathFunction::Pow,
+    ] {
+        variant(fun_kind, Scalar::F32)
+            .unwrap_or_else(|e| panic!("f32 {fun_kind:?} should validate: {e:?}"));
+        assert!(
+            matches!(
+                variant(fun_kind, Scalar::F64).map_err(|e| *e),
+                Err(valid::ValidationError::Function {
+                    source: valid::FunctionError::Expression {
+                        source: valid::ExpressionError::Type(
+                            naga::proc::ResolveError::BuiltinArgumentsInvalid(_)
+                        ),
+                        ..
+                    },
+                    ..
+                })
+            ),
+            "f64 {fun_kind:?} should be rejected"
+        );
+    }
+}
+
 #[test]
 fn bitcast_operand_and_result_types() {
     use naga::{Type, TypeInner, VectorSize};
@@ -724,17 +822,16 @@ fn no_flat_first_in_glsl() {
     };
     let mut glsl_writer = naga::back::glsl::Writer::new(
         String::new(),
-        &module,
-        &module_info,
         &options,
         &pipeline_options,
         Default::default(),
-    )
-    .unwrap();
+    );
 
-    let err = glsl_writer.write().expect_err(&format!(
-        "`{interpolate_attr}` should fail backend validation"
-    ));
+    let err = glsl_writer
+        .write(&module, &module_info)
+        .expect_err(&format!(
+            "`{interpolate_attr}` should fail backend validation"
+        ));
 
     assert!(matches!(
         err,
@@ -770,12 +867,11 @@ fn no_linear_interpolation_in_glsl_es() {
     };
     let err = naga::back::glsl::Writer::new(
         String::new(),
-        &module,
-        &module_info,
         &options,
         &pipeline_options,
         Default::default(),
     )
+    .write(&module, &module_info)
     .err()
     .unwrap_or_else(|| {
         panic!("`{interpolate_attr}` should fail backend validation on GLSL ES");
@@ -2199,4 +2295,191 @@ fn spv_longest_entry_point_name() {
 )]
 fn spv_entry_point_name_too_long() {
     write_spv_with_entry_point_name_len(LONGEST_SPV_ENTRY_POINT_NAME_LEN + 1);
+}
+
+/// The inlined size of an entry point counts only the functions it calls. The
+/// validator accepts an entry point that fails `check_inlined_size`.
+#[test]
+fn inlined_size() {
+    // Each `levelN` calls `levelN-1` twice, so the inlined size of `level63`
+    // is more than 2^64.
+    let mut source = String::from("fn level0(p: ptr<function, f32>) { *p += 1.0; }\n");
+    for i in 1..64 {
+        let prev = i - 1;
+        source +=
+            &format!("fn level{i}(p: ptr<function, f32>) {{ level{prev}(p); level{prev}(p); }}\n");
+    }
+    source += "@compute @workgroup_size(1) fn small() { var x = 0.0; level4(&x); }\n";
+    source += "@compute @workgroup_size(1) fn big() { var x = 0.0; level63(&x); }\n";
+
+    let module = naga::front::wgsl::parse_str(&source).unwrap();
+    let info = valid::Validator::new(ValidationFlags::all(), Capabilities::default())
+        .validate(&module)
+        .unwrap();
+    assert_eq!(module.entry_points[0].name, "small");
+    assert_eq!(info.get_entry_point(0).check_inlined_size(), Ok(()));
+    assert_eq!(
+        info.get_entry_point(1).check_inlined_size(),
+        Err(valid::InlinedSizeError)
+    );
+}
+
+#[test]
+fn cooperative_matrix_configurations_come_from_the_caller() {
+    fn validate(
+        configurations: Option<&[valid::CooperativeMatrixConfiguration]>,
+        body: &str,
+    ) -> Result<valid::ModuleInfo, Box<naga::WithSpan<valid::ValidationError>>> {
+        let module = naga::front::wgsl::parse_str(&format!(
+            "enable f16;
+             enable wgpu_cooperative_matrix;
+             @compute @workgroup_size(32)
+             fn main() {{ {body} }}"
+        ))
+        .unwrap();
+        let mut validator = valid::Validator::new(
+            ValidationFlags::default(),
+            Capabilities::COOPERATIVE_MATRIX | Capabilities::SHADER_FLOAT16,
+        );
+        if let Some(configurations) = configurations {
+            validator.cooperative_matrix_configurations(configurations.iter().copied());
+        }
+        validator.validate(&module)
+    }
+    let unsupported_type = |result: Result<_, Box<naga::WithSpan<valid::ValidationError>>>| {
+        matches!(
+            result.unwrap_err().as_inner(),
+            valid::ValidationError::Type {
+                source: valid::TypeError::UnsupportedCooperativeMatrixType { .. },
+                ..
+            }
+        )
+    };
+
+    validate(None, "var a: coop_mat16x8<f32, A>;").expect("no restriction by default");
+    assert!(unsupported_type(validate(
+        Some(&[]),
+        "var a: coop_mat8x8<f32, A>;"
+    )));
+
+    // M=8, N=16, K=16: A is `coop_mat16x8`, B is `coop_mat16x16`, C is `coop_mat16x8`.
+    let rectangular = [valid::CooperativeMatrixConfiguration {
+        m: 8,
+        n: 16,
+        k: 16,
+        ab_scalar: naga::Scalar::F16,
+        c_scalar: naga::Scalar::F32,
+    }];
+    for ty in [
+        "coop_mat16x8<f16, A>",
+        "coop_mat16x16<f16, B>",
+        "coop_mat16x8<f32, C>",
+    ] {
+        validate(Some(&rectangular), &format!("var a: {ty};")).expect(ty);
+    }
+    for ty in [
+        // Wrong shape, wrong role, and wrong component type.
+        "coop_mat8x16<f16, A>",
+        "coop_mat16x16<f16, A>",
+        "coop_mat16x8<f32, A>",
+        "coop_mat16x8<f16, C>",
+    ] {
+        assert!(
+            unsupported_type(validate(Some(&rectangular), &format!("var a: {ty};"))),
+            "{ty}"
+        );
+    }
+
+    fn multiply_add(a: &str, b: &str, c: &str) -> String {
+        format!(
+            "var a: {a};
+             var b: {b};
+             var c: {c};
+             c = coopMultiplyAdd(a, b, c);"
+        )
+    }
+    let unsupported_configuration = |result: Result<_, Box<naga::WithSpan<_>>>| {
+        matches!(
+            result.unwrap_err().as_inner(),
+            valid::ValidationError::EntryPoint {
+                source: valid::EntryPointError::Function(valid::FunctionError::Expression {
+                    source: valid::ExpressionError::UnsupportedCooperativeConfiguration(_),
+                    ..
+                }),
+                ..
+            }
+        )
+    };
+    validate(
+        Some(&rectangular),
+        &multiply_add(
+            "coop_mat16x8<f16, A>",
+            "coop_mat16x16<f16, B>",
+            "coop_mat16x8<f32, C>",
+        ),
+    )
+    .expect("M=8, N=16, K=16");
+
+    // These three have the A, B and C types of M=8, N=16, K=16 between them.
+    let others = [[8, 8, 16], [16, 16, 16], [8, 16, 8]].map(|[m, n, k]| {
+        valid::CooperativeMatrixConfiguration {
+            m,
+            n,
+            k,
+            ..rectangular[0]
+        }
+    });
+    assert!(unsupported_configuration(validate(
+        Some(&others),
+        &multiply_add(
+            "coop_mat16x8<f16, A>",
+            "coop_mat16x16<f16, B>",
+            "coop_mat16x8<f32, C>",
+        ),
+    )));
+
+    // The component type of a load comes from the pointer.
+    let load = |pointee| {
+        format!(
+            "var data: array<{pointee}, 256>;
+             let a = coopLoad<coop_mat16x8<f16, A>>(&data[0]);"
+        )
+    };
+    validate(Some(&rectangular), &load("f16")).expect("f16 load");
+    let err = validate(Some(&rectangular), &load("f32")).unwrap_err();
+    assert!(matches!(
+        err.as_inner(),
+        valid::ValidationError::EntryPoint {
+            source: valid::EntryPointError::Function(valid::FunctionError::Expression {
+                source: valid::ExpressionError::InvalidCooperativeLoadType(
+                    valid::TypeError::UnsupportedCooperativeMatrixType { .. }
+                ),
+                ..
+            }),
+            ..
+        }
+    ));
+
+    // Each type is part of a configuration, but the three types are not one configuration.
+    let square = [naga::Scalar::F16, naga::Scalar::F32].map(|scalar| {
+        valid::CooperativeMatrixConfiguration {
+            m: 8,
+            n: 8,
+            k: 8,
+            ab_scalar: scalar,
+            c_scalar: scalar,
+        }
+    });
+    let square_multiply_add = |ab, c| {
+        multiply_add(
+            &format!("coop_mat8x8<{ab}, A>"),
+            &format!("coop_mat8x8<{ab}, B>"),
+            &format!("coop_mat8x8<{c}, C>"),
+        )
+    };
+    validate(Some(&square), &square_multiply_add("f16", "f16")).expect("f16 configuration");
+    assert!(unsupported_configuration(validate(
+        Some(&square),
+        &square_multiply_add("f16", "f32"),
+    )));
 }

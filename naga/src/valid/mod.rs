@@ -26,7 +26,9 @@ use crate::{
 // merge the corresponding matches over expressions and statements.
 
 use crate::span::{AddSpan as _, WithSpan};
-pub use analyzer::{ExpressionInfo, FunctionInfo, GlobalUse, Uniformity, UniformityRequirements};
+pub use analyzer::{
+    ExpressionInfo, FunctionInfo, GlobalUse, InlinedSizeError, Uniformity, UniformityRequirements,
+};
 pub use compose::ComposeError;
 pub use expression::{check_literal_value, LiteralError};
 pub use expression::{ConstExpressionError, ExpressionError};
@@ -39,6 +41,15 @@ use self::handles::InvalidHandleError;
 
 /// Maximum size of a type, in bytes.
 pub const MAX_TYPE_SIZE: u32 = i32::MAX as u32;
+
+/// Maximum number of statements and expressions an entry point may contain if
+/// every call it makes, directly or indirectly, were inlined.
+///
+/// Nested calls can grow the inlined size of a function exponentially in its
+/// source size. Many shader compilers inline all calls, so such a shader could
+/// stall them or exhaust their memory. The [`Validator`] does not enforce this
+/// limit. Use [`FunctionInfo::check_inlined_size`] on each entry point.
+pub const MAX_INLINED_FUNCTION_SIZE: u64 = 128 * 1024 * 1024;
 
 bitflags::bitflags! {
     /// Validation flags.
@@ -234,6 +245,21 @@ bitflags::bitflags! {
     }
 }
 
+/// A cooperative matrix configuration that a target supports for `C = A * B + C`.
+///
+/// `A` has `m` rows and `k` columns, `B` has `k` rows and `n` columns, and `C`
+/// has `m` rows and `n` columns.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CooperativeMatrixConfiguration {
+    pub m: u32,
+    pub n: u32,
+    pub k: u32,
+    /// Component type of `A` and `B`.
+    pub ab_scalar: crate::Scalar,
+    /// Component type of `C`.
+    pub c_scalar: crate::Scalar,
+}
+
 impl Capabilities {
     /// Returns the extension corresponding to this capability, if there is one.
     ///
@@ -248,6 +274,7 @@ impl Capabilities {
             Self::SHADER_FLOAT16 => Some(Ext::F16),
             Self::FLOAT64 => Some(Ext::WgpuF64),
             Self::SHADER_INT16 => Some(Ext::WgpuInt16),
+            Self::SHADER_INT64 => Some(Ext::WgpuInt64),
             Self::CLIP_DISTANCES => Some(Ext::ClipDistances),
             Self::MESH_SHADER => Some(Ext::WgpuMeshShader),
             Self::RAY_QUERY => Some(Ext::WgpuRayQuery),
@@ -431,6 +458,11 @@ pub struct Validator {
     /// The type of the ray payload, this must always be the same type in a particular
     /// entrypoint
     trace_rays_payload_type: Option<Handle<crate::Type>>,
+
+    /// Configurations that cooperative matrices are allowed to use.
+    ///
+    /// `None` allows every configuration.
+    cooperative_matrix_configurations: Option<Vec<CooperativeMatrixConfiguration>>,
 }
 
 #[derive(Debug)]
@@ -650,7 +682,21 @@ impl Validator {
             needs_visit: HandleSet::new(),
             trace_rays_vertex_return: TraceRayVertexReturnState::NoTraceRays,
             trace_rays_payload_type: None,
+            cooperative_matrix_configurations: None,
         }
+    }
+
+    /// Restrict cooperative matrices to `configurations`.
+    ///
+    /// Each cooperative matrix type must be the `A`, `B` or `C` matrix of one
+    /// configuration, and the operands of each `coopMultiplyAdd` must all be
+    /// from one configuration. Without this call, every configuration is valid.
+    pub fn cooperative_matrix_configurations(
+        &mut self,
+        configurations: impl IntoIterator<Item = CooperativeMatrixConfiguration>,
+    ) -> &mut Self {
+        self.cooperative_matrix_configurations = Some(configurations.into_iter().collect());
+        self
     }
 
     // TODO(https://github.com/gfx-rs/wgpu/issues/8207): Consider removing this

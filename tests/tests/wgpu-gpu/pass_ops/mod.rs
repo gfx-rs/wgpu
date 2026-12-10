@@ -1,6 +1,6 @@
 use wgpu_test::{
-    apply, fail, gpu_test, image::ReadbackBuffers, GpuTestConfiguration, GpuTestInitializer,
-    TestParameters, TestingContext,
+    apply, fail, gpu_test, image::ReadbackBuffers, FailureCase, GpuTestConfiguration,
+    GpuTestInitializer, TestParameters, TestingContext,
 };
 
 pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
@@ -14,7 +14,14 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
 
 #[apply(gpu_test!)]
 static DONT_CARE: GpuTestConfiguration = GpuTestConfiguration::new()
-    .parameters(TestParameters::default())
+    .parameters(
+        TestParameters::default()
+            // Exposed by https://github.com/gfx-rs/wgpu/pull/11225
+            .expect_fail(
+                FailureCase::backend(wgpu::Backends::DX12)
+                    .validation_error("RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED"),
+            ),
+    )
     .run_async(dont_care);
 
 async fn dont_care(ctx: TestingContext) {

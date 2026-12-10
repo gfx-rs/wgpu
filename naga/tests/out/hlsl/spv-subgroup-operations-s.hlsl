@@ -9,29 +9,29 @@ struct ComputeInput_main {
 
 void function()
 {
-    uint _e5 = global_2;
-    uint _e6 = global_3;
-    const uint4 _e9 = WaveActiveBallot(((_e6 & 1u) == 1u));
-    const uint4 _e10 = WaveActiveBallot(true);
-    const bool _e12 = WaveActiveAllTrue((_e6 != 0u));
-    const bool _e14 = WaveActiveAnyTrue((_e6 == 0u));
-    const uint _e15 = WaveActiveSum(_e6);
-    const uint _e16 = WaveActiveProduct(_e6);
-    const uint _e17 = WaveActiveMin(_e6);
-    const uint _e18 = WaveActiveMax(_e6);
-    const uint _e19 = WaveActiveBitAnd(_e6);
-    const uint _e20 = WaveActiveBitOr(_e6);
-    const uint _e21 = WaveActiveBitXor(_e6);
-    const uint _e22 = WavePrefixSum(_e6);
-    const uint _e23 = WavePrefixProduct(_e6);
-    const uint _e24 = _e6 + WavePrefixSum(_e6);
-    const uint _e25 = _e6 * WavePrefixProduct(_e6);
-    const uint _e26 = WaveReadLaneFirst(_e6);
-    const uint _e27 = WaveReadLaneAt(_e6, 4u);
-    const uint _e30 = WaveReadLaneAt(_e6, ((_e5 - 1u) - _e6));
-    const uint _e31 = WaveReadLaneAt(_e6, WaveGetLaneIndex() + 1u);
-    const uint _e32 = WaveReadLaneAt(_e6, WaveGetLaneIndex() - 1u);
-    const uint _e34 = WaveReadLaneAt(_e6, WaveGetLaneIndex() ^ (_e5 - 1u));
+    uint _e6 = global_2;
+    uint _e7 = global_3;
+    const uint4 _e10 = WaveActiveBallot(((_e7 & 1u) == 1u));
+    const uint4 _e11 = WaveActiveBallot(true);
+    const bool _e13 = WaveActiveAllTrue((_e7 != 0u));
+    const bool _e15 = WaveActiveAnyTrue((_e7 == 0u));
+    const uint _e16 = WaveActiveSum(_e7);
+    const uint _e17 = WaveActiveProduct(_e7);
+    const uint _e18 = WaveActiveMin(_e7);
+    const uint _e19 = WaveActiveMax(_e7);
+    const uint _e20 = WaveActiveBitAnd(_e7);
+    const uint _e21 = WaveActiveBitOr(_e7);
+    const uint _e22 = WaveActiveBitXor(_e7);
+    const uint _e23 = WavePrefixSum(_e7);
+    const uint _e24 = WavePrefixProduct(_e7);
+    const uint _e25 = _e7 + WavePrefixSum(_e7);
+    const uint _e26 = _e7 * WavePrefixProduct(_e7);
+    const uint _e27 = WaveReadLaneFirst(_e7);
+    const uint _e28 = WaveReadLaneAt(_e7, 4u);
+    const uint _e31 = WaveReadLaneAt(_e7, ((_e6 - 1u) - _e7));
+    const uint _e32 = WaveReadLaneAt(_e7, WaveGetLaneIndex() + 1u);
+    const uint _e33 = WaveReadLaneAt(_e7, WaveGetLaneIndex() - 1u);
+    const uint _e35 = WaveReadLaneAt(_e7, WaveGetLaneIndex() ^ (_e6 - 1u));
     return;
 }
 

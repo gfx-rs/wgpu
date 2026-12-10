@@ -286,6 +286,7 @@ impl<A: hal::Api> Example<A> {
                     features,
                     &wgpu_types::Limits::default(),
                     &wgpu_types::MemoryHints::Performance,
+                    0,
                 )
                 .unwrap()
         };
