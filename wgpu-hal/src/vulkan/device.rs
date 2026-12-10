@@ -3308,6 +3308,28 @@ impl super::DeviceShared {
     ) -> Result<bool, crate::DeviceError> {
         profiling::scope!("Device::wait");
         match *fence {
+            super::Fence::TimelineSemaphore(_)
+                if (1..u64::MAX).contains(&timeout_ns)
+                    && self
+                        .workarounds
+                        .contains(super::Workarounds::POLL_TIMED_SEMAPHORE_WAITS) =>
+            {
+                let start = std::time::Instant::now();
+                let timeout = Duration::from_nanos(timeout_ns);
+                loop {
+                    if fence
+                        .get_latest(&self.raw, self.extension_fns.timeline_semaphore.as_ref())?
+                        >= wait_value
+                    {
+                        return Ok(true);
+                    }
+                    let elapsed = start.elapsed();
+                    if elapsed >= timeout {
+                        return Ok(false);
+                    }
+                    std::thread::sleep((timeout - elapsed).min(Duration::from_micros(100)));
+                }
+            }
             super::Fence::TimelineSemaphore(raw) => {
                 let semaphores = [raw];
                 let values = [wait_value];
