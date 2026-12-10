@@ -86,6 +86,7 @@ pub struct Writer<W> {
     namer: proc::Namer,
     named_expressions: crate::NamedExpressions,
     required_polyfills: crate::FastIndexSet<InversePolyfill>,
+    inline_override_costs: crate::FastHashMap<Handle<crate::Override>, usize>,
 }
 
 impl<W: Write> Writer<W> {
@@ -97,6 +98,7 @@ impl<W: Write> Writer<W> {
             namer: proc::Namer::default(),
             named_expressions: crate::NamedExpressions::default(),
             required_polyfills: crate::FastIndexSet::default(),
+            inline_override_costs: crate::FastHashMap::default(),
         }
     }
 
@@ -113,6 +115,7 @@ impl<W: Write> Writer<W> {
         );
         self.named_expressions.clear();
         self.required_polyfills.clear();
+        self.inline_override_costs.clear();
     }
 
     /// Determine if `ty` is the Naga IR presentation of a WGSL builtin type.
@@ -143,6 +146,41 @@ impl<W: Write> Writer<W> {
     pub fn write(&mut self, module: &Module, info: &valid::ModuleInfo) -> BackendResult {
         self.reset(module);
 
+        // Render anonymous internal overrides (e.g. derived array lengths)
+        // inline at their use sites instead of emitting public `override` declarations.
+        let mut override_remaining = Self::global_expr_budget(module);
+        for (handle, override_) in module.overrides.iter() {
+            if override_.name.is_none() && override_.id.is_none() {
+                if let Some(init) = override_.init {
+                    let before = override_remaining;
+                    let mut expr_writer = Writer {
+                        out: String::new(),
+                        flags: self.flags,
+                        names: core::mem::take(&mut self.names),
+                        namer: proc::Namer::default(),
+                        named_expressions: crate::FastIndexMap::default(),
+                        required_polyfills: core::mem::take(&mut self.required_polyfills),
+                        inline_override_costs: core::mem::take(&mut self.inline_override_costs),
+                    };
+                    let res = expr_writer.write_global_expression_bounded(
+                        module,
+                        info,
+                        init,
+                        &mut override_remaining,
+                        Self::MAX_GLOBAL_EXPR_DEPTH,
+                    );
+                    self.names = expr_writer.names;
+                    self.required_polyfills = expr_writer.required_polyfills;
+                    self.inline_override_costs = expr_writer.inline_override_costs;
+                    res?;
+                    let cost = before - override_remaining;
+                    self.inline_override_costs.insert(handle, cost);
+                    self.names
+                        .insert(NameKey::Override(handle), expr_writer.out);
+                }
+            }
+        }
+
         // Write all `enable` declarations
         self.write_enable_declarations(module)?;
 
@@ -165,17 +203,21 @@ impl<W: Write> Writer<W> {
             .filter(|&(_, c)| c.name.is_some())
             .peekable();
         while let Some((handle, _)) = constants.next() {
-            self.write_global_constant(module, handle)?;
+            self.write_global_constant(module, info, handle)?;
             // Add extra newline for readability on last iteration
             if constants.peek().is_none() {
                 writeln!(self.out)?;
             }
         }
 
-        // Write all overrides
-        let mut overrides = module.overrides.iter().peekable();
+        // Write all overrides (excluding anonymous internal overrides rendered inline)
+        let mut overrides = module
+            .overrides
+            .iter()
+            .filter(|&(_, o)| !(o.name.is_none() && o.id.is_none() && o.init.is_some()))
+            .peekable();
         while let Some((handle, _)) = overrides.next() {
-            self.write_override(module, handle)?;
+            self.write_override(module, info, handle)?;
             // Add extra newline for readability on last iteration
             if overrides.peek().is_none() {
                 writeln!(self.out)?;
@@ -184,7 +226,7 @@ impl<W: Write> Writer<W> {
 
         // Write all globals
         for (ty, global) in module.global_variables.iter() {
-            self.write_global(module, global, ty)?;
+            self.write_global(module, info, global, ty)?;
         }
 
         if !module.global_variables.is_empty() {
@@ -1562,15 +1604,371 @@ impl<W: Write> Writer<W> {
         })
     }
 
+    const MAX_GLOBAL_EXPR_DEPTH: usize = 128;
+
+    fn global_expr_budget(module: &Module) -> usize {
+        const MIN_GLOBAL_EXPR_NODES: usize = 4096;
+        module
+            .global_expressions
+            .len()
+            .saturating_mul(4)
+            .max(MIN_GLOBAL_EXPR_NODES)
+    }
+
+    fn write_global_expression(
+        &mut self,
+        module: &Module,
+        info: &valid::ModuleInfo,
+        expr: Handle<crate::Expression>,
+    ) -> BackendResult {
+        let mut remaining_nodes = Self::global_expr_budget(module);
+        self.write_global_expression_bounded(
+            module,
+            info,
+            expr,
+            &mut remaining_nodes,
+            Self::MAX_GLOBAL_EXPR_DEPTH,
+        )
+    }
+
+    fn write_global_expression_bounded(
+        &mut self,
+        module: &Module,
+        info: &valid::ModuleInfo,
+        expr: Handle<crate::Expression>,
+        remaining_nodes: &mut usize,
+        remaining_depth: usize,
+    ) -> BackendResult {
+        use crate::Expression;
+
+        let Some(next_depth) = remaining_depth.checked_sub(1) else {
+            return Err(Error::Unimplemented(
+                "global expression recursion limit exceeded".into(),
+            ));
+        };
+        if *remaining_nodes == 0 {
+            return Err(Error::Unimplemented(
+                "global expression expansion limit exceeded".into(),
+            ));
+        }
+        *remaining_nodes -= 1;
+
+        let expressions = &module.global_expressions;
+        match expressions[expr] {
+            Expression::Constant(handle) => {
+                let constant = &module.constants[handle];
+                if constant.name.is_some() {
+                    write!(self.out, "{}", self.names[&NameKey::Constant(handle)])?;
+                } else {
+                    self.write_global_expression_bounded(
+                        module,
+                        info,
+                        constant.init,
+                        remaining_nodes,
+                        next_depth,
+                    )?;
+                }
+                Ok(())
+            }
+            Expression::Override(handle) => {
+                if let Some(&cost) = self.inline_override_costs.get(&handle) {
+                    let extra = cost.saturating_sub(1);
+                    let Some(next) = remaining_nodes.checked_sub(extra) else {
+                        return Err(Error::Unimplemented(
+                            "global expression expansion limit exceeded".into(),
+                        ));
+                    };
+                    *remaining_nodes = next;
+                }
+                write!(self.out, "{}", self.names[&NameKey::Override(handle)])?;
+                Ok(())
+            }
+            Expression::Literal(_)
+            | Expression::ZeroValue(_)
+            | Expression::Compose { .. }
+            | Expression::Splat { .. } => {
+                self.write_possibly_const_expression(module, expr, expressions, |writer, e| {
+                    writer.write_global_expression_bounded(
+                        module,
+                        info,
+                        e,
+                        remaining_nodes,
+                        next_depth,
+                    )
+                })
+            }
+            Expression::Unary { op, expr } => {
+                let unary = match op {
+                    crate::UnaryOperator::Negate => "-",
+                    crate::UnaryOperator::LogicalNot => "!",
+                    crate::UnaryOperator::BitwiseNot => "~",
+                };
+                write!(self.out, "{unary}(")?;
+                self.write_global_expression_bounded(
+                    module,
+                    info,
+                    expr,
+                    remaining_nodes,
+                    next_depth,
+                )?;
+                write!(self.out, ")")?;
+                Ok(())
+            }
+            Expression::Binary { op, left, right } => {
+                write!(self.out, "(")?;
+                self.write_global_expression_bounded(
+                    module,
+                    info,
+                    left,
+                    remaining_nodes,
+                    next_depth,
+                )?;
+                write!(self.out, " {} ", back::binary_operation_str(op))?;
+                self.write_global_expression_bounded(
+                    module,
+                    info,
+                    right,
+                    remaining_nodes,
+                    next_depth,
+                )?;
+                write!(self.out, ")")?;
+                Ok(())
+            }
+            Expression::Select {
+                condition,
+                accept,
+                reject,
+            } => {
+                write!(self.out, "select(")?;
+                self.write_global_expression_bounded(
+                    module,
+                    info,
+                    reject,
+                    remaining_nodes,
+                    next_depth,
+                )?;
+                write!(self.out, ", ")?;
+                self.write_global_expression_bounded(
+                    module,
+                    info,
+                    accept,
+                    remaining_nodes,
+                    next_depth,
+                )?;
+                write!(self.out, ", ")?;
+                self.write_global_expression_bounded(
+                    module,
+                    info,
+                    condition,
+                    remaining_nodes,
+                    next_depth,
+                )?;
+                write!(self.out, ")")?;
+                Ok(())
+            }
+            Expression::As { expr, target } => {
+                let inner = info[expr].inner_with(&module.types);
+                let scalar_str = target.to_wgsl_if_implemented()?;
+                match *inner {
+                    TypeInner::Matrix { columns, rows, .. } => write!(
+                        self.out,
+                        "mat{}x{}<{}>",
+                        common::vector_size_str(columns),
+                        common::vector_size_str(rows),
+                        scalar_str
+                    )?,
+                    TypeInner::Vector { size, .. } => write!(
+                        self.out,
+                        "vec{}<{}>",
+                        common::vector_size_str(size),
+                        scalar_str
+                    )?,
+                    TypeInner::Scalar(_) => write!(self.out, "{scalar_str}")?,
+                    _ => {
+                        return Err(Error::Unimplemented(format!(
+                            "write_global_expression expression::as {inner:?}"
+                        )));
+                    }
+                }
+                write!(self.out, "(")?;
+                self.write_global_expression_bounded(
+                    module,
+                    info,
+                    expr,
+                    remaining_nodes,
+                    next_depth,
+                )?;
+                write!(self.out, ")")?;
+                Ok(())
+            }
+            Expression::Bitcast { expr, ty } => {
+                write!(self.out, "bitcast<")?;
+                self.write_type(module, ty)?;
+                write!(self.out, ">(")?;
+                self.write_global_expression_bounded(
+                    module,
+                    info,
+                    expr,
+                    remaining_nodes,
+                    next_depth,
+                )?;
+                write!(self.out, ")")?;
+                Ok(())
+            }
+            Expression::Swizzle {
+                size,
+                vector,
+                pattern,
+            } => {
+                let needs_parens = matches!(expressions[vector], Expression::Unary { .. });
+                if needs_parens {
+                    write!(self.out, "(")?;
+                }
+                self.write_global_expression_bounded(
+                    module,
+                    info,
+                    vector,
+                    remaining_nodes,
+                    next_depth,
+                )?;
+                if needs_parens {
+                    write!(self.out, ")")?;
+                }
+                write!(self.out, ".")?;
+                for &sc in pattern[..size as usize].iter() {
+                    self.out.write_char(back::COMPONENTS[sc as usize])?;
+                }
+                Ok(())
+            }
+            Expression::Access { base, index } => {
+                let needs_parens = matches!(expressions[base], Expression::Unary { .. });
+                if needs_parens {
+                    write!(self.out, "(")?;
+                }
+                self.write_global_expression_bounded(
+                    module,
+                    info,
+                    base,
+                    remaining_nodes,
+                    next_depth,
+                )?;
+                if needs_parens {
+                    write!(self.out, ")")?;
+                }
+                write!(self.out, "[")?;
+                self.write_global_expression_bounded(
+                    module,
+                    info,
+                    index,
+                    remaining_nodes,
+                    next_depth,
+                )?;
+                write!(self.out, "]")?;
+                Ok(())
+            }
+            Expression::AccessIndex { base, index } => {
+                let base_ty_res = &info[base];
+                let resolved = base_ty_res.inner_with(&module.types);
+                let needs_parens = matches!(expressions[base], Expression::Unary { .. });
+                if needs_parens {
+                    write!(self.out, "(")?;
+                }
+                self.write_global_expression_bounded(
+                    module,
+                    info,
+                    base,
+                    remaining_nodes,
+                    next_depth,
+                )?;
+                if needs_parens {
+                    write!(self.out, ")")?;
+                }
+                match *resolved {
+                    TypeInner::Vector { .. } => {
+                        write!(self.out, ".{}", back::COMPONENTS[index as usize])?
+                    }
+                    TypeInner::Matrix { .. }
+                    | TypeInner::Array { .. }
+                    | TypeInner::BindingArray { .. }
+                    | TypeInner::ValuePointer { .. } => write!(self.out, "[{index}]")?,
+                    TypeInner::Struct { .. } => {
+                        let ty = base_ty_res
+                            .handle()
+                            .ok_or_else(|| Error::Custom(format!("Cannot index {resolved:?}")))?;
+                        write!(
+                            self.out,
+                            ".{}",
+                            self.names[&NameKey::StructMember(ty, index)]
+                        )?
+                    }
+                    ref other => return Err(Error::Custom(format!("Cannot index {other:?}"))),
+                }
+                Ok(())
+            }
+            Expression::Relational { fun, argument } => {
+                use crate::RelationalFunction as Rf;
+                let fun_name = match fun {
+                    Rf::All => "all",
+                    Rf::Any => "any",
+                    _ => return Err(Error::UnsupportedRelationalFunction(fun)),
+                };
+                write!(self.out, "{fun_name}(")?;
+                self.write_global_expression_bounded(
+                    module,
+                    info,
+                    argument,
+                    remaining_nodes,
+                    next_depth,
+                )?;
+                write!(self.out, ")")?;
+                Ok(())
+            }
+            Expression::Math {
+                fun,
+                arg,
+                arg1,
+                arg2,
+                arg3,
+            } => {
+                let Some(fun_name) = fun.try_to_wgsl() else {
+                    return Err(Error::unsupported("math function", fun));
+                };
+                write!(self.out, "{fun_name}(")?;
+                self.write_global_expression_bounded(
+                    module,
+                    info,
+                    arg,
+                    remaining_nodes,
+                    next_depth,
+                )?;
+                for extra in IntoIterator::into_iter([arg1, arg2, arg3]).flatten() {
+                    write!(self.out, ", ")?;
+                    self.write_global_expression_bounded(
+                        module,
+                        info,
+                        extra,
+                        remaining_nodes,
+                        next_depth,
+                    )?;
+                }
+                write!(self.out, ")")?;
+                Ok(())
+            }
+            ref other => Err(Error::Unimplemented(format!(
+                "write_global_expression {other:?}"
+            ))),
+        }
+    }
+
     fn write_possibly_const_expression<E>(
         &mut self,
         module: &Module,
         expr: Handle<crate::Expression>,
         expressions: &crate::Arena<crate::Expression>,
-        write_expression: E,
+        mut write_expression: E,
     ) -> BackendResult
     where
-        E: Fn(&mut Self, Handle<crate::Expression>) -> BackendResult,
+        E: FnMut(&mut Self, Handle<crate::Expression>) -> BackendResult,
     {
         use crate::Expression;
 
@@ -1643,7 +2041,11 @@ impl<W: Write> Writer<W> {
             Expression::Override(handle) => {
                 write!(self.out, "{}", self.names[&NameKey::Override(handle)])?;
             }
-            _ => unreachable!(),
+            ref other => {
+                return Err(Error::Unimplemented(format!(
+                    "write_const_expression {other:?}"
+                )));
+            }
         }
 
         Ok(())
@@ -2169,6 +2571,7 @@ impl<W: Write> Writer<W> {
     fn write_global(
         &mut self,
         module: &Module,
+        info: &valid::ModuleInfo,
         global: &crate::GlobalVariable,
         handle: Handle<crate::GlobalVariable>,
     ) -> BackendResult {
@@ -2215,7 +2618,7 @@ impl<W: Write> Writer<W> {
         // Write initializer
         if let Some(init) = global.init {
             write!(self.out, " = ")?;
-            self.write_const_expression(module, init, &module.global_expressions)?;
+            self.write_global_expression(module, info, init)?;
         }
 
         // End with semicolon
@@ -2231,6 +2634,7 @@ impl<W: Write> Writer<W> {
     fn write_global_constant(
         &mut self,
         module: &Module,
+        info: &valid::ModuleInfo,
         handle: Handle<crate::Constant>,
     ) -> BackendResult {
         let name = &self.names[&NameKey::Constant(handle)];
@@ -2239,7 +2643,7 @@ impl<W: Write> Writer<W> {
         self.write_type(module, module.constants[handle].ty)?;
         write!(self.out, " = ")?;
         let init = module.constants[handle].init;
-        self.write_const_expression(module, init, &module.global_expressions)?;
+        self.write_global_expression(module, info, init)?;
         writeln!(self.out, ";")?;
 
         Ok(())
@@ -2252,6 +2656,7 @@ impl<W: Write> Writer<W> {
     fn write_override(
         &mut self,
         module: &Module,
+        info: &valid::ModuleInfo,
         handle: Handle<crate::Override>,
     ) -> BackendResult {
         let override_ = &module.overrides[handle];
@@ -2269,7 +2674,7 @@ impl<W: Write> Writer<W> {
         // Write initializer if present
         if let Some(init) = override_.init {
             write!(self.out, " = ")?;
-            self.write_const_expression(module, init, &module.global_expressions)?;
+            self.write_global_expression(module, info, init)?;
         }
 
         writeln!(self.out, ";")?;

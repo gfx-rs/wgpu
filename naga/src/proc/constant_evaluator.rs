@@ -745,7 +745,7 @@ pub enum ExpressionKind {
     Runtime,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct ExpressionKindTracker {
     inner: HandleVec<Expression, ExpressionKind>,
 }
@@ -781,15 +781,18 @@ impl ExpressionKindTracker {
         self.inner[value]
     }
 
+    pub fn update(&mut self, arena: &Arena<Expression>) {
+        for handle in arena.range_from(self.inner.len()) {
+            let kind = self.type_of_with_expr(&arena[handle]);
+            self.inner.insert(handle, kind);
+        }
+    }
+
     pub fn from_arena(arena: &Arena<Expression>) -> Self {
         let mut tracker = Self {
             inner: HandleVec::with_capacity(arena.len()),
         };
-        for (handle, expr) in arena.iter() {
-            tracker
-                .inner
-                .insert(handle, tracker.type_of_with_expr(expr));
-        }
+        tracker.update(arena);
         tracker
     }
 
@@ -1456,19 +1459,19 @@ impl<'a> ConstantEvaluator<'a> {
                         .zip(flattened.iter_mut())
                         .map(|(component, elt)| *elt = component)
                         .count();
-                let flattened = &flattened[..len];
 
-                let swizzled_components = pattern[..size as usize]
-                    .iter()
-                    .map(|&sc| {
-                        let sc = sc as usize;
-                        if let Some(elt) = flattened.get(sc) {
-                            Ok(*elt)
-                        } else {
-                            Err(ConstantEvaluatorError::SwizzleOutOfBounds)
-                        }
-                    })
-                    .collect::<Result<Vec<Handle<Expression>>, _>>()?;
+                let mut swizzled_components = Vec::with_capacity(size as usize);
+                for &sc in &pattern[..size as usize] {
+                    let sc = sc as usize;
+                    let Some(&elt) = flattened[..len].get(sc) else {
+                        return Err(ConstantEvaluatorError::SwizzleOutOfBounds);
+                    };
+                    let mut elt = elt;
+                    while matches!(self.expressions[elt], Expression::Constant(_)) {
+                        elt = self.check_and_get(elt)?;
+                    }
+                    swizzled_components.push(elt);
+                }
                 let expr = Expression::Compose {
                     ty: dst_ty,
                     components: swizzled_components,
@@ -2339,9 +2342,14 @@ impl<'a> ConstantEvaluator<'a> {
                     .components()
                     .ok_or(ConstantEvaluatorError::InvalidAccessBase)?;
 
-                crate::proc::flatten_compose(ty, components, self.expressions, self.types)
-                    .nth(index)
-                    .ok_or(ConstantEvaluatorError::InvalidAccessIndex)
+                let mut result =
+                    crate::proc::flatten_compose(ty, components, self.expressions, self.types)
+                        .nth(index)
+                        .ok_or(ConstantEvaluatorError::InvalidAccessIndex)?;
+                while matches!(self.expressions[result], Expression::Constant(_)) {
+                    result = self.check_and_get(result)?;
+                }
+                Ok(result)
             }
             _ => Err(ConstantEvaluatorError::InvalidAccessBase),
         }
@@ -2358,6 +2366,10 @@ impl<'a> ConstantEvaluator<'a> {
         mut expr: Handle<Expression>,
         span: Span,
     ) -> Result<Handle<Expression>, ConstantEvaluatorError> {
+        while matches!(self.expressions[expr], Expression::Constant(_)) {
+            expr = self.check_and_get(expr)?;
+        }
+
         // If expr is a Compose expression, eliminate ZeroValue and Splat expressions for
         // each of its components.
         if let Expression::Compose { ty, ref components } = self.expressions[expr] {
@@ -2388,9 +2400,12 @@ impl<'a> ConstantEvaluator<'a> {
     /// [`Compose`]: Expression::Compose
     fn eval_zero_value(
         &mut self,
-        expr: Handle<Expression>,
+        mut expr: Handle<Expression>,
         span: Span,
     ) -> Result<Handle<Expression>, ConstantEvaluatorError> {
+        while matches!(self.expressions[expr], Expression::Constant(_)) {
+            expr = self.check_and_get(expr)?;
+        }
         match self.expressions[expr] {
             Expression::ZeroValue(ty) => self.eval_zero_value_impl(ty, span),
             _ => Ok(expr),
@@ -2937,6 +2952,24 @@ impl<'a> ConstantEvaluator<'a> {
                                 .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
                             _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
                         }),
+                        (Literal::I16(a), Literal::U64(b)) => Literal::I16(match op {
+                            BinaryOperator::ShiftLeft => {
+                                let shift = u32::try_from(b)
+                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
+                                if (if a.is_negative() { !a } else { a }).leading_zeros() <= shift {
+                                    return Err(ConstantEvaluatorError::Overflow("<<".to_string()));
+                                }
+                                a.checked_shl(shift)
+                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
+                            }
+                            BinaryOperator::ShiftRight => {
+                                let shift = u32::try_from(b)
+                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
+                                a.checked_shr(shift)
+                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
+                            }
+                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                        }),
                         (Literal::U16(a), Literal::U16(b)) => Literal::U16(match op {
                             BinaryOperator::Add => a.wrapping_add(b),
                             BinaryOperator::Subtract => a.wrapping_sub(b),
@@ -2962,6 +2995,24 @@ impl<'a> ConstantEvaluator<'a> {
                             BinaryOperator::ShiftRight => a
                                 .checked_shr(b)
                                 .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
+                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                        }),
+                        (Literal::U16(a), Literal::U64(b)) => Literal::U16(match op {
+                            BinaryOperator::ShiftLeft => {
+                                let shift = u32::try_from(b)
+                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
+                                a.checked_mul(
+                                    1u16.checked_shl(shift)
+                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
+                                )
+                                .ok_or(ConstantEvaluatorError::Overflow("<<".to_string()))?
+                            }
+                            BinaryOperator::ShiftRight => {
+                                let shift = u32::try_from(b)
+                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
+                                a.checked_shr(shift)
+                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
+                            }
                             _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
                         }),
                         (Literal::I32(a), Literal::I32(b)) => Literal::I32(match op {
@@ -3000,6 +3051,24 @@ impl<'a> ConstantEvaluator<'a> {
                                 .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
                             _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
                         }),
+                        (Literal::I32(a), Literal::U64(b)) => Literal::I32(match op {
+                            BinaryOperator::ShiftLeft => {
+                                let shift = u32::try_from(b)
+                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
+                                if (if a.is_negative() { !a } else { a }).leading_zeros() <= shift {
+                                    return Err(ConstantEvaluatorError::Overflow("<<".to_string()));
+                                }
+                                a.checked_shl(shift)
+                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
+                            }
+                            BinaryOperator::ShiftRight => {
+                                let shift = u32::try_from(b)
+                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
+                                a.checked_shr(shift)
+                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
+                            }
+                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                        }),
                         (Literal::U32(a), Literal::U32(b)) => Literal::U32(match op {
                             BinaryOperator::Add => a.wrapping_add(b),
                             BinaryOperator::Subtract => a.wrapping_sub(b),
@@ -3022,6 +3091,120 @@ impl<'a> ConstantEvaluator<'a> {
                             BinaryOperator::ShiftRight => a
                                 .checked_shr(b)
                                 .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
+                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                        }),
+                        (Literal::U32(a), Literal::U64(b)) => Literal::U32(match op {
+                            BinaryOperator::ShiftLeft => {
+                                let shift = u32::try_from(b)
+                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
+                                a.checked_mul(
+                                    1u32.checked_shl(shift)
+                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
+                                )
+                                .ok_or(ConstantEvaluatorError::Overflow("<<".to_string()))?
+                            }
+                            BinaryOperator::ShiftRight => {
+                                let shift = u32::try_from(b)
+                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
+                                a.checked_shr(shift)
+                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
+                            }
+                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                        }),
+                        (Literal::I64(a), Literal::I64(b)) => Literal::I64(match op {
+                            BinaryOperator::Add => a.wrapping_add(b),
+                            BinaryOperator::Subtract => a.wrapping_sub(b),
+                            BinaryOperator::Multiply => a.wrapping_mul(b),
+                            BinaryOperator::Divide => a.checked_div(b).ok_or_else(|| {
+                                if b == 0 {
+                                    ConstantEvaluatorError::DivisionByZero
+                                } else {
+                                    ConstantEvaluatorError::Overflow("division".into())
+                                }
+                            })?,
+                            BinaryOperator::Modulo => a.checked_rem(b).ok_or_else(|| {
+                                if b == 0 {
+                                    ConstantEvaluatorError::RemainderByZero
+                                } else {
+                                    ConstantEvaluatorError::Overflow("remainder".into())
+                                }
+                            })?,
+                            BinaryOperator::And => a & b,
+                            BinaryOperator::ExclusiveOr => a ^ b,
+                            BinaryOperator::InclusiveOr => a | b,
+                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                        }),
+                        (Literal::I64(a), Literal::U32(b)) => Literal::I64(match op {
+                            BinaryOperator::ShiftLeft => {
+                                if (if a.is_negative() { !a } else { a }).leading_zeros() <= b {
+                                    return Err(ConstantEvaluatorError::Overflow("<<".to_string()));
+                                }
+                                a.checked_shl(b)
+                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
+                            }
+                            BinaryOperator::ShiftRight => a
+                                .checked_shr(b)
+                                .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
+                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                        }),
+                        (Literal::U64(a), Literal::U64(b)) => Literal::U64(match op {
+                            BinaryOperator::Add => a.wrapping_add(b),
+                            BinaryOperator::Subtract => a.wrapping_sub(b),
+                            BinaryOperator::Multiply => a.wrapping_mul(b),
+                            BinaryOperator::Divide => a
+                                .checked_div(b)
+                                .ok_or(ConstantEvaluatorError::DivisionByZero)?,
+                            BinaryOperator::Modulo => a
+                                .checked_rem(b)
+                                .ok_or(ConstantEvaluatorError::RemainderByZero)?,
+                            BinaryOperator::And => a & b,
+                            BinaryOperator::ExclusiveOr => a ^ b,
+                            BinaryOperator::InclusiveOr => a | b,
+                            BinaryOperator::ShiftLeft => {
+                                let shift = u32::try_from(b)
+                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
+                                a.checked_mul(
+                                    1u64.checked_shl(shift)
+                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
+                                )
+                                .ok_or(ConstantEvaluatorError::Overflow("<<".to_string()))?
+                            }
+                            BinaryOperator::ShiftRight => {
+                                let shift = u32::try_from(b)
+                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
+                                a.checked_shr(shift)
+                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
+                            }
+                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                        }),
+                        (Literal::U64(a), Literal::U32(b)) => Literal::U64(match op {
+                            BinaryOperator::ShiftLeft => a
+                                .checked_mul(
+                                    1u64.checked_shl(b)
+                                        .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
+                                )
+                                .ok_or(ConstantEvaluatorError::Overflow("<<".to_string()))?,
+                            BinaryOperator::ShiftRight => a
+                                .checked_shr(b)
+                                .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?,
+                            _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                        }),
+                        (Literal::I64(a), Literal::U64(b)) => Literal::I64(match op {
+                            BinaryOperator::ShiftLeft => {
+                                let shift = u32::try_from(b)
+                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
+                                if (if a.is_negative() { !a } else { a }).leading_zeros() <= shift {
+                                    return Err(ConstantEvaluatorError::Overflow("<<".to_string()));
+                                }
+                                a.checked_shl(shift)
+                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
+                            }
+                            BinaryOperator::ShiftRight => {
+                                let shift = u32::try_from(b)
+                                    .map_err(|_| ConstantEvaluatorError::ShiftedMoreThan32Bits)?;
+                                a.checked_shr(shift)
+                                    .ok_or(ConstantEvaluatorError::ShiftedMoreThan32Bits)?
+                            }
                             _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
                         }),
                         (Literal::F32(a), Literal::F32(b)) => Literal::F32(match op {
@@ -3741,27 +3924,32 @@ impl<'a> ConstantEvaluator<'a> {
                     components: ref accept_components,
                 },
             ) => {
-                let ty_deets = |ty| {
-                    self.types[ty]
-                        .inner
-                        .vector_size_and_scalar()
-                        .map(|(size, scalar)| {
-                            (size.expect("expected vector type, not scalar type"), scalar)
-                        })
+                let ty_deets = |ty| match self.types[ty].inner {
+                    TypeInner::Vector { size, scalar } => Some((size, scalar)),
+                    _ => None,
                 };
 
-                let expected_vec_size = {
-                    let [(reject_vec_size, _), (accept_vec_size, _)] =
-                        [reject_ty, accept_ty].map(|ty| ty_deets(ty).unwrap());
-
-                    if reject_vec_size != accept_vec_size {
-                        return Err(ConstantEvaluatorError::SelectVecRejectAcceptSizeMismatch {
-                            reject: reject_vec_size,
-                            accept: accept_vec_size,
-                        });
+                let Some((reject_vec_size, _)) = ty_deets(reject_ty) else {
+                    if reject_ty != accept_ty {
+                        return Err(ConstantEvaluatorError::SelectAcceptRejectTypeMismatch);
                     }
-                    reject_vec_size
+                    let &Expression::Literal(Literal::Bool(cond)) = &self.expressions[condition]
+                    else {
+                        return Err(ConstantEvaluatorError::SelectScalarConditionNotABool);
+                    };
+                    return Ok(if cond { accept } else { reject });
                 };
+                let Some((accept_vec_size, _)) = ty_deets(accept_ty) else {
+                    return Err(ConstantEvaluatorError::SelectAcceptRejectTypeMismatch);
+                };
+
+                if reject_vec_size != accept_vec_size {
+                    return Err(ConstantEvaluatorError::SelectVecRejectAcceptSizeMismatch {
+                        reject: reject_vec_size,
+                        accept: accept_vec_size,
+                    });
+                }
+                let expected_vec_size = reject_vec_size;
 
                 let condition_components = match self.expressions[condition] {
                     Expression::Literal(Literal::Bool(condition)) => {
@@ -3781,30 +3969,51 @@ impl<'a> ConstantEvaluator<'a> {
                         if condition_vec_size != expected_vec_size {
                             return Err(ConstantEvaluatorError::SelectConditionVecSizeMismatch);
                         }
-                        condition_components
-                            .iter()
-                            .copied()
-                            .map(|component| match &self.expressions[component] {
-                                &Expression::Literal(Literal::Bool(condition)) => condition,
-                                _ => unreachable!(),
-                            })
-                            .collect()
+                        crate::proc::flatten_compose(
+                            condition_ty,
+                            condition_components,
+                            self.expressions,
+                            self.types,
+                        )
+                        .map(|component| match self.expressions[component] {
+                            Expression::Literal(Literal::Bool(condition)) => Ok(condition),
+                            _ => Err(ConstantEvaluatorError::SelectConditionNotAVecBool),
+                        })
+                        .collect::<Result<Vec<_>, _>>()?
                     }
 
                     _ => return Err(ConstantEvaluatorError::SelectConditionNotAVecBool),
                 };
 
+                let reject_flat: Vec<_> = crate::proc::flatten_compose(
+                    reject_ty,
+                    reject_components,
+                    self.expressions,
+                    self.types,
+                )
+                .collect();
+                let accept_flat: Vec<_> = crate::proc::flatten_compose(
+                    accept_ty,
+                    accept_components,
+                    self.expressions,
+                    self.types,
+                )
+                .collect();
+
                 let evaluated = Expression::Compose {
                     ty: reject_ty,
-                    components: reject_components
-                        .clone()
+                    components: reject_flat
                         .into_iter()
-                        .zip(accept_components.clone())
+                        .zip(accept_flat)
                         .zip(condition_components)
                         .map(|((reject, accept), condition)| {
-                            let reject_scalar = match &self.expressions[reject] {
-                                &Expression::Literal(lit) => lit.scalar(),
-                                _ => unreachable!(),
+                            let reject_scalar = match self.expressions[reject] {
+                                Expression::Literal(lit) => lit.scalar(),
+                                _ => {
+                                    return Err(
+                                        ConstantEvaluatorError::SelectAcceptRejectTypeMismatch,
+                                    )
+                                }
                             };
                             select_single_component(self, reject_scalar, reject, accept, condition)
                         })
