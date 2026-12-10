@@ -253,6 +253,16 @@ bitflags::bitflags! {
         ///
         /// When `Self::from_env()` is used takes value from `WGPU_DEBUG_PRINTF` environment variable.
         const DEBUG_PRINTF = 1 << 8;
+
+        /// Give each device a single stack of error scopes, shared by all threads, as in the WebGPU spec.
+        ///
+        /// By default each thread has its own stack. This flag suits a device used by one task at a time
+        /// that may move between threads, as on a work-stealing async runtime.
+        /// Interleaving scopes from several tasks sends errors to the wrong scope and may panic on pop.
+        ///
+        /// No effect without the `std` feature, where there is always one stack.
+        /// Not read by [`Self::with_env()`], since applications rely on this behavior.
+        const PER_DEVICE_ERROR_SCOPES = 1 << 9;
     }
 }
 
