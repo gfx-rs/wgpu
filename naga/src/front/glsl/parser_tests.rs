@@ -1011,3 +1011,32 @@ fn function_call_order_and_recursion() {
         );
     }
 }
+
+#[test]
+fn long_function_dependency_chain() {
+    use core::fmt::Write as _;
+
+    use crate::valid::{Capabilities, ValidationFlags, Validator};
+
+    const FUNCTION_COUNT: usize = 1024;
+    let last = FUNCTION_COUNT - 1;
+    let mut source = alloc::string::String::from("#version 450\n");
+
+    for i in 0..FUNCTION_COUNT {
+        writeln!(source, "float f{i}();").unwrap();
+    }
+    for i in 0..last {
+        let next = i + 1;
+        writeln!(source, "float f{i}() {{ return f{next}(); }}").unwrap();
+    }
+    writeln!(source, "float f{last}() {{ return 1.0; }}").unwrap();
+    source.push_str("void main() { gl_Position = vec4(f0()); }\n");
+
+    let module = Frontend::default()
+        .parse(&Options::from(ShaderStage::Vertex), &source)
+        .expect("deep forward-declared call chain should parse");
+
+    Validator::new(ValidationFlags::all(), Capabilities::all())
+        .validate(&module)
+        .expect("reordered call chain should validate");
+}
