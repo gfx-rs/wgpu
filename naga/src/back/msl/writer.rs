@@ -5245,12 +5245,15 @@ impl<W: Write> Writer<W> {
 
                     let struct_name = &self.names[&NameKey::Type(*struct_ty)];
                     // `exp` is wider than `fract` for `f16`, so the struct
-                    // may have padding before its second member.
-                    let other_pad = if self.struct_member_pads.contains(&(*struct_ty, 1)) {
-                        "{}, "
-                    } else {
-                        ""
+                    // may have padding before its second member or at its end.
+                    let pad_zeros = |member: u32| {
+                        self.struct_member_pads
+                            .get(&(*struct_ty, member))
+                            .map(|&size| format!("{{{}}}", vec!["0"; size as usize].join(", ")))
                     };
+                    let other_pad = pad_zeros(1).map_or(String::new(), |zeros| zeros + ", ");
+                    let trailing_pad =
+                        pad_zeros(2).map_or(String::new(), |zeros| format!(", {zeros}"));
 
                     writeln!(self.out)?;
                     writeln!(
@@ -5258,7 +5261,7 @@ impl<W: Write> Writer<W> {
                         "{struct_name} {defined_func_name}({arg_type_name} arg) {{
     {other_type_name} other;
     {arg_type_name} fract = {NAMESPACE}::{called_func_name}(arg, other);
-    return {struct_name}{{ fract, {other_pad}other }};
+    return {struct_name}{{ fract, {other_pad}other{trailing_pad} }};
 }}"
                     )?;
                 }
