@@ -1,0 +1,74 @@
+; SPIR-V
+; Version: 1.0
+; Generator: rspirv
+; Bound: 46
+OpCapability Shader
+OpExtension "SPV_KHR_storage_buffer_storage_class"
+%1 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %18 "no_immediates"
+OpExecutionMode %18 LocalSize 1 1 1
+OpMemberDecorate %5 0 Offset 0
+OpMemberDecorate %7 0 Offset 0
+OpDecorate %9 ArrayStride 4
+OpDecorate %10 ArrayStride 4
+OpDecorate %11 NonWritable
+OpDecorate %11 DescriptorSet 0
+OpDecorate %11 Binding 0
+OpDecorate %12 Block
+OpMemberDecorate %12 0 Offset 0
+OpDecorate %14 DescriptorSet 0
+OpDecorate %14 Binding 1
+OpDecorate %15 Block
+OpMemberDecorate %15 0 Offset 0
+OpDecorate %28 ArrayStride 4
+OpDecorate %29 Block
+OpMemberDecorate %29 0 Offset 0
+%2 = OpTypeVoid
+%3 = OpTypeFloat 32
+%4 = OpTypeVector %3 4
+%5 = OpTypeStruct %4
+%6 = OpTypeVector %3 2
+%7 = OpTypeStruct %6
+%8 = OpTypeInt 32 0
+%9 = OpTypeRuntimeArray %8
+%10 = OpTypeRuntimeArray %3
+%12 = OpTypeStruct %9
+%13 = OpTypePointer StorageBuffer %12
+%11 = OpVariable  %13  StorageBuffer
+%15 = OpTypeStruct %10
+%16 = OpTypePointer StorageBuffer %15
+%14 = OpVariable  %16  StorageBuffer
+%19 = OpTypeFunction %2
+%20 = OpTypePointer StorageBuffer %9
+%21 = OpConstant  %8  0
+%23 = OpTypePointer StorageBuffer %10
+%26 = OpTypePointer StorageBuffer %3
+%27 = OpConstant  %8  6
+%28 = OpTypeArray %8 %27
+%29 = OpTypeStruct %28
+%30 = OpTypePointer PushConstant %29
+%31 = OpVariable  %30  PushConstant
+%32 = OpTypePointer PushConstant %8
+%33 = OpConstant  %8  4
+%38 = OpConstant  %8  5
+%18 = OpFunction  %2  None %19
+%17 = OpLabel
+%22 = OpAccessChain  %20  %11 %21
+%24 = OpAccessChain  %23  %14 %21
+OpBranch %25
+%25 = OpLabel
+%34 = OpAccessChain  %32  %31 %21 %33
+%35 = OpLoad  %8  %34
+%36 = OpISub  %8  %35 %21
+%37 = OpUDiv  %8  %36 %33
+%39 = OpAccessChain  %32  %31 %21 %38
+%40 = OpLoad  %8  %39
+%41 = OpISub  %8  %40 %21
+%42 = OpUDiv  %8  %41 %33
+%43 = OpIAdd  %8  %37 %42
+%44 = OpConvertUToF  %3  %43
+%45 = OpAccessChain  %26  %24 %21
+OpStore %45 %44
+OpReturn
+OpFunctionEnd
