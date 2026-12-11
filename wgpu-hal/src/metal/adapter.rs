@@ -231,7 +231,6 @@ impl crate::Adapter for super::Adapter {
         use crate::TextureFormatCapabilities as Tfc;
         use wgt::TextureFormat as Tf;
 
-        let msl_version = self.shared.private_caps.msl_version;
         let pc = &self.shared.private_texture_format_caps;
         // Affected formats documented at:
         // https://developer.apple.com/documentation/metal/mtlreadwritetexturetier/mtlreadwritetexturetier1?language=objc
@@ -271,18 +270,17 @@ impl crate::Adapter for super::Adapter {
             ],
         );
 
-        let image_atomic_if = if msl_version >= MTLLanguageVersion::Version3_1 {
+        let image_atomic_if = if pc.texture_atomics {
             Tfc::STORAGE_ATOMIC
         } else {
             Tfc::empty()
         };
 
-        let image_64_atomic_if =
-            if pc.int64_atomics_min_max && msl_version >= MTLLanguageVersion::Version3_1 {
-                Tfc::STORAGE_ATOMIC
-            } else {
-                Tfc::empty()
-            };
+        let image_64_atomic_if = if pc.int64_atomics_min_max && pc.texture_atomics {
+            Tfc::STORAGE_ATOMIC
+        } else {
+            Tfc::empty()
+        };
 
         // Metal defined pixel format capabilities
         let all_caps = Tfc::SAMPLED_LINEAR
@@ -1341,6 +1339,12 @@ impl super::CapabilitiesQuery {
                 && (device.supportsFamily(MTLGPUFamily::Apple9)
                     || (device.supportsFamily(MTLGPUFamily::Apple8)
                         && device.supportsFamily(MTLGPUFamily::Mac2))),
+            // The feature set tables list texture atomics from Apple6, but the
+            // A13 returns wrong results.
+            texture_atomics: msl_version >= MTLLanguageVersion::Version3_1
+                && family_check
+                && (device.supportsFamily(MTLGPUFamily::Apple7)
+                    || device.supportsFamily(MTLGPUFamily::Mac2)),
             // https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf#page=4
             float_atomics: family_check
                 && (metal3
@@ -1548,12 +1552,9 @@ impl super::CapabilitiesQuery {
         );
         features.set(
             F::TEXTURE_INT64_ATOMIC,
-            self.int64_atomics_min_max && self.msl_version >= MTLLanguageVersion::Version3_1,
+            self.int64_atomics_min_max && self.texture_atomics,
         );
-        features.set(
-            F::TEXTURE_ATOMIC,
-            self.msl_version >= MTLLanguageVersion::Version3_1,
-        );
+        features.set(F::TEXTURE_ATOMIC, self.texture_atomics);
         features.set(
             F::SHADER_FLOAT32_ATOMIC,
             self.float_atomics && self.msl_version >= MTLLanguageVersion::Version3_0,
@@ -1867,6 +1868,7 @@ impl super::CapabilitiesQuery {
             read_write_texture_tier: self.read_write_texture_tier,
             sample_count_mask: self.sample_count_mask,
             int64_atomics_min_max: self.int64_atomics_min_max,
+            texture_atomics: self.texture_atomics,
             msaa_desktop: self.msaa_desktop,
             msaa_apple3: self.msaa_apple3,
             msaa_apple7: self.msaa_apple7,
