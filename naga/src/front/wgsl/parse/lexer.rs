@@ -807,11 +807,9 @@ fn test_numbers() {
             Token::Number(Ok(Number::AbstractFloat(43.75))),
             Token::Number(Ok(Number::F32(16.))),
             Token::Number(Ok(Number::AbstractFloat(0.1875))),
-            // https://github.com/gfx-rs/wgpu/issues/7046
-            Token::Number(Err(NumberError::NotRepresentable)), // Should be 0.75
+            Token::Number(Ok(Number::F16(f16::from_f32(12.)))),
             Token::Number(Ok(Number::AbstractFloat(0.12109375))),
-            // https://github.com/gfx-rs/wgpu/issues/7046
-            Token::Number(Err(NumberError::NotRepresentable)), // Should be 12.5
+            Token::Number(Ok(Number::F16(f16::from_f32(12.5)))),
         ],
     );
 
@@ -924,6 +922,33 @@ fn test_numbers() {
         &[
             Token::Number(Err(NumberError::NotRepresentable)), // = 2^128
             Token::Number(Err(NumberError::NotRepresentable)),
+        ],
+    );
+
+    // hexadecimal half-precision floating point
+    sub_test(
+        "0x1p-24h 0x3FFp-24h 0x1p-14h 0x7FFp-11h 0x401p-10h 0x7FFp+5h -0x1p-24h",
+        &[
+            // 2^-24, the smallest positive subnormal
+            Token::Number(Ok(Number::F16(f16::from_bits(0x0001)))),
+            // 2^-14 * (1 - 2^-10), the largest subnormal
+            Token::Number(Ok(Number::F16(f16::from_bits(0x03FF)))),
+            Token::Number(Ok(Number::F16(f16::MIN_POSITIVE))),
+            // 1 - 2^-11
+            Token::Number(Ok(Number::F16(f16::from_bits(0x3BFF)))),
+            // 1 + 2^-10
+            Token::Number(Ok(Number::F16(f16::from_bits(0x3C01)))),
+            Token::Number(Ok(Number::F16(f16::MAX))),
+            Token::Operation('-'),
+            Token::Number(Ok(Number::F16(f16::from_bits(0x0001)))),
+        ],
+    );
+    sub_test(
+        "0x1p16h 0x1.001p0h 0x1p-25h",
+        &[
+            Token::Number(Err(NumberError::NotRepresentable)), // = 2^16
+            Token::Number(Err(NumberError::NotRepresentable)), // = 1 + 2^-12
+            Token::Number(Err(NumberError::NotRepresentable)), // = 2^-25
         ],
     );
 }
