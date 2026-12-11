@@ -613,6 +613,12 @@ bitflags::bitflags!(
         /// [`Fence`]: super::Fence
         /// [`FencePool`]: super::FencePool
         const DISABLE_TIMELINE_SEMAPHORES = 1 << 4;
+        /// Add `TRANSFER_SRC` to the usage of sampled images with a stencil aspect.
+        ///
+        /// Qualcomm's proprietary driver for Adreno 5xx GPUs (seen on an Adreno 540)
+        /// returns wrong values when a shader reads the stencil aspect of a
+        /// depth-stencil image that was created without `TRANSFER_SRC`.
+        const SAMPLED_STENCIL_TRANSFER_SRC = 1 << 5;
     }
 );
 
