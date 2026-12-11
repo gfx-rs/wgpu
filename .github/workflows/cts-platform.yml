@@ -80,12 +80,19 @@ jobs:
           tool: cargo-llvm-cov
 
       - name: caching
+        id: cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # The version number can be incremented for cache busting.
           prefix-key: v3-rust-${{ hashFiles('cts_runner/revision.txt') }}
           env-vars: ImageVersion
           save-if: ${{ github.ref == 'refs/heads/trunk' }}
+
+      # The cache does not keep `target/debug/gn_out`, which holds the V8 library.
+      - name: Rerun the V8 build script
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: rm -rf target/debug/build/v8-* target/debug/.fingerprint/v8-*
 
       # We enable line numbers for panics, but that's it
       - name: disable debug

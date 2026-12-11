@@ -1,4 +1,4 @@
-use alloc::{borrow::Cow, string::String};
+use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::{fmt, mem};
 
 use macro_rules_attribute::derive;
@@ -10,6 +10,31 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(doc)]
 use crate::{Features, TextureUsages};
+
+bitflags::bitflags! {
+    /// The kinds of work a queue family can execute.
+    #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+    #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+    #[cfg_attr(feature = "serde", serde(transparent))]
+    pub struct QueueFlags: u32 {
+        /// Render passes.
+        const GRAPHICS = 1 << 0;
+        /// Compute passes.
+        const COMPUTE = 1 << 1;
+        /// Buffer and texture copies. Implied by `GRAPHICS` and `COMPUTE`.
+        const TRANSFER = 1 << 2;
+    }
+}
+
+/// A family of queues on an adapter.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct QueueFamilyInfo {
+    /// The kinds of work queues from this family can execute.
+    pub capabilities: QueueFlags,
+    /// The number of queues in this family.
+    pub num_queues: u32,
+}
 
 /// A set of requested capabilities when choosing a physical adapter.
 ///
@@ -68,6 +93,13 @@ impl<S> Default for RequestAdapterOptions<S> {
         }
     }
 }
+
+/// Marker trait specializing [`crate::BackendMap`] for [`BackendAdapterOptionsMap`].
+pub trait BackendAdapterOptions {}
+
+/// A [`crate::BackendMap`] containing backend-defined options for requesting an adapter or
+/// enumerating adapters.
+pub type BackendAdapterOptionsMap = crate::BackendMap<dyn BackendAdapterOptions>;
 
 /// Power Preference when choosing a physical adapter.
 ///
@@ -215,6 +247,9 @@ pub struct AdapterInfo {
     /// This is None on web, which means it is unknown from the adapter.
     pub transient_saves_memory: Option<bool>,
 
+    /// The queue families of this adapter. Family zero always supports graphics.
+    pub queue_families: Vec<QueueFamilyInfo>,
+
     /// If limit bucketing was requested, contains the name of the applied
     /// bucket and the original capabilities of the adapter.
     pub limit_bucket: Option<AdapterLimitBucketInfo>,
@@ -237,6 +272,7 @@ impl AdapterInfo {
             subgroup_min_size: crate::MINIMUM_SUBGROUP_MIN_SIZE,
             subgroup_max_size: crate::MAXIMUM_SUBGROUP_MAX_SIZE,
             transient_saves_memory: None,
+            queue_families: Vec::new(),
             limit_bucket: None,
         }
     }
