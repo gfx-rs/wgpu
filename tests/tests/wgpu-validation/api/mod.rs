@@ -21,5 +21,6 @@ mod ray_tracing_invocation_reorder;
 mod ray_tracing_pipeline;
 mod render_bundle;
 mod render_pipeline;
+mod sampler;
 mod texture;
 mod trace_rays_indirect;
