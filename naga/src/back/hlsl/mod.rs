@@ -858,4 +858,5 @@ pub fn supported_capabilities() -> crate::valid::Capabilities {
         // No MEMORY_DECORATION_VOLATILE
         | Caps::MEMORY_DECORATION_COHERENT
         | Caps::LINEAR_INTERPOLATION
+        | Caps::UNRESTRICTED_POINTER_PARAMETERS // only while address spaces remain restricted
 }
