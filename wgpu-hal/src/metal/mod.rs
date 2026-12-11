@@ -396,6 +396,10 @@ struct PrivateDisabilities {
     /// Multi-target clears don't appear to work properly on Intel GPUs.
     #[allow(dead_code)]
     broken_layered_clear_image: bool,
+    /// A blit that follows a render pass executing a private-storage indirect
+    /// command buffer is dropped, and every second such buffer generated in a
+    /// process ends in a GPU timeout. Shared-storage ones work.
+    broken_private_indirect_command_buffers: bool,
 }
 
 #[derive(Debug)]

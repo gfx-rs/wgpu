@@ -417,10 +417,12 @@ impl IcbContext {
         // Apple's feature tables don't predict whether a device executes
         // GPU-generated render ICBs (see the notes in `adapter.rs`), so run
         // one and read the pixel back.
+        let storage = icb_storage(&shared.disabilities);
         if !super::icb_probe::supports_render_icb(
             &shared.device,
             caps.msl_version,
             caps.indirect_command_buffers_optimize,
+            storage,
         ) {
             log::debug!(
                 "Metal did not execute the render ICB probe correctly, so multi-draws \
@@ -432,10 +434,10 @@ impl IcbContext {
         let mut bytes_per_command = [0; 3];
         for kind_tag in [ICB_KIND_DRAW, ICB_KIND_DRAW_INDEXED] {
             bytes_per_command[usize::from(kind_tag)] =
-                sample_bytes_per_command(&shared.device, kind_tag)?;
+                sample_bytes_per_command(&shared.device, kind_tag, storage)?;
         }
         if pipelines.mesh.is_some() {
-            match sample_bytes_per_command(&shared.device, ICB_KIND_MESH) {
+            match sample_bytes_per_command(&shared.device, ICB_KIND_MESH, storage) {
                 Some(bytes) => bytes_per_command[usize::from(ICB_KIND_MESH)] = bytes,
                 None => pipelines.mesh = None,
             }
@@ -528,13 +530,17 @@ impl IcbContext {
 /// Bytes Metal allocates per command in ICBs of `kind_tag`, measured from a
 /// small sample allocation since no API reports it ahead of time (see
 /// [`ICB_MAX_BYTES`]). `None` if even the sample cannot be allocated.
-fn sample_bytes_per_command(device: &ProtocolObject<dyn MTLDevice>, kind_tag: u8) -> Option<u64> {
+fn sample_bytes_per_command(
+    device: &ProtocolObject<dyn MTLDevice>,
+    kind_tag: u8,
+    storage: MTLResourceOptions,
+) -> Option<u64> {
     const SAMPLE_COMMANDS: usize = 512;
     let sample = unsafe {
         device.newIndirectCommandBufferWithDescriptor_maxCommandCount_options(
             &icb_descriptor(kind_tag),
             SAMPLE_COMMANDS,
-            MTLResourceOptions::StorageModePrivate,
+            storage,
         )
     }?;
     // Rounding up keeps the bound conservative.
@@ -543,6 +549,15 @@ fn sample_bytes_per_command(device: &ProtocolObject<dyn MTLDevice>, kind_tag: u8
             .div_ceil(SAMPLE_COMMANDS as u64)
             .max(1),
     )
+}
+
+/// The storage mode of every ICB, the execution probe's included.
+pub(super) fn icb_storage(disabilities: &super::PrivateDisabilities) -> MTLResourceOptions {
+    if disabilities.broken_private_indirect_command_buffers {
+        MTLResourceOptions::StorageModeShared
+    } else {
+        MTLResourceOptions::StorageModePrivate
+    }
 }
 
 /// The descriptor for ICBs of `kind_tag`. The execution probe uses the same
@@ -703,7 +718,7 @@ impl super::CommandEncoder {
                         .newIndirectCommandBufferWithDescriptor_maxCommandCount_options(
                             &icb_descriptor(kind_tag),
                             capacity as usize,
-                            MTLResourceOptions::StorageModePrivate,
+                            icb_storage(&self.shared.disabilities),
                         )
                 }) else {
                     return false;

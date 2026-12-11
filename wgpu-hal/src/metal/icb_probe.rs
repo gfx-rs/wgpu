@@ -15,13 +15,14 @@ const PROBE_SHADER: &str = include_str!("./shaders/icb_probe.metal");
 
 /// Whether `device` executes a GPU-generated render ICB correctly: one draw,
 /// generated, executed and read back exactly as the multi-draw lowering does
-/// it, with the same ICB descriptor and with buffers inherited at the slots
-/// wgpu binds them to. `optimize` mirrors
+/// it, with the same ICB descriptor and storage mode and with buffers
+/// inherited at the slots wgpu binds them to. `optimize` mirrors
 /// `PrivateCapabilities::indirect_command_buffers_optimize`.
 pub(super) fn supports_render_icb(
     device: &ProtocolObject<dyn MTLDevice>,
     msl_version: MTLLanguageVersion,
     optimize: bool,
+    storage: MTLResourceOptions,
 ) -> bool {
     let library = match super::device::compile_msl_library(device, msl_version, false, PROBE_SHADER)
     {
@@ -110,7 +111,7 @@ pub(super) fn supports_render_icb(
         device.newIndirectCommandBufferWithDescriptor_maxCommandCount_options(
             &super::icb::icb_descriptor(super::icb::ICB_KIND_DRAW),
             1,
-            MTLResourceOptions::StorageModePrivate,
+            storage,
         )
     }) else {
         return false;
