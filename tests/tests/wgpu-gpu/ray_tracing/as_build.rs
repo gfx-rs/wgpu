@@ -26,6 +26,7 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
         TOO_SMALL_STRIDE_BUILD,
         BLAS_FIRST_VERTEX,
         INVALID_INSTANCE_FLAGS,
+        BLAS_SHARED_VERTEX_BUFFER,
     ]);
 }
 
@@ -935,4 +936,73 @@ fn invalid_instance_flags(ctx: TestingContext) {
     encoder.build_acceleration_structures([&as_ctx.blas_build_entry()], [&as_ctx.tlas]);
 
     fail(&ctx.device, || ctx.queue.submit([encoder.finish()]), None);
+}
+
+#[apply(gpu_test!)]
+static BLAS_SHARED_VERTEX_BUFFER: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .test_features_limits()
+            .limits(acceleration_structure_limits())
+            .features(wgpu::Features::EXPERIMENTAL_RAY_QUERY),
+    )
+    .run_sync(blas_shared_vertex_buffer);
+
+/// Use a vertex buffer that has been previously used for a copy as a vertex buffer
+fn blas_shared_vertex_buffer(ctx: TestingContext) {
+    let shared_vertex_buffer = ctx.device.create_buffer(&wgt::BufferDescriptor {
+        label: Some("shared vertex buffer"),
+        size: size_of::<[[f32; 3]; 3]>() as _,
+        usage: wgt::BufferUsages::BLAS_INPUT | wgt::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+
+    let dst_buffer = ctx.device.create_buffer(&wgt::BufferDescriptor {
+        label: Some("buffer to copy to"),
+        size: size_of::<[[f32; 3]; 3]>() as _,
+        usage: wgt::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+
+    let blas_size = BlasTriangleGeometrySizeDescriptor {
+        vertex_format: VertexFormat::Float32x3,
+        vertex_count: 3,
+        index_format: None,
+        index_count: None,
+        flags: AccelerationStructureGeometryFlags::empty(),
+    };
+
+    let blas = ctx.device.create_blas(
+        &CreateBlasDescriptor {
+            label: Some("BLAS"),
+            flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
+            update_mode: AccelerationStructureUpdateMode::Build,
+        },
+        BlasGeometrySizeDescriptors::Triangles {
+            descriptors: vec![blas_size.clone()],
+        },
+    );
+
+    let entry = BlasBuildEntry {
+        blas: &blas,
+        geometry: BlasGeometries::TriangleGeometries(vec![BlasTriangleGeometry {
+            size: &blas_size,
+            vertex_buffer: &shared_vertex_buffer,
+            first_vertex: 0,
+            vertex_stride: size_of::<[f32; 3]>() as BufferAddress,
+            index_buffer: None,
+            first_index: None,
+            transform_buffer: None,
+            transform_buffer_offset: None,
+        }]),
+    };
+
+    let mut encoder = ctx
+        .device
+        .create_command_encoder(&CommandEncoderDescriptor::default());
+
+    encoder.build_acceleration_structures([&entry], []);
+    encoder.copy_buffer_to_buffer(&shared_vertex_buffer, 0, &dst_buffer, 0, None);
+
+    ctx.queue.submit([encoder.finish()]);
 }
