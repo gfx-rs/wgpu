@@ -20,14 +20,14 @@ pub(in crate::back::spv) struct F16IoPolyfill {
     use_native: bool,
     /// For each polyfilled I/O variable, the id of the 32-bit type it is declared
     /// with, and the instruction that converts between that type and the 16-bit one.
-    io_var_to_f32_type: crate::FastHashMap<Word, (Word, spirv::Op)>,
+    io_var_to_wide_type: crate::FastHashMap<Word, (Word, spirv::Op)>,
 }
 
 impl F16IoPolyfill {
     pub fn new(use_storage_input_output_16: bool) -> Self {
         Self {
             use_native: use_storage_input_output_16,
-            io_var_to_f32_type: crate::FastHashMap::default(),
+            io_var_to_wide_type: crate::FastHashMap::default(),
         }
     }
 
@@ -50,15 +50,20 @@ impl F16IoPolyfill {
         }
     }
 
-    pub fn register_io_var(&mut self, variable_id: Word, f32_type_id: Word, convert_op: spirv::Op) {
-        self.io_var_to_f32_type
-            .insert(variable_id, (f32_type_id, convert_op));
+    pub fn register_io_var(
+        &mut self,
+        variable_id: Word,
+        wide_type_id: Word,
+        convert_op: spirv::Op,
+    ) {
+        self.io_var_to_wide_type
+            .insert(variable_id, (wide_type_id, convert_op));
     }
 
     /// Returns the id of the 32-bit type of a polyfilled I/O variable, and the
     /// instruction that converts between it and the 16-bit type.
-    pub fn get_f32_io_type(&self, variable_id: Word) -> Option<(Word, spirv::Op)> {
-        self.io_var_to_f32_type.get(&variable_id).copied()
+    pub fn get_wide_io_type(&self, variable_id: Word) -> Option<(Word, spirv::Op)> {
+        self.io_var_to_wide_type.get(&variable_id).copied()
     }
 
     /// Returns the 32-bit type used in place of a 16-bit I/O type, and the
@@ -103,7 +108,7 @@ impl F16IoPolyfill {
 
 impl crate::back::spv::reclaimable::Reclaimable for F16IoPolyfill {
     fn reclaim(mut self) -> Self {
-        self.io_var_to_f32_type = self.io_var_to_f32_type.reclaim();
+        self.io_var_to_wide_type = self.io_var_to_wide_type.reclaim();
         self
     }
 }

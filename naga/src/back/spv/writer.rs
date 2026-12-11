@@ -3105,14 +3105,14 @@ impl Writer {
         let needs_polyfill = self.needs_f16_polyfill(ty_inner);
 
         let pointer_type_id = if needs_polyfill {
-            let (f32_value_local, convert_op) =
+            let (wide_value_local, convert_op) =
                 super::f16_polyfill::F16IoPolyfill::create_polyfill_type(ty_inner)
                     .expect("needs_polyfill returned true but create_polyfill_type returned None");
 
-            let f32_type_id = self.get_localtype_id(f32_value_local);
-            let ptr_id = self.get_pointer_type_id(f32_type_id, class);
+            let wide_type_id = self.get_localtype_id(wide_value_local);
+            let ptr_id = self.get_pointer_type_id(wide_type_id, class);
             self.io_f16_polyfills
-                .register_io_var(id, f32_type_id, convert_op);
+                .register_io_var(id, wide_type_id, convert_op);
 
             ptr_id
         } else {
@@ -3518,8 +3518,8 @@ impl Writer {
         target_type_id: Word,
     ) -> Word {
         let tmp = self.id_gen.next();
-        if let Some((f32_ty, convert_op)) = self.io_f16_polyfills.get_f32_io_type(varying_id) {
-            body.push(Instruction::load(f32_ty, tmp, varying_id, None));
+        if let Some((wide_ty, convert_op)) = self.io_f16_polyfills.get_wide_io_type(varying_id) {
+            body.push(Instruction::load(wide_ty, tmp, varying_id, None));
             let converted = self.id_gen.next();
             super::f16_polyfill::F16IoPolyfill::emit_conversion(
                 convert_op,
@@ -3543,10 +3543,10 @@ impl Writer {
         varying_id: Word,
         value_id: Word,
     ) {
-        if let Some((f32_ty, convert_op)) = self.io_f16_polyfills.get_f32_io_type(varying_id) {
+        if let Some((wide_ty, convert_op)) = self.io_f16_polyfills.get_wide_io_type(varying_id) {
             let converted = self.id_gen.next();
             super::f16_polyfill::F16IoPolyfill::emit_conversion(
-                convert_op, value_id, f32_ty, converted, body,
+                convert_op, value_id, wide_ty, converted, body,
             );
             body.push(Instruction::store(varying_id, converted, None));
         } else {
