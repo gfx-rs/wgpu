@@ -244,6 +244,13 @@ impl crate::Adapter for super::Adapter {
             _ => (Tfc::STORAGE_READ_WRITE, Tfc::STORAGE_READ_WRITE),
         };
         let msaa_count = pc.sample_count_mask;
+        // 32-bit-per-channel integer formats and Rg32Float can't be
+        // multisampled on Apple6 and older GPUs.
+        let msaa_count_apple7 = if pc.msaa_desktop || pc.msaa_apple7 {
+            msaa_count
+        } else {
+            Tfc::empty()
+        };
 
         let msaa_resolve_desktop_if = if pc.msaa_desktop {
             Tfc::MULTISAMPLE_RESOLVE
@@ -325,7 +332,7 @@ impl crate::Adapter for super::Adapter {
                 read_write_tier1_if
                     | Tfc::STORAGE_WRITE_ONLY
                     | Tfc::COLOR_ATTACHMENT
-                    | msaa_count
+                    | msaa_count_apple7
                     | image_atomic_if
             }
             Tf::R32Float => {
@@ -369,7 +376,7 @@ impl crate::Adapter for super::Adapter {
                     | read_write_tier1_if
             }
             Tf::Rg32Uint | Tf::Rg32Sint => {
-                Tfc::COLOR_ATTACHMENT | Tfc::STORAGE_WRITE_ONLY | msaa_count
+                Tfc::COLOR_ATTACHMENT | Tfc::STORAGE_WRITE_ONLY | msaa_count_apple7
             }
             Tf::Rg32Float => {
                 if pc.format_rg32float_all {
@@ -378,11 +385,14 @@ impl crate::Adapter for super::Adapter {
                     Tfc::STORAGE_WRITE_ONLY
                         | Tfc::COLOR_ATTACHMENT
                         | Tfc::COLOR_ATTACHMENT_BLEND
-                        | msaa_count
+                        | msaa_count_apple7
                 }
             }
             Tf::Rgba32Uint | Tf::Rgba32Sint => {
-                read_write_tier2_if | Tfc::STORAGE_WRITE_ONLY | Tfc::COLOR_ATTACHMENT | msaa_count
+                read_write_tier2_if
+                    | Tfc::STORAGE_WRITE_ONLY
+                    | Tfc::COLOR_ATTACHMENT
+                    | msaa_count_apple7
             }
             Tf::Rgba32Float => {
                 let mut flags =
