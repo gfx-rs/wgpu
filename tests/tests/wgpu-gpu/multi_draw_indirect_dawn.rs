@@ -22,6 +22,8 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         MULTI_DRAW_INDIRECT_DAWN,
         MULTI_DRAW_INDIRECT_INDEX_BUFFER_OFFSET_DAWN,
         MULTI_DRAW_INDIRECT_COUNT_DAWN,
+        MULTI_DRAW_INDIRECT_COUNT_CHUNKED,
+        MULTI_DRAW_INDIRECT_COUNT_BUILTINS,
         MULTI_DRAW_INDIRECT_FIRST_INSTANCE_DAWN,
     ]);
 }
@@ -123,9 +125,6 @@ struct Pass {
     calls: &'static [Call],
     bottom_left: [u8; 4],
     top_right: [u8; 4],
-    /// Some draws are out of bounds or use a first instance without
-    /// `INDIRECT_FIRST_INSTANCE`, and wgpu must skip them.
-    skips_draws: bool,
 }
 
 const fn pass(
@@ -143,21 +142,6 @@ const fn pass(
         calls,
         bottom_left,
         top_right,
-        skips_draws: false,
-    }
-}
-
-const fn pass_skipping(
-    name: &'static str,
-    fixture: Fixture,
-    buffers: &'static [&'static [u32]],
-    calls: &'static [Call],
-    bottom_left: [u8; 4],
-    top_right: [u8; 4],
-) -> Pass {
-    Pass {
-        skips_draws: true,
-        ..pass(name, fixture, buffers, calls, bottom_left, top_right)
     }
 }
 
@@ -224,7 +208,7 @@ const FIXED_COUNT_PASSES: &[Pass] = &[
         FILLED,
     ),
     // MultiDrawIndirectTest.FirstInstanceRequiresFeature
-    pass_skipping(
+    pass(
         "draw: first instance without feature",
         NON_INDEXED,
         &[&[3, 1, 0, 1, 3, 1, 3, 0]],
@@ -283,7 +267,7 @@ const FIXED_COUNT_PASSES: &[Pass] = &[
         FILLED,
     ),
     // MultiDrawIndexedIndirectTest.FirstInstanceRequiresFeature
-    pass_skipping(
+    pass(
         "indexed: first instance without feature",
         QUAD,
         &[&[3, 1, 0, 0, 1, 3, 1, 3, 0, 0]],
@@ -358,7 +342,7 @@ const FIXED_COUNT_PASSES: &[Pass] = &[
         FILLED,
         NOT_FILLED,
     ),
-    pass_skipping(
+    pass(
         "validate: count past index offset",
         indexed(VALIDATION_INDICES, 24),
         &[&[4, 1, 0, 0, 0]],
@@ -366,7 +350,7 @@ const FIXED_COUNT_PASSES: &[Pass] = &[
         NOT_FILLED,
         NOT_FILLED,
     ),
-    pass_skipping(
+    pass(
         "validate: first index past index offset",
         indexed(VALIDATION_INDICES, 12),
         &[&[3, 1, 4, 0, 0]],
@@ -396,7 +380,7 @@ const FIXED_COUNT_PASSES: &[Pass] = &[
 /// out-of-bounds draws. The tests that encode several command buffers before
 /// submitting them use these, in this order.
 const MULTIPLE_PASSES: &[Pass] = &[
-    pass_skipping(
+    pass(
         "passes 0",
         indexed(VALIDATION_INDICES, 0),
         &[&[10, 1, 0, 0, 0, 3, 1, 9, 0, 0]],
@@ -412,7 +396,7 @@ const MULTIPLE_PASSES: &[Pass] = &[
         FILLED,
         NOT_FILLED,
     ),
-    pass_skipping(
+    pass(
         "passes 2",
         indexed(VALIDATION_INDICES, 0),
         &[&[4, 1, 6, 0, 0, 3, 1, 3, 0, 0]],
@@ -420,7 +404,7 @@ const MULTIPLE_PASSES: &[Pass] = &[
         NOT_FILLED,
         FILLED,
     ),
-    pass_skipping(
+    pass(
         "passes 3",
         indexed(VALIDATION_INDICES, 0),
         &[&[6, 1, 6, 0, 0, 6, 1, 6, 0, 0]],
@@ -486,7 +470,7 @@ const COUNT_PASSES: &[Pass] = &[
         FILLED,
         FILLED,
     ),
-    pass_skipping(
+    pass(
         "count: first instance without feature",
         NON_INDEXED,
         &[&[3, 1, 0, 1, 3, 1, 3, 0], COUNTS],
@@ -527,7 +511,7 @@ const COUNT_PASSES: &[Pass] = &[
         FILLED,
         NOT_FILLED,
     ),
-    pass_skipping(
+    pass(
         "indexed count: first instance without feature",
         QUAD,
         &[&[3, 1, 0, 0, 1, 3, 1, 3, 0, 0], COUNTS],
@@ -647,24 +631,314 @@ static MULTI_DRAW_INDIRECT_COUNT_DAWN: GpuTestConfiguration = GpuTestConfigurati
     )
     .run_async(|ctx| async move {
         let mut failures = Vec::new();
-        // wgpu-core doesn't validate the draws of count draws yet, so it
-        // doesn't skip invalid ones.
-        let valid = |pass: &&Pass| !pass.skips_draws;
         for variant in Variant::ALL {
-            for pass in COUNT_PASSES.iter().filter(valid) {
+            for pass in COUNT_PASSES {
                 check_pass(&ctx, pass, variant, &mut failures).await;
             }
             let variant = variant.via_count();
-            for pass in FIXED_COUNT_PASSES
-                .iter()
-                .chain(MULTIPLE_PASSES)
-                .filter(valid)
-            {
+            for pass in FIXED_COUNT_PASSES.iter().chain(MULTIPLE_PASSES) {
                 check_pass(&ctx, pass, variant, &mut failures).await;
             }
         }
         report(failures);
     });
+
+/// Not from Dawn: a count draw whose draws don't fit in one of wgpu-core's
+/// indirect validation buffers, so wgpu-core splits it and computes the count
+/// of each part on the GPU.
+#[apply(gpu_test!)]
+static MULTI_DRAW_INDIRECT_COUNT_CHUNKED: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
+            .features(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT)
+            .limits(wgpu::Limits::downlevel_defaults()),
+    )
+    .run_async(|ctx| async move {
+        const MAX_COUNT: u32 = 70_000;
+        let mut failures = Vec::new();
+        for indexed in [false, true] {
+            let words = if indexed {
+                DRAW_INDEXED_WORDS
+            } else {
+                DRAW_WORDS
+            };
+            // Draws the bottom-left triangle, or the top-right one from
+            // vertex or index 3.
+            let draw = |first: u32, first_instance: u32| {
+                let mut draw = vec![3, 1, first, 0, first_instance];
+                if !indexed {
+                    draw.remove(3);
+                }
+                draw
+            };
+            let args = |draws: &[(u32, Vec<u32>)]| {
+                let mut args = vec![0; MAX_COUNT as usize * words];
+                for (index, draw) in draws {
+                    let start = *index as usize * words;
+                    args[start..start + words].copy_from_slice(draw);
+                }
+                args
+            };
+            let last_draws_top_right = args(&[(MAX_COUNT - 1, draw(3, 0))]);
+            let skips_last_draw = args(&[(0, draw(0, 0)), (MAX_COUNT - 1, draw(3, 1))]);
+            let cases = [
+                (
+                    "last draw",
+                    &last_draws_top_right,
+                    MAX_COUNT,
+                    NOT_FILLED,
+                    FILLED,
+                ),
+                (
+                    "count past max",
+                    &last_draws_top_right,
+                    u32::MAX,
+                    NOT_FILLED,
+                    FILLED,
+                ),
+                (
+                    "count before last draw",
+                    &last_draws_top_right,
+                    MAX_COUNT - 1,
+                    NOT_FILLED,
+                    NOT_FILLED,
+                ),
+                (
+                    "skips invalid last draw",
+                    &skips_last_draw,
+                    MAX_COUNT,
+                    FILLED,
+                    NOT_FILLED,
+                ),
+            ];
+            for (name, args, count, bottom_left, top_right) in cases {
+                let name = format!(
+                    "chunked {}: {name}",
+                    if indexed { "indexed" } else { "draw" }
+                );
+                let pass = Pass {
+                    name: "",
+                    fixture: if indexed { QUAD } else { NON_INDEXED },
+                    buffers: &[],
+                    calls: &[],
+                    bottom_left,
+                    top_right,
+                };
+                let target = create_target(&ctx);
+                let command_buffer =
+                    encode_chunked_count_draw(&ctx, &pass, &target, args, count, MAX_COUNT);
+                ctx.queue.submit([command_buffer]);
+                check_target(
+                    &ctx,
+                    &target,
+                    &pass,
+                    &name,
+                    Variant::new(false, false),
+                    &mut failures,
+                )
+                .await;
+            }
+        }
+        report(failures);
+    });
+
+/// Not from Dawn: count draws pass their first vertex and first instance to
+/// `@builtin(vertex_index)` and `@builtin(instance_index)`.
+#[apply(gpu_test!)]
+static MULTI_DRAW_INDIRECT_COUNT_BUILTINS: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
+            .features(
+                wgpu::Features::MULTI_DRAW_INDIRECT_COUNT | wgpu::Features::INDIRECT_FIRST_INSTANCE,
+            )
+            .limits(wgpu::Limits::downlevel_defaults()),
+    )
+    .run_async(|ctx| async move {
+        // Vertices 3..6 are the top-right triangle, and only instance 1 is on
+        // screen.
+        let module = ctx
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: None,
+                source: wgpu::ShaderSource::Wgsl(
+                    "@vertex fn vs_main(
+                        @builtin(vertex_index) vertex: u32,
+                        @builtin(instance_index) instance: u32,
+                    ) -> @builtin(position) vec4f {
+                        var positions = array(
+                            vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(-1.0, -1.0),
+                            vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
+                        );
+                        let position = positions[min(vertex, 5u)];
+                        let offset = select(10.0, 0.0, instance == 1u);
+                        return vec4f(position.x + offset, position.y, 0.0, 1.0);
+                    }
+                    @fragment fn fs_main() -> @location(0) vec4f {
+                        return vec4f(0.0, 1.0, 0.0, 1.0);
+                    }"
+                    .into(),
+                ),
+            });
+        let pipeline = ctx
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: None,
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::TextureFormat::Rgba8Unorm.into())],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
+
+        let mut failures = Vec::new();
+        for indexed in [false, true] {
+            let target = create_target(&ctx);
+            let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+            let index_buffer = create_buffer(&ctx, &[0, 1, 2], wgpu::BufferUsages::INDEX);
+            // An empty draw, then the top-right triangle with a first vertex
+            // or base vertex of 3 and a first instance of 1.
+            let args: &[u32] = if indexed {
+                &[0, 0, 0, 0, 0, 3, 1, 0, 3, 1]
+            } else {
+                &[0, 0, 0, 0, 3, 1, 3, 1]
+            };
+            let indirect_buffer = create_buffer(&ctx, args, wgpu::BufferUsages::INDIRECT);
+            let count_buffer = create_buffer(&ctx, &[2], wgpu::BufferUsages::INDIRECT);
+
+            let mut encoder = ctx
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            {
+                let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                rpass.set_pipeline(&pipeline);
+                if indexed {
+                    rpass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.multi_draw_indexed_indirect_count(
+                        &indirect_buffer,
+                        0,
+                        &count_buffer,
+                        0,
+                        2,
+                    );
+                } else {
+                    rpass.multi_draw_indirect_count(&indirect_buffer, 0, &count_buffer, 0, 2);
+                }
+            }
+            ctx.queue.submit([encoder.finish()]);
+
+            let pass = Pass {
+                name: "",
+                fixture: NON_INDEXED,
+                buffers: &[],
+                calls: &[],
+                bottom_left: NOT_FILLED,
+                top_right: FILLED,
+            };
+            let name = if indexed {
+                "builtins: indexed"
+            } else {
+                "builtins: draw"
+            };
+            check_target(
+                &ctx,
+                &target,
+                &pass,
+                name,
+                Variant::new(false, false),
+                &mut failures,
+            )
+            .await;
+        }
+        report(failures);
+    });
+
+fn encode_chunked_count_draw(
+    ctx: &TestingContext,
+    pass: &Pass,
+    target: &wgpu::Texture,
+    args: &[u32],
+    count: u32,
+    max_count: u32,
+) -> wgpu::CommandBuffer {
+    let indexed = matches!(pass.fixture, Fixture::Indexed { .. });
+    let vertex_buffer = create_buffer(
+        ctx,
+        bytemuck::cast_slice(if indexed { INDEXED_VERTICES } else { VERTICES }),
+        wgpu::BufferUsages::VERTEX,
+    );
+    let index_buffer = create_buffer(ctx, QUAD_INDICES, wgpu::BufferUsages::INDEX);
+    let indirect_buffer = create_buffer(ctx, args, wgpu::BufferUsages::INDIRECT);
+    let count_buffer = create_buffer(ctx, &[count], wgpu::BufferUsages::INDIRECT);
+    let (pipeline, _) = create_pipeline(ctx, false);
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let mut encoder = ctx
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    {
+        let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rpass.set_pipeline(&pipeline);
+        rpass.set_vertex_buffer(0, vertex_buffer.slice(..));
+        if indexed {
+            rpass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+            rpass.multi_draw_indexed_indirect_count(
+                &indirect_buffer,
+                0,
+                &count_buffer,
+                0,
+                max_count,
+            );
+        } else {
+            rpass.multi_draw_indirect_count(&indirect_buffer, 0, &count_buffer, 0, max_count);
+        }
+    }
+    encoder.finish()
+}
 
 #[apply(gpu_test!)]
 static MULTI_DRAW_INDIRECT_FIRST_INSTANCE_DAWN: GpuTestConfiguration = GpuTestConfiguration::new()

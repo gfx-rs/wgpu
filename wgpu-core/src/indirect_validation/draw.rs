@@ -53,6 +53,7 @@ pub(crate) struct Draw {
     dst_bind_group_layout: Box<dyn hal::DynBindGroupLayout>,
     pipeline_layout: Box<dyn hal::DynPipelineLayout>,
     pipeline: Box<dyn hal::DynComputePipeline>,
+    clamp_count_pipeline: Box<dyn hal::DynComputePipeline>,
 
     free_indirect_entries: Mutex<Vec<BufferPoolEntry>>,
     free_metadata_entries: Mutex<Vec<BufferPoolEntry>>,
@@ -148,11 +149,31 @@ impl Draw {
             device,
             module.as_ref(),
             pipeline_layout.as_ref(),
+            "main",
             supports_indirect_first_instance,
             write_d3d12_special_constants,
-            instance_flags,
+            hal_label(
+                Some("(wgpu internal) Indirect draw validation pipeline"),
+                instance_flags,
+            ),
         )?;
         let pipeline = guard(pipeline, |pipeline| unsafe {
+            device.destroy_compute_pipeline(pipeline)
+        });
+
+        let clamp_count_pipeline = create_validation_pipeline(
+            device,
+            module.as_ref(),
+            pipeline_layout.as_ref(),
+            "clamp_count",
+            supports_indirect_first_instance,
+            write_d3d12_special_constants,
+            hal_label(
+                Some("(wgpu internal) Indirect draw count clamp pipeline"),
+                instance_flags,
+            ),
+        )?;
+        let clamp_count_pipeline = guard(clamp_count_pipeline, |pipeline| unsafe {
             device.destroy_compute_pipeline(pipeline)
         });
 
@@ -165,6 +186,7 @@ impl Draw {
             dst_bind_group_layout: ScopeGuard::into_inner(dst_bind_group_layout),
             pipeline_layout: ScopeGuard::into_inner(pipeline_layout),
             pipeline: ScopeGuard::into_inner(pipeline),
+            clamp_count_pipeline: ScopeGuard::into_inner(clamp_count_pipeline),
 
             free_indirect_entries: Mutex::new(rank::BUFFER_POOL, Vec::new()),
             free_metadata_entries: Mutex::new(rank::BUFFER_POOL, Vec::new()),
@@ -432,11 +454,22 @@ impl Draw {
         unsafe {
             encoder.begin_compute_pass(&desc);
         }
-        unsafe {
-            encoder.set_compute_pipeline(self.pipeline.as_ref());
-        }
+        let mut current_kind = None;
+        let batches_by_kind = [BatchKind::Draw, BatchKind::ClampCount]
+            .into_iter()
+            .flat_map(|kind| batches.values().filter(move |batch| batch.kind == kind));
+        for batch in batches_by_kind {
+            if current_kind != Some(batch.kind) {
+                let pipeline = match batch.kind {
+                    BatchKind::Draw => self.pipeline.as_ref(),
+                    BatchKind::ClampCount => self.clamp_count_pipeline.as_ref(),
+                };
+                unsafe {
+                    encoder.set_compute_pipeline(pipeline);
+                }
+                current_kind = Some(batch.kind);
+            }
 
-        for batch in batches.values() {
             let pipeline_layout = self.pipeline_layout.as_ref();
 
             let metadata_start =
@@ -512,6 +545,7 @@ impl Draw {
             dst_bind_group_layout,
             pipeline_layout,
             pipeline,
+            clamp_count_pipeline,
 
             free_indirect_entries,
             free_metadata_entries,
@@ -533,6 +567,7 @@ impl Draw {
 
         unsafe {
             device.destroy_compute_pipeline(pipeline);
+            device.destroy_compute_pipeline(clamp_count_pipeline);
             device.destroy_pipeline_layout(pipeline_layout);
             device.destroy_bind_group_layout(metadata_bind_group_layout);
             device.destroy_bind_group_layout(src_bind_group_layout);
@@ -604,19 +639,17 @@ fn create_validation_pipeline(
     device: &dyn hal::DynDevice,
     module: &dyn hal::DynShaderModule,
     pipeline_layout: &dyn hal::DynPipelineLayout,
+    entry_point: &str,
     supports_indirect_first_instance: bool,
     write_d3d12_special_constants: bool,
-    instance_flags: wgt::InstanceFlags,
+    label: Option<&str>,
 ) -> Result<Box<dyn hal::DynComputePipeline>, CreateIndirectValidationPipelineError> {
     let pipeline_desc = hal::ComputePipelineDescriptor {
-        label: hal_label(
-            Some("(wgpu internal) Indirect draw validation pipeline"),
-            instance_flags,
-        ),
+        label,
         layout: pipeline_layout,
         stage: hal::ProgrammableStage {
             module,
-            entry_point: "main",
+            entry_point,
             constants: &hashbrown::HashMap::from([
                 (
                     "supports_indirect_first_instance".to_string(),
@@ -705,11 +738,11 @@ fn calculate_src_offsets(
     offset: u64,
     data_size: u64,
 ) -> (u64, u64) {
-    const MAX_DATA_SIZE: u64 = 20; // indexed indirect draw params are 20B
+    const MAX_DATA_SIZE: u64 = 20; // indexed indirect draw params are 20B, draw counts are 4B
     let binding_size = calculate_src_buffer_binding_size(buffer_size, limits);
     let min_storage_buffer_offset_alignment = src_dynamic_offset_alignment(limits);
 
-    assert!([16, MAX_DATA_SIZE].contains(&data_size));
+    assert!([4, 16, MAX_DATA_SIZE].contains(&data_size));
     assert!(buffer_size >= data_size);
     assert!(offset <= buffer_size - data_size);
     assert!(binding_size <= buffer_size);
@@ -962,7 +995,17 @@ impl MetadataEntry {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum BatchKind {
+    /// Validates draws with the `main` entry point.
+    Draw,
+    /// Writes the counts of the chunks of count draws with the `clamp_count`
+    /// entry point.
+    ClampCount,
+}
+
 struct DrawIndirectValidationBatch {
+    kind: BatchKind,
     src_buffer: Arc<crate::resource::Buffer>,
     src_dynamic_offset: u64,
     dst_resource_index: usize,
@@ -986,9 +1029,41 @@ impl DrawIndirectValidationBatch {
     }
 }
 
+/// The largest number of draws of `family` that fit in one destination buffer.
+pub(crate) fn max_draws_per_dst_buffer(
+    backend: wgt::Backend,
+    family: crate::command::DrawCommandFamily,
+) -> u32 {
+    let stride = crate::command::get_dst_stride_of_indirect_args(backend, family);
+    (BUFFER_SIZE.get() / stride) as u32
+}
+
+/// Splits `max_count` draws into chunks of at most `chunk_size` draws.
+///
+/// Returns the index of the first draw and the number of draws of each chunk.
+fn count_draw_chunks(max_count: u32, chunk_size: u32) -> impl ExactSizeIterator<Item = (u32, u32)> {
+    (0..max_count.div_ceil(chunk_size)).map(move |chunk_index| {
+        let first_draw = chunk_index * chunk_size;
+        (first_draw, (max_count - first_draw).min(chunk_size))
+    })
+}
+
+/// A part of a validated count draw that can be drawn with one
+/// `draw*_indirect_count` call.
+pub(crate) struct CountDrawChunk {
+    /// The index of the destination buffer that holds the validated draws.
+    pub(crate) dst_resource_index: usize,
+    /// The offset of the first validated draw in the destination buffer.
+    pub(crate) dst_offset: u64,
+    /// The location in a destination buffer of the chunk's draw count, or
+    /// `None` if the chunk is drawn with the original count buffer.
+    pub(crate) count: Option<(usize, u64)>,
+    pub(crate) max_count: u32,
+}
+
 /// Accumulates all needed data needed to validate indirect draws.
 pub(crate) struct DrawBatcher {
-    batches: FastHashMap<(TrackerIndex, u64, usize), DrawIndirectValidationBatch>,
+    batches: FastHashMap<(BatchKind, TrackerIndex, u64, usize), DrawIndirectValidationBatch>,
     current_dst_entry: Option<CurrentEntry>,
 }
 
@@ -1019,16 +1094,120 @@ impl DrawBatcher {
         let (dst_resource_index, dst_offset) = indirect_draw_validation_resources
             .get_dst_subrange(stride, &mut self.current_dst_entry)?;
 
-        let buffer_size = src_buffer.size;
-        let data_size = get_src_stride_of_indirect_args(family);
-        let (src_dynamic_offset, src_offset) = calculate_src_offsets(
-            buffer_size,
-            &device.adapter.raw.capabilities.limits,
+        self.add_draw_entry(
+            device,
+            src_buffer,
             offset,
-            data_size,
+            family,
+            vertex_or_index_limit,
+            instance_limit,
+            dst_resource_index,
+            dst_offset,
         );
 
-        let src_buffer_tracker_index = src_buffer.tracker_index();
+        Ok((dst_resource_index, dst_offset))
+    }
+
+    /// Add the `max_count` draws of a count draw to be validated.
+    ///
+    /// The validated draws of each returned chunk are contiguous. If they all
+    /// fit in one destination buffer, there is one chunk, which is drawn with
+    /// the original count buffer. Otherwise the validation pass also computes
+    /// the draw count of each chunk from the original count.
+    pub(crate) fn add_count(
+        &mut self,
+        indirect_draw_validation_resources: &mut DrawResources,
+        device: &Device,
+        src_buffer: &Arc<crate::resource::Buffer>,
+        offset: u64,
+        count_buffer: &Arc<crate::resource::Buffer>,
+        count_buffer_offset: u64,
+        max_count: u32,
+        family: crate::command::DrawCommandFamily,
+        vertex_or_index_limit: u64,
+        instance_limit: u64,
+    ) -> Result<Vec<CountDrawChunk>, DeviceError> {
+        let src_stride = get_src_stride_of_indirect_args(family);
+        let dst_stride = crate::command::get_dst_stride_of_indirect_args(device.backend(), family);
+        let chunks = count_draw_chunks(
+            max_count,
+            max_draws_per_dst_buffer(device.backend(), family),
+        );
+        let chunk_count = chunks.len() as u32;
+
+        let count_location = if chunk_count > 1 {
+            Some(indirect_draw_validation_resources.get_dst_subrange(
+                u64::from(chunk_count) * size_of::<u32>() as u64,
+                &mut self.current_dst_entry,
+            )?)
+        } else {
+            None
+        };
+
+        let mut validated_chunks = Vec::with_capacity(chunks.len());
+        for (chunk_index, (first_draw, draw_count)) in (0u32..).zip(chunks) {
+            let (dst_resource_index, dst_offset) = indirect_draw_validation_resources
+                .get_dst_subrange(
+                    u64::from(draw_count) * dst_stride,
+                    &mut self.current_dst_entry,
+                )?;
+
+            for draw in 0..u64::from(draw_count) {
+                self.add_draw_entry(
+                    device,
+                    src_buffer,
+                    offset + (u64::from(first_draw) + draw) * src_stride,
+                    family,
+                    vertex_or_index_limit,
+                    instance_limit,
+                    dst_resource_index,
+                    dst_offset + draw * dst_stride,
+                );
+            }
+
+            let count = count_location.map(|(count_resource_index, count_offset)| {
+                let chunk_count_offset =
+                    count_offset + u64::from(chunk_index) * size_of::<u32>() as u64;
+                self.add_clamp_count_entry(
+                    device,
+                    count_buffer,
+                    count_buffer_offset,
+                    first_draw,
+                    draw_count,
+                    count_resource_index,
+                    chunk_count_offset,
+                );
+                (count_resource_index, chunk_count_offset)
+            });
+
+            validated_chunks.push(CountDrawChunk {
+                dst_resource_index,
+                dst_offset,
+                count,
+                max_count: draw_count,
+            });
+        }
+
+        Ok(validated_chunks)
+    }
+
+    fn add_draw_entry(
+        &mut self,
+        device: &Device,
+        src_buffer: &Arc<crate::resource::Buffer>,
+        offset: u64,
+        family: crate::command::DrawCommandFamily,
+        vertex_or_index_limit: u64,
+        instance_limit: u64,
+        dst_resource_index: usize,
+        dst_offset: u64,
+    ) {
+        let (src_dynamic_offset, src_offset) = calculate_src_offsets(
+            src_buffer.size,
+            &device.adapter.raw.capabilities.limits,
+            offset,
+            get_src_stride_of_indirect_args(family),
+        );
 
         let entry = MetadataEntry::new(
             family == crate::command::DrawCommandFamily::DrawIndexed,
@@ -1038,8 +1217,59 @@ impl DrawBatcher {
             instance_limit,
         );
 
+        self.add_entry(
+            BatchKind::Draw,
+            src_buffer,
+            src_dynamic_offset,
+            dst_resource_index,
+            entry,
+        );
+    }
+
+    fn add_clamp_count_entry(
+        &mut self,
+        device: &Device,
+        count_buffer: &Arc<crate::resource::Buffer>,
+        count_buffer_offset: u64,
+        first_draw: u32,
+        max_count: u32,
+        dst_resource_index: usize,
+        dst_offset: u64,
+    ) {
+        let (src_dynamic_offset, src_offset) = calculate_src_offsets(
+            count_buffer.size,
+            &device.adapter.raw.capabilities.limits,
+            count_buffer_offset,
+            size_of::<u32>() as u64,
+        );
+
+        let entry = MetadataEntry {
+            src_offset: u64_offset_to_u32_offset(src_offset) / 4,
+            dst_offset: u64_offset_to_u32_offset(dst_offset) / 4,
+            vertex_or_index_limit: first_draw,
+            instance_limit: max_count,
+        };
+
+        self.add_entry(
+            BatchKind::ClampCount,
+            count_buffer,
+            src_dynamic_offset,
+            dst_resource_index,
+            entry,
+        );
+    }
+
+    fn add_entry(
+        &mut self,
+        kind: BatchKind,
+        src_buffer: &Arc<crate::resource::Buffer>,
+        src_dynamic_offset: u64,
+        dst_resource_index: usize,
+        entry: MetadataEntry,
+    ) {
         match self.batches.entry((
-            src_buffer_tracker_index,
+            kind,
+            src_buffer.tracker_index(),
             src_dynamic_offset,
             dst_resource_index,
         )) {
@@ -1048,6 +1278,7 @@ impl DrawBatcher {
             }
             hashbrown::hash_map::Entry::Vacant(vacant_entry) => {
                 vacant_entry.insert(DrawIndirectValidationBatch {
+                    kind,
                     src_buffer: src_buffer.clone(),
                     src_dynamic_offset,
                     dst_resource_index,
@@ -1061,8 +1292,6 @@ impl DrawBatcher {
                 });
             }
         }
-
-        Ok((dst_resource_index, dst_offset))
     }
 }
 
@@ -1121,6 +1350,10 @@ mod tests {
             (512, 256, 128, 20, 252, 128, 124), // after middle
             // alignment < 4 is raised to 4
             (514, 256, 1,   16, 496, 260, 236),
+            // draw counts, data_size = 4
+            (4,   256, 32,  4,  0,   0,   0),
+            (512, 256, 32,  4,  252, 224, 28),
+            (512, 256, 32,  4,  508, 256, 252),
         ];
 
         for &(
@@ -1160,6 +1393,48 @@ mod tests {
                  data_size={data_size} \
                  offset={offset}"
             );
+        }
+    }
+
+    #[test]
+    fn max_draws_per_dst_buffer_test() {
+        use crate::command::DrawCommandFamily::{Draw, DrawIndexed};
+        use wgt::Backend::{Dx12, Metal, Vulkan};
+
+        assert_eq!(max_draws_per_dst_buffer(Vulkan, Draw), 65535);
+        assert_eq!(max_draws_per_dst_buffer(Metal, DrawIndexed), 52428);
+        assert_eq!(max_draws_per_dst_buffer(Dx12, Draw), 37448);
+        assert_eq!(max_draws_per_dst_buffer(Dx12, DrawIndexed), 32767);
+    }
+
+    #[test]
+    fn count_draw_chunks_test() {
+        let chunks =
+            |max_count, chunk_size| count_draw_chunks(max_count, chunk_size).collect::<Vec<_>>();
+        assert_eq!(chunks(0, 10), []);
+        assert_eq!(chunks(1, 10), [(0, 1)]);
+        assert_eq!(chunks(10, 10), [(0, 10)]);
+        assert_eq!(chunks(11, 10), [(0, 10), (10, 1)]);
+        assert_eq!(chunks(25, 10), [(0, 10), (10, 10), (20, 5)]);
+        assert_eq!(
+            chunks(u32::MAX, 37448).last(),
+            Some(&(u32::MAX / 37448 * 37448, u32::MAX % 37448))
+        );
+    }
+
+    #[cfg(feature = "wgsl")]
+    #[test]
+    fn validation_shader_is_valid() {
+        let module = naga::front::wgsl::parse_str(include_str!("./validate_draw.wgsl")).unwrap();
+        crate::device::create_validator(
+            wgt::Features::IMMEDIATES,
+            wgt::DownlevelFlags::empty(),
+            naga::valid::ValidationFlags::all(),
+        )
+        .validate(&module)
+        .unwrap();
+        for entry_point in ["main", "clamp_count"] {
+            assert!(module.entry_points.iter().any(|ep| ep.name == entry_point));
         }
     }
 }
