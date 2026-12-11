@@ -1,7 +1,7 @@
 use glam::{Mat4, Vec3};
 use std::mem;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
-use wgpu::{include_wgsl, BufferUsages, IndexFormat, SamplerDescriptor};
+use wgpu::{include_wgsl, BufferUsages, IndexFormat};
 use wgpu::{
     AccelerationStructureFlags, AccelerationStructureUpdateMode, BlasBuildEntry, BlasGeometries,
     BlasGeometrySizeDescriptors, BlasTriangleGeometry, BlasTriangleGeometrySizeDescriptor,
@@ -13,9 +13,8 @@ use crate::utils;
 struct Example {
     tlas: Tlas,
     compute_pipeline: wgpu::ComputePipeline,
-    blit_pipeline: wgpu::RenderPipeline,
     bind_group: wgpu::BindGroup,
-    blit_bind_group: wgpu::BindGroup,
+    blitter: wgpu::util::TextureBlitter,
     storage_texture: wgpu::Texture,
     animation_timer: utils::AnimationTimer,
 }
@@ -49,9 +48,9 @@ impl crate::framework::Example for Example {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> Self {
-        let shader = device.create_shader_module(include_wgsl!("shader.wgsl"));
+        let blitter = wgpu::util::TextureBlitter::new(device, config.format);
 
-        let blit_shader = device.create_shader_module(include_wgsl!("blit.wgsl"));
+        let shader = device.create_shader_module(include_wgsl!("shader.wgsl"));
 
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("bgl for shader.wgsl"),
@@ -82,28 +81,6 @@ impl crate::framework::Example for Example {
                     ty: wgpu::BindingType::AccelerationStructure {
                         vertex_return: false,
                     },
-                    count: None,
-                },
-            ],
-        });
-
-        let blit_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("bgl for blit.wgsl"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
                     count: None,
                 },
             ],
@@ -251,21 +228,6 @@ impl crate::framework::Example for Example {
             texture_binding_view_dimension: None,
         });
 
-        let sampler = device.create_sampler(&SamplerDescriptor {
-            label: None,
-            address_mode_u: Default::default(),
-            address_mode_v: Default::default(),
-            address_mode_w: Default::default(),
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
-            lod_min_clamp: 1.0,
-            lod_max_clamp: 1.0,
-            compare: None,
-            anisotropy_clamp: 1,
-            border_color: None,
-        });
-
         let compute_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("pipeline layout for shader.wgsl"),
@@ -279,38 +241,6 @@ impl crate::framework::Example for Example {
             module: &shader,
             entry_point: None,
             compilation_options: Default::default(),
-            cache: None,
-        });
-
-        let blit_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("pipeline layout for blit.wgsl"),
-            bind_group_layouts: &[Some(&blit_bgl)],
-            immediate_size: 0,
-        });
-
-        let blit_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("pipeline for blit.wgsl"),
-            layout: Some(&blit_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &blit_shader,
-                entry_point: None,
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &blit_shader,
-                entry_point: None,
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: config.format,
-                    blend: None,
-                    write_mask: Default::default(),
-                })],
-            }),
-            multiview_mask: None,
             cache: None,
         });
 
@@ -335,29 +265,11 @@ impl crate::framework::Example for Example {
             ],
         });
 
-        let blit_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("bind group for blit.wgsl"),
-            layout: &blit_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(
-                        &storage_tex.create_view(&wgpu::TextureViewDescriptor::default()),
-                    ),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
-
         Self {
             tlas,
             compute_pipeline,
-            blit_pipeline,
             bind_group,
-            blit_bind_group,
+            blitter,
             storage_texture: storage_tex,
             animation_timer: utils::AnimationTimer::default(),
         }
@@ -400,29 +312,12 @@ impl crate::framework::Example for Example {
             );
         }
 
-        {
-            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::GREEN),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-
-            rpass.set_pipeline(&self.blit_pipeline);
-            rpass.set_bind_group(0, Some(&self.blit_bind_group), &[]);
-            rpass.draw(0..3, 0..1);
-        }
-
+        self.blitter.copy(
+            device,
+            &mut encoder,
+            &self.storage_texture.create_view(&Default::default()),
+            view,
+        );
         queue.submit(Some(encoder.finish()));
     }
 }
