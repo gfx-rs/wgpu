@@ -1,7 +1,7 @@
 ; SPIR-V
 ; Version: 1.1
 ; Generator: rspirv
-; Bound: 98
+; Bound: 94
 OpCapability Shader
 %1 = OpExtInstImport "GLSL.std.450"
 OpMemoryModel Logical GLSL450
@@ -110,9 +110,5 @@ OpBranch %57
 %91 = OpExtInst  %15  %1 FrexpStruct %49
 %92 = OpCompositeExtract  %6  %91 1
 %93 = OpCompositeExtract  %4  %92 0
-%94 = OpQuantizeToF16  %3  %20
-%95 = OpQuantizeToF16  %10  %50
-%96 = OpQuantizeToF16  %16  %51
-%97 = OpQuantizeToF16  %5  %52
 OpReturn
 OpFunctionEnd

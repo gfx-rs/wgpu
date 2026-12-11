@@ -7616,6 +7616,20 @@ fn f16_conversion_overflow() {
     check_success("enable f16; const x: f16 = 65504; const y: f16 = f16(65519u);");
 }
 
+#[test]
+fn const_quantize_to_f16() {
+    // `quantizeToF16` rounds to the nearest `f16` value and converts it back.
+    check_success("const x = quantizeToF16(1.0009765625f); const_assert x == 1.0009765625f;");
+    check_success("const x = quantizeToF16(1.0001f); const_assert x == 1.0f;");
+    check_success("const x = quantizeToF16(vec2(65504.0f, -0.5f)); const_assert x.x == 65504.0f;");
+    check_success("const x = quantizeToF16(65519.0f); const_assert x == 65504.0f;");
+
+    // It is a shader-creation error if the value rounds to infinity in `f16`.
+    for value in ["65520.0f", "-65520.0f", "1e10f", "vec3(0.0f, 0.0f, 1e5f)"] {
+        check_error_matches(&format!("const x = quantizeToF16({value});"), "overflowed");
+    }
+}
+
 /// Checks that `rayQueryGetCurrentTMax` accepts a ray query pointer and returns an `f32`.
 #[test]
 fn ray_query_current_t_max() {
