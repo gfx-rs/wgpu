@@ -818,9 +818,29 @@ impl super::CommandEncoder {
         self.leave_blit();
         let pipelines = &context.pipelines;
 
-        // No reset pass: the generation kernels write every command in the
-        // executed range, calling `reset()` on the slots whose draw is empty,
-        // so a reset blit would only repeat that work.
+        // The generation kernels write every command in the executed range,
+        // calling `reset()` on the slots whose draw is empty, so a reset blit
+        // would only repeat that work. It is encoded only where a reused ICB
+        // needs one.
+        if self
+            .shared
+            .disabilities
+            .broken_indirect_command_buffer_reuse
+        {
+            let blit = self.enter_blit();
+            for request in &self.deferred_multi_draws {
+                unsafe {
+                    blit.resetCommandsInBuffer_withRange(
+                        &request.allocation.icb,
+                        NSRange {
+                            location: 0,
+                            length: request.draw_count as usize,
+                        },
+                    );
+                }
+            }
+            self.leave_blit();
+        }
 
         // A single labeled compute encoder holds every generation dispatch
         // for the pass, which keeps encoder switches minimal and gives GPU

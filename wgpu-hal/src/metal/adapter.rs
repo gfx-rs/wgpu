@@ -2184,6 +2184,7 @@ impl super::PrivateDisabilities {
                 && !device.supportsFeatureSet(MTLFeatureSet::macOS_GPUFamily1_v4),
             broken_layered_clear_image: is_intel,
             broken_private_indirect_command_buffers: is_intel,
+            broken_indirect_command_buffer_reuse: is_intel,
         }
     }
 }
