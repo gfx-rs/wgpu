@@ -1,6 +1,4 @@
-use wgpu_test::{
-    apply, gpu_test, FailureCase, GpuTestConfiguration, GpuTestInitializer, TestParameters,
-};
+use wgpu_test::{apply, gpu_test, GpuTestConfiguration, GpuTestInitializer, TestParameters};
 
 pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
     vec.push(RESOLVE_WITH_TRANSIENT);
@@ -8,14 +6,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
 
 #[apply(gpu_test!)]
 static RESOLVE_WITH_TRANSIENT: GpuTestConfiguration = GpuTestConfiguration::new()
-    .parameters(
-        TestParameters::default()
-            // Exposed by https://github.com/gfx-rs/wgpu/pull/11225
-            .expect_fail(
-                FailureCase::backend(wgpu::Backends::DX12)
-                    .validation_error("RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED"),
-            ),
-    )
+    .parameters(TestParameters::default())
     .run_async(|ctx| async move {
         const SIZE: wgpu::Extent3d = wgpu::Extent3d {
             width: 256,
