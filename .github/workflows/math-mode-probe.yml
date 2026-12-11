@@ -1,0 +1,39 @@
+name: math-mode-probe
+
+on:
+  pull_request:
+
+jobs:
+  probe:
+    if: github.repository_owner == 'gfx-rs'
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Environment
+        run: |
+          sw_vers
+          system_profiler SPDisplaysDataType | head -30 || true
+          rustup update stable --no-self-update
+          cargo -V
+      - name: Install `cargo-nextest`
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-nextest
+      - name: Build probe
+        run: cargo test --locked -p wgpu-hal --lib --features metal --no-run
+      - name: Probe (one fresh process per variant)
+        continue-on-error: true
+        run: |
+          for kernel in atomic_float atomic_uint plain_float; do
+            for msl in 3.0 3.1; do
+              for math in Unset Fast Relaxed Safe LegacyFastFalse LegacyFastTrue; do
+                PROBE_ONLY="$kernel,$msl,$math,true" cargo test --locked -p wgpu-hal --lib --features metal math_mode_probe -- --nocapture 2>&1 | grep -E 'PROBE (atomic|plain|device)' || true
+              done
+            done
+          done
+      - name: Real test
+        continue-on-error: true
+        run: cargo --locked xtask test -E 'test(float32_atomic)' 2>&1 | grep -v -E '^\s+[0-9]+:|^\s+at ' | tail -60

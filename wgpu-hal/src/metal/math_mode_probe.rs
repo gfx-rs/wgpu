@@ -137,6 +137,11 @@ fn math_mode_probe() {
         for (version_name, version) in versions {
             for math in maths {
                 for invariance in [true, false] {
+                    if let Ok(only) = std::env::var("PROBE_ONLY") {
+                        if only != format!("{kernel_name},{version_name},{math:?},{invariance}") {
+                            continue;
+                        }
+                    }
                     let result = attempt(&device, source, version, math, invariance);
                     println!(
                         "PROBE {kernel_name:12} msl={version_name} math={math:?} invariance={invariance}: {result}"
