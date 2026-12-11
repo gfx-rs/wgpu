@@ -269,6 +269,10 @@ impl super::Device {
                         .shared
                         .disabilities
                         .broken_dynamic_matrix_column_read,
+                    polyfill_bool_vector_dynamic_store: self
+                        .shared
+                        .disabilities
+                        .broken_bool_vector_dynamic_store,
                 };
 
                 let pipeline_options = naga::back::msl::PipelineOptions {

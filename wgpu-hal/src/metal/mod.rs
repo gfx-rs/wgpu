@@ -399,6 +399,9 @@ struct PrivateDisabilities {
     /// The compiler reads the wrong floats for a dynamically indexed column
     /// of a `matCx3<f32>` value that was copied into a local.
     broken_dynamic_matrix_column_read: bool,
+    /// The compiler loses stores to a dynamically indexed component of a
+    /// bool vector, or fails on them.
+    broken_bool_vector_dynamic_store: bool,
 }
 
 #[derive(Debug)]

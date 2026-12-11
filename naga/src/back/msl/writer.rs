@@ -597,6 +597,7 @@ pub struct Writer<W> {
     pub(super) wrapped_functions: FastHashSet<WrappedFunction>,
     emit_int_div_checks: bool,
     wrap_dynamic_matrix_column_reads: bool,
+    polyfill_bool_vector_dynamic_store: bool,
     /// Whether the access chain being written is read from, not stored to.
     reading_access_chain: bool,
     /// Map from (struct type, struct field index) to the size in bytes of the
@@ -1055,6 +1056,7 @@ impl<W: Write> Writer<W> {
             wrapped_functions: FastHashSet::default(),
             emit_int_div_checks: true,
             wrap_dynamic_matrix_column_reads: false,
+            polyfill_bool_vector_dynamic_store: false,
             reading_access_chain: false,
             struct_member_pads: FastHashMap::default(),
             needs_object_memory_barriers: false,
@@ -3845,6 +3847,36 @@ impl<W: Write> Writer<W> {
             )
     }
 
+    /// If a store to `pointer` needs the `select` polyfill, return the vector
+    /// pointer, its size and the component index.
+    fn bool_vector_dynamic_store(
+        &self,
+        pointer: Handle<crate::Expression>,
+        context: &ExpressionContext,
+    ) -> Option<(
+        Handle<crate::Expression>,
+        crate::VectorSize,
+        Handle<crate::Expression>,
+    )> {
+        if !self.polyfill_bool_vector_dynamic_store {
+            return None;
+        }
+        let crate::Expression::Access { base, index } = context.function.expressions[pointer]
+        else {
+            return None;
+        };
+        let crate::TypeInner::Pointer { base: ty, .. } = *context.resolve_type(base) else {
+            return None;
+        };
+        match context.module.types[ty].inner {
+            crate::TypeInner::Vector {
+                size,
+                scalar: crate::Scalar::BOOL,
+            } => Some((base, size, index)),
+            _ => None,
+        }
+    }
+
     /// Write `chain` as a value that is read, rather than a place stored to.
     fn put_read_access_chain(
         &mut self,
@@ -4958,6 +4990,27 @@ impl<W: Write> Writer<W> {
             write!(self.out, ", ")?;
             self.put_expression(value, &context.expression, true)?;
             writeln!(self.out, ", {NAMESPACE}::memory_order_relaxed);")?;
+        } else if let Some((vector, size, index)) =
+            self.bool_vector_dynamic_store(pointer, &context.expression)
+        {
+            // vector = select(vector, boolN(value), uintN(index) == uintN(0, 1, ..));
+            let context = &context.expression;
+            let components = size as u32;
+            let size = common::vector_size_str(size);
+            write!(self.out, "{level}")?;
+            self.put_access_chain(vector, policy, context)?;
+            write!(self.out, " = {NAMESPACE}::select(")?;
+            self.put_access_chain(vector, policy, context)?;
+            write!(self.out, ", {NAMESPACE}::bool{size}(")?;
+            self.put_expression(value, context, true)?;
+            write!(self.out, "), {NAMESPACE}::uint{size}(")?;
+            self.put_expression(index, context, true)?;
+            write!(self.out, ") == {NAMESPACE}::uint{size}(")?;
+            for component in 0..components {
+                let separator = if component == 0 { "" } else { ", " };
+                write!(self.out, "{separator}{component}u")?;
+            }
+            writeln!(self.out, "));")?;
         } else {
             write!(self.out, "{level}")?;
             self.put_access_chain(pointer, policy, &context.expression)?;
@@ -4978,6 +5031,7 @@ impl<W: Write> Writer<W> {
     ) -> Result<TranslationInfo, Error> {
         self.emit_int_div_checks = options.emit_int_div_checks;
         self.wrap_dynamic_matrix_column_reads = options.wrap_dynamic_matrix_column_reads;
+        self.polyfill_bool_vector_dynamic_store = options.polyfill_bool_vector_dynamic_store;
         self.names.clear();
         self.namer.reset(
             module,
