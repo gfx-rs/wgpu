@@ -7616,6 +7616,21 @@ fn f16_conversion_overflow() {
     check_success("enable f16; const x: f16 = 65504; const y: f16 = f16(65519u);");
 }
 
+#[test]
+fn const_inverse_sqrt_domain() {
+    // `inverseSqrt(e)` is undefined for `e <= 0`, so it is a shader-creation
+    // error in constant evaluation.
+    for value in ["0.0", "-0.0", "-1.0", "0.0f", "-4.0f", "vec2(1.0, 0.0)"] {
+        check_error_matches(&format!("const x = inverseSqrt({value});"), "inverseSqrt");
+    }
+    check_error_matches("enable f16; const x = inverseSqrt(-1.0h);", "inverseSqrt");
+    check_error_matches("const x = inverseSqrt(-1);", "inverseSqrt");
+
+    check_success("const x = inverseSqrt(4.0); const_assert x == 0.5;");
+    check_success("enable f16; const x = inverseSqrt(0.25h); const_assert x == 2.0h;");
+    check_success("const x = inverseSqrt(1e-45f);");
+}
+
 /// Checks that `rayQueryGetCurrentTMax` accepts a ray query pointer and returns an `f32`.
 #[test]
 fn ray_query_current_t_max() {
