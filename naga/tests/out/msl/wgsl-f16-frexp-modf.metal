@@ -51,25 +51,25 @@ struct _modf_result_vec4_f16_ {
 _frexp_result_f16_ naga_frexp(half arg) {
     int other;
     half fract = metal::frexp(arg, other);
-    return _frexp_result_f16_{ fract, other };
+    return _frexp_result_f16_{ fract, {}, other };
 }
 
 _frexp_result_vec2_f16_ naga_frexp(metal::half2 arg) {
     int2 other;
     metal::half2 fract = metal::frexp(arg, other);
-    return _frexp_result_vec2_f16_{ fract, other };
+    return _frexp_result_vec2_f16_{ fract, {}, other };
 }
 
 _frexp_result_vec3_f16_ naga_frexp(metal::half3 arg) {
     int3 other;
     metal::half3 fract = metal::frexp(arg, other);
-    return _frexp_result_vec3_f16_{ fract, other };
+    return _frexp_result_vec3_f16_{ fract, {}, other };
 }
 
 _frexp_result_vec4_f16_ naga_frexp(metal::half4 arg) {
     int4 other;
     metal::half4 fract = metal::frexp(arg, other);
-    return _frexp_result_vec4_f16_{ fract, other };
+    return _frexp_result_vec4_f16_{ fract, {}, other };
 }
 
 _modf_result_f16_ naga_modf(half arg) {

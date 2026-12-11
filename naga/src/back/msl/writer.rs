@@ -5176,6 +5176,13 @@ impl<W: Write> Writer<W> {
                         };
 
                     let struct_name = &self.names[&NameKey::Type(*struct_ty)];
+                    // `exp` is wider than `fract` for `f16`, so the struct
+                    // may have padding before its second member.
+                    let other_pad = if self.struct_member_pads.contains(&(*struct_ty, 1)) {
+                        "{}, "
+                    } else {
+                        ""
+                    };
 
                     writeln!(self.out)?;
                     writeln!(
@@ -5183,7 +5190,7 @@ impl<W: Write> Writer<W> {
                         "{struct_name} {defined_func_name}({arg_type_name} arg) {{
     {other_type_name} other;
     {arg_type_name} fract = {NAMESPACE}::{called_func_name}(arg, other);
-    return {struct_name}{{ fract, other }};
+    return {struct_name}{{ fract, {other_pad}other }};
 }}"
                     )?;
                 }
