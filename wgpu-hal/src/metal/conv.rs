@@ -6,7 +6,7 @@ use objc2_metal::{
     MTLAccelerationStructureInstanceOptions, MTLAccelerationStructureTriangleGeometryDescriptor,
     MTLAccelerationStructureUsage, MTLAttributeFormat, MTLBlendFactor, MTLBlendOperation,
     MTLBlitOption, MTLClearColor, MTLColorWriteMask, MTLCompareFunction, MTLCullMode, MTLIndexType,
-    MTLInstanceAccelerationStructureDescriptor, MTLOrigin,
+    MTLInstanceAccelerationStructureDescriptor, MTLMatrixLayout, MTLOrigin,
     MTLPrimitiveAccelerationStructureDescriptor, MTLPrimitiveTopologyClass, MTLPrimitiveType,
     MTLRenderStages, MTLResourceUsage, MTLSamplerAddressMode, MTLSamplerBorderColor,
     MTLSamplerMinMagFilter, MTLSize, MTLStencilOperation, MTLStoreAction, MTLTextureSwizzle,
@@ -434,6 +434,12 @@ pub fn map_acceleration_structure_descriptor<'a>(
                             descriptor.setTransformationMatrixBuffer(Some(&transform.buffer.raw));
                             descriptor
                                 .setTransformationMatrixBufferOffset(transform.offset as usize);
+                        }
+                        // wgpu's transform buffer holds row-major 3x4 matrices, while
+                        // Metal reads them as column-major 4x3 unless told otherwise.
+                        if objc2::available!(macos = 15.0, ios = 18.0, tvos = 18.1, visionos = 2.1)
+                        {
+                            descriptor.setTransformationMatrixLayout(MTLMatrixLayout::RowMajor);
                         }
                     }
                     descriptor.setOpaque(
