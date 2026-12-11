@@ -23,8 +23,14 @@ pub(super) fn supports_render_icb(
     msl_version: MTLLanguageVersion,
     optimize: bool,
 ) -> bool {
-    let library = match super::device::compile_msl_library(device, msl_version, false, PROBE_SHADER)
-    {
+    let library = match super::device::compile_msl_library(
+        device,
+        msl_version,
+        super::device::MslLibraryOptions {
+            enable_logging: false,
+        },
+        PROBE_SHADER,
+    ) {
         Ok(library) => library,
         Err(error) => {
             log::debug!("Metal render ICB probe shader compilation failed: {error}");

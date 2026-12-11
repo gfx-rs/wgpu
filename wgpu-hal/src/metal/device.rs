@@ -158,14 +158,21 @@ const fn convert_vertex_format_to_naga(format: wgt::VertexFormat) -> nt::VertexF
     }
 }
 
+/// Options for [`compile_msl_library`].
+pub(super) struct MslLibraryOptions {
+    pub enable_logging: bool,
+}
+
 /// Compile MSL source with the options this backend uses for every library
 /// it builds itself, whether naga-generated or hand-written.
 pub(super) fn compile_msl_library(
     device: &ProtocolObject<dyn MTLDevice>,
     msl_version: MTLLanguageVersion,
-    enable_logging: bool,
+    library_options: MslLibraryOptions,
     source: &str,
 ) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, Retained<NSError>> {
+    let MslLibraryOptions { enable_logging } = library_options;
+
     let options = MTLCompileOptions::new();
     options.setLanguageVersion(msl_version);
 
@@ -301,7 +308,12 @@ impl super::Device {
                 let library = compile_msl_library(
                     &self.shared.device,
                     self.shared.private_caps.msl_version,
-                    self.shared.use_debug_printf.load(atomic::Ordering::Relaxed),
+                    MslLibraryOptions {
+                        enable_logging: self
+                            .shared
+                            .use_debug_printf
+                            .load(atomic::Ordering::Relaxed),
+                    },
                     &source,
                 )
                 .map_err(|err| {
