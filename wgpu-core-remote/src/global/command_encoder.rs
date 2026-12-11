@@ -307,6 +307,7 @@ impl Global {
                     self.command_encoder_insert_debug_marker(command_encoder_id, &label)
                 }
             },
+            #[cfg(feature = "experimental-ray-queries")]
             CommandEncoderCommand::BuildAccelerationStructures { blases, tlases } => self
                 .command_encoder_build_acceleration_structures(
                     command_encoder_id,

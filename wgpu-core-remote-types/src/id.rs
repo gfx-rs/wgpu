@@ -221,7 +221,9 @@ ids! {
     pub type RenderBundleEncoderId RenderBundleEncoder;
     pub type RenderBundleId RenderBundle;
     pub type QuerySetId QuerySet;
+    #[cfg(feature = "experimental-ray-queries")]
     pub type BlasId Blas;
+    #[cfg(feature = "experimental-ray-queries")]
     pub type TlasId Tlas;
 }
 

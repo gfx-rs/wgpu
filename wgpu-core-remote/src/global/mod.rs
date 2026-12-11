@@ -28,6 +28,7 @@ mod compute_pass;
 mod device;
 mod instance;
 mod queue;
+#[cfg(feature = "experimental-ray-queries")]
 mod ray_tracing;
 mod render_pass;
 

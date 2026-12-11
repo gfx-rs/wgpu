@@ -95,8 +95,11 @@ use wgpu_core::{
     device::{queue::Queue, Device},
     instance::Adapter,
     pipeline::{ComputePipeline, RenderPipeline, ShaderModule},
-    resource::{Blas, Buffer, ExternalTexture, QuerySet, Sampler, Texture, TextureView, Tlas},
+    resource::{Buffer, ExternalTexture, QuerySet, Sampler, Texture, TextureView},
 };
+
+#[cfg(feature = "experimental-ray-queries")]
+use wgpu_core::resource::{Blas, Tlas};
 
 #[allow(rustdoc::private_intra_doc_links)]
 /// All the resources tracked by a [`crate::global::Global`].
@@ -139,7 +142,9 @@ pub struct Hub {
     pub(crate) render_passes: Registry<RenderPass>,
     pub(crate) compute_passes: Registry<ComputePass>,
     pub(crate) render_bundle_encoders: Registry<RenderBundleEncoder>,
+    #[cfg(feature = "experimental-ray-queries")]
     pub(crate) blases: Registry<Arc<Blas>>,
+    #[cfg(feature = "experimental-ray-queries")]
     pub(crate) tlases: Registry<Arc<Tlas>>,
 }
 
@@ -176,7 +181,9 @@ impl Hub {
             render_passes: Registry::new(),
             compute_passes: Registry::new(),
             render_bundle_encoders: Registry::new(),
+            #[cfg(feature = "experimental-ray-queries")]
             blases: Registry::new(),
+            #[cfg(feature = "experimental-ray-queries")]
             tlases: Registry::new(),
         }
     }
