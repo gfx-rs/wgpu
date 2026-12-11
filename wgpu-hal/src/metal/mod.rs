@@ -396,6 +396,9 @@ struct PrivateDisabilities {
     /// Multi-target clears don't appear to work properly on Intel GPUs.
     #[allow(dead_code)]
     broken_layered_clear_image: bool,
+    /// A blit encoder that directly follows a render pass can read what a
+    /// stencil attachment held before the pass.
+    broken_blit_after_render_pass: bool,
 }
 
 #[derive(Debug)]
