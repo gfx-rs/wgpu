@@ -1083,23 +1083,6 @@ impl crate::Device for super::Device {
 
         let mut requirements = unsafe { self.shared.raw.get_buffer_memory_requirements(raw) };
 
-        let is_cpu_read = desc.usage.contains(wgt::BufferUses::MAP_READ);
-        let is_cpu_write = desc.usage.contains(wgt::BufferUses::MAP_WRITE);
-
-        let location = match (is_cpu_read, is_cpu_write) {
-            (true, true) => gpu_allocator::MemoryLocation::CpuToGpu,
-            (true, false) => gpu_allocator::MemoryLocation::GpuToCpu,
-            (false, true) => gpu_allocator::MemoryLocation::CpuToGpu,
-            (false, false) => gpu_allocator::MemoryLocation::GpuOnly,
-        };
-
-        self.error_if_would_oom_on_resource_allocation(location, &requirements)
-            .inspect_err(|_| {
-                unsafe { self.shared.raw.destroy_buffer(raw, None) };
-            })?;
-
-        let name = desc.label.unwrap_or("Unlabeled buffer");
-
         if desc
             .usage
             .contains(wgt::BufferUses::ACCELERATION_STRUCTURE_SCRATCH)
@@ -1119,25 +1102,49 @@ impl crate::Device for super::Device {
                 .max(self.shared.private_caps.shader_binding_table_alignment as u64);
         }
 
-        let allocation = self
-            .mem_allocator
-            .allocate(
-                super::MemoryPool::from_memory_flags(desc.memory_flags),
-                &gpu_allocator::vulkan::AllocationCreateDesc {
-                    name,
-                    requirements: vk::MemoryRequirements {
-                        memory_type_bits: requirements.memory_type_bits
-                            & self.valid_ash_memory_types,
-                        ..requirements
+        let (location, primary_memory_type_bits, fallback_memory_type_bits) =
+            buffer_memory_selection(
+                desc.usage,
+                requirements.memory_type_bits,
+                self.valid_ash_memory_types,
+                self.host_only_memory_types,
+            );
+
+        let name = desc.label.unwrap_or("Unlabeled buffer");
+        let pool = super::MemoryPool::from_memory_flags(desc.memory_flags);
+        let allocate_with_mask =
+            |memory_type_bits| -> Result<super::MemoryAllocation, crate::DeviceError> {
+                let masked_requirements = vk::MemoryRequirements {
+                    memory_type_bits,
+                    ..requirements
+                };
+                self.error_if_would_oom_on_resource_allocation(location, &masked_requirements)?;
+                Ok(self.mem_allocator.allocate(
+                    pool,
+                    &gpu_allocator::vulkan::AllocationCreateDesc {
+                        name,
+                        requirements: masked_requirements,
+                        location,
+                        linear: true, // Buffers are always linear
+                        allocation_scheme:
+                            gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
                     },
-                    location,
-                    linear: true, // Buffers are always linear
-                    allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
-                },
-            )
-            .inspect_err(|_| {
-                unsafe { self.shared.raw.destroy_buffer(raw, None) };
-            })?;
+                )?)
+            };
+
+        let allocation = match (
+            allocate_with_mask(primary_memory_type_bits),
+            fallback_memory_type_bits,
+        ) {
+            (Ok(allocation), _) => Ok(allocation),
+            (Err(crate::DeviceError::OutOfMemory), Some(fallback_bits)) => {
+                allocate_with_mask(fallback_bits)
+            }
+            (Err(err), _) => Err(err),
+        }
+        .inspect_err(|_| {
+            unsafe { self.shared.raw.destroy_buffer(raw, None) };
+        })?;
 
         unsafe {
             self.shared
@@ -3368,7 +3375,132 @@ impl super::DeviceShared {
     }
 }
 
+/// Compute the `gpu-allocator` memory location and preferred/fallback
+/// `memory_type_bits` masks for a Vulkan buffer allocation.
+fn buffer_memory_selection(
+    usage: wgt::BufferUses,
+    raw_memory_type_bits: u32,
+    valid_ash_memory_types: u32,
+    host_only_memory_types: u32,
+) -> (gpu_allocator::MemoryLocation, u32, Option<u32>) {
+    let is_cpu_read = usage.contains(wgt::BufferUses::MAP_READ);
+    let is_cpu_write = usage.contains(wgt::BufferUses::MAP_WRITE);
+
+    let location = match (is_cpu_read, is_cpu_write) {
+        // Any CPU-readable buffer (including `MAP_READ | MAP_WRITE`) prefers
+        // cached host memory to avoid uncached reads over PCIe.
+        (true, _) => gpu_allocator::MemoryLocation::GpuToCpu,
+        (false, true) => gpu_allocator::MemoryLocation::CpuToGpu,
+        (false, false) => gpu_allocator::MemoryLocation::GpuOnly,
+    };
+
+    let valid_bits = raw_memory_type_bits & valid_ash_memory_types;
+    let is_staging = is_cpu_write
+        && !is_cpu_read
+        && (wgt::BufferUses::MAP_WRITE | wgt::BufferUses::COPY_SRC).contains(usage);
+
+    if is_staging {
+        let host_only_bits = valid_bits & host_only_memory_types;
+        if host_only_bits != 0 {
+            let fallback = (host_only_bits != valid_bits).then_some(valid_bits);
+            return (location, host_only_bits, fallback);
+        }
+    }
+
+    (location, valid_bits, None)
+}
+
 struct ImageWithoutMemory {
     raw: vk::Image,
     requirements: vk::MemoryRequirements,
+}
+
+#[cfg(test)]
+mod tests {
+    use gpu_allocator::MemoryLocation;
+
+    use super::buffer_memory_selection;
+
+    #[test]
+    fn buffer_memory_selection_discrete_and_unified() {
+        let valid = 0b0011_1111;
+        let host_only = (1 << 3) | (1 << 4);
+
+        // Staging buffers narrow to host-only memory with fallback to BAR / ReBAR.
+        assert_eq!(
+            buffer_memory_selection(
+                wgt::BufferUses::MAP_WRITE | wgt::BufferUses::COPY_SRC,
+                valid,
+                valid,
+                host_only,
+            ),
+            (MemoryLocation::CpuToGpu, host_only, Some(valid))
+        );
+        assert_eq!(
+            buffer_memory_selection(wgt::BufferUses::MAP_WRITE, valid, valid, host_only),
+            (MemoryLocation::CpuToGpu, host_only, Some(valid))
+        );
+
+        // Mappable primary buffers with GPU usages keep unmasked CpuToGpu (BAR / ReBAR).
+        assert_eq!(
+            buffer_memory_selection(
+                wgt::BufferUses::MAP_WRITE | wgt::BufferUses::UNIFORM,
+                valid,
+                valid,
+                host_only,
+            ),
+            (MemoryLocation::CpuToGpu, valid, None)
+        );
+        assert_eq!(
+            buffer_memory_selection(
+                wgt::BufferUses::MAP_WRITE | wgt::BufferUses::COPY_SRC | wgt::BufferUses::VERTEX,
+                valid,
+                valid,
+                host_only,
+            ),
+            (MemoryLocation::CpuToGpu, valid, None)
+        );
+
+        // Any MAP_READ buffer (including MAP_READ | MAP_WRITE) uses cached GpuToCpu.
+        assert_eq!(
+            buffer_memory_selection(
+                wgt::BufferUses::MAP_READ | wgt::BufferUses::COPY_DST,
+                valid,
+                valid,
+                host_only,
+            ),
+            (MemoryLocation::GpuToCpu, valid, None)
+        );
+        assert_eq!(
+            buffer_memory_selection(
+                wgt::BufferUses::MAP_READ | wgt::BufferUses::MAP_WRITE,
+                valid,
+                valid,
+                host_only,
+            ),
+            (MemoryLocation::GpuToCpu, valid, None)
+        );
+
+        // GPU-only buffers stay GpuOnly.
+        assert_eq!(
+            buffer_memory_selection(
+                wgt::BufferUses::VERTEX | wgt::BufferUses::COPY_DST,
+                valid,
+                valid,
+                host_only,
+            ),
+            (MemoryLocation::GpuOnly, valid, None)
+        );
+
+        // Unified memory (no host-only types) leaves staging unmasked.
+        assert_eq!(
+            buffer_memory_selection(
+                wgt::BufferUses::MAP_WRITE | wgt::BufferUses::COPY_SRC,
+                0b111,
+                0b111,
+                0,
+            ),
+            (MemoryLocation::CpuToGpu, 0b111, None)
+        );
+    }
 }
