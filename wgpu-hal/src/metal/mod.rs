@@ -23,6 +23,7 @@ end of the VS buffer table.
 mod adapter;
 mod command;
 mod conv;
+mod depth_copy;
 mod device;
 mod icb;
 mod icb_probe;
@@ -396,6 +397,9 @@ struct PrivateDisabilities {
     /// Multi-target clears don't appear to work properly on Intel GPUs.
     #[allow(dead_code)]
     broken_layered_clear_image: bool,
+    /// A blit into a depth texture is not seen by depth tests, load actions
+    /// or shaders, except in the first mip level of the first array layer.
+    broken_depth_blit_writes: bool,
 }
 
 #[derive(Debug)]
@@ -421,6 +425,7 @@ struct AdapterShared {
     presentation_timer: time::PresentationTimer,
     instance_flags: wgt::InstanceFlags,
     use_debug_printf: atomic::AtomicBool,
+    depth_copy_pipelines: depth_copy::DepthCopyPipelines,
 }
 
 #[cfg(send_sync)]
@@ -452,6 +457,7 @@ impl AdapterShared {
             presentation_timer: time::PresentationTimer::new(),
             instance_flags,
             use_debug_printf: atomic::AtomicBool::new(false),
+            depth_copy_pipelines: Default::default(),
         }
     }
 
@@ -1451,6 +1457,9 @@ pub struct CommandEncoder {
     deferred_multi_draw_resources: Vec<icb::IcbExecutionResources>,
     /// The device's ICB lowering state; see [`Device::icb`].
     icb: Option<Arc<icb::IcbContext>>,
+    /// Temporary textures of the depth copies drawn into the command buffer
+    /// being recorded; see [`depth_copy`].
+    depth_copy_temporaries: Vec<Retained<ProtocolObject<dyn MTLTexture>>>,
 }
 
 impl fmt::Debug for CommandEncoder {
@@ -1471,6 +1480,8 @@ pub struct CommandBuffer {
     /// Keeps ICBs and their argument buffers alive for the lifetime of this
     /// command buffer even when Metal is not retaining encoded references.
     _icb_resources: Vec<icb::IcbExecutionResources>,
+    /// Keeps the temporary textures of depth copies alive likewise.
+    _depth_copy_temporaries: Vec<Retained<ProtocolObject<dyn MTLTexture>>>,
 }
 
 impl crate::DynCommandBuffer for CommandBuffer {}
