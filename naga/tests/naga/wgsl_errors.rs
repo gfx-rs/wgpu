@@ -7616,6 +7616,28 @@ fn f16_conversion_overflow() {
     check_success("enable f16; const x: f16 = 65504; const y: f16 = f16(65519u);");
 }
 
+#[test]
+fn const_distance_overflow() {
+    // `distance(a, b)` is `length(a - b)`, so it is a shader-creation error if
+    // `a - b` overflows, or, for vectors, if the sum of the squares does.
+    check_error_matches(
+        "enable f16; const d = distance(-65504.0h, 64.0h);",
+        "overflowed",
+    );
+    check_error_matches("const d = distance(-3.4e38f, 3.4e38f);", "overflowed");
+    check_error_matches(
+        "enable f16; const d = distance(vec2(0.0h), vec2(256.0h));",
+        "overflowed",
+    );
+    check_error_matches("const d = distance(vec3(0.0f), vec3(2e19f));", "overflowed");
+
+    // A scalar distance never squares its operands.
+    check_success("enable f16; const d = distance(-65504.0h, 0.0h);");
+    check_success("const d = distance(-3.4e38f, 0.0f);");
+    check_success("enable f16; const d = distance(vec2(0.0h), vec2(128.0h));");
+    check_success("const d = distance(vec3(0.0f), vec3(1e19f));");
+}
+
 /// Checks that `rayQueryGetCurrentTMax` accepts a ray query pointer and returns an `f32`.
 #[test]
 fn ray_query_current_t_max() {

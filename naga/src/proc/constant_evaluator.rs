@@ -1946,25 +1946,30 @@ impl<'a> ConstantEvaluator<'a> {
                     return Err(ConstantEvaluatorError::InvalidMathArg);
                 }
 
-                fn float_distance<F>(a: &[F], b: &[F]) -> F
+                /// `length(a - b)`. Return `None` if `a - b` is not finite,
+                /// or, for vectors, if the sum of its squared components is
+                /// not finite.
+                fn float_distance<F>(a: &[F], b: &[F]) -> Option<F>
                 where
                     F: core::ops::Mul<F>,
                     F: num_traits::Float + iter::Sum + core::ops::Sub,
                 {
-                    if a.len() == 1 {
-                        // Avoids possible overflow in squaring
-                        (a[0] - b[0]).abs()
-                    } else {
-                        a.iter()
-                            .zip(b.iter())
-                            .map(|(&aa, &bb)| aa - bb)
-                            .map(|ei| ei * ei)
-                            .sum::<F>()
-                            .sqrt()
+                    let diff = a
+                        .iter()
+                        .zip(b.iter())
+                        .map(|(&aa, &bb)| aa - bb)
+                        .collect::<ArrayVec<F, { crate::VectorSize::MAX }>>();
+                    if !diff.iter().all(|d| d.is_finite()) {
+                        return None;
                     }
+                    float_length(&diff)
                 }
                 let result = match_literal_vector!(match (e1, e2) => Literal {
-                    Float => |e1, e2| { float_distance(e1, e2) },
+                    Float => |e1, e2| {
+                        float_distance(e1, e2).ok_or_else(|| {
+                            ConstantEvaluatorError::Overflow("in distance built-in".into())
+                        })?
+                    },
                 })?;
                 self.register_evaluated_expr(Expression::Literal(result), span)
             }
