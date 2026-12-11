@@ -1960,6 +1960,19 @@ pub enum Expression {
         committed: bool,
     },
 
+    /// Get the largest `t` that a new hit of `query` may have.
+    ///
+    /// This is the `t` of the committed hit, or the `t_max` given to
+    /// [`Initialize`] if there is none. It is an [`f32`] scalar.
+    ///
+    /// [`Initialize`]: RayQueryFunction::Initialize
+    RayQueryGetCurrentTMax {
+        /// The ray query to read, a pointer to a [`RayQuery`].
+        ///
+        /// [`RayQuery`]: TypeInner::RayQuery
+        query: Handle<Expression>,
+    },
+
     /// Query the state recorded in a [`HitObject`].
     ///
     /// The `hit_object` operand must be a pointer in the [`Function`] address
@@ -2444,7 +2457,7 @@ pub enum Statement {
         /// [`SubgroupBallotResult`]: Expression::SubgroupBallotResult
         result: Handle<Expression>,
         /// The value from this thread to store in the ballot
-        predicate: Option<Handle<Expression>>,
+        predicate: Handle<Expression>,
     },
     /// Gather a value from another active thread in the subgroup
     SubgroupGather {

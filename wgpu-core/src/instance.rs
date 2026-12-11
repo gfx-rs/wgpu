@@ -1407,6 +1407,7 @@ impl Adapter {
                 desc.required_features,
                 &desc.required_limits,
                 &desc.memory_hints,
+                0,
             )
         }
         .map_err(DeviceError::from_hal)?;
