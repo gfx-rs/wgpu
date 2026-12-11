@@ -720,9 +720,11 @@ impl Variant {
 }
 
 /// Checks that the padded multi-draws took Metal's ICB path, where there is
-/// one.
+/// one. Only Apple GPUs are expected to have it: the Intel Iris Plus 655
+/// fails wgpu-hal's ICB execution probe and keeps the per-draw loop.
 fn assert_icb_used(ctx: &TestingContext) {
     let has_icbs = ctx.adapter_info.backend == wgpu::Backend::Metal
+        && ctx.adapter_info.name.starts_with("Apple")
         && ctx
             .adapter
             .features()
