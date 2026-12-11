@@ -995,6 +995,10 @@ pub struct Writer {
     cached_constants: crate::FastHashMap<CachedConstant, Word>,
     global_variables: HandleVec<crate::GlobalVariable, GlobalVariable>,
     std140_compat_uniform_types: crate::FastHashMap<Handle<crate::Type>, Std140CompatTypeInfo>,
+    /// Element types of buffer binding arrays that are already decorated
+    /// with `Block`. Several binding arrays can share an element type, and
+    /// SPIR-V allows only one `Block` decoration per type.
+    binding_array_block_types: crate::FastHashSet<Word>,
     fake_missing_bindings: bool,
     binding_map: BindingMap,
 
