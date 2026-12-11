@@ -178,7 +178,9 @@ pub fn map_buffer_usage_to_state(usage: wgt::BufferUses) -> Direct3D12::D3D12_RE
     } else if usage.intersects(Bu::STORAGE_READ_ONLY) {
         state |= Direct3D12::D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
             | Direct3D12::D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-    } else if usage.intersects(Bu::BOTTOM_LEVEL_ACCELERATION_STRUCTURE_INPUT | Bu::TOP_LEVEL_ACCELERATION_STRUCTURE_INPUT) {
+    } else if usage.intersects(
+        Bu::BOTTOM_LEVEL_ACCELERATION_STRUCTURE_INPUT | Bu::TOP_LEVEL_ACCELERATION_STRUCTURE_INPUT,
+    ) {
         state |= Direct3D12::D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     }
     if usage.intersects(Bu::INDIRECT) {
