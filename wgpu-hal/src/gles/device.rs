@@ -1298,6 +1298,16 @@ impl crate::Device for super::Device {
                         gl.tex_parameter_i32(target, glow::TEXTURE_MAG_FILTER, glow::NEAREST as i32)
                     };
                 }
+                // The stencil aspect of a combined depth-stencil texture is read as an
+                // integer texture, which is incomplete without `NEAREST` filters too.
+                None if desc.format.is_combined_depth_stencil_format() => {
+                    unsafe {
+                        gl.tex_parameter_i32(target, glow::TEXTURE_MIN_FILTER, glow::NEAREST as i32)
+                    };
+                    unsafe {
+                        gl.tex_parameter_i32(target, glow::TEXTURE_MAG_FILTER, glow::NEAREST as i32)
+                    };
+                }
                 _ => {}
             }
 

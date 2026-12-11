@@ -1,6 +1,4 @@
-use wgpu_test::{
-    apply, gpu_test, FailureCase, GpuTestConfiguration, GpuTestInitializer, TestParameters,
-};
+use wgpu_test::{apply, gpu_test, GpuTestConfiguration, GpuTestInitializer, TestParameters};
 
 pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(SAMPLE_STENCIL_ASPECT);
@@ -33,13 +31,7 @@ fn read() {
 /// drawing stencil values 1, 2 and 3 into its columns.
 #[apply(gpu_test!)]
 static SAMPLE_STENCIL_ASPECT: GpuTestConfiguration = GpuTestConfiguration::new()
-    .parameters(
-        TestParameters::default()
-            .test_features_limits()
-            // The GL backend reads zero from the stencil aspect of a combined
-            // depth-stencil texture.
-            .expect_fail(FailureCase::backend(wgpu::Backends::GL).panic("Depth24PlusStencil8")),
-    )
+    .parameters(TestParameters::default().test_features_limits())
     .run_async(|ctx| async move {
         let module = ctx
             .device
