@@ -7616,6 +7616,26 @@ fn f16_conversion_overflow() {
     check_success("enable f16; const x: f16 = 65504; const y: f16 = f16(65519u);");
 }
 
+#[test]
+fn const_fma_overflow() {
+    // `fma(a, b, c)` is a shader-creation error in constant evaluation if the
+    // result is not representable.
+    check_error_matches(
+        "enable f16; const x = fma(-0.0625h, -65504.0h, 65504.0h);",
+        "overflowed",
+    );
+    check_error_matches("const x = fma(3e38f, 2.0f, 0.0f);", "overflowed");
+    check_error_matches(
+        "const x = fma(vec2(1e308), vec2(1e10), vec2(0.0));",
+        "overflowed",
+    );
+
+    // An intermediate product that would overflow on its own is fine as long
+    // as the fused result is representable.
+    check_success("enable f16; const x = fma(2.0h, 65504.0h, -65504.0h);");
+    check_success("const x = fma(3e38f, 2.0f, -3e38f);");
+}
+
 /// Checks that `rayQueryGetCurrentTMax` accepts a ray query pointer and returns an `f32`.
 #[test]
 fn ray_query_current_t_max() {
