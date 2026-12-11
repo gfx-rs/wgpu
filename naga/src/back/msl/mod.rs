@@ -336,6 +336,10 @@ pub struct Options {
     /// helper function. The Metal compiler for Intel GPUs reads the wrong
     /// floats when such a value was copied into a local.
     pub wrap_dynamic_matrix_column_reads: bool,
+    /// Reverse the bits of the `primitive_index` built-in twice before using
+    /// it. The Metal compiler for Intel GPUs writes garbage when the
+    /// built-in reaches a color output unchanged.
+    pub launder_primitive_index: bool,
     /// Store to a dynamically indexed component of a `vecN<bool>` with
     /// `select`. The Metal compiler for Intel GPUs loses such stores, or
     /// fails with an internal error.
@@ -358,6 +362,7 @@ impl Default for Options {
             ray_query_initialization_tracking: true,
             emit_int_div_checks: true,
             wrap_dynamic_matrix_column_reads: false,
+            launder_primitive_index: false,
             polyfill_bool_vector_dynamic_store: false,
         }
     }

@@ -269,6 +269,10 @@ impl super::Device {
                         .shared
                         .disabilities
                         .broken_dynamic_matrix_column_read,
+                    launder_primitive_index: self
+                        .shared
+                        .disabilities
+                        .broken_primitive_id_passthrough,
                     polyfill_bool_vector_dynamic_store: self
                         .shared
                         .disabilities

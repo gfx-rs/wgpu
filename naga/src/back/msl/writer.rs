@@ -597,6 +597,7 @@ pub struct Writer<W> {
     pub(super) wrapped_functions: FastHashSet<WrappedFunction>,
     emit_int_div_checks: bool,
     wrap_dynamic_matrix_column_reads: bool,
+    launder_primitive_index: bool,
     polyfill_bool_vector_dynamic_store: bool,
     /// Whether the access chain being written is read from, not stored to.
     reading_access_chain: bool,
@@ -1056,6 +1057,7 @@ impl<W: Write> Writer<W> {
             wrapped_functions: FastHashSet::default(),
             emit_int_div_checks: true,
             wrap_dynamic_matrix_column_reads: false,
+            launder_primitive_index: false,
             polyfill_bool_vector_dynamic_store: false,
             reading_access_chain: false,
             struct_member_pads: FastHashMap::default(),
@@ -2470,7 +2472,16 @@ impl<W: Write> Writer<W> {
                     }
                 };
                 let name = &self.names[&name_key];
-                write!(self.out, "{name}")?;
+                let binding = context.function.arguments[index as usize].binding.as_ref();
+                if matches!(context.origin, FunctionOrigin::EntryPoint(_)) && self.launders(binding)
+                {
+                    write!(
+                        self.out,
+                        "{NAMESPACE}::reverse_bits({NAMESPACE}::reverse_bits({name}))"
+                    )?;
+                } else {
+                    write!(self.out, "{name}")?;
+                }
             }
             crate::Expression::GlobalVariable(handle) => {
                 let name = &self.names[&NameKey::GlobalVariable(handle)];
@@ -3877,6 +3888,16 @@ impl<W: Write> Writer<W> {
         }
     }
 
+    /// Whether an entry point input with `binding` is read through
+    /// `reverse_bits(reverse_bits(..))`.
+    const fn launders(&self, binding: Option<&crate::Binding>) -> bool {
+        self.launder_primitive_index
+            && matches!(
+                binding,
+                Some(&crate::Binding::BuiltIn(crate::BuiltIn::PrimitiveIndex))
+            )
+    }
+
     /// Write `chain` as a value that is read, rather than a place stored to.
     fn put_read_access_chain(
         &mut self,
@@ -5031,6 +5052,7 @@ impl<W: Write> Writer<W> {
     ) -> Result<TranslationInfo, Error> {
         self.emit_int_div_checks = options.emit_int_div_checks;
         self.wrap_dynamic_matrix_column_reads = options.wrap_dynamic_matrix_column_reads;
+        self.launder_primitive_index = options.launder_primitive_index;
         self.polyfill_bool_vector_dynamic_store = options.polyfill_bool_vector_dynamic_store;
         self.names.clear();
         self.namer.reset(
@@ -8811,7 +8833,14 @@ template <typename A>
                                 }
                                 _ => (),
                             }
-                            write!(self.out, "{name}")?;
+                            if self.launders(member.binding.as_ref()) {
+                                write!(
+                                    self.out,
+                                    "{NAMESPACE}::reverse_bits({NAMESPACE}::reverse_bits({name}))"
+                                )?;
+                            } else {
+                                write!(self.out, "{name}")?;
+                            }
                         }
                         writeln!(self.out, " }};")?;
                     }
