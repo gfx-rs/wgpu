@@ -140,11 +140,16 @@ enum Rule {
 
 struct ParsedAttribute<T> {
     value: Option<T>,
+    /// The span of the attribute's name, if `value` is set.
+    span: Span,
 }
 
 impl<T> Default for ParsedAttribute<T> {
     fn default() -> Self {
-        Self { value: None }
+        Self {
+            value: None,
+            span: Span::UNDEFINED,
+        }
     }
 }
 
@@ -154,6 +159,7 @@ impl<T> ParsedAttribute<T> {
             return Err(Box::new(Error::RepeatedAttribute(name_span)));
         }
         self.value = Some(value);
+        self.span = name_span;
         Ok(())
     }
 }
@@ -2223,6 +2229,28 @@ impl Parser {
             if !matches!(kind.as_ref(), Some(ast::GlobalDeclKind::Fn(_))) {
                 return Err(Box::new(Error::FunctionMustUseOnNonFunction(must_use_span)));
             }
+        }
+
+        if id.value.is_some() && !matches!(kind.as_ref(), Some(ast::GlobalDeclKind::Override(_))) {
+            return Err(Box::new(Error::OverrideIdOnNonOverride(id.span)));
+        }
+
+        if stage.value.is_some() && !matches!(kind.as_ref(), Some(ast::GlobalDeclKind::Fn(_))) {
+            return Err(Box::new(Error::ShaderStageOnNonFunction(stage.span)));
+        }
+
+        if workgroup_size.value.is_some()
+            && !matches!(
+                kind.as_ref(),
+                Some(ast::GlobalDeclKind::Fn(ast::Function {
+                    entry_point: Some(ref entry_point),
+                    ..
+                })) if entry_point.stage.compute_like()
+            )
+        {
+            return Err(Box::new(Error::WorkgroupSizeOnNonComputeShader(
+                workgroup_size.span,
+            )));
         }
 
         if let Some(kind) = kind {
