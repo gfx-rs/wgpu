@@ -1,0 +1,7 @@
+targets = "METAL"
+
+[msl]
+wrap_dynamic_matrix_column_reads = true
+
+[bounds_check_policies]
+index = "Restrict"

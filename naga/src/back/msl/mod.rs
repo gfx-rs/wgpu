@@ -332,6 +332,10 @@ pub struct Options {
     pub emit_int_div_checks: bool,
     /// Whether to validate ray query calls
     pub ray_query_initialization_tracking: bool,
+    /// Read dynamically indexed columns of `matCx3<f32>` values through a
+    /// helper function. The Metal compiler for Intel GPUs reads the wrong
+    /// floats when such a value was copied into a local.
+    pub wrap_dynamic_matrix_column_reads: bool,
 }
 
 impl Default for Options {
@@ -349,6 +353,7 @@ impl Default for Options {
             mesh_shader_primitive_indices_clamp: true,
             ray_query_initialization_tracking: true,
             emit_int_div_checks: true,
+            wrap_dynamic_matrix_column_reads: false,
         }
     }
 }
