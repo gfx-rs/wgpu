@@ -1419,12 +1419,16 @@ impl super::CapabilitiesQuery {
             shader_per_vertex: family_check && device.supportsFamily(MTLGPUFamily::Apple10),
 
             //https://developer.apple.com/documentation/metal/mtltexturetype/type2dmultisamplearray
+            // Apple6 and older GPUs only support it for memoryless textures.
             supports_multisample_array: available!(
                 macos = 10.14,
                 ios = 14.0,
                 tvos = 16.0,
                 visionos = 1.0
-            ),
+            ) && (os_type == super::OsType::Macos
+                || (family_check
+                    && (device.supportsFamily(MTLGPUFamily::Apple7)
+                        || device.supportsFamily(MTLGPUFamily::Mac2)))),
             supports_debug_printf: msl_version >= MTLLanguageVersion::Version3_2,
             texture_component_swizzle: family_check
                 && (metal3
