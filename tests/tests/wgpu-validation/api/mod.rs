@@ -4,6 +4,7 @@ mod buffer;
 mod buffer_mapping;
 mod buffer_slice;
 mod command_buffer_actions;
+mod cooperative_matrix;
 mod device;
 mod encoding;
 mod error_scopes;

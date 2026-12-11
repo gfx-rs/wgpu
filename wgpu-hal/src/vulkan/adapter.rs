@@ -2496,7 +2496,7 @@ impl super::Instance {
             vk::PhysicalDeviceType::CPU => wgt::DeviceType::Cpu,
             _ => wgt::DeviceType::Other,
         };
-        let info = wgt::AdapterInfo {
+        let mut info = wgt::AdapterInfo {
             name: {
                 phd_capabilities
                     .properties
@@ -2621,6 +2621,34 @@ impl super::Instance {
             log::debug!("The first queue only exposes {queue_flags:?}");
             return None;
         }
+
+        info.queue_families = queue_families
+            .iter()
+            .map(|family| {
+                let mut capabilities = wgt::QueueFlags::empty();
+                capabilities.set(
+                    wgt::QueueFlags::GRAPHICS,
+                    family.queue_flags.contains(vk::QueueFlags::GRAPHICS),
+                );
+                capabilities.set(
+                    wgt::QueueFlags::COMPUTE,
+                    family.queue_flags.contains(vk::QueueFlags::COMPUTE),
+                );
+                // Graphics and compute families support transfer without having to report it.
+                capabilities.set(
+                    wgt::QueueFlags::TRANSFER,
+                    family.queue_flags.intersects(
+                        vk::QueueFlags::TRANSFER
+                            | vk::QueueFlags::GRAPHICS
+                            | vk::QueueFlags::COMPUTE,
+                    ),
+                );
+                wgt::QueueFamilyInfo {
+                    capabilities,
+                    num_queues: family.queue_count,
+                }
+            })
+            .collect();
 
         let (available_features, mut downlevel_flags) = phd_features.to_wgpu(
             &self.shared.raw,
@@ -2766,7 +2794,6 @@ impl super::Instance {
         let adapter = super::Adapter {
             raw: phd,
             instance: Arc::clone(&self.shared),
-            //queue_families,
             known_memory_flags: vk::MemoryPropertyFlags::DEVICE_LOCAL
                 | vk::MemoryPropertyFlags::HOST_VISIBLE
                 | vk::MemoryPropertyFlags::HOST_COHERENT
@@ -3351,14 +3378,14 @@ impl super::Adapter {
         features: wgt::Features,
         limits: &wgt::Limits,
         memory_hints: &wgt::MemoryHints,
+        queue_family: u32,
         callback: Option<Box<super::CreateDeviceCallback<'a>>>,
     ) -> Result<crate::OpenDevice<super::Api>, crate::DeviceError> {
         let mut enabled_extensions = self.required_device_extensions(features);
         let mut enabled_phd_features = self.physical_device_features(&enabled_extensions, features);
 
-        let default_family_index = 0;
         let mut family_infos = vec![vk::DeviceQueueCreateInfo::default()
-            .queue_family_index(default_family_index)
+            .queue_family_index(queue_family)
             .queue_priorities(&[1.0])];
 
         let mut pre_info = vk::DeviceCreateInfo::default();
@@ -3428,8 +3455,9 @@ impl crate::Adapter for super::Adapter {
         features: wgt::Features,
         limits: &wgt::Limits,
         memory_hints: &wgt::MemoryHints,
+        queue_family: u32,
     ) -> Result<crate::OpenDevice<super::Api>, crate::DeviceError> {
-        unsafe { self.open_with_callback(features, limits, memory_hints, None) }
+        unsafe { self.open_with_callback(features, limits, memory_hints, queue_family, None) }
     }
 
     unsafe fn texture_format_capabilities(

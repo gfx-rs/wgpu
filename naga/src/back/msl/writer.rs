@@ -542,6 +542,8 @@ pub(super) enum WrappedFunction {
     RayQueryGetIntersection {
         committed: bool,
     },
+    /// Helper that returns the largest `t` that a new hit may have.
+    RayQueryGetCurrentTMax,
 }
 
 #[expect(missing_debug_implementations, reason = "would be way too verbose?")]
@@ -578,9 +580,10 @@ pub struct Writer<W> {
     pub(super) namer: proc::Namer,
     pub(super) wrapped_functions: FastHashSet<WrappedFunction>,
     emit_int_div_checks: bool,
-    /// Set of (struct type, struct field index) denoting which fields require
-    /// padding inserted **before** them (i.e. between fields at index - 1 and index)
-    struct_member_pads: FastHashSet<(Handle<crate::Type>, u32)>,
+    /// Map from (struct type, struct field index) to the size in bytes of the
+    /// padding inserted **before** that field (i.e. between fields at index - 1
+    /// and index). An index equal to the member count denotes trailing padding.
+    struct_member_pads: FastHashMap<(Handle<crate::Type>, u32), u32>,
     needs_object_memory_barriers: bool,
 }
 
@@ -1032,7 +1035,7 @@ impl<W: Write> Writer<W> {
             namer: proc::Namer::default(),
             wrapped_functions: FastHashSet::default(),
             emit_int_div_checks: true,
-            struct_member_pads: FastHashSet::default(),
+            struct_member_pads: FastHashMap::default(),
             needs_object_memory_barriers: false,
         }
     }
@@ -1251,9 +1254,8 @@ impl<W: Write> Writer<W> {
             };
             writeln!(self.out, ";")?;
 
-            // If this variable is a ray query, put in an initialization tracker.
-            if context.ray_query_initialization_tracking {
-                if let crate::TypeInner::RayQuery { .. } = context.module.types[ty].inner {
+            if let crate::TypeInner::RayQuery { .. } = context.module.types[ty].inner {
+                if context.ray_query_initialization_tracking {
                     writeln!(
                         self.out,
                         "{}uint {}{} = 0u;",
@@ -1261,7 +1263,11 @@ impl<W: Write> Writer<W> {
                         super::ray::RAY_QUERY_TRACKER_VARIABLE_PREFIX,
                         self.names[&name_key]
                     )?;
+                }
 
+                if context.ray_query_initialization_tracking
+                    || super::ray::function_reads_current_t_max(context.function)
+                {
                     writeln!(
                         self.out,
                         "{}float {}{} = 0.0;",
@@ -2002,6 +2008,16 @@ impl<W: Write> Writer<W> {
         mod_info: &valid::ModuleInfo,
         arena: &crate::Arena<crate::Expression>,
     ) -> BackendResult {
+        // Metal rejects a `constant` initializer that copies another `constant`
+        // with class-type members, such as matrices or `packed_float3` (#4348).
+        if let crate::Expression::Constant(handle) = arena[expr_handle] {
+            return self.put_const_expression(
+                module.constants[handle].init,
+                module,
+                mod_info,
+                &module.global_expressions,
+            );
+        }
         self.put_possibly_const_expression(
             expr_handle,
             arena,
@@ -2092,6 +2108,22 @@ impl<W: Write> Writer<W> {
         Ok(())
     }
 
+    /// Write an initializer for a `char _padN[size]` struct member.
+    ///
+    /// Metal rejects `{}` or omitted padding in a `constant` initializer that
+    /// also calls a constructor, such as a matrix constructor (#4348).
+    fn put_padding_zeros(&mut self, size: u32) -> BackendResult {
+        write!(self.out, "{{")?;
+        for i in 0..size {
+            if i != 0 {
+                write!(self.out, ", ")?;
+            }
+            write!(self.out, "0")?;
+        }
+        write!(self.out, "}}")?;
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn put_possibly_const_expression<C, I, E>(
         &mut self,
@@ -2171,11 +2203,16 @@ impl<W: Write> Writer<W> {
                             if index != 0 {
                                 write!(self.out, ", ")?;
                             }
-                            // insert padding initialization, if needed
-                            if self.struct_member_pads.contains(&(ty, index as u32)) {
-                                write!(self.out, "{{}}, ")?;
+                            if let Some(&pad) = self.struct_member_pads.get(&(ty, index as u32)) {
+                                self.put_padding_zeros(pad)?;
+                                write!(self.out, ", ")?;
                             }
                             put_expression(self, ctx, component)?;
+                        }
+                        let trailing_pad = (ty, components.len() as u32);
+                        if let Some(&pad) = self.struct_member_pads.get(&trailing_pad) {
+                            write!(self.out, ", ")?;
+                            self.put_padding_zeros(pad)?;
                         }
                         write!(self.out, "}}")?;
                     }
@@ -3216,6 +3253,34 @@ impl<W: Write> Writer<W> {
             crate::Expression::RayQueryVertexPositions { .. }
             | crate::Expression::HitObjectQuery { .. } => {
                 unimplemented!()
+            }
+            crate::Expression::RayQueryGetCurrentTMax { query } => {
+                if context.lang_version < (2, 4) {
+                    return Err(Error::UnsupportedRayTracing);
+                }
+
+                let crate::Expression::LocalVariable(query_var) =
+                    context.function.expressions[query]
+                else {
+                    unreachable!()
+                };
+
+                let query_name = self.names[&NameKey::local(context.origin, query_var)].clone();
+
+                write!(self.out, "{}(", super::ray::CURRENT_T_MAX_FUNCTION_NAME)?;
+                self.put_expression(query, context, true)?;
+                if context.ray_query_initialization_tracking {
+                    write!(
+                        self.out,
+                        ", {}{query_name}",
+                        super::ray::RAY_QUERY_TRACKER_VARIABLE_PREFIX
+                    )?;
+                }
+                write!(
+                    self.out,
+                    ", {}{query_name})",
+                    super::ray::RAY_QUERY_T_MAX_TRACKER_VARIABLE_PREFIX
+                )?;
             }
             crate::Expression::RayQueryGetIntersection { query, committed } => {
                 if context.lang_version < (2, 4) {
@@ -4848,6 +4913,7 @@ impl<W: Write> Writer<W> {
             &[
                 CLAMPED_LOD_LOAD_PREFIX,
                 super::ray::INTERSECTION_FUNCTION_NAME,
+                super::ray::CURRENT_T_MAX_FUNCTION_NAME,
                 super::ray::RAY_QUERY_TRACKER_VARIABLE_PREFIX,
                 super::ray::RAY_QUERY_T_MAX_TRACKER_VARIABLE_PREFIX,
             ],
@@ -5070,8 +5136,8 @@ impl<W: Write> Writer<W> {
                     let mut last_offset = 0;
                     for (index, member) in members.iter().enumerate() {
                         if member.offset > last_offset {
-                            self.struct_member_pads.insert((handle, index as u32));
                             let pad = member.offset - last_offset;
+                            self.struct_member_pads.insert((handle, index as u32), pad);
                             writeln!(self.out, "{}char _pad{}[{}];", back::INDENT, index, pad)?;
                         }
                         let ty_inner = &module.types[member.ty].inner;
@@ -5120,6 +5186,8 @@ impl<W: Write> Writer<W> {
                     }
                     if last_offset < span {
                         let pad = span - last_offset;
+                        self.struct_member_pads
+                            .insert((handle, members.len() as u32), pad);
                         writeln!(
                             self.out,
                             "{}char _pad{}[{}];",
@@ -7157,6 +7225,9 @@ template <typename A>
                 crate::Expression::RayQueryGetIntersection { committed, .. } => {
                     self.write_rq_get_intersection_function(module, committed, options)?;
                 }
+                crate::Expression::RayQueryGetCurrentTMax { .. } => {
+                    self.write_rq_get_current_t_max_function(options)?;
+                }
                 _ => {}
             }
         }
@@ -8560,7 +8631,7 @@ template <typename A>
                             // insert padding initialization, if needed
                             if self
                                 .struct_member_pads
-                                .contains(&(arg.ty, member_index as u32))
+                                .contains_key(&(arg.ty, member_index as u32))
                             {
                                 write!(self.out, "{{}}, ")?;
                             }

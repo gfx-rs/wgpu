@@ -606,8 +606,14 @@ enum LookupRayQueryFunction {
     Proceed,
     GenerateIntersection,
     ConfirmIntersection,
-    GetVertexPositions { committed: bool },
-    GetIntersection { committed: bool },
+    GetVertexPositions {
+        committed: bool,
+    },
+    GetIntersection {
+        committed: bool,
+    },
+    /// Helper that returns the largest `t` that a new hit may have.
+    GetCurrentTMax,
     Terminate,
 }
 
@@ -1269,4 +1275,5 @@ pub fn supported_capabilities() -> crate::valid::Capabilities {
         | Caps::MEMORY_DECORATION_VOLATILE
         | Caps::LINEAR_INTERPOLATION
         | Caps::DEBUG_PRINTF
+    // No UNRESTRICTED_POINTER_PARAMETERS
 }

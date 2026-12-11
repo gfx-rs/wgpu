@@ -2341,6 +2341,7 @@ impl Writer {
         &mut self,
         module: &crate::Module,
         handle: Handle<crate::Type>,
+        has_bool: bool,
     ) -> Result<Word, Error> {
         let ty = &module.types[handle];
         // If it's a type that needs SPIR-V capabilities, request them now.
@@ -2372,7 +2373,10 @@ impl Writer {
             let id = self.id_gen.next();
             let instruction = match ty.inner {
                 crate::TypeInner::Array { base, size, stride } => {
-                    self.decorate(id, Decoration::ArrayStride, &[stride]);
+                    // See `contains_bool` for why these arrays get no stride.
+                    if !has_bool {
+                        self.decorate(id, Decoration::ArrayStride, &[stride]);
+                    }
 
                     let type_id = self.get_handle_type_id(base);
                     match size.resolve(module.to_ctx())? {
@@ -2403,6 +2407,7 @@ impl Writer {
                 } => {
                     let mut has_runtime_array = false;
                     let mut member_ids = Vec::with_capacity(members.len());
+                    let explicit_layout = !has_bool;
                     for (index, member) in members.iter().enumerate() {
                         let member_ty = &module.types[member.ty];
                         match member_ty.inner {
@@ -2415,7 +2420,13 @@ impl Writer {
                             }
                             _ => (),
                         }
-                        self.decorate_struct_member(id, index, member, &module.types)?;
+                        self.decorate_struct_member(
+                            id,
+                            index,
+                            member,
+                            &module.types,
+                            explicit_layout,
+                        )?;
                         let member_id = self.get_handle_type_id(member.ty);
                         member_ids.push(member_id);
                     }
@@ -2662,6 +2673,7 @@ impl Writer {
                                                 next_index as usize,
                                                 member,
                                                 &module.types,
+                                                true,
                                             )?;
                                             self.get_handle_type_id(member.ty)
                                         }
@@ -3712,7 +3724,13 @@ impl Writer {
                         binding: None,
                         offset: 0,
                     };
-                    self.decorate_struct_member(wrapper_type_id, 0, &member, &ir_module.types)?;
+                    self.decorate_struct_member(
+                        wrapper_type_id,
+                        0,
+                        &member,
+                        &ir_module.types,
+                        true,
+                    )?;
 
                     Instruction::type_struct(wrapper_type_id, &[inner_type_id])
                         .to_words(&mut self.logical_layout.declarations);
@@ -3788,15 +3806,9 @@ impl Writer {
         index: usize,
         member: &crate::StructMember,
         arena: &UniqueArena<crate::Type>,
+        explicit_layout: bool,
     ) -> Result<(), Error> {
         use spirv::Decoration;
-
-        self.annotations.push(Instruction::member_decorate(
-            struct_id,
-            index as u32,
-            Decoration::Offset,
-            &[member.offset],
-        ));
 
         if self.flags.contains(WriterFlags::DEBUG) {
             if let Some(ref name) = member.name {
@@ -3804,6 +3816,18 @@ impl Writer {
                     .push(Instruction::member_name(struct_id, index as u32, name));
             }
         }
+
+        // See `contains_bool` for which structs get no layout decorations.
+        if !explicit_layout {
+            return Ok(());
+        }
+
+        self.annotations.push(Instruction::member_decorate(
+            struct_id,
+            index as u32,
+            Decoration::Offset,
+            &[member.offset],
+        ));
 
         // Matrices and (potentially nested) arrays of matrices both require decorations,
         // so "see through" any arrays to determine if they're needed.
@@ -3955,24 +3979,29 @@ impl Writer {
         if self.flags.contains(WriterFlags::DEBUG) {
             if let Some(debug_info) = debug_info.as_ref() {
                 let source_file_id = self.id_gen.next();
-                self.debugs
+                self.debug_strings
                     .push(Instruction::string(debug_info.file_name, source_file_id));
 
                 debug_info_inner = Some(DebugInfoInner {
                     source_code: debug_info.source_code,
                     source_file_id,
                 });
-                self.debugs.append(&mut Instruction::source_auto_continued(
-                    debug_info.language,
-                    0,
-                    &debug_info_inner,
-                ));
+                self.debug_strings
+                    .append(&mut Instruction::source_auto_continued(
+                        debug_info.language,
+                        0,
+                        &debug_info_inner,
+                    ));
             }
         }
 
-        // write all types
-        for (handle, _) in ir_module.types.iter() {
-            self.write_type_declaration_arena(ir_module, handle)?;
+        // Validated type handles refer only to earlier types. Classify each type once,
+        // including shared children of arrays and structs.
+        let mut bool_types = HandleVec::with_capacity(ir_module.types.len());
+        for (handle, ty) in ir_module.types.iter() {
+            let has_bool = contains_bool(&ty.inner, &bool_types);
+            bool_types.insert(handle, has_bool);
+            self.write_type_declaration_arena(ir_module, handle, has_bool)?;
         }
 
         // write std140 layout compatible types required by uniforms
@@ -4226,6 +4255,30 @@ fn mark_forwarded_arguments(
             }
             _ => {}
         }
+    }
+}
+
+/// Returns `true` if `ty` is, or contains, a `bool`.
+///
+/// Such a type is not host-shareable, so it can never be the type of a buffer
+/// and never needs the explicit layout decorations (`ArrayStride`, `Offset`,
+/// `MatrixStride`) that SPIR-V requires there. It must not have them either:
+/// they come from Naga's own layout, in which a `bool` takes one byte, while
+/// SPIR-V gives `OpTypeBool` no size. Arm's proprietary Mali driver (seen with
+/// `r20p0` on a Mali-G52) lays variables out by these decorations but reads
+/// and writes a `bool` as a wider value, so the elements of an
+/// `array<bool, N>` with `ArrayStride 1` overlap and `a[i]` reads as
+/// `a[i] || a[i + 1]`.
+fn contains_bool(ty: &crate::TypeInner, bool_types: &HandleVec<crate::Type, bool>) -> bool {
+    match *ty {
+        crate::TypeInner::Scalar(scalar) | crate::TypeInner::Vector { scalar, .. } => {
+            scalar.kind == crate::ScalarKind::Bool
+        }
+        crate::TypeInner::Array { base, .. } => bool_types[base],
+        crate::TypeInner::Struct { ref members, .. } => {
+            members.iter().any(|member| bool_types[member.ty])
+        }
+        _ => false,
     }
 }
 

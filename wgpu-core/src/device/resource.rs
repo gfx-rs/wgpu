@@ -456,6 +456,24 @@ impl Drop for Device {
     }
 }
 
+fn map_cooperative_matrix_properties(
+    properties: wgt::CooperativeMatrixProperties,
+) -> naga::valid::CooperativeMatrixConfiguration {
+    let scalar = |ty| match ty {
+        wgt::CooperativeScalarType::F16 => naga::Scalar::F16,
+        wgt::CooperativeScalarType::F32 => naga::Scalar::F32,
+        wgt::CooperativeScalarType::I32 => naga::Scalar::I32,
+        wgt::CooperativeScalarType::U32 => naga::Scalar::U32,
+    };
+    naga::valid::CooperativeMatrixConfiguration {
+        m: properties.m_size,
+        n: properties.n_size,
+        k: properties.k_size,
+        ab_scalar: scalar(properties.ab_type),
+        c_scalar: scalar(properties.cr_type),
+    }
+}
+
 impl Device {
     pub fn features(&self) -> &wgt::Features {
         &self.features
@@ -2724,6 +2742,12 @@ impl Device {
             self.features,
             self.downlevel.flags,
             naga::valid::ValidationFlags::all(),
+        )
+        .cooperative_matrix_configurations(
+            self.adapter
+                .cooperative_matrix_properties()
+                .into_iter()
+                .map(map_cooperative_matrix_properties),
         )
         .validate(&module)
         .map_err(|inner| {
