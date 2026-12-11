@@ -396,6 +396,10 @@ struct PrivateDisabilities {
     /// Multi-target clears don't appear to work properly on Intel GPUs.
     #[allow(dead_code)]
     broken_layered_clear_image: bool,
+    /// A shader reading a depth array texture through a texture view gets
+    /// layer 0 wherever a layer holds one depth value throughout, as after a
+    /// clear. The texture itself reads correctly.
+    broken_depth_array_texture_views: bool,
 }
 
 #[derive(Debug)]
