@@ -255,6 +255,7 @@ bitflags::bitflags! {
         const DEBUG_PRINTF = 1 << 8;
 
         /// Permit experimental browser ray queries while retaining strict WebGPU filtering.
+        #[cfg(feature = "experimental-ray-queries")]
         const ALLOW_EXPERIMENTAL_RAY_QUERY = 1 << 9;
     }
 }

@@ -1702,6 +1702,7 @@ impl super::CapabilitiesQuery {
             features.insert(F::MULTIVIEW);
         }
 
+        #[cfg(feature = "experimental-ray-queries")]
         features.set(
             F::EXPERIMENTAL_RAY_QUERY,
             self.supports_raytracing && self.msl_version >= MTLLanguageVersion::Version2_4,

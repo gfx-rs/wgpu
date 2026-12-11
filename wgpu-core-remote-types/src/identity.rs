@@ -118,7 +118,9 @@ pub struct IdentityHub {
     pub pipeline_caches: IdentityManager<markers::PipelineCache>,
     pub query_sets: IdentityManager<markers::QuerySet>,
     pub buffers: IdentityManager<markers::Buffer>,
+    #[cfg(feature = "experimental-ray-queries")]
     pub blases: IdentityManager<markers::Blas>,
+    #[cfg(feature = "experimental-ray-queries")]
     pub tlases: IdentityManager<markers::Tlas>,
     pub textures: IdentityManager<markers::Texture>,
     pub texture_views: IdentityManager<markers::TextureView>,

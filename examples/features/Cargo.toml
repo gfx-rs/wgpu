@@ -60,6 +60,7 @@ wgpu = { workspace = true, default-features = false, features = [
     "wgsl",
     "std",
     "trace",
+    "experimental-ray-queries",
 ] }
 # We need these features in the framework examples and tests
 web-sys = { workspace = true, features = [

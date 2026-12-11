@@ -100,8 +100,10 @@ crate::bitflags_array! {
         const INDIRECT = 1 << 8;
         /// Allow a buffer to be the destination buffer for a `CommandEncoder::resolve_query_set` operation.
         const QUERY_RESOLVE = 1 << 9;
+        #[cfg(feature = "experimental-ray-queries")]
         /// Allows a buffer to be used as input for a bottom level acceleration structure build.
         const BLAS_INPUT = 1 << 10;
+        #[cfg(feature = "experimental-ray-queries")]
         /// Allows a buffer to be used as input for a top level acceleration structure build.
         const TLAS_INPUT = 1 << 11;
     }

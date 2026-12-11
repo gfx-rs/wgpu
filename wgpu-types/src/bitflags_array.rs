@@ -68,6 +68,7 @@ macro_rules! bitflags_array {
                 $(#[$bit_outer:meta])*
                 $vis:vis struct $inner_name:ident $lower_inner_name:ident {
                     $(
+                        $(#[cfg($flag_cfg:meta)])?
                         $(#[doc $($args:tt)*])*
                         const $Flag:tt = $value:expr;
                     )*
@@ -79,6 +80,7 @@ macro_rules! bitflags_array {
                     $(#[$bit_outer])*
                     $vis struct $inner_name: $T {
                         $(
+                            $(#[cfg($flag_cfg)])?
                             $(#[doc $($args)*])*
                             const $Flag = $value;
                         )*
@@ -266,6 +268,7 @@ macro_rules! bitflags_array {
                 pub(crate) const FLAGS: &'static [bitflags::Flag<Self>] = &[
                     $(
                         $(
+                            $(#[cfg($flag_cfg)])?
                             bitflags::Flag::new(stringify!($Flag), $name::$Flag),
                         )*
                     )*
@@ -397,6 +400,7 @@ macro_rules! bitflags_array {
                     match name {
                         $(
                             $(
+                                $(#[cfg($flag_cfg)])?
                                 stringify!($Flag) => Some(Self::$Flag),
                             )*
                         )*
@@ -425,6 +429,7 @@ macro_rules! bitflags_array {
 
                 $(
                     $(
+                        $(#[cfg($flag_cfg)])?
                         $(#[doc $($args)*])*
                         pub const $Flag: Self = {
                             let mut flags = Self::empty();

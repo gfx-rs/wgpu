@@ -1,6 +1,4 @@
-use alloc::{borrow::Cow, format};
-
-use alloc::sync::Arc;
+use alloc::{borrow::Cow, sync::Arc};
 
 use wgpu_core_remote_types::DeviceDescriptor;
 use wgpu_core_remote_types::Label;
@@ -137,23 +135,24 @@ pub fn map_device_descriptor<'a>(
     additional_features: wgt::Features,
     instance_flags: wgt::InstanceFlags,
 ) -> Result<wgt::DeviceDescriptor<Label<'a>>, RequestDeviceError> {
-    // Validate requested features against trusted browser policy.
-    let mut allowed_features =
-        wgt::FeaturesWebGPU::all().difference(wgt::FeaturesWebGPU::EXPERIMENTAL_RAY_QUERY);
-    if instance_flags.contains(wgt::InstanceFlags::ALLOW_EXPERIMENTAL_RAY_QUERY) {
-        allowed_features |= wgt::FeaturesWebGPU::EXPERIMENTAL_RAY_QUERY;
-    }
-    let disallowed_features = desc.required_features.difference(allowed_features);
-    if !disallowed_features.is_empty() {
-        return Err(RequestDeviceError::UnsupportedFeature(format!(
-            "Requested features are disabled by browser policy: {disallowed_features:?}"
-        )));
-    }
-    // Determine whether the device explicitly requests experimental ray queries.
-    let ray_query = desc
-        .required_features
-        .contains(wgt::FeaturesWebGPU::EXPERIMENTAL_RAY_QUERY);
-    let required_features = wgt::Features::from(desc.required_features).union(additional_features);
+    #[cfg(not(feature = "experimental-ray-queries"))]
+    let _ = instance_flags;
+    #[cfg(feature = "experimental-ray-queries")]
+    let additional_features = additional_features - wgt::Features::EXPERIMENTAL_RAY_QUERY;
+    let required_features = wgt::Features::from(desc.required_features) | additional_features;
+    let experimental_features = wgt::ExperimentalFeatures::disabled();
+    #[cfg(feature = "experimental-ray-queries")]
+    let experimental_features = if instance_flags
+        .contains(wgt::InstanceFlags::ALLOW_EXPERIMENTAL_RAY_QUERY)
+        && desc
+            .required_features
+            .contains(wgt::FeaturesWebGPU::EXPERIMENTAL_RAY_QUERY)
+    {
+        // The trusted instance authorizes experimental ray queries for this request.
+        unsafe { wgt::ExperimentalFeatures::enabled() }
+    } else {
+        experimental_features
+    };
     Ok(wgt::DeviceDescriptor {
         label: desc.label.as_ref().map(|l| Cow::Borrowed(l.as_ref())),
         required_features,
@@ -165,12 +164,7 @@ pub fn map_device_descriptor<'a>(
                 .as_ref()
                 .map(|l| Cow::Borrowed(l.as_ref())),
         },
-        experimental_features: if ray_query {
-            // Browser policy above authorizes this experimental device.
-            unsafe { wgt::ExperimentalFeatures::enabled() }
-        } else {
-            wgt::ExperimentalFeatures::disabled()
-        },
+        experimental_features,
         memory_hints: wgt::MemoryHints::MemoryUsage,
         trace,
     })

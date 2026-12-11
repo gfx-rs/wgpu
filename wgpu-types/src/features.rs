@@ -92,6 +92,7 @@ mod webgpu_impl {
     #[doc(hidden)]
     pub const WEBGPU_FEATURE_TEXTURE_COMPONENT_SWIZZLE: u64 = 1 << 19;
 
+    // Keep the wire bit available for embedders that filter raw feature masks.
     #[doc(hidden)]
     pub const WEBGPU_FEATURE_RAY_QUERY: u64 = 1 << 20;
 }
@@ -152,26 +153,29 @@ macro_rules! web_attr_allows {
 /// feature). Standards-track native-only features can be added as special
 /// cases.
 macro_rules! features_web {
-    (FeaturesWebGPU; $($flag:tt [$($web:tt)?])*) => {
+    (FeaturesWebGPU; $($flag:tt [$($web:tt)?] [$($flag_cfg:meta)?])*) => {
         impl Features {
             /// The features that the web backend will allow through from an underlying
             /// browser WebGPU implementation.
             ///
             /// This may include bits in [`FeaturesWGPU`] for standards-track features
             /// that have not yet been migrated to [`FeaturesWebGPU`].
-            pub const ALLOWED_ON_WEB_BACKEND: Self = Self::from_parts(
-                FeaturesWGPU::SUBGROUP,
-                FeaturesWebGPU::from_bits_retain(
-                    0 $(| if web_attr_allows!($flag; $($web)?) {
-                        FeaturesWebGPU::$flag.bits()
-                    } else {
-                        0
-                    })*
-                ),
-            );
+            pub const ALLOWED_ON_WEB_BACKEND: Self = {
+                let mut bits = 0;
+                $(
+                    $(#[cfg($flag_cfg)])?
+                    if web_attr_allows!($flag; $($web)?) {
+                        bits |= FeaturesWebGPU::$flag.bits();
+                    }
+                )*
+                Self::from_parts(
+                    FeaturesWGPU::SUBGROUP,
+                    FeaturesWebGPU::from_bits_retain(bits),
+                )
+            };
         }
     };
-    ($inner_name:tt; $($flag:tt [$($web:tt)?])*) => {
+    ($inner_name:tt; $($flag:tt [$($web:tt)?] [$($flag_cfg:meta)?])*) => {
         $($(
             compile_error!(concat!(
                 "`#[web(", stringify!($web), ")]` on `", stringify!($flag),
@@ -208,6 +212,7 @@ macro_rules! features {
             $(#[$bit_outer:meta])*
             $vis:vis struct $inner_name:ident $lower_inner_name:ident {
                 $(
+                    $(#[cfg($flag_cfg:meta)])?
                     $(#[doc $($args:tt)*])*
                     #[name($str_name:literal $(, $alias:literal)*)]
                     $(#[web($web:tt)])?
@@ -224,6 +229,7 @@ macro_rules! features {
                 $(#[$bit_outer])*
                 $vis struct $inner_name $lower_inner_name {
                     $(
+                        $(#[cfg($flag_cfg)])?
                         $(#[doc $($args)*])*
                         const $Flag = $value;
                     )*
@@ -231,7 +237,7 @@ macro_rules! features {
             )*
         }
 
-        $( features_web! { $inner_name; $($Flag [$($web)?])* } )*
+        $( features_web! { $inner_name; $($Flag [$($web)?] [$($flag_cfg)?])* } )*
 
         // Parses kebab-case feature names (i.e. the names given in the spec, for features
         // in FeaturesWebGPU, and otherwise the `wgpu-` prefixed names).
@@ -240,7 +246,7 @@ macro_rules! features {
 
             fn from_str(s: &str) -> Result<Self, Self::Err> {
                 Ok(match s {
-                    $($($str_name $(| $alias)* => Self::$Flag,)*)*
+                    $($($(#[cfg($flag_cfg)])? $str_name $(| $alias)* => Self::$Flag,)*)*
                     _ => return Err(()),
                 })
             }
@@ -252,7 +258,7 @@ macro_rules! features {
             #[must_use]
             pub fn as_str(&self) -> Option<&'static str> {
                 Some(match *self {
-                    $($(Self::$Flag => $str_name,)*)*
+                    $($($(#[cfg($flag_cfg)])? Self::$Flag => $str_name,)*)*
                     _ => return None,
                 })
             }
@@ -1601,6 +1607,7 @@ features! {
         #[web(allow)]
         const TEXTURE_COMPONENT_SWIZZLE = WEBGPU_FEATURE_TEXTURE_COMPONENT_SWIZZLE;
 
+        #[cfg(feature = "experimental-ray-queries")]
         /// ***THIS IS EXPERIMENTAL:*** Features enabled by this may have
         /// major bugs in it and are expected to be subject to breaking changes, suggestions
         /// for the API exposed by this should be posted on [the ray-tracing issue](https://github.com/gfx-rs/wgpu/issues/1040)
@@ -1620,6 +1627,11 @@ features! {
 }
 
 impl Features {
+    #[cfg(feature = "experimental-ray-queries")]
+    const RAY_QUERY_MASK: FeaturesWebGPU = FeaturesWebGPU::EXPERIMENTAL_RAY_QUERY;
+    #[cfg(not(feature = "experimental-ray-queries"))]
+    const RAY_QUERY_MASK: FeaturesWebGPU = FeaturesWebGPU::empty();
+
     /// Construct a [`Features`] from separate [`FeaturesWGPU`] and [`FeaturesWebGPU`].
     ///
     /// This `const` constructor is also available as a `From` impl.
@@ -1632,14 +1644,14 @@ impl Features {
     pub const fn all_webgpu_mask() -> Self {
         Self::from_parts(
             FeaturesWGPU::empty(),
-            FeaturesWebGPU::all().difference(FeaturesWebGPU::EXPERIMENTAL_RAY_QUERY),
+            FeaturesWebGPU::all().difference(Self::RAY_QUERY_MASK),
         )
     }
 
     /// Mask of all features that are only available when targeting native (not web).
     #[must_use]
     pub const fn all_native_mask() -> Self {
-        Self::from_parts(FeaturesWGPU::all(), FeaturesWebGPU::EXPERIMENTAL_RAY_QUERY)
+        Self::from_parts(FeaturesWGPU::all(), Self::RAY_QUERY_MASK)
     }
 
     /// Mask of all features which are experimental.
@@ -1656,7 +1668,7 @@ impl Features {
                     | FeaturesWGPU::EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER.bits()
                     | FeaturesWGPU::EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT.bits(),
             ),
-            FeaturesWebGPU::EXPERIMENTAL_RAY_QUERY,
+            Self::RAY_QUERY_MASK,
         )
     }
 
@@ -1664,8 +1676,11 @@ impl Features {
     #[must_use]
     pub fn allowed_vertex_formats_for_blas(&self) -> Vec<VertexFormat> {
         let mut formats = Vec::new();
-        if self.intersects(Self::EXPERIMENTAL_RAY_QUERY | Self::EXPERIMENTAL_RAY_TRACING_PIPELINES)
-        {
+        let acceleration_structure_features = Self::from_parts(
+            FeaturesWGPU::EXPERIMENTAL_RAY_TRACING_PIPELINES,
+            Self::RAY_QUERY_MASK,
+        );
+        if self.intersects(acceleration_structure_features) {
             formats.push(VertexFormat::Float32x3);
         }
         if self.contains(Self::EXTENDED_ACCELERATION_STRUCTURE_VERTEX_FORMATS) {
