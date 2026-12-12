@@ -734,6 +734,25 @@ impl crate::Device for super::Device {
         let range_full_resource =
             desc.range
                 .is_full_resource(desc.format, texture.mip_levels, texture.array_layers);
+        // Whether the view is replaced by the texture itself, which reads
+        // correctly where a view does not. That drops the r001 swizzle. The
+        // depth aspect of a combined format reads from the texture as well.
+        let reads_texture_itself = self.shared.disabilities.broken_depth_array_texture_views
+            && texture.array_layers > 1
+            && aspects.contains(crate::FormatAspects::DEPTH)
+            && desc.swizzle == wgt::TextureComponentSwizzle::default()
+            && format_equal
+            && type_equal
+            && desc.range.base_mip_level == 0
+            && desc.range.base_array_layer == 0
+            && desc
+                .range
+                .mip_level_count
+                .is_none_or(|count| count == texture.mip_levels)
+            && desc
+                .range
+                .array_layer_count
+                .is_none_or(|count| count == texture.array_layers);
 
         const R001_SWIZZLE: wgt::TextureComponentSwizzle = wgt::TextureComponentSwizzle {
             r: wgt::ComponentSwizzle::R,
@@ -746,6 +765,9 @@ impl crate::Device for super::Device {
                 break 'b None;
             }
             if texture.format.is_depth_stencil_format() {
+                if reads_texture_itself {
+                    break 'b None;
+                }
                 // Use r001 swizzle to make g,b,a channels well-defined.
                 break 'b Some(R001_SWIZZLE.compose(desc.swizzle));
             }
@@ -759,6 +781,9 @@ impl crate::Device for super::Device {
             .usage()
             .intersects(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
         let needs_texture_view = 'b: {
+            if reads_texture_itself {
+                break 'b false;
+            }
             if !format_equal {
                 break 'b true;
             }
