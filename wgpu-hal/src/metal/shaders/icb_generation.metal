@@ -7,6 +7,9 @@
 // argument buffer (`WgpuIcbArguments`) and dispatches one thread per potential
 // draw. Draws with a zero-sized dimension are `reset()` so the slot becomes a
 // no-op, matching WebGPU's treatment of empty draws.
+//
+// `draw_count` is in device memory: count draws bind it at offset 4 of the
+// execution range, and `constant` buffers need 32-byte offsets on Intel GPUs.
 
 #include <metal_stdlib>
 #include <metal_command_buffer>
@@ -69,7 +72,7 @@ kernel void wgpu_generate_mdi_icb(
     device WgpuIcbArguments& icb_args [[buffer(0)]],
     const device WgpuDrawIndirectArgs* draw_args [[buffer(1)]],
     constant uint& primitive_type_value [[buffer(2)]],
-    constant uint& draw_count [[buffer(3)]],
+    const device uint& draw_count [[buffer(3)]],
     uint tid [[thread_position_in_grid]])
 {
     if (tid >= draw_count) {
@@ -95,7 +98,7 @@ kernel void wgpu_generate_indexed_mdi_icb_u16(
     const device WgpuDrawIndexedIndirectArgs* draw_args [[buffer(1)]],
     const device ushort* index_buffer [[buffer(2)]],
     constant uint& primitive_type_value [[buffer(3)]],
-    constant uint& draw_count [[buffer(4)]],
+    const device uint& draw_count [[buffer(4)]],
     uint tid [[thread_position_in_grid]])
 {
     if (tid >= draw_count) {
@@ -122,7 +125,7 @@ kernel void wgpu_generate_indexed_mdi_icb_u32(
     const device WgpuDrawIndexedIndirectArgs* draw_args [[buffer(1)]],
     const device uint* index_buffer [[buffer(2)]],
     constant uint& primitive_type_value [[buffer(3)]],
-    constant uint& draw_count [[buffer(4)]],
+    const device uint& draw_count [[buffer(4)]],
     uint tid [[thread_position_in_grid]])
 {
     if (tid >= draw_count) {
