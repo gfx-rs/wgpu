@@ -555,18 +555,16 @@ impl crate::Module {
                     Span::UNDEFINED,
                 );
 
+                // WGSL's `frexp` results and GLSL.std.450's `FrexpStruct` use an `i32` exponent.
                 let int_ty = self.types.insert(
                     crate::Type {
                         name: None,
-                        inner: crate::TypeInner::Scalar(crate::Scalar {
-                            kind: crate::ScalarKind::Sint,
-                            width: scalar.width,
-                        }),
+                        inner: crate::TypeInner::Scalar(crate::Scalar::I32),
                     },
                     Span::UNDEFINED,
                 );
 
-                let (fract_member_ty, exp_member_ty, second_offset) = if let Some(size) = size {
+                let (fract_member_ty, exp_member_ty, components) = if let Some(size) = size {
                     let vec_float_ty = self.types.insert(
                         crate::Type {
                             name: None,
@@ -579,18 +577,18 @@ impl crate::Module {
                             name: None,
                             inner: crate::TypeInner::Vector {
                                 size,
-                                scalar: crate::Scalar {
-                                    kind: crate::ScalarKind::Sint,
-                                    width: scalar.width,
-                                },
+                                scalar: crate::Scalar::I32,
                             },
                         },
                         Span::UNDEFINED,
                     );
-                    (vec_float_ty, vec_int_ty, size as u32 * scalar.width as u32)
+                    (vec_float_ty, vec_int_ty, size as u32)
                 } else {
-                    (float_ty, int_ty, scalar.width as u32)
+                    (float_ty, int_ty, 1)
                 };
+
+                let fract_size = components * scalar.width as u32;
+                let exp_size = components * crate::Scalar::I32.width as u32;
 
                 crate::Type {
                     name: Some(name),
@@ -606,10 +604,10 @@ impl crate::Module {
                                 name: Some("exp".to_string()),
                                 ty: exp_member_ty,
                                 binding: None,
-                                offset: second_offset,
+                                offset: fract_size,
                             },
                         ],
-                        span: second_offset * 2,
+                        span: fract_size + exp_size,
                     },
                 }
             }
