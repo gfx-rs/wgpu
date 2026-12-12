@@ -265,6 +265,18 @@ impl super::Device {
                         .module
                         .runtime_checks
                         .ray_query_initialization_tracking,
+                    wrap_dynamic_matrix_column_reads: self
+                        .shared
+                        .disabilities
+                        .broken_dynamic_matrix_column_read,
+                    launder_primitive_index: self
+                        .shared
+                        .disabilities
+                        .broken_primitive_id_passthrough,
+                    polyfill_bool_vector_dynamic_store: self
+                        .shared
+                        .disabilities
+                        .broken_bool_vector_dynamic_store,
                 };
 
                 let pipeline_options = naga::back::msl::PipelineOptions {
