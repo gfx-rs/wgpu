@@ -47,6 +47,10 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         MULTI_DRAW_INDEXED_INDIRECT_U16_OFFSET,
         MULTI_DRAW_INDEXED_INDIRECT_POSITIVE_BASE_VERTEX,
         MULTI_DRAW_INDEXED_INDIRECT_NEGATIVE_BASE_VERTEX,
+        DRAW_INDEXED_INDIRECT_INDEX_BUFFER_OFFSET,
+        DRAW_INDEXED_INDIRECT_INDEX_BUFFER_OFFSET_NO_VALIDATION,
+        DRAW_INDEXED_INDIRECT_INDEX_BUFFER_OFFSET_THEN_DIRECT,
+        DRAW_INDEXED_INDIRECT_INDEX_BUFFER_REBIND,
     ]);
 }
 
@@ -1650,10 +1654,6 @@ static MULTI_DRAW_INDEXED_INDIRECT_U16_OFFSET: GpuTestConfiguration = GpuTestCon
         TestParameters::default()
             .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
             .limits(wgpu::Limits::downlevel_defaults())
-            // The GL backend drops the index buffer's binding offset for
-            // indirect indexed draws: `glDrawElementsIndirect` has no
-            // byte-offset parameter, and only direct draws apply it.
-            .expect_fail(FailureCase::backend(wgpu::Backends::GL))
             // https://github.com/gfx-rs/wgpu/issues/9187
             .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: result_buffer")),
     )
@@ -1682,6 +1682,151 @@ static MULTI_DRAW_INDEXED_INDIRECT_NEGATIVE_BASE_VERTEX: GpuTestConfiguration =
                 .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: result_buffer")),
         )
         .run_async(|ctx| run_multi_draw_indexed_indirect_base_vertex(ctx, -4));
+
+#[derive(Clone, Copy)]
+enum IndexBufferOffsetDraws {
+    /// One indirect draw of both triangles.
+    Single,
+    /// An indirect draw of the first triangle, then a direct draw of the second
+    /// from the same index buffer binding.
+    ThenDirect,
+    /// An indirect draw of the second triangle, then the index buffer is bound
+    /// at a different offset for an indirect draw of the first.
+    Rebind,
+}
+
+/// Draws the two triangles of a full-target quad with `draw_indexed_indirect`
+/// from an index buffer bound at a nonzero offset. Zeros before the indices
+/// draw a degenerate triangle if the binding offset is ignored.
+async fn run_draw_indexed_indirect_index_buffer_offset(
+    ctx: TestingContext,
+    draws: IndexBufferOffsetDraws,
+) {
+    const PADDING: u64 = 5;
+    const INDEX_OFFSET: u64 = PADDING * 4;
+    let (pipeline, vertex_buffer, _) = create_indirect_render_pipeline(&ctx, true);
+    let mut indices = vec![0u32; PADDING as usize];
+    indices.extend_from_slice(&[0, 1, 2, 0, 3, 1]);
+    let index_buffer = ctx.device.create_buffer_init(&BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::cast_slice(&indices),
+        usage: wgpu::BufferUsages::INDEX,
+    });
+    let args = |first_index, index_count| wgpu::util::DrawIndexedIndirectArgs {
+        index_count,
+        instance_count: 1,
+        first_index,
+        base_vertex: 0,
+        first_instance: 0,
+    };
+    let indirect_buffer = create_draw_indexed_indirect_buffer(&ctx, &[args(0, 6), args(0, 3)]);
+    let stride = size_of::<wgpu::util::DrawIndexedIndirectArgs>() as u64;
+    let (out_texture, out_texture_view) = create_rgba8_render_target(&ctx, 256, 256);
+
+    let mut encoder = ctx
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    {
+        let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+                resolve_target: None,
+                view: &out_texture_view,
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rpass.set_pipeline(&pipeline);
+        rpass.set_vertex_buffer(0, vertex_buffer.slice(..));
+        match draws {
+            IndexBufferOffsetDraws::Single => {
+                rpass.set_index_buffer(
+                    index_buffer.slice(INDEX_OFFSET..),
+                    wgpu::IndexFormat::Uint32,
+                );
+                rpass.draw_indexed_indirect(&indirect_buffer, 0);
+            }
+            IndexBufferOffsetDraws::ThenDirect => {
+                rpass.set_index_buffer(
+                    index_buffer.slice(INDEX_OFFSET..),
+                    wgpu::IndexFormat::Uint32,
+                );
+                rpass.draw_indexed_indirect(&indirect_buffer, stride);
+                rpass.draw_indexed(3..6, 0, 0..1);
+            }
+            IndexBufferOffsetDraws::Rebind => {
+                rpass.set_index_buffer(
+                    index_buffer.slice(INDEX_OFFSET + 12..),
+                    wgpu::IndexFormat::Uint32,
+                );
+                rpass.draw_indexed_indirect(&indirect_buffer, stride);
+                rpass.set_index_buffer(
+                    index_buffer.slice(INDEX_OFFSET..),
+                    wgpu::IndexFormat::Uint32,
+                );
+                rpass.draw_indexed_indirect(&indirect_buffer, stride);
+            }
+        }
+    }
+
+    assert_all_white(&ctx, encoder, &out_texture).await;
+}
+
+#[apply(gpu_test!)]
+static DRAW_INDEXED_INDIRECT_INDEX_BUFFER_OFFSET: GpuTestConfiguration =
+    GpuTestConfiguration::new()
+        .parameters(
+            TestParameters::default()
+                .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
+                .limits(wgpu::Limits::downlevel_defaults()),
+        )
+        .run_async(|ctx| {
+            run_draw_indexed_indirect_index_buffer_offset(ctx, IndexBufferOffsetDraws::Single)
+        });
+
+#[apply(gpu_test!)]
+static DRAW_INDEXED_INDIRECT_INDEX_BUFFER_OFFSET_NO_VALIDATION: GpuTestConfiguration =
+    GpuTestConfiguration::new()
+        .parameters(
+            TestParameters::default()
+                .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
+                .limits(wgpu::Limits::downlevel_defaults())
+                .remove_instance_flags(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL),
+        )
+        .run_async(|ctx| {
+            run_draw_indexed_indirect_index_buffer_offset(ctx, IndexBufferOffsetDraws::Single)
+        });
+
+#[apply(gpu_test!)]
+static DRAW_INDEXED_INDIRECT_INDEX_BUFFER_OFFSET_THEN_DIRECT: GpuTestConfiguration =
+    GpuTestConfiguration::new()
+        .parameters(
+            TestParameters::default()
+                .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
+                .limits(wgpu::Limits::downlevel_defaults()),
+        )
+        .run_async(|ctx| {
+            run_draw_indexed_indirect_index_buffer_offset(ctx, IndexBufferOffsetDraws::ThenDirect)
+        });
+
+#[apply(gpu_test!)]
+static DRAW_INDEXED_INDIRECT_INDEX_BUFFER_REBIND: GpuTestConfiguration =
+    GpuTestConfiguration::new()
+        .parameters(
+            TestParameters::default()
+                .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
+                .limits(wgpu::Limits::downlevel_defaults()),
+        )
+        .run_async(|ctx| {
+            run_draw_indexed_indirect_index_buffer_offset(ctx, IndexBufferOffsetDraws::Rebind)
+        });
 
 async fn run_gpu_generated_multi_draw_test(ctx: TestingContext, indexed: bool) {
     let draw_count = ICB_MULTI_DRAW_TEST_COUNT as u32;

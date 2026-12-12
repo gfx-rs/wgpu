@@ -388,6 +388,14 @@ pub struct Queue {
     temp_query_results: Mutex<Vec<u64>>,
     draw_buffer_count: AtomicU8,
     current_index_buffer: Mutex<Option<glow::Buffer>>,
+    /// Holds a copy of an index buffer binding with a nonzero offset, for indexed indirect draws.
+    index_scratch: Mutex<Option<IndexScratch>>,
+}
+
+#[derive(Debug)]
+struct IndexScratch {
+    buffer: glow::Buffer,
+    capacity: wgt::BufferAddress,
 }
 
 impl Drop for Queue {
@@ -396,6 +404,9 @@ impl Drop for Queue {
         unsafe { gl.delete_framebuffer(self.draw_fbo) };
         unsafe { gl.delete_framebuffer(self.copy_fbo) };
         unsafe { gl.delete_buffer(self.zero_buffer) };
+        if let Some(scratch) = self.index_scratch.get_mut().take() {
+            unsafe { gl.delete_buffer(scratch.buffer) };
+        }
     }
 }
 
@@ -906,7 +917,15 @@ enum Command {
         index_type: u32,
         indirect_buf: glow::Buffer,
         indirect_offset: wgt::BufferAddress,
+        /// Draw from the queue's index scratch buffer instead of the bound index buffer.
+        use_index_scratch: bool,
         first_instance_location: Option<glow::UniformLocation>,
+    },
+    /// Copy `src[src_offset..src_offset + size]` to the start of the queue's index scratch buffer.
+    FillIndexScratch {
+        src: glow::Buffer,
+        src_offset: wgt::BufferAddress,
+        size: wgt::BufferAddress,
     },
     Dispatch([u32; 3]),
     DispatchIndirect {
