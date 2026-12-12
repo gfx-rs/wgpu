@@ -257,7 +257,21 @@ impl Writer {
                 }
             };
 
-            self.store_io_with_f16_polyfill(body, res_member.id, member_value_id);
+            if res_member.in_block {
+                let pointer_type_id =
+                    self.get_pointer_type_id(res_member.type_id, spirv::StorageClass::Output);
+                let member_pointer_id = self.id_gen.next();
+                let zero_id = self.get_index_constant(0);
+                body.push(Instruction::access_chain(
+                    pointer_type_id,
+                    member_pointer_id,
+                    res_member.id,
+                    &[zero_id],
+                ));
+                body.push(Instruction::store(member_pointer_id, member_value_id, None));
+            } else {
+                self.store_io_with_f16_polyfill(body, res_member.id, member_value_id);
+            }
 
             match res_member.built_in {
                 Some(crate::BuiltIn::Position { .. })

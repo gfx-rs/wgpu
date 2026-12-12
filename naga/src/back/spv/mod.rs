@@ -240,6 +240,8 @@ struct ResultMember {
     id: Word,
     type_id: Word,
     built_in: Option<crate::BuiltIn>,
+    /// `id` is a `Block` variable whose only member holds the value.
+    in_block: bool,
 }
 
 struct EntryPointContext {
