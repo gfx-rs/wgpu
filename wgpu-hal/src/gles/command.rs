@@ -398,6 +398,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
     {
         let (src_raw, src_target) = src.inner.as_native();
         let (dst_raw, dst_target) = dst.inner.as_native();
+        let aspects = crate::FormatAspects::from(src.format);
         for mut copy in regions {
             copy.clamp_size_to_virtual(&src.copy_size, &dst.copy_size);
             self.cmd_buffer.commands.push(C::CopyTextureToTexture {
@@ -406,6 +407,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 dst: dst_raw,
                 dst_target,
                 copy,
+                aspects,
             })
         }
     }
