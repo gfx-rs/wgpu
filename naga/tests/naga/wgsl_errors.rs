@@ -7616,6 +7616,26 @@ fn f16_conversion_overflow() {
     check_success("enable f16; const x: f16 = 65504; const y: f16 = f16(65519u);");
 }
 
+#[test]
+fn const_smoothstep() {
+    check_success("const x = smoothstep(0.0, 10.0, 5.0); const_assert x == 0.5;");
+    check_success("const x = smoothstep(0.0, 1.0, -1.0); const_assert x == 0.0;");
+    check_success("const x = smoothstep(0.0, 1.0, 2.0); const_assert x == 1.0;");
+    check_success("const x = smoothstep(0.0f, 4.0f, 1.0f); const_assert x == 0.15625f;");
+    check_success(
+        "enable f16; const x = smoothstep(vec2(0.0h), vec2(2.0h), vec2(1.0h)); const_assert x.y == 0.5h;",
+    );
+    // `low > high` is allowed and gives a mirrored curve.
+    check_success("const x = smoothstep(10.0, 0.0, 10.0); const_assert x == 0.0;");
+
+    // `low == high` is a shader-creation error.
+    check_error_matches("const x = smoothstep(1.0, 1.0, 0.0);", "smoothstep");
+    check_error_matches(
+        "const x = smoothstep(vec2(0.0f, 1.0f), vec2(1.0f, 1.0f), vec2(0.0f));",
+        "smoothstep",
+    );
+}
+
 /// Checks that `rayQueryGetCurrentTMax` accepts a ray query pointer and returns an `f32`.
 #[test]
 fn ray_query_current_t_max() {

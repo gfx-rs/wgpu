@@ -13,6 +13,7 @@ void main() {
     dvec4 truncOut = trunc(a);
     dvec4 absOut = abs(a);
     dvec4 sqrtOut = sqrt(a);
+    dvec4 sqrtConst = sqrt(dvec4(4.0));
     dvec4 inversesqrtOut = inversesqrt(a);
     dvec4 signOut = sign(a);
     dmat4 transposeOut = transpose(m);
