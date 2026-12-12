@@ -1686,13 +1686,34 @@ impl Device {
             }
         };
 
+        let hal_usage =
+            conv::map_texture_usage(desc.usage, desc.format.into(), format_features.flags);
+        // Imports can become uninitialized later (e.g. `StoreOp::Discard`), so they
+        // need a clear mode even when they start out cleared.
+        let clear_mode = if hal_usage
+            .contains(wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_WRITE)
+            || hal_usage.contains(wgt::TextureUses::COLOR_TARGET)
+                && desc.dimension == wgt::TextureDimension::D2
+        {
+            match self.create_attachment_clear_mode(hal_texture.as_ref(), desc) {
+                Ok(mode) => mode,
+                Err(error) => {
+                    unsafe { self.raw().destroy_texture(hal_texture) };
+                    return Err(error);
+                }
+            }
+        } else if hal_usage.contains(wgt::TextureUses::COPY_DST) {
+            resource::TextureClearMode::BufferCopy
+        } else {
+            resource::TextureClearMode::None
+        };
         let texture = Texture::new(
             self,
             resource::TextureInner::Native { raw: hal_texture },
-            conv::map_texture_usage(desc.usage, desc.format.into(), format_features.flags),
+            hal_usage,
             desc,
             format_features,
-            resource::TextureClearMode::None,
+            clear_mode,
             !cleared, // inverted so it marks the tracker properly
             self.resolve_texture_binding_view_dimension(desc),
         );
@@ -2190,6 +2211,38 @@ impl Device {
         }
     }
 
+    fn create_attachment_clear_mode(
+        &self,
+        raw_texture: &dyn hal::DynTexture,
+        desc: &resource::TextureDescriptor,
+    ) -> Result<resource::TextureClearMode, resource::CreateTextureError> {
+        let is_color = !desc.format.is_depth_stencil_format();
+        let usage = if is_color {
+            wgt::TextureUses::COLOR_TARGET
+        } else {
+            wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_WRITE
+        };
+        let clear_label = hal_label(
+            Some("(wgpu internal) clear texture view"),
+            self.instance_flags,
+        );
+        let clear_views = resource::ClearViews::new(
+            clear_label,
+            usage,
+            desc.format,
+            desc.mip_level_count,
+            desc.size.depth_or_array_layers,
+            |desc| {
+                unsafe { self.raw().create_texture_view(raw_texture, desc) }
+                    .map_err(|e| self.handle_hal_error(e))
+            },
+        )?;
+        Ok(resource::TextureClearMode::RenderPass {
+            clear_views,
+            is_color,
+        })
+    }
+
     fn create_texture_inner(
         self: &Arc<Self>,
         desc: &resource::TextureDescriptor,
@@ -2221,35 +2274,7 @@ impl Device {
             || hal_usage.contains(wgt::TextureUses::COLOR_TARGET)
                 && desc.dimension == wgt::TextureDimension::D2
         {
-            let (is_color, usage) = if desc.format.is_depth_stencil_format() {
-                (
-                    false,
-                    wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_WRITE,
-                )
-            } else {
-                (true, wgt::TextureUses::COLOR_TARGET)
-            };
-
-            let clear_label = hal_label(
-                Some("(wgpu internal) clear texture view"),
-                self.instance_flags,
-            );
-
-            let clear_views = resource::ClearViews::new(
-                clear_label,
-                usage,
-                desc.format,
-                desc.mip_level_count,
-                desc.size.depth_or_array_layers,
-                |desc| {
-                    unsafe { self.raw().create_texture_view(raw_texture.as_ref(), desc) }
-                        .map_err(|e| self.handle_hal_error(e))
-                },
-            )?;
-            resource::TextureClearMode::RenderPass {
-                clear_views,
-                is_color,
-            }
+            self.create_attachment_clear_mode(raw_texture.as_ref(), desc)?
         } else {
             resource::TextureClearMode::BufferCopy
         };
