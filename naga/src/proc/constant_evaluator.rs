@@ -2053,6 +2053,44 @@ impl<'a> ConstantEvaluator<'a> {
                 result.register_as_evaluated_expr(self, span)
             }
 
+            crate::MathFunction::Determinant => {
+                // https://www.w3.org/TR/WGSL/#determinant-builtin
+                let arg = self.eval_zero_value_and_splat(arg, span)?;
+                let Expression::Compose { ty, ref components } = self.expressions[arg] else {
+                    return Err(ConstantEvaluatorError::InvalidMathArg);
+                };
+                let TypeInner::Matrix { columns, rows, .. } = self.types[ty].inner else {
+                    return Err(ConstantEvaluatorError::InvalidMathArg);
+                };
+                if columns != rows {
+                    return Err(ConstantEvaluatorError::InvalidMathArg);
+                }
+
+                // The elements of the argument, in column-major order.
+                let size = columns as usize;
+                let mut elements = Vec::with_capacity(size * size);
+                for &column in components {
+                    let Expression::Compose {
+                        ty: column_ty,
+                        components: ref column_components,
+                    } = self.expressions[column]
+                    else {
+                        return Err(ConstantEvaluatorError::InvalidMathArg);
+                    };
+                    elements.extend(crate::proc::flatten_compose(
+                        column_ty,
+                        column_components,
+                        self.expressions,
+                        self.types,
+                    ));
+                }
+                if elements.len() != size * size {
+                    return Err(ConstantEvaluatorError::InvalidMathArg);
+                }
+
+                self.determinant(&elements, size, span)
+            }
+
             // unimplemented
             crate::MathFunction::Modf
             | crate::MathFunction::Frexp
@@ -2062,7 +2100,6 @@ impl<'a> ConstantEvaluator<'a> {
             | crate::MathFunction::SmoothStep
             | crate::MathFunction::Inverse
             | crate::MathFunction::Transpose
-            | crate::MathFunction::Determinant
             | crate::MathFunction::QuantizeToF16
             | crate::MathFunction::Pack4x8snorm
             | crate::MathFunction::Pack4x8unorm
@@ -3480,6 +3517,50 @@ impl<'a> ConstantEvaluator<'a> {
             ty: result_ty,
             components: result,
         })
+    }
+
+    /// Compute the determinant of the `size` by `size` matrix whose elements
+    /// are `elements`, in column-major order.
+    ///
+    /// This uses cofactor expansion along the first column. The determinant of
+    /// a matrix equals that of its transpose, so the element order does not
+    /// change the result.
+    fn determinant(
+        &mut self,
+        elements: &[Handle<Expression>],
+        size: usize,
+        span: Span,
+    ) -> Result<Handle<Expression>, ConstantEvaluatorError> {
+        if size == 1 {
+            return Ok(elements[0]);
+        }
+
+        let mut acc: Option<Handle<Expression>> = None;
+        for row in 0..size {
+            // The minor of the element in column 0 and row `row`.
+            let minor = elements
+                .chunks(size)
+                .skip(1)
+                .flat_map(|column| {
+                    column
+                        .iter()
+                        .enumerate()
+                        .filter(|&(r, _)| r != row)
+                        .map(|(_, &element)| element)
+                })
+                .collect::<Vec<_>>();
+            let minor = self.determinant(&minor, size - 1, span)?;
+            let term = self.binary_op(BinaryOperator::Multiply, elements[row], minor, span)?;
+            acc = Some(match acc {
+                None => term,
+                // The cofactor signs alternate down the column.
+                Some(acc) if row % 2 == 1 => {
+                    self.binary_op(BinaryOperator::Subtract, acc, term, span)?
+                }
+                Some(acc) => self.binary_op(BinaryOperator::Add, acc, term, span)?,
+            });
+        }
+        Ok(acc.unwrap())
     }
 
     fn flatten_matrix(&self, columns: &[Handle<Expression>]) -> ArrayVec<Handle<Expression>, 16> {

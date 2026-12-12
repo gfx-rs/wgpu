@@ -458,6 +458,7 @@ webgpu:shader,validation,expression,call,builtin,countOneBits:*
 webgpu:shader,validation,expression,call,builtin,countTrailingZeros:*
 webgpu:shader,validation,expression,call,builtin,degrees:*
 webgpu:shader,validation,expression,call,builtin,derivatives:*
+webgpu:shader,validation,expression,call,builtin,determinant:*
 webgpu:shader,validation,expression,call,builtin,distance:values:stage="constant";type="f32"
 webgpu:shader,validation,expression,call,builtin,dot:*
 webgpu:shader,validation,expression,call,builtin,exp:*

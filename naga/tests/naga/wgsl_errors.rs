@@ -7616,6 +7616,28 @@ fn f16_conversion_overflow() {
     check_success("enable f16; const x: f16 = 65504; const y: f16 = f16(65519u);");
 }
 
+#[test]
+fn const_determinant() {
+    check_success("const d = determinant(mat2x2(1, 2, 3, 4)); const_assert d == -2.0;");
+    check_success(
+        "const d = determinant(mat3x3(1.0, 2.0, 3.0, 0.0, 1.0, 4.0, 5.0, 6.0, 0.0)); const_assert d == 1.0;",
+    );
+    check_success(
+        "const d = determinant(mat4x4f(0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)); const_assert d == -1f;",
+    );
+    check_success(
+        "const d = determinant(mat4x4(vec4(1.0, 0, 0, 0), vec4(5.0, 2, 0, 0), vec4(6.0, 7, 3, 0), vec4(8.0, 9, 1, 4)));
+         const_assert d == 24.0;",
+    );
+    check_success("enable f16; const d: f16 = determinant(mat3x3h()); const_assert d == 0h;");
+
+    // A result that is not representable is a shader-creation error.
+    check_error_matches(
+        "const d = determinant(mat2x2f(1e30, 0, 0, 1e30));",
+        "Float literal is infinite",
+    );
+}
+
 /// Checks that `rayQueryGetCurrentTMax` accepts a ray query pointer and returns an `f32`.
 #[test]
 fn ray_query_current_t_max() {
