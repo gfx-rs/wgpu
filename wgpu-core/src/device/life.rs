@@ -387,6 +387,21 @@ impl LifetimeTracker {
         }
     }
 
+    /// Hand over all pending user-visible work of a lost device.
+    ///
+    /// In-flight [`ActiveSubmission`]s stay in place so their resources outlive
+    /// any GPU execution the hal has not confirmed finished.
+    #[must_use]
+    pub fn take_pending_work_of_lost_device(&mut self) -> SmallVec<[SubmittedWorkDoneClosure; 1]> {
+        let mut work_done_closures: SmallVec<_> = self.work_done_closures.drain(..).collect();
+        for a in &mut self.active {
+            self.ready_to_map.append(&mut a.mapped);
+            self.ready_to_compact.append(&mut a.compact_read_back);
+            work_done_closures.extend(a.work_done_closures.drain(..));
+        }
+        work_done_closures
+    }
+
     /// Map the buffers in `self.ready_to_map`.
     ///
     /// Return a list of mapping notifications to send.
