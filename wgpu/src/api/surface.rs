@@ -140,7 +140,7 @@ impl Surface<'_> {
     /// and then call [`Queue::present`] to display it.
     ///
     /// If a [`SurfaceTexture`] referencing this surface is alive when [`Surface::configure()`]
-    /// is called, the configure call will panic.
+    /// is called, the configure call destroys its texture.
     ///
     /// See the documentation of [`CurrentSurfaceTexture`] for how each possible result
     /// should be handled.
