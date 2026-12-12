@@ -665,14 +665,6 @@ enum LookupRaytracingFunction {
     HitObjectGetIntersection,
 }
 
-#[derive(Debug)]
-enum Dimension {
-    Scalar,
-    Vector,
-    Matrix,
-    CooperativeMatrix,
-}
-
 /// Key used to look up an operation which we have wrapped in a helper
 /// function, which should be called instead of directly emitting code
 /// for the expression. See [`Writer::wrapped_functions`].
@@ -1182,6 +1174,17 @@ bitflags::bitflags! {
         /// `OpFunctionCall` with an `OpFunctionParameter` of matrix type as an
         /// argument.
         const COPY_MATRIX_PARAMETERS = 0x100;
+
+        /// When multiplying two matrices, at least one of which is not square,
+        /// decompose `OpMatrixTimesMatrix`'s left operand into its columns,
+        /// re-assemble the columns into an equivalent matrix with
+        /// `OpCompositeConstruct`, and then pass that to the multiply in place
+        /// of the original left operand.
+        ///
+        /// This circumambulation works around a bug in Mesa's SPIR-V front end
+        /// that rewrites some matrix multiplies incorrectly. It is modeled
+        /// after Dawn's `vulkan_disguise_transpose_matrix_multiply` toggle.
+        const REBUILD_MATRIX_PRODUCT_OPERAND = 0x200;
     }
 }
 
