@@ -618,7 +618,13 @@ impl crate::Device for super::Device {
                 unsafe { descriptor.setHeight(height) };
                 unsafe { descriptor.setMipmapLevelCount(desc.mip_level_count as usize) };
                 descriptor.setPixelFormat(mtl_format);
-                descriptor.setUsage(conv::map_texture_usage(desc.format, desc.usage));
+                descriptor.setUsage(conv::map_texture_usage(
+                    desc.format,
+                    desc.usage,
+                    self.shared
+                        .private_texture_format_caps
+                        .has_hidden_depth(desc.format),
+                ));
                 descriptor.setStorageMode(mtl_storage_mode);
 
                 let raw = self
@@ -730,6 +736,11 @@ impl crate::Device for super::Device {
                 .shared
                 .private_texture_format_caps
                 .map_format(texture_or_plane_format);
+        // The stencil view of such a texture is only for shaders to read.
+        let has_hidden_depth = self
+            .shared
+            .private_texture_format_caps
+            .has_hidden_depth(texture.format);
         let type_equal = raw_type == texture.raw_type;
         let range_full_resource =
             desc.range
@@ -760,7 +771,7 @@ impl crate::Device for super::Device {
             .intersects(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
         let needs_texture_view = 'b: {
             if !format_equal {
-                break 'b true;
+                break 'b !has_hidden_depth || has_shader_usage;
             }
             // Some images are marked as framebuffer-only, and we can't create aliases of them.
             // Also helps working around Metal bugs with aliased array textures.
@@ -864,7 +875,7 @@ impl crate::Device for super::Device {
             // This is a problem if depth-stencil texture has both `RENDER_ATTACHMENT` and `TEXTURE_BINDING`,
             // so if the formats match, we use the original texture + `setLevel` and `setSlice` of `MTLRenderPassDescriptor`
             // to avoid using the r001 view.
-            attachment: if format_equal {
+            attachment: if format_equal || has_hidden_depth {
                 AttachmentInfo {
                     texture: raw_source.clone(),
                     base_mip_level: desc.range.base_mip_level,
@@ -1889,7 +1900,12 @@ impl crate::Device for super::Device {
                         .private_texture_format_caps
                         .map_format(ds.format);
                     let aspects = crate::FormatAspects::from(ds.format);
-                    if aspects.contains(crate::FormatAspects::DEPTH) {
+                    if aspects.contains(crate::FormatAspects::DEPTH)
+                        || self
+                            .shared
+                            .private_texture_format_caps
+                            .has_hidden_depth(ds.format)
+                    {
                         descriptor.setDepthAttachmentPixelFormat(raw_format);
                     }
                     if aspects.contains(crate::FormatAspects::STENCIL) {

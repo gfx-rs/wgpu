@@ -262,6 +262,10 @@ struct CapabilitiesQuery {
     texture_cube_array: bool,
     supports_float_filtering: bool,
     format_depth24_stencil8: bool,
+    /// Whether `Stencil8` textures are `Depth32Float_Stencil8` ones. Shaders
+    /// on Intel GPUs read wrong values through a view of a `Stencil8` texture,
+    /// and every binding of one is a view.
+    format_stencil8_as_depth32_stencil8: bool,
     format_depth32_stencil8_filter: bool,
     format_depth32_stencil8_none: bool,
     format_min_srgb_channels: u8,
@@ -393,6 +397,10 @@ struct PrivateTextureFormatCapabilities {
     format_depth16unorm_filter: bool,
     format_depth32float_filter: bool,
     format_depth24_stencil8: bool,
+    /// Whether `Stencil8` textures are `Depth32Float_Stencil8` ones. Shaders
+    /// on Intel GPUs read wrong values through a view of a `Stencil8` texture,
+    /// and every binding of one is a view.
+    format_stencil8_as_depth32_stencil8: bool,
     format_bc: bool,
     format_eac_etc: bool,
     format_astc: bool,

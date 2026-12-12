@@ -14,7 +14,11 @@ use objc2_metal::{
     MTLVertexStepFunction, MTLWinding,
 };
 
-pub fn map_texture_usage(format: wgt::TextureFormat, usage: wgt::TextureUses) -> MTLTextureUsage {
+pub fn map_texture_usage(
+    format: wgt::TextureFormat,
+    usage: wgt::TextureUses,
+    has_hidden_depth: bool,
+) -> MTLTextureUsage {
     use wgt::TextureUses as Tu;
 
     let mut mtl_usage = MTLTextureUsage::Unknown;
@@ -41,7 +45,7 @@ pub fn map_texture_usage(format: wgt::TextureFormat, usage: wgt::TextureUses) ->
     // create a stencil-only view from them
     mtl_usage.set(
         MTLTextureUsage::PixelFormatView,
-        format.is_combined_depth_stencil_format(),
+        format.is_combined_depth_stencil_format() || has_hidden_depth,
     );
 
     mtl_usage.set(
@@ -334,8 +338,14 @@ pub fn map_clear_color(color: &wgt::Color) -> MTLClearColor {
     }
 }
 
-pub fn get_blit_option(format: wgt::TextureFormat, aspect: crate::FormatAspects) -> MTLBlitOption {
-    if format.is_combined_depth_stencil_format() {
+pub fn get_blit_option(
+    format: wgt::TextureFormat,
+    aspect: crate::FormatAspects,
+    has_hidden_depth: bool,
+) -> MTLBlitOption {
+    if has_hidden_depth {
+        MTLBlitOption::StencilFromDepthStencil
+    } else if format.is_combined_depth_stencil_format() {
         match aspect {
             crate::FormatAspects::DEPTH => MTLBlitOption::DepthFromDepthStencil,
             crate::FormatAspects::STENCIL => MTLBlitOption::StencilFromDepthStencil,
