@@ -28,7 +28,7 @@ fn main_1() {
     var distanceOut: f64;
     var stepOut: vec4<f64>;
     var ldexpOut: f64;
-    var smoothStepScalar: f64;
+    var smoothStepScalar: f64 = 0.5lf;
     var smoothStepVector: vec4<f64>;
     var smoothStepMixed: vec4<f64>;
 
@@ -91,7 +91,6 @@ fn main_1() {
     let _e116 = a;
     let _e118 = i;
     ldexpOut = ldexp(_e116.x, _e118);
-    smoothStepScalar = f64(smoothstep(0f, 1f, 0.5f));
     smoothStepVector = smoothstep(vec4(0.0lf), vec4(1.0lf), vec4(0.5lf));
     smoothStepMixed = smoothstep(vec4(0.0lf), vec4(1.0lf), vec4(0.5lf));
     return;
