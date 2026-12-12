@@ -1791,10 +1791,18 @@ impl<'a> ConstantEvaluator<'a> {
                 })
             }
             crate::MathFunction::InverseSqrt => {
+                // https://www.w3.org/TR/WGSL/#inverseSqrt-builtin
+                // The result is undefined for `e <= 0`, which is a
+                // shader-creation error in constant evaluation.
                 component_wise_float(self, span, [arg], |e| match e {
-                    Float::Abstract([e]) => Ok(Float::Abstract([1. / e.sqrt()])),
-                    Float::F32([e]) => Ok(Float::F32([1. / e.sqrt()])),
-                    Float::F16([e]) => Ok(Float::F16([f16::from_f32(1. / f32::from(e).sqrt())])),
+                    Float::Abstract([e]) if e > 0. => Ok(Float::Abstract([1. / e.sqrt()])),
+                    Float::F32([e]) if e > 0. => Ok(Float::F32([1. / e.sqrt()])),
+                    Float::F16([e]) if e > f16::ZERO => {
+                        Ok(Float::F16([f16::from_f32(1. / f32::from(e).sqrt())]))
+                    }
+                    _ => Err(ConstantEvaluatorError::InvalidMathArgValue(
+                        "inverseSqrt".into(),
+                    )),
                 })
             }
 
