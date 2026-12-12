@@ -164,7 +164,10 @@ void _ms_main(
 , uint lane [[thread_index_in_simdgroup]]
 , object_data TaskPayload const& taskPayload [[payload]]
 ) {
-    threadgroup MeshOutput mesh_output;
+    threadgroup struct {
+        MeshOutput mesh_output;
+    } nagaWorkgroupMemory;
+    threadgroup MeshOutput& mesh_output = nagaWorkgroupMemory.mesh_output;
     _ms_main(index_2, group_1, lane, taskPayload, mesh_output);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     metal::threadgroup_barrier(metal::mem_flags::mem_object_data);
