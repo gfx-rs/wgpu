@@ -11,7 +11,7 @@ mod draw;
 mod utils;
 
 pub(crate) use dispatch::Dispatch;
-pub(crate) use draw::{Draw, DrawBatcher, DrawResources};
+pub(crate) use draw::{max_draws_per_dst_buffer, Draw, DrawBatcher, DrawResources};
 
 #[derive(Clone, Debug, Error)]
 #[non_exhaustive]

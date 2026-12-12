@@ -97,3 +97,18 @@ fn main(@builtin(global_invocation_id) global_invocation_id: vec3u) {
         }
     }
 }
+
+// Writes the draw count of one chunk of a count draw that is split into chunks.
+// Its metadata entries hold the offset of the count in `src`, the offset of the
+// chunk's count in `dst`, the index of the chunk's first draw, and the chunk's
+// maximum draw count.
+@compute @workgroup_size(64)
+fn clamp_count(@builtin(global_invocation_id) global_invocation_id: vec3u) {
+    if global_invocation_id.x >= metadata_range.count { return; }
+
+    let metadata = metadata[metadata_range.start + global_invocation_id.x];
+    let count = src[metadata.src_offset];
+    let first_draw = metadata.vertex_or_index_limit;
+    let remaining = select(0u, count - first_draw, count > first_draw);
+    dst[metadata.dst_offset] = min(remaining, metadata.instance_limit);
+}

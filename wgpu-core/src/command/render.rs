@@ -2537,6 +2537,7 @@ pub(super) fn encode_render_pass(
                     };
                     multi_draw_indirect_count(
                         &mut state,
+                        &mut indirect_draw_validation_batcher,
                         device,
                         buffer,
                         offset,
@@ -3396,6 +3397,7 @@ fn multi_draw_indirect(
 
 fn multi_draw_indirect_count(
     state: &mut State,
+    indirect_draw_validation_batcher: &mut crate::indirect_validation::DrawBatcher,
     device: &Arc<Device>,
     indirect_buffer: Arc<Buffer>,
     offset: u64,
@@ -3435,20 +3437,37 @@ fn multi_draw_indirect_count(
     indirect_buffer.same_device(device)?;
     count_buffer.same_device(device)?;
 
-    state
-        .pass
-        .scope
-        .buffers
-        .merge_single(&indirect_buffer, wgt::BufferUses::INDIRECT)?;
+    let validate_indirect = state.pass.base.device.indirect_validation.is_some()
+        && family != DrawCommandFamily::DrawMeshTasks;
+    // If the validated draws don't fit in one destination buffer, the
+    // validation pass reads the count to compute the count of each part.
+    let validate_count = validate_indirect
+        && max_count
+            > crate::indirect_validation::max_draws_per_dst_buffer(
+                state.pass.base.device.backend(),
+                family,
+            );
+
+    state.pass.scope.buffers.merge_single(
+        &indirect_buffer,
+        if validate_indirect {
+            wgt::BufferUses::STORAGE_READ_ONLY
+        } else {
+            wgt::BufferUses::INDIRECT
+        },
+    )?;
 
     indirect_buffer.check_usage(BufferUsages::INDIRECT)?;
-    let indirect_raw = indirect_buffer.try_raw(state.pass.base.snatch_guard)?;
+    indirect_buffer.check_destroyed(state.pass.base.snatch_guard)?;
 
-    state
-        .pass
-        .scope
-        .buffers
-        .merge_single(&count_buffer, wgt::BufferUses::INDIRECT)?;
+    state.pass.scope.buffers.merge_single(
+        &count_buffer,
+        if validate_count {
+            wgt::BufferUses::STORAGE_READ_ONLY
+        } else {
+            wgt::BufferUses::INDIRECT
+        },
+    )?;
 
     count_buffer.check_usage(BufferUsages::INDIRECT)?;
     let count_raw = count_buffer.try_raw(state.pass.base.snatch_guard)?;
@@ -3495,35 +3514,99 @@ fn multi_draw_indirect_count(
         ),
     );
 
-    match family {
-        DrawCommandFamily::Draw => unsafe {
-            state.pass.base.raw_encoder.draw_indirect_count(
-                indirect_raw,
-                offset,
-                count_raw,
-                count_buffer_offset,
-                max_count,
-            );
-        },
-        DrawCommandFamily::DrawIndexed => unsafe {
-            state.pass.base.raw_encoder.draw_indexed_indirect_count(
-                indirect_raw,
-                offset,
-                count_raw,
-                count_buffer_offset,
-                max_count,
-            );
-        },
-        DrawCommandFamily::DrawMeshTasks => unsafe {
-            state.pass.base.raw_encoder.draw_mesh_tasks_indirect_count(
-                indirect_raw,
-                offset,
-                count_raw,
-                count_buffer_offset,
-                max_count,
-            );
-        },
+    fn draw(
+        raw_encoder: &mut dyn hal::DynCommandEncoder,
+        family: DrawCommandFamily,
+        indirect_buffer: &dyn hal::DynBuffer,
+        offset: u64,
+        count_buffer: &dyn hal::DynBuffer,
+        count_buffer_offset: u64,
+        max_count: u32,
+    ) {
+        match family {
+            DrawCommandFamily::Draw => unsafe {
+                raw_encoder.draw_indirect_count(
+                    indirect_buffer,
+                    offset,
+                    count_buffer,
+                    count_buffer_offset,
+                    max_count,
+                );
+            },
+            DrawCommandFamily::DrawIndexed => unsafe {
+                raw_encoder.draw_indexed_indirect_count(
+                    indirect_buffer,
+                    offset,
+                    count_buffer,
+                    count_buffer_offset,
+                    max_count,
+                );
+            },
+            DrawCommandFamily::DrawMeshTasks => unsafe {
+                raw_encoder.draw_mesh_tasks_indirect_count(
+                    indirect_buffer,
+                    offset,
+                    count_buffer,
+                    count_buffer_offset,
+                    max_count,
+                );
+            },
+        }
     }
+
+    if !validate_indirect {
+        draw(
+            state.pass.base.raw_encoder,
+            family,
+            indirect_buffer.try_raw(state.pass.base.snatch_guard)?,
+            offset,
+            count_raw,
+            count_buffer_offset,
+            max_count,
+        );
+        return Ok(());
+    }
+
+    if max_count == 0 {
+        return Ok(());
+    }
+
+    let chunks = indirect_draw_validation_batcher.add_count(
+        state.pass.base.indirect_draw_validation_resources,
+        state.pass.base.device,
+        &indirect_buffer,
+        offset,
+        &count_buffer,
+        count_buffer_offset,
+        max_count,
+        family,
+        if family == DrawCommandFamily::DrawIndexed {
+            state.index.limit
+        } else {
+            state.vertex.limits.vertex_limit
+        },
+        state.vertex.limits.instance_limit,
+    )?;
+
+    let resources = &*state.pass.base.indirect_draw_validation_resources;
+    for chunk in chunks {
+        let (count_buffer, count_buffer_offset) = match chunk.count {
+            Some((count_resource_index, count_offset)) => {
+                (resources.get_dst_buffer(count_resource_index), count_offset)
+            }
+            None => (count_raw, count_buffer_offset),
+        };
+        draw(
+            state.pass.base.raw_encoder,
+            family,
+            resources.get_dst_buffer(chunk.dst_resource_index),
+            chunk.dst_offset,
+            count_buffer,
+            count_buffer_offset,
+            chunk.max_count,
+        );
+    }
+
     Ok(())
 }
 
