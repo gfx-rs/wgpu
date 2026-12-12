@@ -2563,6 +2563,10 @@ impl super::Instance {
                 super::Workarounds::POLYFILL_MESH_TASK_WORKGROUP_ZERO_INIT,
                 phd_capabilities.is_driver(vk::DriverId::AMD_PROPRIETARY),
             );
+            workarounds.set(
+                super::Workarounds::AVOID_INT8_VECTORS,
+                phd_capabilities.is_driver(vk::DriverId::QUALCOMM_PROPRIETARY),
+            );
             // Matched by driver ID rather than vendor ID: Mesa's PanVK also reports Arm's
             // vendor ID and is not affected.
             workarounds.set(
@@ -3187,7 +3191,11 @@ impl super::Adapter {
                     spv::Capability::DotProductKHR,
                 ]);
             }
-            if self.private_caps.shader_int8 {
+            if self.private_caps.shader_int8
+                && !self
+                    .workarounds
+                    .contains(super::Workarounds::AVOID_INT8_VECTORS)
+            {
                 // See <https://registry.khronos.org/vulkan/specs/latest/man/html/VkPhysicalDeviceShaderFloat16Int8Features.html#extension-features-shaderInt8>.
                 capabilities.extend(&[spv::Capability::Int8]);
             }
