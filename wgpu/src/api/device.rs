@@ -99,14 +99,19 @@ impl Device {
         device_and_queue
     }
 
-    /// Check for resource cleanups and mapping callbacks. Will block if [`PollType::Wait`] is passed.
+    /// Check the status of pending operations.
     ///
-    /// (Note that, unless access to the [`Queue`] is coordinated somehow,
-    /// the returned [`PollStatus`] could be out of date by the time the caller
-    /// receives it. `Queue`s can be shared between threads, so other threads
-    /// could submit new work at any time.)
+    /// On the `wgpu-core` backend, `poll_type` may be [`PollType::Wait`] to block until
+    /// some submission has completed, or [`PollType::Poll`] to check status without
+    /// blocking. Polling frees resources associated with completed submissions and invokes
+    /// mapping and device lost callbacks. The returned [`PollStatus`] indicates the outcome
+    /// of the poll. Unless access to the [`Queue`] is coordinated somehow, the returned
+    /// [`PollStatus`] could be out of date by the time the caller receives it, because
+    /// other threads can submit new work at any time.
     ///
-    /// On the WebGPU backend, a call with [`PollType::Poll`] is a no-op since `Device`s are automatically polled. A call with [`PollType::Wait`] is not supported (always returns [`crate::PollError::CantWait`]).
+    /// The WebGPU backend does not support explicit status checks. Calling this function
+    /// with [`PollType::Poll`] is a no-op, and calling it with [`PollType::Wait`] always
+    /// returns [`crate::PollError::CantWait`].
     pub fn poll(&self, poll_type: PollType) -> Result<crate::PollStatus, crate::PollError> {
         self.inner.poll(poll_type.map_index(|s| s.index))
     }
@@ -860,6 +865,10 @@ impl Device {
     /// Destroy this device.
     ///
     /// Panics if there is any [`BufferView`] or [`BufferViewMut`] alive.
+    ///
+    /// If a [device lost callback](Device::set_device_lost_callback) is registered,
+    /// it will be called with [`DeviceLostReason::Destroyed`]. On the `wgpu-core`
+    /// backend, the callback is flushed by [`Device::poll`].
     pub fn destroy(&self) {
         for buffer in self.buffers.lock().drain() {
             buffer.unmap();
@@ -867,7 +876,12 @@ impl Device {
         self.inner.destroy()
     }
 
-    /// Set a DeviceLostCallback on this device.
+    /// Register a callback to be called when this device is lost or destroyed.
+    ///
+    /// If a callback was set previously, it is dropped.
+    ///
+    /// On the `wgpu-core` backend, the callback is flushed by [`Device::poll`],
+    /// i.e., the callback may not occur if [`Device::poll`] is not called.
     pub fn set_device_lost_callback(
         &self,
         callback: impl Fn(DeviceLostReason, String) + Send + 'static,
