@@ -887,11 +887,11 @@ async fn run_multi_draw_indirect_icb_memory(ctx: TestingContext) {
     );
 }
 
-/// A second multi-draw with more draws than the first, small enough to reuse
-/// the first one's pooled ICB on Metal. Every draw but the last covers half
-/// the target, so the result shows whether the last one ran. No draw is
-/// empty: the Intel Iris Plus 655 only loses the later draws when nothing
-/// resets the earlier commands.
+/// Multi-draws that alternate between fewer and more draws, all small enough
+/// to reuse the first one's pooled ICB on Metal. Every draw but the last
+/// covers half the target, so the result shows whether the last one ran. No
+/// draw is empty: the Intel Iris Plus 655 only loses the later draws when
+/// nothing resets the earlier commands.
 async fn run_multi_draw_indirect_icb_reuse_with_more_draws(ctx: TestingContext) {
     let (pipeline, vertex_buffer, _) = create_indirect_render_pipeline(&ctx, false);
     let half = wgpu::util::DrawIndirectArgs {
@@ -941,13 +941,15 @@ async fn run_multi_draw_indirect_icb_reuse_with_more_draws(ctx: TestingContext) 
         }
     };
 
-    let mut first = vec![half; ICB_MULTI_DRAW_TEST_COUNT + 1];
-    *first.last_mut().unwrap() = whole;
-    multi_draw(first).await;
-
-    let mut second = vec![half; ICB_MULTI_DRAW_TEST_COUNT * 2];
-    *second.last_mut().unwrap() = whole;
-    multi_draw(second).await;
+    let mut fewer = vec![half; ICB_MULTI_DRAW_TEST_COUNT + 1];
+    *fewer.last_mut().unwrap() = whole;
+    let mut more = vec![half; ICB_MULTI_DRAW_TEST_COUNT * 2];
+    *more.last_mut().unwrap() = whole;
+    // Growing again after shrinking checks that wgpu tracks the last count,
+    // not the largest.
+    for args in [&fewer, &more, &fewer, &more] {
+        multi_draw(args.clone()).await;
+    }
 }
 
 async fn run_multi_draw_indirect_first_vertex_and_instance(ctx: TestingContext) {

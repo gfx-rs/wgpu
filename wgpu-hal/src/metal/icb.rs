@@ -304,6 +304,8 @@ pub(super) struct IcbAllocation {
     capacity: u32,
     /// Memory the ICB and its argument buffer occupy.
     bytes: u64,
+    /// Commands the last multi-draw on this ICB executed.
+    last_draw_count: u32,
     counters: Arc<wgt::HalCounters>,
 }
 
@@ -328,6 +330,7 @@ impl IcbAllocation {
             kind_tag,
             capacity,
             bytes,
+            last_draw_count: 0,
             counters: Arc::clone(counters),
         }
     }
@@ -891,14 +894,18 @@ impl super::CommandEncoder {
         // The generation kernels write every command in the executed range,
         // calling `reset()` on the slots whose draw is empty, so a reset blit
         // would only repeat that work. It is encoded only where a reused ICB
-        // needs one.
+        // needs one: to execute more commands than it did last time.
+        let needs_reset = |request: &IcbGenerationRequest| {
+            request.draw_count > request.allocation.last_draw_count
+        };
         if self
             .shared
             .disabilities
             .broken_indirect_command_buffer_reuse
+            && self.deferred_multi_draws.iter().any(needs_reset)
         {
             let blit = self.enter_blit();
-            for request in &self.deferred_multi_draws {
+            for request in self.deferred_multi_draws.iter().filter(|r| needs_reset(r)) {
                 unsafe {
                     blit.resetCommandsInBuffer_withRange(
                         &request.allocation.icb,
@@ -910,6 +917,9 @@ impl super::CommandEncoder {
                 }
             }
             self.leave_blit();
+        }
+        for request in &mut self.deferred_multi_draws {
+            request.allocation.last_draw_count = request.draw_count;
         }
 
         // A single labeled compute encoder holds every generation dispatch
