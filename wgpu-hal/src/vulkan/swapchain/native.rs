@@ -12,7 +12,7 @@ use crate::vulkan::{
     swapchain::{
         Surface, SurfaceTextureMetadata, Swapchain, SwapchainSubmissionSemaphoreGuard, WindowHandle,
     },
-    DeviceShared, InstanceShared, PnextChain,
+    DeviceShared, InstanceShared, PnextChain, VulkanSurfaceConfiguration,
 };
 
 pub(crate) struct NativeSurface {
@@ -23,12 +23,6 @@ pub(crate) struct NativeSurface {
     /// query; `None` for non-Win32 surfaces.
     #[cfg(windows)]
     hdr_source: Option<crate::auxil::dxgi::hdr::DxgiHdrSource>,
-    /// A caller-provided `pNext` chain to attach to the [`vk::SwapchainCreateInfoKHR`]
-    /// of the next swapchain created for this surface.
-    ///
-    /// Set only through
-    /// [`Surface::set_next_swapchain_create_chain()`](crate::vulkan::Surface::set_next_swapchain_create_chain).
-    next_swapchain_create_chain: Mutex<Option<PnextChain>>,
 }
 
 impl NativeSurface {
@@ -46,19 +40,11 @@ impl NativeSurface {
             instance: Arc::clone(&instance.shared),
             #[cfg(windows)]
             hdr_source: hwnd.map(|wh| crate::auxil::dxgi::hdr::DxgiHdrSource::new(wh.0)),
-            next_swapchain_create_chain: Mutex::new(None),
         }
     }
 
     pub fn as_raw(&self) -> vk::SurfaceKHR {
         self.raw
-    }
-
-    /// # Safety
-    ///
-    /// See [`Surface::set_next_swapchain_create_chain()`](crate::vulkan::Surface::set_next_swapchain_create_chain).
-    pub unsafe fn set_next_swapchain_create_chain(&self, chain: *mut core::ffi::c_void) {
-        *self.next_swapchain_create_chain.lock() = Some(PnextChain::new(chain));
     }
 }
 
@@ -197,9 +183,13 @@ impl Surface for NativeSurface {
         &self,
         device: &crate::vulkan::Device,
         config: &crate::SurfaceConfiguration,
+        backend_config: wgt::BackendSurfaceConfiguration,
         provided_old_swapchain: Option<Box<dyn Swapchain>>,
     ) -> Result<Box<dyn Swapchain>, crate::SurfaceError> {
         profiling::scope!("Device::create_swapchain");
+
+        let mut backend_config = backend_config.downcast::<VulkanSurfaceConfiguration>();
+
         let functor = khr::swapchain::Device::new(&self.instance.raw, &device.shared.raw);
 
         let old_swapchain = provided_old_swapchain
@@ -210,7 +200,11 @@ impl Surface for NativeSurface {
         let color_space = conv::map_surface_color_space(config.color_space);
 
         let original_format = device.shared.private_caps.map_texture_format(config.format);
-        let mut raw_flags = vk::SwapchainCreateFlagsKHR::empty();
+        let mut raw_flags = backend_config
+            .as_ref()
+            .map_or(vk::SwapchainCreateFlagsKHR::empty(), |raw| {
+                raw.swapchain_create_flags
+            });
         let mut raw_view_formats: Vec<vk::Format> = vec![];
         if !config.view_formats.is_empty() {
             raw_flags |= vk::SwapchainCreateFlagsKHR::MUTABLE_FORMAT;
@@ -247,11 +241,13 @@ impl Surface for NativeSurface {
             info = info.push_next(&mut format_list_info);
         }
 
-        let create_chain = self.next_swapchain_create_chain.lock().take();
-        if let Some(chain) = create_chain {
-            // SAFETY: The contract on `Surface::set_next_swapchain_create_chain()` keeps
-            // the chain valid and unaliased until this swapchain creation returns.
-            info.p_next = unsafe { chain.splice_into(info.p_next) };
+        if let Some(create_chain) = backend_config
+            .as_mut()
+            .and_then(|raw| raw.swapchain_create_chain.take())
+        {
+            // SAFETY: The contract on `VulkanSurfaceConfiguration` requires that the chain
+            // is not modified by the application until `Surface::configure` completes.
+            info.p_next = unsafe { create_chain.splice_into(info.p_next) };
         }
 
         let result = {

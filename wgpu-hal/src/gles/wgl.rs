@@ -836,6 +836,7 @@ impl crate::Surface for Surface {
         &self,
         device: &super::Device,
         config: &crate::SurfaceConfiguration,
+        backend_config: wgt::BackendSurfaceConfiguration,
     ) -> Result<(), crate::SurfaceError> {
         // Remove the old configuration.
         unsafe { self.unconfigure(device) };

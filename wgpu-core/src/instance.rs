@@ -962,10 +962,20 @@ impl Surface {
         user_callbacks.fire();
     }
 
+    /// Configure the surface, passing platform-specific configuration.
+    ///
+    /// Note that while this function is safe, backend extensions passed in
+    /// `backend_config` may be unsafe. Passing extensions requires calling
+    /// [`wgt::BackendItem::set`], which is unsafe.
+    ///
+    /// # Panics
+    ///
+    /// - If `backend_config` does not have the correct type for this adapter.
     pub fn configure(
         self: &Arc<Self>,
         device: &Arc<Device>,
         config: &wgt::SurfaceConfiguration<Vec<wgt::TextureFormat>>,
+        backend_config: wgt::BackendSurfaceConfiguration,
     ) -> Result<(), ConfigureSurfaceError> {
         use ConfigureSurfaceError as E;
         profiling::scope!("Surface::configure");
@@ -1062,7 +1072,7 @@ impl Surface {
                 if same_device {
                     unsafe { surface_raw.unconfigure(device.raw()) };
                 }
-                unsafe { surface_raw.configure(device.raw(), &hal_config) }
+                unsafe { surface_raw.configure(device.raw(), &hal_config, backend_config) }
             };
             match result {
                 Ok(()) => {

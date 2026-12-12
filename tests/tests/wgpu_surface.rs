@@ -106,12 +106,12 @@ mod native {
         .unwrap();
 
         let mut config = surface.get_default_config(&adapter, 256, 256).unwrap();
-        surface.configure(&device, &config);
+        surface.configure(&device, &config, Default::default());
 
         // Reconfigure the surface (regression test for https://github.com/gfx-rs/wgpu/issues/10410).
         config.width = 512;
         config.height = 512;
-        surface.configure(&device, &config);
+        surface.configure(&device, &config, Default::default());
 
         let current = surface.get_current_texture();
         // Suboptimal frames remain usable for this reconfiguration regression.
