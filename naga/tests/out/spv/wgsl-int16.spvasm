@@ -78,7 +78,7 @@ OpDecorate %392 BuiltIn LocalInvocationIndex
 %19 = OpTypeArray %3 %20
 %21 = OpConstant  %3  1
 %22 = OpConstant  %4  20
-%23 = OpConstant  %3  32767
+%23 = OpConstant  %3  32752
 %25 = OpTypePointer Private %3
 %24 = OpVariable  %25  Private %21
 %27 = OpTypeStruct %14

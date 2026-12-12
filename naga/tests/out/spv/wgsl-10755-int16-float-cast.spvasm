@@ -1,0 +1,118 @@
+; SPIR-V
+; Version: 1.0
+; Generator: rspirv
+; Bound: 94
+OpCapability Shader
+OpCapability Float16
+OpCapability StorageBuffer16BitAccess
+OpCapability UniformAndStorageBuffer16BitAccess
+OpCapability StorageInputOutput16
+OpCapability Int16
+OpExtension "SPV_KHR_16bit_storage"
+%1 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %29 "main"
+OpExecutionMode %29 LocalSize 1 1 1
+%2 = OpTypeVoid
+%3 = OpTypeFloat 32
+%4 = OpTypeVector %3 2
+%5 = OpTypeFloat 16
+%6 = OpTypeVector %5 3
+%7 = OpTypeInt 16 1
+%8 = OpTypeInt 16 0
+%9 = OpTypeVector %7 2
+%10 = OpTypeVector %8 2
+%11 = OpTypeVector %7 3
+%12 = OpTypeVector %8 3
+%13 = OpConstant  %3  1.5
+%14 = OpConstant  %3  -1.5
+%15 = OpConstantComposite  %4  %13 %14
+%16 = OpConstant  %5  0.000000000000000000000000000000000000000022241
+%17 = OpConstant  %5  0.000000000000000000000000000000000000000068159
+%18 = OpConstant  %5  0.000000000000000000000000000000000000000043365
+%19 = OpConstantComposite  %6  %16 %17 %18
+%21 = OpTypePointer Private %3
+%20 = OpVariable  %21  Private %13
+%23 = OpTypePointer Private %4
+%22 = OpVariable  %23  Private %15
+%25 = OpTypePointer Private %5
+%24 = OpVariable  %25  Private %16
+%27 = OpTypePointer Private %6
+%26 = OpVariable  %27  Private %19
+%30 = OpTypeFunction %2
+%32 = OpTypePointer Function %7
+%33 = OpConstantNull  %7
+%35 = OpTypePointer Function %8
+%36 = OpConstantNull  %8
+%38 = OpTypePointer Function %9
+%39 = OpConstantNull  %9
+%41 = OpTypePointer Function %10
+%42 = OpConstantNull  %10
+%44 = OpConstantNull  %7
+%46 = OpConstantNull  %8
+%48 = OpTypePointer Function %11
+%49 = OpConstantNull  %11
+%51 = OpTypePointer Function %12
+%52 = OpConstantNull  %12
+%55 = OpConstant  %3  -32768
+%56 = OpConstant  %3  32767
+%60 = OpConstant  %3  0
+%61 = OpConstant  %3  65535
+%65 = OpConstantComposite  %4  %55 %55
+%66 = OpConstantComposite  %4  %56 %56
+%70 = OpConstantComposite  %4  %60 %60
+%71 = OpConstantComposite  %4  %61 %61
+%75 = OpConstant  %5  0.000000000000000000000000000000000000000088966
+%76 = OpConstant  %5  0.000000000000000000000000000000000000000043046
+%80 = OpConstant  %5  0
+%81 = OpConstant  %5  0.000000000000000000000000000000000000000044481
+%85 = OpConstantComposite  %6  %75 %75 %75
+%86 = OpConstantComposite  %6  %76 %76 %76
+%90 = OpConstantComposite  %6  %80 %80 %80
+%91 = OpConstantComposite  %6  %81 %81 %81
+%29 = OpFunction  %2  None %30
+%28 = OpLabel
+%47 = OpVariable  %48  Function %49
+%40 = OpVariable  %41  Function %42
+%31 = OpVariable  %32  Function %33
+%50 = OpVariable  %51  Function %52
+%43 = OpVariable  %32  Function %44
+%34 = OpVariable  %35  Function %36
+%45 = OpVariable  %35  Function %46
+%37 = OpVariable  %38  Function %39
+OpBranch %53
+%53 = OpLabel
+%54 = OpLoad  %3  %20
+%57 = OpExtInst  %3  %1 FClamp %54 %55 %56
+%58 = OpConvertFToS  %7  %57
+OpStore %31 %58
+%59 = OpLoad  %3  %20
+%62 = OpExtInst  %3  %1 FClamp %59 %60 %61
+%63 = OpConvertFToU  %8  %62
+OpStore %34 %63
+%64 = OpLoad  %4  %22
+%67 = OpExtInst  %4  %1 FClamp %64 %65 %66
+%68 = OpConvertFToS  %9  %67
+OpStore %37 %68
+%69 = OpLoad  %4  %22
+%72 = OpExtInst  %4  %1 FClamp %69 %70 %71
+%73 = OpConvertFToU  %10  %72
+OpStore %40 %73
+%74 = OpLoad  %5  %24
+%77 = OpExtInst  %5  %1 FClamp %74 %75 %76
+%78 = OpConvertFToS  %7  %77
+OpStore %43 %78
+%79 = OpLoad  %5  %24
+%82 = OpExtInst  %5  %1 FClamp %79 %80 %81
+%83 = OpConvertFToU  %8  %82
+OpStore %45 %83
+%84 = OpLoad  %6  %26
+%87 = OpExtInst  %6  %1 FClamp %84 %85 %86
+%88 = OpConvertFToS  %11  %87
+OpStore %47 %88
+%89 = OpLoad  %6  %26
+%92 = OpExtInst  %6  %1 FClamp %89 %90 %91
+%93 = OpConvertFToU  %12  %92
+OpStore %50 %93
+OpReturn
+OpFunctionEnd

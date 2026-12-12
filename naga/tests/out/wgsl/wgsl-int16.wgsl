@@ -21,7 +21,7 @@ struct StorageCompatible {
 }
 
 const constant_variable: u16 = u16(20);
-const f16_to_i16_clamped: i16 = i16(32767);
+const f16_to_i16_clamped: i16 = i16(32752);
 
 var<private> private_variable: i16 = i16(1);
 @group(0) @binding(0)

@@ -36,7 +36,7 @@ struct type_13 {
     short inner[4];
 };
 constant ushort constant_variable = static_cast<ushort>(20);
-constant short f16_to_i16_clamped = static_cast<short>(32767);
+constant short f16_to_i16_clamped = static_cast<short>(32752);
 
 short naga_abs(short val) {
     return metal::select(as_type<short>(static_cast<ushort>(-as_type<ushort>(val))), val, val >= short(0));
