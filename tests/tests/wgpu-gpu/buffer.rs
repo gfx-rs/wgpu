@@ -9,6 +9,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         EMPTY_BUFFER_READ_WRITE,
         MAP_OFFSET,
         MAP_WITHOUT_SUBMIT,
+        MAP_READ_REUSED_BUFFER,
         MINIMUM_BUFFER_BINDING_SIZE_LAYOUT,
         MINIMUM_BUFFER_BINDING_SIZE_DISPATCH,
         CLEAR_OFFSET_OUTSIDE_RESOURCE_BOUNDS,
@@ -152,6 +153,62 @@ static EMPTY_BUFFER_READ_WRITE: GpuTestConfiguration = GpuTestConfiguration::new
         let usage = wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::MAP_WRITE;
         test_empty_buffer_range_with_usage(&ctx, 2048, "regular buffer", usage).await;
         test_empty_buffer_range_with_usage(&ctx, 0, "zero-sized buffer", usage).await;
+    });
+
+/// Reused `MAP_READ` buffer must show the latest writes (#9306). Only fails
+/// intermittently, on some hardware.
+#[apply(gpu_test!)]
+static MAP_READ_REUSED_BUFFER: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(TestParameters::default())
+    .run_async(|ctx| async move {
+        const WORDS: usize = 64 * 1024;
+        const ITERATIONS: u32 = 16;
+        let size = (WORDS * 4) as u64;
+
+        let source = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("source"),
+            size,
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        for iteration in 1..=ITERATIONS {
+            let expected = vec![iteration; WORDS];
+            if iteration % 2 == 0 {
+                ctx.queue
+                    .write_buffer(&source, 0, bytemuck::cast_slice(&expected));
+                let mut encoder = ctx
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                encoder.copy_buffer_to_buffer(&source, 0, &readback, 0, size);
+                ctx.queue.submit([encoder.finish()]);
+            } else {
+                ctx.queue
+                    .write_buffer(&readback, 0, bytemuck::cast_slice(&expected));
+            }
+
+            readback
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, Result::unwrap);
+            ctx.async_poll(wgpu::PollType::wait_indefinitely())
+                .await
+                .unwrap();
+            {
+                let view = readback.slice(..).get_mapped_range().unwrap();
+                let words: &[u32] = bytemuck::cast_slice(&view);
+                assert!(
+                    words == expected.as_slice(),
+                    "iteration {iteration}: read back stale contents"
+                );
+            }
+            readback.unmap();
+        }
     });
 
 #[apply(gpu_test!)]

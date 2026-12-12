@@ -862,6 +862,44 @@ impl<'a> PendingSubmission<'a> {
     }
 }
 
+/// Transitions `MAP_READ` buffers to `MAP_READ`; record them at the end of the same submission.
+/// A fence wait alone doesn't make device writes visible to the host on Vulkan (#9306).
+fn transition_to_map_read<'a>(
+    trackers: &mut track::DeviceTracker,
+    buffers: impl Iterator<Item = &'a Arc<Buffer>>,
+) -> Vec<(Arc<Buffer>, hal::StateTransition<wgt::BufferUses>)> {
+    buffers
+        .filter(|buffer| buffer.usage.contains(wgt::BufferUsages::MAP_READ))
+        .filter_map(|buffer| {
+            let transition = trackers
+                .buffers
+                .set_single(buffer, wgt::BufferUses::MAP_READ)?;
+            Some((buffer.clone(), transition.usage))
+        })
+        .collect()
+}
+
+/// Record the transitions returned by [`transition_to_map_read`].
+fn record_map_read_transitions(
+    encoder: &mut dyn hal::DynCommandEncoder,
+    transitions: &[(Arc<Buffer>, hal::StateTransition<wgt::BufferUses>)],
+    snatch_guard: &SnatchGuard,
+) {
+    let barriers = transitions
+        .iter()
+        .filter_map(|(buffer, usage)| {
+            // May have been destroyed since the write.
+            Some(hal::BufferBarrier {
+                buffer: buffer.raw(snatch_guard)?,
+                usage: usage.clone(),
+            })
+        })
+        .collect::<Vec<_>>();
+    if !barriers.is_empty() {
+        unsafe { encoder.transition_buffers(&barriers) };
+    }
+}
+
 //TODO: move out common parts of write_xxx.
 
 impl Queue {
@@ -1816,7 +1854,15 @@ impl Queue {
                         break 'error Err(e.into());
                     }
 
-                    if !depth_slice_discards.is_empty() || !used_surface_textures.is_empty() {
+                    let map_read_transitions = transition_to_map_read(
+                        &mut trackers,
+                        baked.trackers.buffers.used_resources(),
+                    );
+
+                    if !depth_slice_discards.is_empty()
+                        || !used_surface_textures.is_empty()
+                        || !map_read_transitions.is_empty()
+                    {
                         if let Err(e) = baked.encoder.open_pass(hal_label(
                             Some("(wgpu internal) Finalize"),
                             self.device.instance_flags,
@@ -1848,6 +1894,11 @@ impl Queue {
                         unsafe {
                             baked.encoder.raw.transition_textures(&texture_barriers);
                         };
+                        record_map_read_transitions(
+                            baked.encoder.raw.as_mut(),
+                            &map_read_transitions,
+                            &submission.snatch_guard,
+                        );
                         if let Err(e) = baked.encoder.close() {
                             break 'error Err(e.into());
                         }
@@ -2051,6 +2102,19 @@ impl Queue {
                     .command_encoder
                     .transition_textures(&texture_barriers);
             };
+        }
+
+        if pending_writes.is_recording {
+            let pending_writes = &mut *pending_writes;
+            let map_read_transitions = transition_to_map_read(
+                &mut self.device.trackers.lock(),
+                pending_writes.dst_buffers.values(),
+            );
+            record_map_read_transitions(
+                pending_writes.command_encoder.as_mut(),
+                &map_read_transitions,
+                &snatch_guard,
+            );
         }
 
         match pending_writes.pre_submit(
