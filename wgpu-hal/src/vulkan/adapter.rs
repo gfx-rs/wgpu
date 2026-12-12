@@ -3145,6 +3145,11 @@ impl super::Adapter {
                     && self.phd_capabilities.properties.device_id >> 24 == 5,
             );
             flags.set(
+                spv::WriterFlags::SATURATE_F16_VECTOR_AS_MIN_MAX,
+                self.phd_capabilities
+                    .is_driver(vk::DriverId::INTEL_OPEN_SOURCE_MESA),
+            );
+            flags.set(
                 spv::WriterFlags::FORCE_POINT_SIZE,
                 //Note: we could technically disable this when we are compiling separate entry points,
                 // and we know exactly that the primitive topology is not `PointList`.
