@@ -279,7 +279,7 @@ impl Drop for Queue {
         // wait_for_idle covers both fence-tracked submissions and pending presents.
         let result = {
             // Synchronizes with surfaces being configured on other threads.
-            let _command_indices = self.device.command_indices.write();
+            let _raw_queue_guard = self.device.lock_raw_queue();
             unsafe { self.raw.wait_for_idle() }
         };
         match result {
@@ -2081,14 +2081,17 @@ impl Queue {
                 submit_surface_textures.push(raw);
             }
 
-            unsafe {
-                self.raw().submit(
-                    &hal_command_buffers,
-                    &submit_surface_textures,
-                    (self.device.fence.as_ref(), submit_index),
-                )
-            }
-            .map_err(|e| self.device.handle_hal_error(e))?;
+            let submit_result = {
+                let _raw_queue_guard = self.device.lock_raw_queue();
+                unsafe {
+                    self.raw().submit(
+                        &hal_command_buffers,
+                        &submit_surface_textures,
+                        (self.device.fence.as_ref(), submit_index),
+                    )
+                }
+            };
+            submit_result.map_err(|e| self.device.handle_hal_error(e))?;
 
             // Submissions must have strictly increasing indices, so we must hold the
             // command index guard until we have submitted, to prevent another submission

@@ -936,7 +936,7 @@ impl Surface {
     /// surface must not have been configured since.
     unsafe fn unconfigure_raw(&self, device: &Device) {
         if let Some(surface) = self.raw(device.backend()) {
-            let _command_indices = device.command_indices.write();
+            let _raw_queue_guard = device.lock_raw_queue();
             unsafe { surface.unconfigure(device.raw()) };
         }
     }
@@ -1047,7 +1047,7 @@ impl Surface {
             (previous_device, user_callbacks) = self.take_presentation(&mut presentation);
 
             let surface_raw = self.raw(device.backend()).unwrap();
-            // `command_indices` serializes these calls with other queue
+            // `Device::raw_queue_lock` serializes these calls with other queue
             // operations. For the same device, hold it across both calls.
             let result = {
                 let same_device = match previous_device {
@@ -1058,7 +1058,7 @@ impl Surface {
                     }
                     None => false,
                 };
-                let _command_indices = device.command_indices.write();
+                let _raw_queue_guard = device.lock_raw_queue();
                 if same_device {
                     unsafe { surface_raw.unconfigure(device.raw()) };
                 }
