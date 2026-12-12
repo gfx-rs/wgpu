@@ -269,15 +269,6 @@ pub enum CreateShaderModuleError {
     #[error(transparent)]
     MissingFeatures(#[from] MissingFeatures),
 
-    #[error(
-        "Shader global {bind:?} uses a group index {group} that exceeds the max_bind_groups limit of {limit}."
-    )]
-    InvalidGroupIndex {
-        bind: naga::ResourceBinding,
-        group: u32,
-        limit: u32,
-    },
-
     #[error("Generic shader passthrough does not contain any code compatible with this backend.")]
     NotCompiledForBackend,
 
@@ -296,7 +287,6 @@ impl WebGpuError for CreateShaderModuleError {
             Self::Generation => ErrorType::Internal,
 
             Self::Validation(..)
-            | Self::InvalidGroupIndex { .. }
             | Self::IncorrectPassthroughEntryPointCount
             | Self::NotCompiledForBackend => ErrorType::Validation,
             #[cfg(feature = "wgsl")]
