@@ -17,12 +17,14 @@ const PROBE_SHADER: &str = include_str!("./shaders/icb_probe.metal");
 /// generated, executed and read back exactly as the multi-draw lowering does
 /// it, with the same ICB descriptor and storage mode and with buffers
 /// inherited at the slots wgpu binds them to. `optimize` mirrors
-/// `PrivateCapabilities::indirect_command_buffers_optimize`.
+/// `PrivateCapabilities::indirect_command_buffers_optimize`, and
+/// `repair_count_header` applies [`super::icb::repair_count_header`].
 pub(super) fn supports_render_icb(
     device: &ProtocolObject<dyn MTLDevice>,
     msl_version: MTLLanguageVersion,
     optimize: bool,
     storage: MTLResourceOptions,
+    repair_count_header: bool,
 ) -> bool {
     let library = match super::device::compile_msl_library(device, msl_version, false, PROBE_SHADER)
     {
@@ -116,6 +118,9 @@ pub(super) fn supports_render_icb(
     }) else {
         return false;
     };
+    if repair_count_header && !super::icb::repair_count_header(&icb) {
+        return false;
+    }
 
     let argument_encoder = unsafe { generate.newArgumentEncoderWithBufferIndex(0) };
     let Some(argument_buffer) = device.newBufferWithLength_options(

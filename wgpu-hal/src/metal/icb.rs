@@ -12,7 +12,12 @@ use core::{ptr::NonNull, time::Duration};
 use std::time::Instant;
 use wgpu_sync::Mutex;
 
-use objc2::{rc::Retained, runtime::ProtocolObject};
+use objc2::{
+    msg_send,
+    rc::Retained,
+    runtime::{AnyObject, ProtocolObject, Sel},
+    sel, Message,
+};
 use objc2_foundation::{NSRange, NSString};
 use objc2_metal::{
     MTLArgumentEncoder, MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandEncoder,
@@ -389,6 +394,8 @@ pub(super) struct IcbContext {
     bytes_per_command: [u64; 3],
     /// Indirect command buffers awaiting reuse; see [`PooledIcb`].
     pool: Mutex<Vec<PooledIcb>>,
+    /// Whether every new ICB needs [`repair_count_header`].
+    repair_count_header: bool,
     /// The device's counters, which report the ICBs' memory.
     counters: Arc<wgt::HalCounters>,
 }
@@ -418,18 +425,28 @@ impl IcbContext {
         // GPU-generated render ICBs (see the notes in `adapter.rs`), so run
         // one and read the pixel back.
         let storage = icb_storage(&shared.disabilities);
-        if !super::icb_probe::supports_render_icb(
-            &shared.device,
-            caps.msl_version,
-            caps.indirect_command_buffers_optimize,
-            storage,
-        ) {
+        let probe = |repair_count_header| {
+            super::icb_probe::supports_render_icb(
+                &shared.device,
+                caps.msl_version,
+                caps.indirect_command_buffers_optimize,
+                storage,
+                repair_count_header,
+            )
+        };
+        // The repair writes through the CPU mapping that only shared ICBs have.
+        let repair_count_header = if probe(false) {
+            false
+        } else if storage == MTLResourceOptions::StorageModeShared && probe(true) {
+            log::debug!("Metal executes render ICBs only after their count header is repaired");
+            true
+        } else {
             log::debug!(
                 "Metal did not execute the render ICB probe correctly, so multi-draws \
                  will use the per-draw loop"
             );
             return None;
-        }
+        };
         let mut pipelines = IcbCommandPipelines::new(shared).ok()?;
         let mut bytes_per_command = [0; 3];
         for kind_tag in [ICB_KIND_DRAW, ICB_KIND_DRAW_INDEXED] {
@@ -451,6 +468,7 @@ impl IcbContext {
             pipelines,
             bytes_per_command,
             pool: Mutex::new(Vec::new()),
+            repair_count_header,
             counters,
         })
     }
@@ -549,6 +567,55 @@ fn sample_bytes_per_command(
             .div_ceil(SAMPLE_COMMANDS as u64)
             .max(1),
     )
+}
+
+/// Copies the command count of a shared `icb` to where the GPU reads it.
+///
+/// Intel's macOS 15 driver reads the count from header byte 28 but still
+/// stores it at byte 24 (a 64-bit field there, so byte 28 is its high half on
+/// macOS 14), and its ICBs execute no commands. The header is reached through
+/// the private CPU mapping of the ICB, and is written only if it has exactly
+/// the expected layout. Returns whether it was repaired.
+pub(super) fn repair_count_header(icb: &ProtocolObject<dyn MTLIndirectCommandBuffer>) -> bool {
+    let Ok(count) = u32::try_from(icb.size()) else {
+        return false;
+    };
+    let responds = |object: &AnyObject, selector: Sel| -> bool {
+        unsafe { msg_send![object, respondsToSelector: selector] }
+    };
+    // Metal's API and shader validation layers each wrap the driver's ICB.
+    let mut object: Retained<AnyObject> = unsafe { Retained::cast_unchecked(icb.retain()) };
+    let mut unwrapped = 0;
+    while !(responds(&object, sel!(virtualAddress)) && responds(&object, sel!(gpuAddress))) {
+        if unwrapped == 4 || !responds(&object, sel!(baseObject)) {
+            return false;
+        }
+        let Some(base) = (unsafe { msg_send![&object, baseObject] }) else {
+            return false;
+        };
+        object = base;
+        unwrapped += 1;
+    }
+    let header: *mut core::ffi::c_void = unsafe { msg_send![&object, virtualAddress] };
+    let header = header.cast::<u8>();
+    let gpu_address: u64 = unsafe { msg_send![&object, gpuAddress] };
+    if header.is_null() {
+        return false;
+    }
+    // SAFETY: a non-null mapping covers the whole header, which is 0x120
+    // bytes on the drivers whose layout passes the check.
+    unsafe {
+        let word = |offset: usize| header.add(offset).cast::<u32>().read_volatile();
+        if word(0) != 0x20
+            || word(24) != count
+            || word(28) != 0
+            || header.add(64).cast::<u64>().read_volatile() != gpu_address
+        {
+            return false;
+        }
+        header.add(28).cast::<u32>().write_volatile(count);
+    }
+    true
 }
 
 /// The storage mode of every ICB, the execution probe's included.
@@ -723,6 +790,9 @@ impl super::CommandEncoder {
                 }) else {
                     return false;
                 };
+                if context.repair_count_header && !repair_count_header(&icb) {
+                    return false;
+                }
                 // Label the ICB so GPU captures and profilers attribute the
                 // executed draws to wgpu's multi-draw lowering rather than an
                 // anonymous ICB.

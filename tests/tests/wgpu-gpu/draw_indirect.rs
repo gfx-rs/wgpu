@@ -860,6 +860,9 @@ async fn run_multi_draw_indirect_icb_memory(ctx: TestingContext) {
 
     multi_draw().await;
     let held = icb_memory();
+    if ctx.adapter_info.backend == wgpu::Backend::Metal && ctx.adapter_info.name.contains("Intel") {
+        assert_ne!(held, 0, "Intel Macs should run multi-draws through ICBs");
+    }
     if held == 0 {
         return;
     }
