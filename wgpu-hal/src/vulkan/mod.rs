@@ -732,7 +732,7 @@ impl Drop for Device {
     fn drop(&mut self) {}
 }
 
-/// Semaphores for forcing queue submissions to run in order.
+/// Semaphore for forcing queue submissions to run in order.
 ///
 /// The [`wgpu_hal::Queue`] trait promises that if two calls to [`submit`] are
 /// ordered, then the first submission will finish on the GPU before the second
@@ -740,70 +740,28 @@ impl Drop for Device {
 /// to [`vkQueueSubmit`] for the commands to wait on before beginning execution,
 /// and to signal when their execution is done.
 ///
-/// Normally this can be done with a single semaphore, waited on and then
-/// signalled for each submission. At any given time there's exactly one
-/// submission that would signal the semaphore, and exactly one waiting on it,
-/// as Vulkan requires.
-///
-/// However, as of Oct 2021, bug [#5508] in the Mesa ANV drivers caused them to
-/// hang if we use a single semaphore. The workaround is to alternate between
-/// two semaphores. The bug has been fixed in Mesa, but we should probably keep
-/// the workaround until, say, Oct 2026.
+/// This is done with a single semaphore, waited on and then signalled for each
+/// submission. At any given time there's exactly one submission that would
+/// signal the semaphore, and exactly one waiting on it, as Vulkan requires.
 ///
 /// [`wgpu_hal::Queue`]: crate::Queue
 /// [`submit`]: crate::Queue::submit
 /// [`vkQueueSubmit`]: https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#vkQueueSubmit
-/// [#5508]: https://gitlab.freedesktop.org/mesa/mesa/-/issues/5508
-#[derive(Clone)]
-struct RelaySemaphores {
-    /// The semaphore the next submission should wait on before beginning
-    /// execution on the GPU. This is `None` for the first submission, which
-    /// should not wait on anything at all.
-    wait: Option<vk::Semaphore>,
-
-    /// The semaphore the next submission should signal when it has finished
-    /// execution on the GPU.
-    signal: vk::Semaphore,
+struct RelaySemaphore {
+    raw: vk::Semaphore,
+    /// Whether submissions should wait on the relay semaphore.
+    ///
+    /// This flag is `false` prior to the first submission, when there is nothing to wait
+    /// on. It is set when making the first submission, and never cleared.
+    active: bool,
 }
 
-impl RelaySemaphores {
+impl RelaySemaphore {
     fn new(device: &DeviceShared) -> Result<Self, crate::DeviceError> {
         Ok(Self {
-            wait: None,
-            signal: device.new_binary_semaphore("RelaySemaphores: 1")?,
+            raw: device.new_binary_semaphore("Queue relay semaphore")?,
+            active: false,
         })
-    }
-
-    /// Advances the semaphores, returning the semaphores that should be used for a submission.
-    fn advance(&mut self, device: &DeviceShared) -> Result<Self, crate::DeviceError> {
-        let old = self.clone();
-
-        // Build the state for the next submission.
-        match self.wait {
-            None => {
-                // The `old` values describe the first submission to this queue.
-                // The second submission should wait on `old.signal`, and then
-                // signal a new semaphore which we'll create now.
-                self.wait = Some(old.signal);
-                self.signal = device.new_binary_semaphore("RelaySemaphores: 2")?;
-            }
-            Some(ref mut wait) => {
-                // What this submission signals, the next should wait.
-                mem::swap(wait, &mut self.signal);
-            }
-        };
-
-        Ok(old)
-    }
-
-    /// Destroys the semaphores.
-    unsafe fn destroy(&self, device: &ash::Device) {
-        unsafe {
-            if let Some(wait) = self.wait {
-                device.destroy_semaphore(wait, None);
-            }
-            device.destroy_semaphore(self.signal, None);
-        }
     }
 }
 
@@ -811,7 +769,7 @@ pub struct Queue {
     raw: vk::Queue,
     device: Arc<DeviceShared>,
     family_index: u32,
-    relay_semaphores: Mutex<RelaySemaphores>,
+    relay_semaphore: Mutex<RelaySemaphore>,
     signal_semaphores: Mutex<SemaphoreList>,
     wait_semaphores: Mutex<SemaphoreList>,
     /// A caller-provided `pNext` chain to attach to the [`vk::SubmitInfo`] of the
@@ -827,7 +785,7 @@ impl fmt::Debug for Queue {
             raw: _,
             device: _,
             family_index,
-            relay_semaphores: _,
+            relay_semaphore: _,
             signal_semaphores: _,
             wait_semaphores: _,
             next_submit_chain: _,
@@ -846,7 +804,8 @@ impl Queue {
 
 impl Drop for Queue {
     fn drop(&mut self) {
-        unsafe { self.relay_semaphores.lock().destroy(&self.device.raw) };
+        let raw = self.relay_semaphore.get_mut().raw;
+        unsafe { self.device.raw.destroy_semaphore(raw, None) };
     }
 }
 #[derive(Debug)]
@@ -1646,18 +1605,19 @@ impl crate::Queue for Queue {
             wait_semaphores.append(&mut wait_guard);
         }
 
-        // In order for submissions to be strictly ordered, we encode a dependency between each submission
-        // using a pair of semaphores. This adds a wait if it is needed, and signals the next semaphore.
-        let semaphore_state = self.relay_semaphores.lock().advance(&self.device)?;
+        // In order for submissions to be strictly ordered, we encode a dependency between
+        // each submission using a semaphore. We wait on the relay semaphore in each
+        // submission except the first, and signal it in every submission.
+        let mut relay_guard = self.relay_semaphore.lock();
 
-        if let Some(sem) = semaphore_state.wait {
+        if relay_guard.active {
             wait_semaphores.push_wait(
-                SemaphoreType::Binary(sem),
+                SemaphoreType::Binary(relay_guard.raw),
                 vk::PipelineStageFlags::TOP_OF_PIPE,
             );
         }
 
-        signal_semaphores.push_signal(SemaphoreType::Binary(semaphore_state.signal));
+        signal_semaphores.push_signal(SemaphoreType::Binary(relay_guard.raw));
 
         // We need to signal our wgpu::Fence if we have one, this adds it to the signal list.
         signal_fence.maintain(&self.device.raw)?;
@@ -1720,6 +1680,7 @@ impl crate::Queue for Queue {
                 .queue_submit(self.raw, &[vk_info], fence_raw)
                 .map_err(map_host_device_oom_and_lost_err)?
         };
+        relay_guard.active = true;
         Ok(())
     }
 

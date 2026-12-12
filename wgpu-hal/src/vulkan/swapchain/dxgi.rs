@@ -1265,7 +1265,7 @@ impl SwapchainSubmissionSemaphoreGuard for DxgiSwapchainSubmissionSemaphoreGuard
     fn get_acquire_wait_semaphore(&mut self) -> Option<SemaphoreType> {
         // Stage 1's cross-API wait (see module docs). Consume the value so only the first
         // submission of the frame waits; later submissions are ordered after it by the relay
-        // semaphores.
+        // semaphore.
         let value = core::mem::take(&mut self.sync.interop_progress_value);
         (value != 0).then_some(SemaphoreType::Timeline(self.interop_progress, value))
     }
