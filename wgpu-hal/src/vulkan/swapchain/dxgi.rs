@@ -931,11 +931,12 @@ impl DxgiSurface {
             }
             SurfaceTarget::VisualFromWndHandle {
                 handle,
+                topmost,
                 dcomp_state,
             } => {
                 let mut dcomp_state = dcomp_state.lock();
                 let dcomp_state =
-                    unsafe { dcomp_state.get_or_init(&dxgi_instance.dcomp_lib, handle) }?;
+                    unsafe { dcomp_state.get_or_init(&dxgi_instance.dcomp_lib, handle, *topmost) }?;
                 unsafe { dcomp_state.visual.SetContent(&swapchain1) }.map_err(|err| {
                     log::error!(
                         "DXGI swapchain on Vulkan: IDCompositionVisual::SetContent failed: {err}"

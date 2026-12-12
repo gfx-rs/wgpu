@@ -1242,11 +1242,13 @@ impl crate::Surface for Surface {
                     SurfaceTarget::WndHandle(_) | SurfaceTarget::SurfaceHandle(_) => {}
                     SurfaceTarget::VisualFromWndHandle {
                         handle,
+                        topmost,
                         dcomp_state,
                     } => {
                         let mut dcomp_state = dcomp_state.lock();
-                        let dcomp_state =
-                            unsafe { dcomp_state.get_or_init(&device.dcomp_lib, handle) }?;
+                        let dcomp_state = unsafe {
+                            dcomp_state.get_or_init(&device.dcomp_lib, handle, *topmost)
+                        }?;
                         // Set the new swap chain as the content for the backing visual
                         // and commit the changes to the composition visual tree.
                         {
