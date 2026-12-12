@@ -8,15 +8,16 @@ use objc2_metal::{
     MTLAccelerationStructure, MTLAccelerationStructureCommandEncoder, MTLBlitCommandEncoder,
     MTLBlitPassDescriptor, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
     MTLCommandQueue, MTLComputeCommandEncoder, MTLComputePassDescriptor, MTLCounterDontSample,
-    MTLDevice, MTLLoadAction, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
-    MTLResidencySet, MTLResidencySetDescriptor, MTLSamplerState, MTLScissorRect, MTLSize,
-    MTLStoreAction, MTLTexture, MTLVertexAmplificationViewMapping, MTLViewport,
-    MTLVisibilityResultMode,
+    MTLDevice, MTLLoadAction, MTLOrigin, MTLPrimitiveType, MTLRenderCommandEncoder,
+    MTLRenderPassDescriptor, MTLResidencySet, MTLResidencySetDescriptor, MTLSamplerState,
+    MTLScissorRect, MTLSize, MTLStoreAction, MTLTexture, MTLVertexAmplificationViewMapping,
+    MTLViewport, MTLVisibilityResultMode,
 };
 
 use super::{
     adapter::{self, MAX_BUFFERS},
     conv,
+    depth_copy::{self, DepthCopy},
     icb::IcbDrawKind,
     TimestampQuerySupport,
 };
@@ -308,6 +309,89 @@ impl super::CommandEncoder {
         self.leave_acceleration_structure_builder();
     }
 
+    /// Whether a blit into `level` and `slice` of `texture` has to be
+    /// followed by a draw of the same depth; see [`super::depth_copy`].
+    fn redraws_depth_copy(
+        &self,
+        texture: &super::Texture,
+        aspect: crate::FormatAspects,
+        level: u32,
+        slice: u32,
+    ) -> bool {
+        self.shared.disabilities.broken_depth_blit_writes
+            && aspect.contains(crate::FormatAspects::DEPTH)
+            && crate::FormatAspects::from(texture.format).contains(crate::FormatAspects::DEPTH)
+            && (level != 0 || slice != 0)
+            && texture.raw.sampleCount() == 1
+    }
+
+    /// Draws `copies` into the depth of `texture`.
+    fn draw_depth_copies(&mut self, texture: &super::Texture, copies: Vec<DepthCopy>) {
+        if copies.is_empty() {
+            return;
+        }
+        self.leave_blit();
+        let has_stencil = texture.format.is_combined_depth_stencil_format();
+        let shared = Arc::clone(&self.shared);
+        let cmd_buf = self.raw_cmd_buf.as_ref().unwrap();
+        let drawn = shared.depth_copy_pipelines.with_pipeline(
+            &shared,
+            texture.raw.pixelFormat(),
+            has_stencil,
+            |pipeline| {
+                for copy in &copies {
+                    let descriptor = MTLRenderPassDescriptor::new();
+                    let depth = descriptor.depthAttachment();
+                    depth.setTexture(Some(&texture.raw));
+                    depth.setLevel(copy.level);
+                    depth.setSlice(copy.slice);
+                    depth.setLoadAction(MTLLoadAction::Load);
+                    depth.setStoreAction(MTLStoreAction::Store);
+                    if has_stencil {
+                        let stencil = descriptor.stencilAttachment();
+                        stencil.setTexture(Some(&texture.raw));
+                        stencil.setLevel(copy.level);
+                        stencil.setSlice(copy.slice);
+                        stencil.setLoadAction(MTLLoadAction::Load);
+                        stencil.setStoreAction(MTLStoreAction::Store);
+                    }
+                    let Some(encoder) = cmd_buf.renderCommandEncoderWithDescriptor(&descriptor)
+                    else {
+                        continue;
+                    };
+                    let origin = [copy.origin.x as u32, copy.origin.y as u32];
+                    encoder.setRenderPipelineState(&pipeline.raw);
+                    encoder.setDepthStencilState(Some(&pipeline.depth_stencil));
+                    encoder.setScissorRect(MTLScissorRect {
+                        x: copy.origin.x,
+                        y: copy.origin.y,
+                        width: copy.size.width,
+                        height: copy.size.height,
+                    });
+                    unsafe {
+                        encoder.setFragmentTexture_atIndex(Some(&copy.temporary), 0);
+                        encoder.setFragmentBytes_length_atIndex(
+                            NonNull::from(&origin).cast(),
+                            size_of_val(&origin),
+                            0,
+                        );
+                        encoder.drawPrimitives_vertexStart_vertexCount(
+                            MTLPrimitiveType::Triangle,
+                            0,
+                            3,
+                        );
+                    }
+                    encoder.endEncoding();
+                }
+            },
+        );
+        if drawn.is_none() {
+            log::error!("A depth copy could not be drawn; the destination may read stale");
+        }
+        self.depth_copy_temporaries
+            .extend(copies.into_iter().map(|copy| copy.temporary));
+    }
+
     /// Updates the bindings for a single shader stage, called in `set_bind_group`.
     fn update_bind_group_state(
         &mut self,
@@ -549,6 +633,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         self.state.pending_timer_queries.clear();
         self.deferred_multi_draws.clear();
         self.deferred_multi_draw_resources.clear();
+        self.depth_copy_temporaries.clear();
         let had_command_buffer = self.raw_cmd_buf.is_some();
         // Clear the Option first so the underlying `metal::CommandBuffer` is
         // dropped before we update the counter.
@@ -577,6 +662,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
             raw: self.raw_cmd_buf.take().unwrap(),
             queue_shared: Arc::clone(&self.queue_shared),
             _icb_resources: core::mem::take(&mut self.deferred_multi_draw_resources),
+            _depth_copy_temporaries: core::mem::take(&mut self.depth_copy_temporaries),
         })
     }
 
@@ -590,6 +676,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         // pass begins its own command buffer before encoding that pass's work.
         self.deferred_multi_draws.clear();
         self.deferred_multi_draw_resources.clear();
+        self.depth_copy_temporaries.clear();
     }
 
     unsafe fn transition_buffers<'a, T>(&mut self, _barriers: T)
@@ -641,6 +728,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         T: Iterator<Item = crate::TextureCopy>,
     {
         let mut reinterpreted_dst = None;
+        let mut depth_copies = Vec::new();
         let encoder = self.enter_blit();
         for copy in regions {
             let src_origin = conv::map_origin(&copy.src_base.origin);
@@ -689,7 +777,40 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     dst_origin,
                 )
             };
+            if self.redraws_depth_copy(
+                dst,
+                copy.dst_base.aspect,
+                copy.dst_base.mip_level,
+                copy.dst_base.array_layer,
+            ) {
+                let Some(temporary) =
+                    depth_copy::temporary(&self.shared.device, dst_raw.pixelFormat(), extent)
+                else {
+                    continue;
+                };
+                unsafe {
+                    encoder.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                        src_raw,
+                        copy.src_base.array_layer as usize,
+                        copy.src_base.mip_level as usize,
+                        src_origin,
+                        extent,
+                        &temporary,
+                        0,
+                        0,
+                        MTLOrigin { x: 0, y: 0, z: 0 },
+                    )
+                };
+                depth_copies.push(DepthCopy {
+                    temporary,
+                    level: copy.dst_base.mip_level as usize,
+                    slice: copy.dst_base.array_layer as usize,
+                    origin: dst_origin,
+                    size: extent,
+                });
+            }
         }
+        self.draw_depth_copies(dst, depth_copies);
     }
 
     unsafe fn copy_buffer_to_texture<T>(
@@ -700,6 +821,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) where
         T: Iterator<Item = crate::BufferTextureCopy>,
     {
+        let mut depth_copies = Vec::new();
         let encoder = self.enter_blit();
         for copy in regions {
             let dst_origin = conv::map_origin(&copy.texture_base.origin);
@@ -733,7 +855,44 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     conv::get_blit_option(dst.format, copy.texture_base.aspect),
                 )
             };
+            if extent.depth == 1
+                && self.redraws_depth_copy(
+                    dst,
+                    copy.texture_base.aspect,
+                    copy.texture_base.mip_level,
+                    copy.texture_base.array_layer,
+                )
+            {
+                let size = conv::map_copy_extent(&extent);
+                let Some(temporary) =
+                    depth_copy::temporary(&self.shared.device, dst.raw.pixelFormat(), size)
+                else {
+                    continue;
+                };
+                unsafe {
+                    encoder.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin_options(
+                        &src.raw,
+                        copy.buffer_layout.offset as usize,
+                        bytes_per_row as usize,
+                        0,
+                        size,
+                        &temporary,
+                        0,
+                        0,
+                        MTLOrigin { x: 0, y: 0, z: 0 },
+                        conv::get_blit_option(dst.format, copy.texture_base.aspect),
+                    )
+                };
+                depth_copies.push(DepthCopy {
+                    temporary,
+                    level: copy.texture_base.mip_level as usize,
+                    slice: copy.texture_base.array_layer as usize,
+                    origin: dst_origin,
+                    size,
+                });
+            }
         }
+        self.draw_depth_copies(dst, depth_copies);
     }
 
     unsafe fn copy_texture_to_buffer<T>(
