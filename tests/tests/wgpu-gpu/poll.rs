@@ -26,6 +26,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         WAIT_OUT_OF_ORDER,
         WAIT_AFTER_BAD_SUBMISSION,
         WAIT_ON_FAILED_SUBMISSION,
+        DESTROY_DURING_WAIT,
     ]);
 }
 
@@ -478,3 +479,140 @@ async fn wait_on_failed_submission(ctx: TestingContext) {
     });
     let _ = result;
 }
+
+/// Check that `Buffer::destroy` does not wait for another thread blocked in `Device::poll` with `PollType::Wait`.
+#[apply(gpu_test!)]
+static DESTROY_DURING_WAIT: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .test_features_limits()
+            // On NVIDIA WGL, making the context current on another thread waits for its
+            // queued GPU work, so destroy stalls even when no thread is waiting.
+            .skip(FailureCase::backend_adapter(Backends::GL, "NVIDIA")),
+    )
+    .run_sync(|_ctx| {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use std::{
+                sync::atomic::{AtomicBool, Ordering},
+                time::Instant,
+            };
+
+            const SHADER: &str = r#"
+@group(0) @binding(0) var<storage, read_write> buf: array<u32>;
+@group(0) @binding(1) var<storage, read> iterations: u32;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    var x: u32 = gid.x ^ 0xDEADBEEFu;
+    for (var i: u32 = 0u; i < iterations; i++) {
+        x ^= x << 13u;
+        x ^= x >> 17u;
+        x ^= x << 5u;
+    }
+    buf[gid.x] = x;
+}
+"#;
+
+            let ctx = &_ctx;
+            let module = ctx.device.create_shader_module(ShaderModuleDescriptor {
+                label: None,
+                source: ShaderSource::Wgsl(SHADER.into()),
+            });
+            let pipeline = ctx
+                .device
+                .create_compute_pipeline(&ComputePipelineDescriptor {
+                    label: None,
+                    layout: None,
+                    module: &module,
+                    entry_point: Some("main"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                });
+            let output = ctx.device.create_buffer(&BufferDescriptor {
+                label: None,
+                size: 64 * 4,
+                usage: BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            });
+            let iterations = ctx.device.create_buffer(&BufferDescriptor {
+                label: None,
+                size: 4,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bind_group = ctx.device.create_bind_group(&BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: output.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: iterations.as_entire_binding(),
+                    },
+                ],
+            });
+            let submit = || {
+                let mut encoder = ctx
+                    .device
+                    .create_command_encoder(&CommandEncoderDescriptor::default());
+                {
+                    let mut cpass = encoder.begin_compute_pass(&ComputePassDescriptor::default());
+                    cpass.set_pipeline(&pipeline);
+                    cpass.set_bind_group(0, &bind_group, &[]);
+                    cpass.dispatch_workgroups(1, 1, 1);
+                }
+                ctx.queue.submit(Some(encoder.finish()));
+            };
+
+            // GPU speeds differ a lot, so grow the loop until one submission takes 20 ms.
+            let mut count = 1u32 << 12;
+            loop {
+                ctx.queue
+                    .write_buffer(&iterations, 0, bytemuck::bytes_of(&count));
+                let start = Instant::now();
+                submit();
+                ctx.device.poll(PollType::wait_indefinitely()).unwrap();
+                if start.elapsed() >= Duration::from_millis(20) || count >= 1 << 30 {
+                    break;
+                }
+                count *= 2;
+            }
+
+            // Queue 200 to 400 ms of work. Longer can hit driver preemption timeouts and GPU resets.
+            for _ in 0..10 {
+                submit();
+            }
+
+            let buffer = ctx.device.create_buffer(&BufferDescriptor {
+                label: None,
+                size: 16,
+                usage: BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let waiting = &AtomicBool::new(false);
+            std::thread::scope(|s| {
+                s.spawn(move || {
+                    waiting.store(true, Ordering::Release);
+                    ctx.device.poll(PollType::wait_indefinitely()).unwrap();
+                });
+
+                while !waiting.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+                // Give the other thread time to start waiting.
+                std::thread::sleep(Duration::from_millis(20));
+
+                let start = Instant::now();
+                buffer.destroy();
+                let elapsed = start.elapsed();
+                assert!(
+                    elapsed < Duration::from_millis(100),
+                    "Buffer::destroy took {elapsed:?} while another thread was waiting"
+                );
+            });
+        }
+    });
