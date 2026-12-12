@@ -934,6 +934,31 @@ impl<'a> ExpressionContext<'a> {
         }
     }
 
+    /// Return true if `pointer` points to a whole element of a binding array of buffers.
+    ///
+    /// The argument buffer only holds a pointer to each buffer, so loading or storing a
+    /// whole element needs to dereference that pointer with `*`.
+    fn is_buffer_binding_array_element(&self, pointer: Handle<crate::Expression>) -> bool {
+        let base = match self.function.expressions[pointer] {
+            crate::Expression::Access { base, .. }
+            | crate::Expression::AccessIndex { base, .. } => base,
+            _ => return false,
+        };
+        let mut base_ty = self.resolve_type(base);
+        if let crate::TypeInner::Pointer { base, space: _ } = *base_ty {
+            base_ty = &self.module.types[base].inner;
+        }
+        match *base_ty {
+            crate::TypeInner::BindingArray { base, .. } => {
+                matches!(
+                    self.module.types[base].inner,
+                    crate::TypeInner::Struct { .. }
+                )
+            }
+            _ => false,
+        }
+    }
+
     fn struct_member_needs_arrow(
         &self,
         base: Handle<crate::Expression>,
@@ -3837,6 +3862,12 @@ impl<W: Write> Writer<W> {
             // We don't do any dereferencing with `*` here as pointer arguments to functions
             // are done by `&` references and not `*` pointers. These do not need to be
             // dereferenced.
+            //
+            // A whole element of a binding array of buffers is the exception: the argument
+            // buffer holds a `device` or `constant` pointer to it.
+            if context.is_buffer_binding_array_element(pointer) {
+                write!(self.out, "*")?;
+            }
             self.put_access_chain(pointer, policy, context)?;
         }
 
@@ -4887,6 +4918,9 @@ impl<W: Write> Writer<W> {
             writeln!(self.out, ", {NAMESPACE}::memory_order_relaxed);")?;
         } else {
             write!(self.out, "{level}")?;
+            if context.expression.is_buffer_binding_array_element(pointer) {
+                write!(self.out, "*")?;
+            }
             self.put_access_chain(pointer, policy, &context.expression)?;
             write!(self.out, " = ")?;
             self.put_expression(value, &context.expression, true)?;
