@@ -898,12 +898,10 @@ impl Surface {
             let user_callbacks;
             {
                 // Wait for all work that uses the surface texture to finish
-                let snatch_guard = present.device.snatchable_lock.read();
-
                 let result;
                 (user_callbacks, result) = present
                     .device
-                    .maintain(wgt::PollType::wait_indefinitely(), snatch_guard);
+                    .maintain(wgt::PollType::wait_indefinitely(), None);
                 match result {
                     Ok(_) => {}
                     Err(WaitIdleError::Device(_)) => {
