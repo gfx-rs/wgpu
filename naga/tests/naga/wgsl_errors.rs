@@ -3989,6 +3989,84 @@ fn main() {}
 }
 
 #[test]
+fn override_id_on_non_override() {
+    check(
+        "@id(1) const a = 4;",
+        r#"error: attribute `@id` is only valid on `override` declarations
+  ┌─ wgsl:1:2
+  │
+1 │ @id(1) const a = 4;
+  │  ^^
+
+"#,
+    );
+
+    check(
+        "@id(1) var<private> a: u32;",
+        r#"error: attribute `@id` is only valid on `override` declarations
+  ┌─ wgsl:1:2
+  │
+1 │ @id(1) var<private> a: u32;
+  │  ^^
+
+"#,
+    );
+}
+
+#[test]
+fn shader_stage_on_non_function() {
+    check(
+        "@vertex var<private> a: f32;",
+        r#"error: shader stage attributes are only valid on function declarations
+  ┌─ wgsl:1:2
+  │
+1 │ @vertex var<private> a: f32;
+  │  ^^^^^^
+
+"#,
+    );
+
+    check(
+        "@compute @workgroup_size(1) const a = 1;",
+        r#"error: shader stage attributes are only valid on function declarations
+  ┌─ wgsl:1:2
+  │
+1 │ @compute @workgroup_size(1) const a = 1;
+  │  ^^^^^^^
+
+"#,
+    );
+}
+
+#[test]
+fn workgroup_size_on_non_compute_shader() {
+    check(
+        "@workgroup_size(1) fn f() {}",
+        r#"error: attribute `@workgroup_size` is only valid on compute shader entry points
+  ┌─ wgsl:1:2
+  │
+1 │ @workgroup_size(1) fn f() {}
+  │  ^^^^^^^^^^^^^^
+  │
+  = note: `@workgroup_size` can only be used with `@compute`, `@task` or `@mesh`
+
+"#,
+    );
+
+    check(
+        "@fragment @workgroup_size(1) fn main() {}",
+        r#"error: attribute `@workgroup_size` is only valid on compute shader entry points
+  ┌─ wgsl:1:12
+  │
+1 │ @fragment @workgroup_size(1) fn main() {}
+  │            ^^^^^^^^^^^^^^
+  │
+  = note: `@workgroup_size` can only be used with `@compute`, `@task` or `@mesh`
+
+"#,
+    );
+}
+#[test]
 fn function_param_redefinition_as_param() {
     check(
         "
