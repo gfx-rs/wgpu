@@ -2422,6 +2422,7 @@ name = "naga-types"
 version = "31.0.0"
 dependencies = [
  "arbitrary",
+ "bitflags 2.13.2",
  "bytemuck",
  "hashbrown 0.17.2",
  "indexmap",
