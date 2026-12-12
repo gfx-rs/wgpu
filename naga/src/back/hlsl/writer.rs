@@ -984,7 +984,12 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     || func
                         .arguments
                         .iter()
-                        .any(|arg| is_subgroup_builtin_binding(&arg.binding))
+                        .any(|arg| match module.types[arg.ty].inner {
+                            TypeInner::Struct { ref members, .. } => members
+                                .iter()
+                                .any(|member| is_subgroup_builtin_binding(&member.binding)),
+                            _ => is_subgroup_builtin_binding(&arg.binding),
+                        })
                     || self.has_offset_builtin(module, func, stage))
             {
                 Some(self.with_early_depth_test(ep.early_depth_test, |this| {
