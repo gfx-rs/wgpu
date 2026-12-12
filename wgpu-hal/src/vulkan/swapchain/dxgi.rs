@@ -1133,6 +1133,7 @@ impl Swapchain for DxgiSwapchain {
                 identity,
                 // D3D12 interop needs to happen through `COMMON` in D3D12 and `GENERAL` in Vulkan.
                 present_transition: crate::vulkan::PresentTransition::ReleaseToExternal,
+                resolve_with_command: false,
             },
             metadata: Box::new(DxgiSurfaceTextureMetadata {
                 vulkan_progress: self.vulkan_progress.vk,
