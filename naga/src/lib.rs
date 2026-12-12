@@ -73,13 +73,16 @@ void main() {
     clippy::derive_partial_eq_without_eq,
     clippy::needless_borrowed_reference,
     clippy::single_match,
-    clippy::enum_variant_names
+    clippy::enum_variant_names,
+    reason = "naga's code style deliberately does not follow these lints"
 )]
 #![warn(
     trivial_casts,
     trivial_numeric_casts,
     unused_extern_crates,
     unused_qualifications,
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
     clippy::large_stack_frames,
     clippy::match_wildcard_for_single_variants,
     clippy::missing_const_for_fn,
@@ -108,6 +111,11 @@ extern crate alloc;
 extern crate naga_types as nt;
 
 mod arena;
+#[allow(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    reason = "the backends are migrated in a separate change"
+)]
 pub mod back;
 pub mod common;
 pub mod compact;
