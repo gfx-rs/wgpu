@@ -2050,7 +2050,7 @@ impl BlockContext<'_> {
         left: Handle<crate::Expression>,
         right: Handle<crate::Expression>,
     ) -> Word {
-        let id = self.gen_id();
+        let result_id = self.gen_id();
         let left_id = self.cached[left];
         let right_id = self.cached[right];
         let left_type_id = self.get_expression_type_id(&self.fun_info[left].ty);
@@ -2067,7 +2067,7 @@ impl BlockContext<'_> {
         {
             block.body.push(Instruction::function_call(
                 result_type_id,
-                id,
+                result_id,
                 *function_id,
                 &[left_id, right_id],
             ));
@@ -2090,7 +2090,7 @@ impl BlockContext<'_> {
                         //TODO: why not just rely on `Fadd` for matrices?
                         self.write_matrix_matrix_column_op(
                             block,
-                            id,
+                            result_id,
                             result_type_id,
                             left_id,
                             right_id,
@@ -2100,7 +2100,7 @@ impl BlockContext<'_> {
                             spirv::Op::FAdd,
                         );
 
-                        return id;
+                        return result_id;
                     }
                     crate::TypeInner::CooperativeMatrix { .. } => spirv::Op::FAdd,
                     _ => unimplemented!(),
@@ -2119,7 +2119,7 @@ impl BlockContext<'_> {
                     } => {
                         self.write_matrix_matrix_column_op(
                             block,
-                            id,
+                            result_id,
                             result_type_id,
                             left_id,
                             right_id,
@@ -2129,14 +2129,14 @@ impl BlockContext<'_> {
                             spirv::Op::FSub,
                         );
 
-                        return id;
+                        return result_id;
                     }
                     crate::TypeInner::CooperativeMatrix { .. } => spirv::Op::FSub,
                     _ => unimplemented!(),
                 },
                 crate::BinaryOperator::Multiply => {
-                    self.write_multiply(block, id, result_type_id, left, right);
-                    return id;
+                    self.write_multiply(block, result_id, result_type_id, left, right);
+                    return result_id;
                 }
                 crate::BinaryOperator::Divide => match left_ty_inner.scalar_kind() {
                     Some(crate::ScalarKind::Sint) => spirv::Op::SDiv,
@@ -2219,12 +2219,12 @@ impl BlockContext<'_> {
             block.body.push(Instruction::binary(
                 spirv_op,
                 result_type_id,
-                id,
+                result_id,
                 left_id,
                 right_id,
             ));
         }
-        id
+        result_id
     }
 
     /// Write a SPIR-V instruction for a [`Multiply`] expression, `left * right`.
@@ -2233,7 +2233,7 @@ impl BlockContext<'_> {
     fn write_multiply(
         &mut self,
         block: &mut Block,
-        id: Word,
+        result_id: Word,
         result_type_id: Word,
         left: Handle<crate::Expression>,
         right: Handle<crate::Expression>,
@@ -2251,7 +2251,7 @@ impl BlockContext<'_> {
             (&Ti::Scalar(_), &Ti::Vector { .. }) => {
                 self.write_vector_scalar_mult(
                     block,
-                    id,
+                    result_id,
                     result_type_id,
                     right_id,
                     left_id,
@@ -2262,7 +2262,7 @@ impl BlockContext<'_> {
             (&Ti::Vector { .. }, &Ti::Scalar(_)) => {
                 self.write_vector_scalar_mult(
                     block,
-                    id,
+                    result_id,
                     result_type_id,
                     left_id,
                     right_id,
@@ -2298,7 +2298,7 @@ impl BlockContext<'_> {
         block.body.push(Instruction::binary(
             spirv_op,
             result_type_id,
-            id,
+            result_id,
             if reverse_operands { right_id } else { left_id },
             if reverse_operands { left_id } else { right_id },
         ));
