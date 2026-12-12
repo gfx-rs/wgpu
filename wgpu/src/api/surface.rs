@@ -517,6 +517,10 @@ pub(crate) enum CreateSurfaceErrorKind {
     /// [rdh]: raw_window_handle::RawDisplayHandle
     /// [rwh]: raw_window_handle::RawWindowHandle
     RawHandle(raw_window_handle::HandleError),
+
+    /// Error from a custom backend.
+    #[cfg(custom)]
+    Custom(String),
 }
 static_assertions::assert_impl_all!(CreateSurfaceError: Send, Sync);
 
@@ -527,6 +531,8 @@ impl fmt::Display for CreateSurfaceError {
             CreateSurfaceErrorKind::Hal(e) => e.fmt(f),
             CreateSurfaceErrorKind::Web(e) => e.fmt(f),
             CreateSurfaceErrorKind::RawHandle(e) => e.fmt(f),
+            #[cfg(custom)]
+            CreateSurfaceErrorKind::Custom(e) => e.fmt(f),
         }
     }
 }
@@ -541,6 +547,18 @@ impl error::Error for CreateSurfaceError {
             CreateSurfaceErrorKind::RawHandle(e) => e.source(),
             #[cfg(not(feature = "std"))]
             CreateSurfaceErrorKind::RawHandle(_) => None,
+            #[cfg(custom)]
+            CreateSurfaceErrorKind::Custom(_) => None,
+        }
+    }
+}
+
+impl CreateSurfaceError {
+    /// Construct an error from a custom backend message. This is mainly useful for custom backends.
+    #[cfg(custom)]
+    pub fn from_message(message: String) -> Self {
+        CreateSurfaceError {
+            inner: CreateSurfaceErrorKind::Custom(message),
         }
     }
 }
@@ -551,5 +569,18 @@ impl From<wgc::instance::CreateSurfaceError> for CreateSurfaceError {
         Self {
             inner: CreateSurfaceErrorKind::Hal(e),
         }
+    }
+}
+
+#[cfg(all(test, custom))]
+mod tests {
+    #[test]
+    fn create_surface_error_from_message() {
+        use alloc::string::ToString;
+        let err = super::CreateSurfaceError::from_message("unsupported platform".to_string());
+        assert_eq!(err.to_string(), "unsupported platform");
+        assert!(<super::CreateSurfaceError as core::error::Error>::source(&err).is_none());
+        let cloned = err.clone();
+        assert_eq!(cloned.to_string(), "unsupported platform");
     }
 }
