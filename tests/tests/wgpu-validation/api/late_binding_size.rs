@@ -188,6 +188,7 @@ fn run(kind: Kind, ops: &[Op], buffer_size: u64, expected_error: Option<&str>) {
                 usage: TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
                 texture_binding_view_dimension: None,
+                mapped_at_creation: false,
             });
             let view = target.create_view(&Default::default());
             let mut encoder = device.create_command_encoder(&Default::default());

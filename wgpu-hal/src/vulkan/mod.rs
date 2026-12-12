@@ -437,6 +437,7 @@ struct DeviceExtensionFunctions {
     external_memory_win32: Option<khr::external_memory_win32::Device>,
     #[cfg_attr(not(windows), allow(dead_code))]
     external_semaphore_win32: Option<khr::external_semaphore_win32::Device>,
+    host_image_copy: Option<ext::host_image_copy::Device>,
 }
 
 struct RayTracingDeviceExtensionFunctions {
@@ -448,6 +449,12 @@ struct RayTracingDeviceExtensionFunctions {
 /// device geometry, but affect the code paths taken internally.
 #[derive(Clone, Debug)]
 struct PrivateCapabilities {
+    /// Enable `VK_EXT_host_image_copy` even if `HOST_TEXTURE_COPY` wasn't
+    /// requested, so wgpu-core can add host copy usage to textures implicitly.
+    implicit_host_image_copy: bool,
+    /// Images with `HOST_TRANSFER` usage can use the same memory types as
+    /// other images, or all memory is the same anyway.
+    host_image_copy_free_memory: bool,
     image_view_usage: bool,
     timeline_semaphores: bool,
     texture_d24: bool,
