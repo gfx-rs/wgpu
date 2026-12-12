@@ -547,6 +547,8 @@ pub enum ShaderError {
 
 #[derive(Clone, Debug, Eq, PartialEq, Error)]
 pub enum PipelineError {
+    /// The pipeline could not be created. Unlike [`Self::Device`], the device
+    /// is still usable.
     #[error("Linkage failed for stage {0:?}: {1}")]
     Linkage(wgt::ShaderStages, String),
     #[error("Entry point for stage {0:?} is invalid")]
