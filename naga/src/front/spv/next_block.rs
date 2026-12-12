@@ -2558,6 +2558,33 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         },
                     );
                 }
+                Op::CopyLogical => {
+                    inst.expect(4)?;
+                    let result_type_id = self.next()?;
+                    let result_id = self.next()?;
+                    let operand_id = self.next()?;
+
+                    let lookup = self.lookup_expression.lookup(operand_id)?;
+                    let operand_type_id = lookup.type_id;
+                    let operand = get_expr_handle!(operand_id, lookup);
+                    let handle = self.copy_logical(
+                        operand,
+                        operand_type_id,
+                        result_type_id,
+                        &ctx.module.types,
+                        ctx.expressions,
+                        span,
+                    )?;
+
+                    self.lookup_expression.insert(
+                        result_id,
+                        LookupExpression {
+                            handle,
+                            type_id: result_type_id,
+                            block_id,
+                        },
+                    );
+                }
                 Op::GroupNonUniformBallot => {
                     inst.expect(5)?;
                     let result_type_id = self.next()?;
