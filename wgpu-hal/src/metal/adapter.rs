@@ -234,7 +234,6 @@ impl crate::Adapter for super::Adapter {
         use crate::TextureFormatCapabilities as Tfc;
         use wgt::TextureFormat as Tf;
 
-        let msl_version = self.shared.private_caps.msl_version;
         let pc = &self.shared.private_texture_format_caps;
         // Affected formats documented at:
         // https://developer.apple.com/documentation/metal/mtlreadwritetexturetier/mtlreadwritetexturetier1?language=objc
@@ -247,6 +246,13 @@ impl crate::Adapter for super::Adapter {
             _ => (Tfc::STORAGE_READ_WRITE, Tfc::STORAGE_READ_WRITE),
         };
         let msaa_count = pc.sample_count_mask;
+        // 32-bit-per-channel integer formats and Rg32Float can't be
+        // multisampled on Apple6 and older GPUs.
+        let msaa_count_apple7 = if pc.msaa_desktop || pc.msaa_apple7 {
+            msaa_count
+        } else {
+            Tfc::empty()
+        };
 
         let msaa_resolve_desktop_if = if pc.msaa_desktop {
             Tfc::MULTISAMPLE_RESOLVE
@@ -267,18 +273,17 @@ impl crate::Adapter for super::Adapter {
             ],
         );
 
-        let image_atomic_if = if msl_version >= MTLLanguageVersion::Version3_1 {
+        let image_atomic_if = if pc.texture_atomics {
             Tfc::STORAGE_ATOMIC
         } else {
             Tfc::empty()
         };
 
-        let image_64_atomic_if =
-            if pc.int64_atomics_min_max && msl_version >= MTLLanguageVersion::Version3_1 {
-                Tfc::STORAGE_ATOMIC
-            } else {
-                Tfc::empty()
-            };
+        let image_64_atomic_if = if pc.int64_atomics_min_max && pc.texture_atomics {
+            Tfc::STORAGE_ATOMIC
+        } else {
+            Tfc::empty()
+        };
 
         // Metal defined pixel format capabilities
         let all_caps = Tfc::SAMPLED_LINEAR
@@ -328,7 +333,7 @@ impl crate::Adapter for super::Adapter {
                 read_write_tier1_if
                     | Tfc::STORAGE_WRITE_ONLY
                     | Tfc::COLOR_ATTACHMENT
-                    | msaa_count
+                    | msaa_count_apple7
                     | image_atomic_if
             }
             Tf::R32Float => {
@@ -372,7 +377,7 @@ impl crate::Adapter for super::Adapter {
                     | read_write_tier1_if
             }
             Tf::Rg32Uint | Tf::Rg32Sint => {
-                Tfc::COLOR_ATTACHMENT | Tfc::STORAGE_WRITE_ONLY | msaa_count
+                Tfc::COLOR_ATTACHMENT | Tfc::STORAGE_WRITE_ONLY | msaa_count_apple7
             }
             Tf::Rg32Float => {
                 if pc.format_rg32float_all {
@@ -381,11 +386,14 @@ impl crate::Adapter for super::Adapter {
                     Tfc::STORAGE_WRITE_ONLY
                         | Tfc::COLOR_ATTACHMENT
                         | Tfc::COLOR_ATTACHMENT_BLEND
-                        | msaa_count
+                        | msaa_count_apple7
                 }
             }
             Tf::Rgba32Uint | Tf::Rgba32Sint => {
-                read_write_tier2_if | Tfc::STORAGE_WRITE_ONLY | Tfc::COLOR_ATTACHMENT | msaa_count
+                read_write_tier2_if
+                    | Tfc::STORAGE_WRITE_ONLY
+                    | Tfc::COLOR_ATTACHMENT
+                    | msaa_count_apple7
             }
             Tf::Rgba32Float => {
                 let mut flags =
@@ -1433,6 +1441,12 @@ impl super::CapabilitiesQuery {
                 && (device.supportsFamily(MTLGPUFamily::Apple9)
                     || (device.supportsFamily(MTLGPUFamily::Apple8)
                         && device.supportsFamily(MTLGPUFamily::Mac2))),
+            // The feature set tables list texture atomics from Apple6, but the
+            // A13 returns wrong results.
+            texture_atomics: msl_version >= MTLLanguageVersion::Version3_1
+                && family_check
+                && (device.supportsFamily(MTLGPUFamily::Apple7)
+                    || device.supportsFamily(MTLGPUFamily::Mac2)),
             // https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf#page=4
             float_atomics: family_check
                 && (metal3
@@ -1521,12 +1535,16 @@ impl super::CapabilitiesQuery {
             shader_per_vertex: family_check && device.supportsFamily(MTLGPUFamily::Apple10),
 
             //https://developer.apple.com/documentation/metal/mtltexturetype/type2dmultisamplearray
+            // Apple6 and older GPUs only support it for memoryless textures.
             supports_multisample_array: available!(
                 macos = 10.14,
                 ios = 14.0,
                 tvos = 16.0,
                 visionos = 1.0
-            ),
+            ) && (os_type == super::OsType::Macos
+                || (family_check
+                    && (device.supportsFamily(MTLGPUFamily::Apple7)
+                        || device.supportsFamily(MTLGPUFamily::Mac2)))),
             supports_debug_printf: msl_version >= MTLLanguageVersion::Version3_2,
             texture_component_swizzle: family_check
                 && (metal3
@@ -1643,12 +1661,9 @@ impl super::CapabilitiesQuery {
         );
         features.set(
             F::TEXTURE_INT64_ATOMIC,
-            self.int64_atomics_min_max && self.msl_version >= MTLLanguageVersion::Version3_1,
+            self.int64_atomics_min_max && self.texture_atomics,
         );
-        features.set(
-            F::TEXTURE_ATOMIC,
-            self.msl_version >= MTLLanguageVersion::Version3_1,
-        );
+        features.set(F::TEXTURE_ATOMIC, self.texture_atomics);
         features.set(
             F::SHADER_FLOAT32_ATOMIC,
             self.float_atomics && self.msl_version >= MTLLanguageVersion::Version3_0,
@@ -1972,6 +1987,7 @@ impl super::CapabilitiesQuery {
             read_write_texture_tier: self.read_write_texture_tier,
             sample_count_mask: self.sample_count_mask,
             int64_atomics_min_max: self.int64_atomics_min_max,
+            texture_atomics: self.texture_atomics,
             msaa_desktop: self.msaa_desktop,
             msaa_apple3: self.msaa_apple3,
             msaa_apple7: self.msaa_apple7,
