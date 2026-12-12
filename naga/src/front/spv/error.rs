@@ -20,6 +20,8 @@ pub enum Error {
     InvalidWordCount,
     #[error("unknown instruction {0}")]
     UnknownInstruction(u16),
+    #[error("unknown specialization constant op {0}")]
+    UnknownSpecConstantOp(spirv::Word),
     #[error("unknown capability %{0}")]
     UnknownCapability(spirv::Word),
     #[error("unsupported instruction {1:?} at {0:?}")]
@@ -154,6 +156,8 @@ pub enum Error {
 
     #[error("atomic upgrade error: {0}")]
     AtomicUpgradeError(atomic_upgrade::Error),
+    #[error("constant evaluation error: {0}")]
+    ConstantEvaluatorError(#[from] crate::proc::ConstantEvaluatorError),
 }
 
 impl Error {

@@ -127,7 +127,8 @@ pub fn process_overrides<'a>(
 
     // A map from override handles to the handles of the constants
     // we've replaced them with.
-    let mut override_map = HandleVec::with_capacity(module.overrides.len());
+    let mut override_map: HandleVec<Override, Option<Handle<Constant>>> =
+        HandleVec::with_capacity(module.overrides.len());
 
     // A map from `module`'s original global expression handles to
     // handles in the new, simplified global expression arena.
@@ -186,12 +187,12 @@ pub fn process_overrides<'a>(
         let mut expr = match expr {
             Expression::Override(h) => {
                 let c_h = if let Some(new_h) = override_map.get(h) {
-                    *new_h
+                    new_h.expect("anonymous override referenced by Expression::Override")
                 } else {
                     let mut new_h = None;
                     for entry in override_iter.by_ref() {
                         let stop = entry.0 == h;
-                        new_h = Some(process_override(
+                        let processed = process_override(
                             entry,
                             pipeline_constants,
                             &mut module,
@@ -199,12 +200,13 @@ pub fn process_overrides<'a>(
                             &adjusted_global_expressions,
                             &mut adjusted_constant_initializers,
                             &mut global_expression_kind_tracker,
-                        )?);
+                        )?;
                         if stop {
+                            new_h = processed;
                             break;
                         }
                     }
-                    new_h.unwrap()
+                    new_h.expect("anonymous override referenced by Expression::Override")
                 };
                 Expression::Constant(c_h)
             }
@@ -217,11 +219,10 @@ pub fn process_overrides<'a>(
             }
             expr => expr,
         };
-        let mut evaluator = ConstantEvaluator::for_wgsl_module(
+        let mut evaluator = ConstantEvaluator::for_pipeline_constants_module(
             &mut module,
             &mut global_expression_kind_tracker,
             &mut layouter,
-            false,
         );
         adjust_expr(&adjusted_global_expressions, &mut expr);
         let h = evaluator.try_eval_and_append(expr, span)?;
@@ -230,26 +231,15 @@ pub fn process_overrides<'a>(
 
     // Finish processing any overrides we didn't visit in the loop above.
     for entry in override_iter {
-        match *entry.1 {
-            Override { name: Some(_), .. } | Override { id: Some(_), .. } => {
-                process_override(
-                    entry,
-                    pipeline_constants,
-                    &mut module,
-                    &mut override_map,
-                    &adjusted_global_expressions,
-                    &mut adjusted_constant_initializers,
-                    &mut global_expression_kind_tracker,
-                )?;
-            }
-            Override {
-                init: Some(ref mut init),
-                ..
-            } => {
-                *init = adjusted_global_expressions[*init];
-            }
-            _ => {}
-        }
+        process_override(
+            entry,
+            pipeline_constants,
+            &mut module,
+            &mut override_map,
+            &adjusted_global_expressions,
+            &mut adjusted_constant_initializers,
+            &mut global_expression_kind_tracker,
+        )?;
     }
 
     // Update the initialization expression handles of all `Constant`s
@@ -362,18 +352,22 @@ fn process_override(
     (old_h, r#override, span): (Handle<Override>, &mut Override, &Span),
     pipeline_constants: &PipelineConstants,
     module: &mut Module,
-    override_map: &mut HandleVec<Override, Handle<Constant>>,
+    override_map: &mut HandleVec<Override, Option<Handle<Constant>>>,
     adjusted_global_expressions: &HandleVec<Expression, Handle<Expression>>,
     adjusted_constant_initializers: &mut HashSet<Handle<Constant>>,
     global_expression_kind_tracker: &mut crate::proc::ExpressionKindTracker,
-) -> Result<Handle<Constant>, PipelineConstantError> {
+) -> Result<Option<Handle<Constant>>, PipelineConstantError> {
     // Determine which key to use for `r#override` in `pipeline_constants`.
     let key = if let Some(id) = r#override.id {
         Cow::Owned(id.to_string())
     } else if let Some(ref name) = r#override.name {
         Cow::Borrowed(name)
     } else {
-        unreachable!();
+        if let Some(ref mut init) = r#override.init {
+            *init = adjusted_global_expressions[*init];
+        }
+        override_map.insert(old_h, None);
+        return Ok(None);
     };
 
     // Generate a global expression for `r#override`'s value, either
@@ -402,10 +396,10 @@ fn process_override(
         init,
     };
     let h = module.constants.append(constant, *span);
-    override_map.insert(old_h, h);
+    override_map.insert(old_h, Some(h));
     adjusted_constant_initializers.insert(h);
     r#override.init = Some(init);
-    Ok(h)
+    Ok(Some(h))
 }
 
 /// Replace all override expressions in `function` with fully-evaluated constants.
@@ -419,13 +413,16 @@ fn process_override(
 /// `Handle<Constant>` for the override's final value.
 fn process_function(
     module: &mut Module,
-    override_map: &HandleVec<Override, Handle<Constant>>,
+    override_map: &HandleVec<Override, Option<Handle<Constant>>>,
     layouter: &mut crate::proc::Layouter,
     function: &mut Function,
 ) -> Result<(), ConstantEvaluatorError> {
     // A map from original local expression handles to
     // handles in the new, local expression arena.
     let mut adjusted_local_expressions = HandleVec::with_capacity(function.expressions.len());
+    // For each original expression, the half-open index range `(start, end)` of
+    // expressions appended to `function.expressions` while evaluating it.
+    let mut adjusted_emit_bounds = HandleVec::with_capacity(function.expressions.len());
 
     let mut local_expression_kind_tracker = crate::proc::ExpressionKindTracker::new();
 
@@ -441,26 +438,33 @@ fn process_function(
     let mut emitter = Emitter::default();
     let mut block = Block::new();
 
-    let mut evaluator = ConstantEvaluator::for_wgsl_function(
-        module,
-        &mut function.expressions,
-        &mut local_expression_kind_tracker,
-        layouter,
-        &mut emitter,
-        &mut block,
-        false,
-    );
-
     for (old_h, mut expr, span) in expressions.drain() {
+        let start = function.expressions.len() as u32;
         if let Expression::Override(h) = expr {
-            expr = Expression::Constant(override_map[h]);
+            expr = Expression::Constant(
+                override_map[h].expect("anonymous override referenced by Expression::Override"),
+            );
         }
         adjust_expr(&adjusted_local_expressions, &mut expr);
+        let mut evaluator = ConstantEvaluator::for_pipeline_constants_function(
+            module,
+            &mut function.expressions,
+            &mut local_expression_kind_tracker,
+            layouter,
+            &mut emitter,
+            &mut block,
+        );
         let h = evaluator.try_eval_and_append(expr, span)?;
         adjusted_local_expressions.insert(old_h, h);
+        adjusted_emit_bounds.insert(old_h, (start, function.expressions.len() as u32));
     }
 
-    adjust_block(&adjusted_local_expressions, &mut function.body);
+    adjust_block(
+        &adjusted_local_expressions,
+        &adjusted_emit_bounds,
+        &function.expressions,
+        &mut function.body,
+    );
 
     filter_emits_in_block(&mut function.body, &function.expressions);
 
@@ -722,9 +726,14 @@ fn adjust_expr(new_pos: &HandleVec<Expression, Handle<Expression>>, expr: &mut E
 
 /// Replace every expression handle in `block` with its counterpart
 /// given by `new_pos`.
-fn adjust_block(new_pos: &HandleVec<Expression, Handle<Expression>>, block: &mut Block) {
+fn adjust_block(
+    new_pos: &HandleVec<Expression, Handle<Expression>>,
+    emit_bounds: &HandleVec<Expression, (u32, u32)>,
+    expressions: &Arena<Expression>,
+    block: &mut Block,
+) {
     for stmt in block.iter_mut() {
-        adjust_stmt(new_pos, stmt);
+        adjust_stmt(new_pos, emit_bounds, expressions, stmt);
     }
 }
 
@@ -744,20 +753,25 @@ fn adjust_reorder_hint(
     }
 }
 
-fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut Statement) {
+fn adjust_stmt(
+    new_pos: &HandleVec<Expression, Handle<Expression>>,
+    emit_bounds: &HandleVec<Expression, (u32, u32)>,
+    expressions: &Arena<Expression>,
+    stmt: &mut Statement,
+) {
     let adjust = |expr: &mut Handle<Expression>| {
         *expr = new_pos[*expr];
     };
     match *stmt {
         Statement::Emit(ref mut range) => {
-            if let Some((mut first, mut last)) = range.first_and_last() {
-                adjust(&mut first);
-                adjust(&mut last);
-                *range = Range::new_from_bounds(first, last);
+            if let Some((first, last)) = range.first_and_last() {
+                let start = emit_bounds[first].0;
+                let end = emit_bounds[last].1;
+                *range = Range::from_index_range(start..end, expressions);
             }
         }
         Statement::Block(ref mut block) => {
-            adjust_block(new_pos, block);
+            adjust_block(new_pos, emit_bounds, expressions, block);
         }
         Statement::If {
             ref mut condition,
@@ -765,8 +779,8 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
             ref mut reject,
         } => {
             adjust(condition);
-            adjust_block(new_pos, accept);
-            adjust_block(new_pos, reject);
+            adjust_block(new_pos, emit_bounds, expressions, accept);
+            adjust_block(new_pos, emit_bounds, expressions, reject);
         }
         Statement::Switch {
             ref mut selector,
@@ -774,7 +788,7 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
         } => {
             adjust(selector);
             for case in cases.iter_mut() {
-                adjust_block(new_pos, &mut case.body);
+                adjust_block(new_pos, emit_bounds, expressions, &mut case.body);
             }
         }
         Statement::Loop {
@@ -782,8 +796,8 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
             ref mut continuing,
             ref mut break_if,
         } => {
-            adjust_block(new_pos, body);
-            adjust_block(new_pos, continuing);
+            adjust_block(new_pos, emit_bounds, expressions, body);
+            adjust_block(new_pos, emit_bounds, expressions, continuing);
             if let Some(e) = break_if.as_mut() {
                 adjust(e);
             }

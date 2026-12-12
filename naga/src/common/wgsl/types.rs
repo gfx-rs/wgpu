@@ -278,6 +278,8 @@ where
                     write!(out, ", {len}")?;
                 }
                 crate::ArraySize::Pending(r#override) => {
+                    ctx.write_type(base, out)?;
+                    write!(out, ", ")?;
                     ctx.write_override(r#override, out)?;
                 }
                 crate::ArraySize::Dynamic => {
@@ -295,6 +297,8 @@ where
                     write!(out, ", {len}")?;
                 }
                 crate::ArraySize::Pending(r#override) => {
+                    ctx.write_type(base, out)?;
+                    write!(out, ", ")?;
                     ctx.write_override(r#override, out)?;
                 }
                 crate::ArraySize::Dynamic => {

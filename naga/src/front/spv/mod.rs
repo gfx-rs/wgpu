@@ -331,15 +331,7 @@ struct LookupType {
 enum Constant {
     Constant(Handle<crate::Constant>),
     Override(Handle<crate::Override>),
-}
-
-impl Constant {
-    const fn to_expr(&self) -> crate::Expression {
-        match *self {
-            Self::Constant(c) => crate::Expression::Constant(c),
-            Self::Override(o) => crate::Expression::Override(o),
-        }
-    }
+    OverrideExpression(Handle<crate::Expression>),
 }
 
 #[derive(Debug)]
@@ -363,7 +355,7 @@ struct LookupVariable {
 }
 
 /// Information about SPIR-V result ids, stored in `Frontend::lookup_expression`.
-#[derive(Clone, Debug)]
+#[derive(Copy, Clone, Debug)]
 struct LookupExpression {
     /// The `Expression` constructed for this result.
     ///
@@ -601,11 +593,52 @@ struct BlockContext<'function> {
     arguments: &'function [crate::FunctionArgument],
     /// Metadata about the usage of function parameters as sampling objects
     parameter_sampling: &'function mut [image::SamplingFlags],
+    /// Cached mapping from `module.global_expressions` handles to local function
+    /// expression handles for lazily materialized `OpSpecConstantOp` DAGs.
+    override_expr_map: Vec<Option<Handle<crate::Expression>>>,
+    /// Leading emit ranges for lazily materialized `OpSpecConstantOp` DAGs.
+    override_expr_emits: Vec<crate::Range<crate::Expression>>,
 }
 
 enum SignAnchor {
     Result,
     Operand,
+}
+
+enum ExprContext<'a, 'function> {
+    Function {
+        ctx: &'a mut BlockContext<'function>,
+        emitter: &'a mut crate::proc::Emitter,
+        block: &'a mut crate::Block,
+        body_idx: BodyIndex,
+    },
+    Global {
+        module: &'a mut crate::Module,
+        tracker: &'a mut crate::proc::ExpressionKindTracker,
+    },
+}
+
+impl ExprContext<'_, '_> {
+    const fn types(&self) -> &UniqueArena<crate::Type> {
+        match *self {
+            Self::Function { ref ctx, .. } => &ctx.module.types,
+            Self::Global { ref module, .. } => &module.types,
+        }
+    }
+
+    const fn types_mut(&mut self) -> &mut UniqueArena<crate::Type> {
+        match *self {
+            Self::Function { ref mut ctx, .. } => &mut ctx.module.types,
+            Self::Global { ref mut module, .. } => &mut module.types,
+        }
+    }
+
+    fn expr_span(&self, handle: Handle<crate::Expression>) -> crate::Span {
+        match *self {
+            Self::Function { ref ctx, .. } => ctx.expressions.get_span(handle),
+            Self::Global { ref module, .. } => module.global_expressions.get_span(handle),
+        }
+    }
 }
 
 #[expect(missing_debug_implementations, reason = "would be way too verbose?")]
@@ -614,6 +647,7 @@ pub struct Frontend<I> {
     data_offset: usize,
     state: ModuleState,
     layouter: Layouter,
+    global_expression_kind_tracker: crate::proc::ExpressionKindTracker,
     temp_bytes: Vec<u8>,
     ext_glsl_id: Option<spirv::Word>,
     ext_non_semantic_id: Option<spirv::Word>,
@@ -684,6 +718,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             data_offset: 0,
             state: ModuleState::Empty,
             layouter: Layouter::default(),
+            global_expression_kind_tracker: crate::proc::ExpressionKindTracker::new(),
             temp_bytes: Vec::new(),
             ext_glsl_id: None,
             ext_non_semantic_id: None,
@@ -998,303 +1033,1539 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         }
     }
 
+    fn lookup_expression_in_ctx(
+        &mut self,
+        id: spirv::Word,
+        ctx: &mut BlockContext,
+        mut emitter: Option<&mut crate::proc::Emitter>,
+        block: Option<&mut crate::Block>,
+    ) -> Result<LookupExpression, Error> {
+        if let Some(&lexp) = self.lookup_expression.get(&id) {
+            return Ok(lexp);
+        }
+
+        let Some(lconst) = self.lookup_constant.get(&id) else {
+            return Err(Error::InvalidId(id));
+        };
+        let Constant::OverrideExpression(root) = lconst.inner else {
+            return Err(Error::InvalidId(id));
+        };
+        let type_id = lconst.type_id;
+
+        let was_running = emitter
+            .as_deref()
+            .is_some_and(crate::proc::Emitter::is_running);
+        if was_running {
+            if let (Some(emitter), Some(block)) = (emitter.as_deref_mut(), block) {
+                block.extend(emitter.finish(ctx.expressions));
+            }
+        }
+
+        let global_expressions = &ctx.module.global_expressions;
+        if ctx.override_expr_map.len() < global_expressions.len() {
+            ctx.override_expr_map.resize(global_expressions.len(), None);
+        }
+        if ctx.override_expr_map[root.index()].is_none() {
+            let nodes = collect_unmapped_global_expr_deps(global_expressions, root, |h| {
+                ctx.override_expr_map[h.index()].is_some()
+            });
+            if let Some(range) = clone_global_exprs_with_cache(
+                global_expressions,
+                &nodes,
+                &mut ctx.override_expr_map,
+                ctx.expressions,
+            ) {
+                ctx.override_expr_emits.push(range);
+            }
+        }
+
+        if was_running {
+            if let Some(emitter) = emitter {
+                emitter.start(ctx.expressions);
+            }
+        }
+
+        let handle = ctx.override_expr_map[root.index()].unwrap();
+        let lexp = LookupExpression {
+            handle,
+            type_id,
+            block_id: 0,
+        };
+        self.lookup_expression.insert(id, lexp);
+        Ok(lexp)
+    }
+
+    fn lookup_operand(
+        &mut self,
+        ectx: &mut ExprContext<'_, '_>,
+        id: spirv::Word,
+        span: crate::Span,
+    ) -> Result<(Handle<crate::Expression>, spirv::Word), Error> {
+        match *ectx {
+            ExprContext::Function {
+                ref mut ctx,
+                ref mut emitter,
+                ref mut block,
+                body_idx,
+            } => {
+                let lexp = self.lookup_expression_in_ctx(id, ctx, Some(emitter), Some(block))?;
+                let handle = self.get_expr_handle(id, &lexp, ctx, emitter, block, body_idx);
+                Ok((handle, lexp.type_id))
+            }
+            ExprContext::Global {
+                ref mut module,
+                ref mut tracker,
+            } => {
+                let lconst = self.lookup_constant.lookup(id)?;
+                let type_id = lconst.type_id;
+                let handle = match lconst.inner {
+                    Constant::Constant(c) => {
+                        let mut evaluator = crate::proc::ConstantEvaluator::for_spv_module(
+                            module,
+                            tracker,
+                            &mut self.layouter,
+                        );
+                        evaluator.try_eval_and_append(crate::Expression::Constant(c), span)?
+                    }
+                    Constant::Override(o) => {
+                        let mut evaluator = crate::proc::ConstantEvaluator::for_spv_module(
+                            module,
+                            tracker,
+                            &mut self.layouter,
+                        );
+                        evaluator.try_eval_and_append(crate::Expression::Override(o), span)?
+                    }
+                    Constant::OverrideExpression(h) => h,
+                };
+                Ok((handle, type_id))
+            }
+        }
+    }
+
+    fn append_expr(
+        &mut self,
+        ectx: &mut ExprContext<'_, '_>,
+        expr: crate::Expression,
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
+        match *ectx {
+            ExprContext::Function {
+                ref mut ctx,
+                ref mut emitter,
+                ref mut block,
+                ..
+            } => {
+                if expr.needs_pre_emit() && emitter.is_running() {
+                    block.extend(emitter.finish(ctx.expressions));
+                    let handle = ctx.expressions.append(expr, span);
+                    emitter.start(ctx.expressions);
+                    Ok(handle)
+                } else {
+                    Ok(ctx.expressions.append(expr, span))
+                }
+            }
+            ExprContext::Global {
+                ref mut module,
+                ref mut tracker,
+            } => {
+                let mut evaluator = crate::proc::ConstantEvaluator::for_spv_module(
+                    module,
+                    tracker,
+                    &mut self.layouter,
+                );
+                Ok(evaluator.try_eval_and_append(expr, span)?)
+            }
+        }
+    }
+
+    fn parse_expr_snegate(
+        &mut self,
+        ectx: &mut ExprContext<'_, '_>,
+        result_type_id: spirv::Word,
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
+        let p1_id = self.next()?;
+        let (operand, p1_type_id) = self.lookup_operand(ectx, p1_id, span)?;
+
+        let result_lookup_ty = self.lookup_type.lookup(result_type_id)?;
+        let (result_size, result_scalar) = match ectx.types()[result_lookup_ty.handle].inner {
+            crate::TypeInner::Scalar(scalar)
+                if matches!(
+                    scalar.kind,
+                    crate::ScalarKind::Sint | crate::ScalarKind::Uint
+                ) =>
+            {
+                (None, scalar)
+            }
+            crate::TypeInner::Vector { size, scalar }
+                if matches!(
+                    scalar.kind,
+                    crate::ScalarKind::Sint | crate::ScalarKind::Uint
+                ) =>
+            {
+                (Some(size), scalar)
+            }
+            _ => return Err(Error::InvalidInnerType(result_type_id)),
+        };
+        let p1_lookup_ty = self.lookup_type.lookup(p1_type_id)?;
+        let (p1_size, p1_scalar) = match ectx.types()[p1_lookup_ty.handle].inner {
+            crate::TypeInner::Scalar(scalar)
+                if matches!(
+                    scalar.kind,
+                    crate::ScalarKind::Sint | crate::ScalarKind::Uint
+                ) =>
+            {
+                (None, scalar)
+            }
+            crate::TypeInner::Vector { size, scalar }
+                if matches!(
+                    scalar.kind,
+                    crate::ScalarKind::Sint | crate::ScalarKind::Uint
+                ) =>
+            {
+                (Some(size), scalar)
+            }
+            _ => return Err(Error::InvalidInnerType(p1_type_id)),
+        };
+        if p1_size != result_size || p1_scalar.width != result_scalar.width {
+            return Err(Error::InvalidInnerType(p1_type_id));
+        }
+
+        let signed_scalar = crate::Scalar {
+            kind: crate::ScalarKind::Sint,
+            width: result_scalar.width,
+        };
+        let signed_operand = if p1_scalar == signed_scalar {
+            operand
+        } else {
+            self.append_expr(
+                ectx,
+                crate::Expression::As {
+                    expr: operand,
+                    target: signed_scalar,
+                },
+                span,
+            )?
+        };
+
+        let negated = self.append_expr(
+            ectx,
+            crate::Expression::Unary {
+                op: crate::UnaryOperator::Negate,
+                expr: signed_operand,
+            },
+            span,
+        )?;
+        if result_scalar == signed_scalar {
+            Ok(negated)
+        } else {
+            self.append_expr(
+                ectx,
+                crate::Expression::As {
+                    expr: negated,
+                    target: result_scalar,
+                },
+                span,
+            )
+        }
+    }
+
     fn parse_expr_unary_op(
         &mut self,
-        ctx: &mut BlockContext,
-        emitter: &mut crate::proc::Emitter,
-        block: &mut crate::Block,
-        block_id: spirv::Word,
-        body_idx: usize,
+        ectx: &mut ExprContext<'_, '_>,
         op: crate::UnaryOperator,
-    ) -> Result<(), Error> {
-        let start = self.data_offset;
-        let result_type_id = self.next()?;
-        let result_id = self.next()?;
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
         let p_id = self.next()?;
-
-        let p_lexp = self.lookup_expression.lookup(p_id)?;
-        let handle = self.get_expr_handle(p_id, p_lexp, ctx, emitter, block, body_idx);
-
-        let expr = crate::Expression::Unary { op, expr: handle };
-        self.lookup_expression.insert(
-            result_id,
-            LookupExpression {
-                handle: ctx.expressions.append(expr, self.span_from_with_op(start)),
-                type_id: result_type_id,
-                block_id,
-            },
-        );
-        Ok(())
+        let (handle, _) = self.lookup_operand(ectx, p_id, span)?;
+        self.append_expr(ectx, crate::Expression::Unary { op, expr: handle }, span)
     }
 
     fn parse_expr_binary_op(
         &mut self,
-        ctx: &mut BlockContext,
-        emitter: &mut crate::proc::Emitter,
-        block: &mut crate::Block,
-        block_id: spirv::Word,
-        body_idx: usize,
+        ectx: &mut ExprContext<'_, '_>,
         op: crate::BinaryOperator,
-    ) -> Result<(), Error> {
-        let start = self.data_offset;
-        let result_type_id = self.next()?;
-        let result_id = self.next()?;
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
         let p1_id = self.next()?;
         let p2_id = self.next()?;
-
-        let p1_lexp = self.lookup_expression.lookup(p1_id)?;
-        let left = self.get_expr_handle(p1_id, p1_lexp, ctx, emitter, block, body_idx);
-        let p2_lexp = self.lookup_expression.lookup(p2_id)?;
-        let right = self.get_expr_handle(p2_id, p2_lexp, ctx, emitter, block, body_idx);
-
-        let expr = crate::Expression::Binary { op, left, right };
-        self.lookup_expression.insert(
-            result_id,
-            LookupExpression {
-                handle: ctx.expressions.append(expr, self.span_from_with_op(start)),
-                type_id: result_type_id,
-                block_id,
-            },
-        );
-        Ok(())
+        let (left, _) = self.lookup_operand(ectx, p1_id, span)?;
+        let (right, _) = self.lookup_operand(ectx, p2_id, span)?;
+        self.append_expr(ectx, crate::Expression::Binary { op, left, right }, span)
     }
 
     /// A more complicated version of the unary op,
     /// where we force the operand to have the same type as the result.
     fn parse_expr_unary_op_sign_adjusted(
         &mut self,
-        ctx: &mut BlockContext,
-        emitter: &mut crate::proc::Emitter,
-        block: &mut crate::Block,
-        block_id: spirv::Word,
-        body_idx: usize,
+        ectx: &mut ExprContext<'_, '_>,
+        result_type_id: spirv::Word,
         op: crate::UnaryOperator,
-    ) -> Result<(), Error> {
-        let start = self.data_offset;
-        let result_type_id = self.next()?;
-        let result_id = self.next()?;
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
         let p1_id = self.next()?;
-        let span = self.span_from_with_op(start);
-
-        let p1_lexp = self.lookup_expression.lookup(p1_id)?;
-        let left = self.get_expr_handle(p1_id, p1_lexp, ctx, emitter, block, body_idx);
+        let (left, p1_type_id) = self.lookup_operand(ectx, p1_id, span)?;
 
         let result_lookup_ty = self.lookup_type.lookup(result_type_id)?;
-        let target = ctx.module.types[result_lookup_ty.handle]
+        let target = ectx.types()[result_lookup_ty.handle]
             .inner
             .scalar()
-            .unwrap();
+            .ok_or(Error::InvalidAsType(result_lookup_ty.handle))?;
 
-        let expr = crate::Expression::Unary {
-            op,
-            expr: if p1_lexp.type_id == result_type_id {
-                left
-            } else {
-                ctx.expressions
-                    .append(crate::Expression::As { expr: left, target }, span)
-            },
+        let expr = if p1_type_id == result_type_id {
+            left
+        } else {
+            self.append_expr(ectx, crate::Expression::As { expr: left, target }, span)?
         };
 
-        self.lookup_expression.insert(
-            result_id,
-            LookupExpression {
-                handle: ctx.expressions.append(expr, span),
-                type_id: result_type_id,
-                block_id,
-            },
-        );
-        Ok(())
+        self.append_expr(ectx, crate::Expression::Unary { op, expr }, span)
     }
 
     /// A more complicated version of the binary op,
     /// where we force the operand to have the same type as the result.
     /// This is mostly needed for "i++" and "i--" coming from GLSL.
-    #[allow(clippy::too_many_arguments)]
     fn parse_expr_binary_op_sign_adjusted(
         &mut self,
-        ctx: &mut BlockContext,
-        emitter: &mut crate::proc::Emitter,
-        block: &mut crate::Block,
-        block_id: spirv::Word,
-        body_idx: usize,
+        ectx: &mut ExprContext<'_, '_>,
+        result_type_id: spirv::Word,
         op: crate::BinaryOperator,
         // For arithmetic operations, we need the sign of operands to match the result.
         // For boolean operations, however, the operands need to match the signs, but
         // result is always different - a boolean.
         anchor: SignAnchor,
-    ) -> Result<(), Error> {
-        let start = self.data_offset;
-        let result_type_id = self.next()?;
-        let result_id = self.next()?;
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
         let p1_id = self.next()?;
         let p2_id = self.next()?;
-        let span = self.span_from_with_op(start);
 
-        let p1_lexp = self.lookup_expression.lookup(p1_id)?;
-        let left = self.get_expr_handle(p1_id, p1_lexp, ctx, emitter, block, body_idx);
-        let p2_lexp = self.lookup_expression.lookup(p2_id)?;
-        let right = self.get_expr_handle(p2_id, p2_lexp, ctx, emitter, block, body_idx);
+        let (left, p1_type_id) = self.lookup_operand(ectx, p1_id, span)?;
+        let (right, p2_type_id) = self.lookup_operand(ectx, p2_id, span)?;
 
         let expected_type_id = match anchor {
             SignAnchor::Result => result_type_id,
-            SignAnchor::Operand => p1_lexp.type_id,
+            SignAnchor::Operand => p1_type_id,
         };
         let expected_lookup_ty = self.lookup_type.lookup(expected_type_id)?;
-        let target = ctx.module.types[expected_lookup_ty.handle]
+        let target = ectx.types()[expected_lookup_ty.handle]
             .inner
             .scalar()
-            .unwrap();
+            .ok_or(Error::InvalidAsType(expected_lookup_ty.handle))?;
 
-        let expr = crate::Expression::Binary {
-            op,
-            left: if p1_lexp.type_id == expected_type_id {
-                left
-            } else {
-                ctx.expressions
-                    .append(crate::Expression::As { expr: left, target }, span)
-            },
-            right: if p2_lexp.type_id == expected_type_id {
-                right
-            } else {
-                ctx.expressions.append(
-                    crate::Expression::As {
-                        expr: right,
-                        target,
-                    },
-                    span,
-                )
-            },
+        let left = if p1_type_id == expected_type_id {
+            left
+        } else {
+            self.append_expr(ectx, crate::Expression::As { expr: left, target }, span)?
+        };
+        let right = if p2_type_id == expected_type_id {
+            right
+        } else {
+            self.append_expr(
+                ectx,
+                crate::Expression::As {
+                    expr: right,
+                    target,
+                },
+                span,
+            )?
         };
 
-        self.lookup_expression.insert(
-            result_id,
-            LookupExpression {
-                handle: ctx.expressions.append(expr, span),
-                type_id: result_type_id,
-                block_id,
-            },
-        );
-        Ok(())
+        self.append_expr(ectx, crate::Expression::Binary { op, left, right }, span)
     }
 
     /// A version of the binary op where one or both of the arguments might need to be casted to a
     /// specific integer kind (unsigned or signed), used for operations like OpINotEqual or
     /// OpUGreaterThan.
-    #[allow(clippy::too_many_arguments)]
     fn parse_expr_int_comparison(
         &mut self,
-        ctx: &mut BlockContext,
-        emitter: &mut crate::proc::Emitter,
-        block: &mut crate::Block,
-        block_id: spirv::Word,
-        body_idx: usize,
+        ectx: &mut ExprContext<'_, '_>,
         op: crate::BinaryOperator,
         kind: crate::ScalarKind,
-    ) -> Result<(), Error> {
-        let start = self.data_offset;
-        let result_type_id = self.next()?;
-        let result_id = self.next()?;
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
         let p1_id = self.next()?;
         let p2_id = self.next()?;
-        let span = self.span_from_with_op(start);
 
-        let p1_lexp = self.lookup_expression.lookup(p1_id)?;
-        let left = self.get_expr_handle(p1_id, p1_lexp, ctx, emitter, block, body_idx);
-        let p1_lookup_ty = self.lookup_type.lookup(p1_lexp.type_id)?;
-        let p1_scalar = ctx.module.types[p1_lookup_ty.handle]
+        let (left, p1_type_id) = self.lookup_operand(ectx, p1_id, span)?;
+        let p1_lookup_ty = self.lookup_type.lookup(p1_type_id)?;
+        let p1_scalar = ectx.types()[p1_lookup_ty.handle]
             .inner
             .scalar()
-            .unwrap();
-        let p2_lexp = self.lookup_expression.lookup(p2_id)?;
-        let right = self.get_expr_handle(p2_id, p2_lexp, ctx, emitter, block, body_idx);
-        let p2_lookup_ty = self.lookup_type.lookup(p2_lexp.type_id)?;
-        let p2_scalar = ctx.module.types[p2_lookup_ty.handle]
+            .ok_or(Error::InvalidAsType(p1_lookup_ty.handle))?;
+        let (right, p2_type_id) = self.lookup_operand(ectx, p2_id, span)?;
+        let p2_lookup_ty = self.lookup_type.lookup(p2_type_id)?;
+        let p2_scalar = ectx.types()[p2_lookup_ty.handle]
             .inner
             .scalar()
-            .unwrap();
+            .ok_or(Error::InvalidAsType(p2_lookup_ty.handle))?;
 
-        let expr = crate::Expression::Binary {
-            op,
-            left: if p1_scalar.kind == kind {
-                left
-            } else {
-                let target = crate::Scalar { kind, ..p1_scalar };
-                ctx.expressions
-                    .append(crate::Expression::As { expr: left, target }, span)
-            },
-            right: if p2_scalar.kind == kind {
-                right
-            } else {
-                let target = crate::Scalar { kind, ..p2_scalar };
-                ctx.expressions.append(
-                    crate::Expression::As {
-                        expr: right,
-                        target,
-                    },
-                    span,
-                )
-            },
+        let left = if p1_scalar.kind == kind {
+            left
+        } else {
+            let target = crate::Scalar { kind, ..p1_scalar };
+            self.append_expr(ectx, crate::Expression::As { expr: left, target }, span)?
+        };
+        let right = if p2_scalar.kind == kind {
+            right
+        } else {
+            let target = crate::Scalar { kind, ..p2_scalar };
+            self.append_expr(
+                ectx,
+                crate::Expression::As {
+                    expr: right,
+                    target,
+                },
+                span,
+            )?
         };
 
-        self.lookup_expression.insert(
-            result_id,
-            LookupExpression {
-                handle: ctx.expressions.append(expr, span),
-                type_id: result_type_id,
-                block_id,
-            },
-        );
-        Ok(())
+        self.append_expr(ectx, crate::Expression::Binary { op, left, right }, span)
+    }
+
+    fn parse_expr_logical_op(
+        &mut self,
+        ectx: &mut ExprContext<'_, '_>,
+        result_type_id: spirv::Word,
+        scalar_op: crate::BinaryOperator,
+        vector_op: crate::BinaryOperator,
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
+        let p1_id = self.next()?;
+        let p2_id = self.next()?;
+        let (left, _) = self.lookup_operand(ectx, p1_id, span)?;
+        let (right, _) = self.lookup_operand(ectx, p2_id, span)?;
+        let result_ty = self.lookup_type.lookup(result_type_id)?;
+        let op = match ectx.types()[result_ty.handle].inner {
+            crate::TypeInner::Scalar(crate::Scalar::BOOL) => scalar_op,
+            crate::TypeInner::Vector {
+                scalar: crate::Scalar::BOOL,
+                ..
+            } => vector_op,
+            _ => return Err(Error::InvalidInnerType(result_type_id)),
+        };
+        self.append_expr(ectx, crate::Expression::Binary { op, left, right }, span)
+    }
+
+    fn parse_expr_binary_op_with_kind(
+        &mut self,
+        ectx: &mut ExprContext<'_, '_>,
+        result_type_id: spirv::Word,
+        op: crate::BinaryOperator,
+        kind: crate::ScalarKind,
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
+        let p1_id = self.next()?;
+        let p2_id = self.next()?;
+
+        let (left, p1_type_id) = self.lookup_operand(ectx, p1_id, span)?;
+        let (right, p2_type_id) = self.lookup_operand(ectx, p2_id, span)?;
+
+        let result_lookup_ty = self.lookup_type.lookup(result_type_id)?;
+        let (result_size, result_scalar) = match ectx.types()[result_lookup_ty.handle].inner {
+            crate::TypeInner::Scalar(scalar)
+                if matches!(
+                    scalar.kind,
+                    crate::ScalarKind::Sint | crate::ScalarKind::Uint
+                ) =>
+            {
+                (None, scalar)
+            }
+            crate::TypeInner::Vector { size, scalar }
+                if matches!(
+                    scalar.kind,
+                    crate::ScalarKind::Sint | crate::ScalarKind::Uint
+                ) =>
+            {
+                (Some(size), scalar)
+            }
+            _ => return Err(Error::InvalidInnerType(result_type_id)),
+        };
+        let p1_lookup_ty = self.lookup_type.lookup(p1_type_id)?;
+        let (p1_size, p1_scalar) = match ectx.types()[p1_lookup_ty.handle].inner {
+            crate::TypeInner::Scalar(scalar)
+                if matches!(
+                    scalar.kind,
+                    crate::ScalarKind::Sint | crate::ScalarKind::Uint
+                ) =>
+            {
+                (None, scalar)
+            }
+            crate::TypeInner::Vector { size, scalar }
+                if matches!(
+                    scalar.kind,
+                    crate::ScalarKind::Sint | crate::ScalarKind::Uint
+                ) =>
+            {
+                (Some(size), scalar)
+            }
+            _ => return Err(Error::InvalidInnerType(p1_type_id)),
+        };
+        if p1_size != result_size || p1_scalar.width != result_scalar.width {
+            return Err(Error::InvalidInnerType(p1_type_id));
+        }
+        let p2_lookup_ty = self.lookup_type.lookup(p2_type_id)?;
+        let p2_scalar = ectx.types()[p2_lookup_ty.handle]
+            .inner
+            .scalar()
+            .ok_or(Error::InvalidAsType(p2_lookup_ty.handle))?;
+
+        let op_scalar = crate::Scalar {
+            kind,
+            width: result_scalar.width,
+        };
+
+        let left = if p1_scalar == op_scalar {
+            left
+        } else {
+            self.append_expr(
+                ectx,
+                crate::Expression::As {
+                    expr: left,
+                    target: op_scalar,
+                },
+                span,
+            )?
+        };
+        let right = if p2_scalar == op_scalar {
+            right
+        } else {
+            self.append_expr(
+                ectx,
+                crate::Expression::As {
+                    expr: right,
+                    target: op_scalar,
+                },
+                span,
+            )?
+        };
+
+        let result = self.append_expr(ectx, crate::Expression::Binary { op, left, right }, span)?;
+        if result_scalar == op_scalar {
+            Ok(result)
+        } else {
+            self.append_expr(
+                ectx,
+                crate::Expression::As {
+                    expr: result,
+                    target: result_scalar,
+                },
+                span,
+            )
+        }
     }
 
     fn parse_expr_shift_op(
         &mut self,
-        ctx: &mut BlockContext,
-        emitter: &mut crate::proc::Emitter,
-        block: &mut crate::Block,
-        block_id: spirv::Word,
-        body_idx: usize,
-        op: crate::BinaryOperator,
-    ) -> Result<(), Error> {
-        let start = self.data_offset;
-        let result_type_id = self.next()?;
-        let result_id = self.next()?;
+        ectx: &mut ExprContext<'_, '_>,
+        op: spirv::Op,
+        result_type_id: spirv::Word,
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
         let p1_id = self.next()?;
         let p2_id = self.next()?;
 
-        let span = self.span_from_with_op(start);
+        let (left, p1_type_id) = self.lookup_operand(ectx, p1_id, span)?;
+        let (p2_handle, p2_type_id) = self.lookup_operand(ectx, p2_id, span)?;
 
-        let p1_lexp = self.lookup_expression.lookup(p1_id)?;
-        let left = self.get_expr_handle(p1_id, p1_lexp, ctx, emitter, block, body_idx);
-        let p2_lexp = self.lookup_expression.lookup(p2_id)?;
-        let p2_handle = self.get_expr_handle(p2_id, p2_lexp, ctx, emitter, block, body_idx);
-        // convert the shift to Uint
-        let p2_lookup_ty = self.lookup_type.lookup(p2_lexp.type_id)?;
-        let p2_scalar = ctx.module.types[p2_lookup_ty.handle]
+        let result_lookup_ty = self.lookup_type.lookup(result_type_id)?;
+        let (vec_size, result_scalar) = match ectx.types()[result_lookup_ty.handle].inner {
+            crate::TypeInner::Scalar(scalar) => (None, scalar),
+            crate::TypeInner::Vector { size, scalar } => (Some(size), scalar),
+            _ => return Err(Error::InvalidAsType(result_lookup_ty.handle)),
+        };
+        let p1_lookup_ty = self.lookup_type.lookup(p1_type_id)?;
+        let p1_scalar = ectx.types()[p1_lookup_ty.handle]
             .inner
             .scalar()
-            .unwrap();
-        let right = ctx.expressions.append(
+            .ok_or(Error::InvalidAsType(p1_lookup_ty.handle))?;
+
+        let wrap_global_left_shift =
+            op == spirv::Op::ShiftLeftLogical && matches!(*ectx, ExprContext::Global { .. });
+        let (binary_op, op_kind) = match op {
+            spirv::Op::ShiftLeftLogical if wrap_global_left_shift => {
+                (crate::BinaryOperator::ShiftLeft, crate::ScalarKind::Uint)
+            }
+            spirv::Op::ShiftLeftLogical => (crate::BinaryOperator::ShiftLeft, result_scalar.kind),
+            spirv::Op::ShiftRightLogical => {
+                (crate::BinaryOperator::ShiftRight, crate::ScalarKind::Uint)
+            }
+            spirv::Op::ShiftRightArithmetic => {
+                (crate::BinaryOperator::ShiftRight, crate::ScalarKind::Sint)
+            }
+            _ => unreachable!(),
+        };
+        let op_scalar = crate::Scalar {
+            kind: op_kind,
+            width: result_scalar.width,
+        };
+        let left = if p1_scalar == op_scalar {
+            left
+        } else {
+            self.append_expr(
+                ectx,
+                crate::Expression::As {
+                    expr: left,
+                    target: op_scalar,
+                },
+                span,
+            )?
+        };
+
+        // convert the shift to Uint
+        let p2_lookup_ty = self.lookup_type.lookup(p2_type_id)?;
+        let p2_scalar = ectx.types()[p2_lookup_ty.handle]
+            .inner
+            .scalar()
+            .ok_or(Error::InvalidAsType(p2_lookup_ty.handle))?;
+        let right = self.append_expr(
+            ectx,
             crate::Expression::As {
                 expr: p2_handle,
                 target: crate::Scalar {
                     kind: crate::ScalarKind::Uint,
-                    ..p2_scalar
+                    width: p2_scalar.width.max(4),
                 },
             },
             span,
-        );
+        )?;
 
-        let expr = crate::Expression::Binary { op, left, right };
-        self.lookup_expression.insert(
-            result_id,
-            LookupExpression {
-                handle: ctx.expressions.append(expr, span),
-                type_id: result_type_id,
-                block_id,
+        let left = if wrap_global_left_shift {
+            // Preserve SPIR-V fixed-width bit-discarding left-shift semantics through
+            // both constant evaluation and pipeline override specialization without
+            // relaxing WGSL's 16/32-bit left-shift overflow checks.
+            let all_ones_lit = match result_scalar.width {
+                2 => crate::Literal::U16(u16::MAX),
+                4 => crate::Literal::U32(u32::MAX),
+                8 => crate::Literal::U64(u64::MAX),
+                width => return Err(Error::InvalidTypeWidth(u32::from(width))),
+            };
+            let mut all_ones =
+                self.append_expr(ectx, crate::Expression::Literal(all_ones_lit), span)?;
+            if let Some(size) = vec_size {
+                all_ones = self.append_expr(
+                    ectx,
+                    crate::Expression::Splat {
+                        size,
+                        value: all_ones,
+                    },
+                    span,
+                )?;
+            }
+            let mask = self.append_expr(
+                ectx,
+                crate::Expression::Binary {
+                    op: crate::BinaryOperator::ShiftRight,
+                    left: all_ones,
+                    right,
+                },
+                span,
+            )?;
+            self.append_expr(
+                ectx,
+                crate::Expression::Binary {
+                    op: crate::BinaryOperator::And,
+                    left,
+                    right: mask,
+                },
+                span,
+            )?
+        } else {
+            left
+        };
+
+        let shifted = self.append_expr(
+            ectx,
+            crate::Expression::Binary {
+                op: binary_op,
+                left,
+                right,
             },
+            span,
+        )?;
+        if result_scalar == op_scalar {
+            Ok(shifted)
+        } else {
+            self.append_expr(
+                ectx,
+                crate::Expression::As {
+                    expr: shifted,
+                    target: result_scalar,
+                },
+                span,
+            )
+        }
+    }
+
+    fn parse_expr_smod(
+        &mut self,
+        ectx: &mut ExprContext<'_, '_>,
+        result_type_id: spirv::Word,
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
+        let p1_id = self.next()?;
+        let p2_id = self.next()?;
+
+        let (left, p1_type_id) = self.lookup_operand(ectx, p1_id, span)?;
+        let (right, p2_type_id) = self.lookup_operand(ectx, p2_id, span)?;
+
+        let result_ty = self.lookup_type.lookup(result_type_id)?;
+        let (vec_size, result_scalar) = match ectx.types()[result_ty.handle].inner {
+            crate::TypeInner::Scalar(scalar)
+                if matches!(
+                    scalar.kind,
+                    crate::ScalarKind::Sint | crate::ScalarKind::Uint
+                ) =>
+            {
+                (None, scalar)
+            }
+            crate::TypeInner::Vector { size, scalar }
+                if matches!(
+                    scalar.kind,
+                    crate::ScalarKind::Sint | crate::ScalarKind::Uint
+                ) =>
+            {
+                (Some(size), scalar)
+            }
+            _ => return Err(Error::InvalidAsType(result_ty.handle)),
+        };
+
+        let signed_scalar = crate::Scalar {
+            kind: crate::ScalarKind::Sint,
+            width: result_scalar.width,
+        };
+        let p1_ty = self.lookup_type.lookup(p1_type_id)?;
+        let p1_scalar = ectx.types()[p1_ty.handle]
+            .inner
+            .scalar()
+            .ok_or(Error::InvalidAsType(p1_ty.handle))?;
+        let p2_ty = self.lookup_type.lookup(p2_type_id)?;
+        let p2_scalar = ectx.types()[p2_ty.handle]
+            .inner
+            .scalar()
+            .ok_or(Error::InvalidAsType(p2_ty.handle))?;
+
+        let left_signed = if p1_scalar == signed_scalar {
+            left
+        } else {
+            self.append_expr(
+                ectx,
+                crate::Expression::As {
+                    expr: left,
+                    target: signed_scalar,
+                },
+                span,
+            )?
+        };
+        let right_signed = if p2_scalar == signed_scalar {
+            right
+        } else {
+            self.append_expr(
+                ectx,
+                crate::Expression::As {
+                    expr: right,
+                    target: signed_scalar,
+                },
+                span,
+            )?
+        };
+
+        let signed_ty_inner = match vec_size {
+            None => crate::TypeInner::Scalar(signed_scalar),
+            Some(size) => crate::TypeInner::Vector {
+                size,
+                scalar: signed_scalar,
+            },
+        };
+        let signed_ty = ectx.types_mut().insert(
+            crate::Type {
+                name: None,
+                inner: signed_ty_inner,
+            },
+            span,
         );
-        Ok(())
+        let zero = self.append_expr(ectx, crate::Expression::ZeroValue(signed_ty), span)?;
+
+        // rem = x % y; adjust = select(0, y, (rem != 0) && ((rem < 0) != (y < 0))); rem + adjust
+        let rem = self.append_expr(
+            ectx,
+            crate::Expression::Binary {
+                op: crate::BinaryOperator::Modulo,
+                left: left_signed,
+                right: right_signed,
+            },
+            span,
+        )?;
+        let rem_nz = self.append_expr(
+            ectx,
+            crate::Expression::Binary {
+                op: crate::BinaryOperator::NotEqual,
+                left: rem,
+                right: zero,
+            },
+            span,
+        )?;
+        let rem_neg = self.append_expr(
+            ectx,
+            crate::Expression::Binary {
+                op: crate::BinaryOperator::Less,
+                left: rem,
+                right: zero,
+            },
+            span,
+        )?;
+        let right_neg = self.append_expr(
+            ectx,
+            crate::Expression::Binary {
+                op: crate::BinaryOperator::Less,
+                left: right_signed,
+                right: zero,
+            },
+            span,
+        )?;
+        let diff_sign = self.append_expr(
+            ectx,
+            crate::Expression::Binary {
+                op: crate::BinaryOperator::NotEqual,
+                left: rem_neg,
+                right: right_neg,
+            },
+            span,
+        )?;
+        let and_op = if vec_size.is_some() {
+            crate::BinaryOperator::And
+        } else {
+            crate::BinaryOperator::LogicalAnd
+        };
+        let needs_adjust = self.append_expr(
+            ectx,
+            crate::Expression::Binary {
+                op: and_op,
+                left: rem_nz,
+                right: diff_sign,
+            },
+            span,
+        )?;
+        let adjust = self.append_expr(
+            ectx,
+            crate::Expression::Select {
+                condition: needs_adjust,
+                accept: right_signed,
+                reject: zero,
+            },
+            span,
+        )?;
+        let result = self.append_expr(
+            ectx,
+            crate::Expression::Binary {
+                op: crate::BinaryOperator::Add,
+                left: rem,
+                right: adjust,
+            },
+            span,
+        )?;
+
+        if result_scalar == signed_scalar {
+            Ok(result)
+        } else {
+            self.append_expr(
+                ectx,
+                crate::Expression::As {
+                    expr: result,
+                    target: result_scalar,
+                },
+                span,
+            )
+        }
+    }
+
+    fn lower_select(
+        &mut self,
+        ectx: &mut ExprContext<'_, '_>,
+        cond_handle: Handle<crate::Expression>,
+        accept: Handle<crate::Expression>,
+        reject: Handle<crate::Expression>,
+        ty_handle: Handle<crate::Type>,
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
+        match ectx.types()[ty_handle].inner {
+            crate::TypeInner::Scalar(_) | crate::TypeInner::Vector { .. } => self.append_expr(
+                ectx,
+                crate::Expression::Select {
+                    condition: cond_handle,
+                    accept,
+                    reject,
+                },
+                span,
+            ),
+            crate::TypeInner::Matrix {
+                columns,
+                rows,
+                scalar,
+            } => {
+                let col_ty = ectx.types_mut().insert(
+                    crate::Type {
+                        name: None,
+                        inner: crate::TypeInner::Vector { size: rows, scalar },
+                    },
+                    span,
+                );
+                let mut components = Vec::with_capacity(columns as usize);
+                for index in 0..columns as u32 {
+                    let a_col = self.append_expr(
+                        ectx,
+                        crate::Expression::AccessIndex {
+                            base: accept,
+                            index,
+                        },
+                        span,
+                    )?;
+                    let r_col = self.append_expr(
+                        ectx,
+                        crate::Expression::AccessIndex {
+                            base: reject,
+                            index,
+                        },
+                        span,
+                    )?;
+                    components.push(self.lower_select(
+                        ectx,
+                        cond_handle,
+                        a_col,
+                        r_col,
+                        col_ty,
+                        span,
+                    )?);
+                }
+                self.append_expr(
+                    ectx,
+                    crate::Expression::Compose {
+                        ty: ty_handle,
+                        components,
+                    },
+                    span,
+                )
+            }
+            crate::TypeInner::Array {
+                base,
+                size: crate::ArraySize::Constant(size),
+                ..
+            } => {
+                let count = size.get();
+                let mut components = Vec::with_capacity(count as usize);
+                for index in 0..count {
+                    let a_elem = self.append_expr(
+                        ectx,
+                        crate::Expression::AccessIndex {
+                            base: accept,
+                            index,
+                        },
+                        span,
+                    )?;
+                    let r_elem = self.append_expr(
+                        ectx,
+                        crate::Expression::AccessIndex {
+                            base: reject,
+                            index,
+                        },
+                        span,
+                    )?;
+                    components.push(self.lower_select(
+                        ectx,
+                        cond_handle,
+                        a_elem,
+                        r_elem,
+                        base,
+                        span,
+                    )?);
+                }
+                self.append_expr(
+                    ectx,
+                    crate::Expression::Compose {
+                        ty: ty_handle,
+                        components,
+                    },
+                    span,
+                )
+            }
+            crate::TypeInner::Struct { ref members, .. } => {
+                let member_tys: Vec<_> = members.iter().map(|m| m.ty).collect();
+                let mut components = Vec::with_capacity(member_tys.len());
+                for (index, member_ty) in member_tys.into_iter().enumerate() {
+                    let index = index as u32;
+                    let a_elem = self.append_expr(
+                        ectx,
+                        crate::Expression::AccessIndex {
+                            base: accept,
+                            index,
+                        },
+                        span,
+                    )?;
+                    let r_elem = self.append_expr(
+                        ectx,
+                        crate::Expression::AccessIndex {
+                            base: reject,
+                            index,
+                        },
+                        span,
+                    )?;
+                    components.push(self.lower_select(
+                        ectx,
+                        cond_handle,
+                        a_elem,
+                        r_elem,
+                        member_ty,
+                        span,
+                    )?);
+                }
+                self.append_expr(
+                    ectx,
+                    crate::Expression::Compose {
+                        ty: ty_handle,
+                        components,
+                    },
+                    span,
+                )
+            }
+            _ => Err(Error::UnsupportedType(ty_handle)),
+        }
+    }
+
+    fn parse_expr_select(
+        &mut self,
+        ectx: &mut ExprContext<'_, '_>,
+        result_type_id: spirv::Word,
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
+        let condition = self.next()?;
+        let o1_id = self.next()?;
+        let o2_id = self.next()?;
+
+        let (cond_handle, cond_type_id) = self.lookup_operand(ectx, condition, span)?;
+        let (o1_handle, o1_type_id) = self.lookup_operand(ectx, o1_id, span)?;
+        let (o2_handle, o2_type_id) = self.lookup_operand(ectx, o2_id, span)?;
+
+        let result_ty_handle = self.lookup_type.lookup(result_type_id)?.handle;
+        let cond_ty_handle = self.lookup_type.lookup(cond_type_id)?.handle;
+        let o1_ty_handle = self.lookup_type.lookup(o1_type_id)?.handle;
+        let o2_ty_handle = self.lookup_type.lookup(o2_type_id)?.handle;
+
+        if ectx.types()[o1_ty_handle].inner != ectx.types()[result_ty_handle].inner {
+            return Err(Error::InvalidInnerType(o1_type_id));
+        }
+        if ectx.types()[o2_ty_handle].inner != ectx.types()[result_ty_handle].inner {
+            return Err(Error::InvalidInnerType(o2_type_id));
+        }
+
+        match (
+            &ectx.types()[cond_ty_handle].inner,
+            &ectx.types()[result_ty_handle].inner,
+        ) {
+            (&crate::TypeInner::Scalar(crate::Scalar::BOOL), _) => self.lower_select(
+                ectx,
+                cond_handle,
+                o1_handle,
+                o2_handle,
+                result_ty_handle,
+                span,
+            ),
+            (
+                &crate::TypeInner::Vector {
+                    size: cond_size,
+                    scalar: crate::Scalar::BOOL,
+                },
+                &crate::TypeInner::Vector { size: res_size, .. },
+            ) if cond_size == res_size => self.append_expr(
+                ectx,
+                crate::Expression::Select {
+                    condition: cond_handle,
+                    accept: o1_handle,
+                    reject: o2_handle,
+                },
+                span,
+            ),
+            _ => Err(Error::InvalidInnerType(cond_type_id)),
+        }
+    }
+
+    fn parse_expr_cast(
+        &mut self,
+        ectx: &mut ExprContext<'_, '_>,
+        op: spirv::Op,
+        result_type_id: spirv::Word,
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
+        let value_id = self.next()?;
+        let (value_handle, value_type_id) = self.lookup_operand(ectx, value_id, span)?;
+        let ty_lookup = self.lookup_type.lookup(result_type_id)?;
+        let ty_handle = ty_lookup.handle;
+        let scalar = match ectx.types()[ty_handle].inner {
+            crate::TypeInner::Scalar(scalar)
+            | crate::TypeInner::Vector { scalar, .. }
+            | crate::TypeInner::Matrix { scalar, .. } => scalar,
+            _ => return Err(Error::InvalidAsType(ty_handle)),
+        };
+
+        if op == spirv::Op::Bitcast {
+            return self.append_expr(
+                ectx,
+                crate::Expression::Bitcast {
+                    expr: value_handle,
+                    ty: ty_handle,
+                },
+                span,
+            );
+        }
+
+        if matches!(op, spirv::Op::SConvert | spirv::Op::UConvert) {
+            let op_kind = if op == spirv::Op::SConvert {
+                crate::ScalarKind::Sint
+            } else {
+                crate::ScalarKind::Uint
+            };
+            let src_ty_handle = self.lookup_type.lookup(value_type_id)?.handle;
+            let src_scalar = ectx.types()[src_ty_handle]
+                .inner
+                .scalar()
+                .ok_or(Error::InvalidAsType(src_ty_handle))?;
+            if src_scalar.kind != op_kind || scalar.kind != op_kind {
+                let mut current = value_handle;
+                if src_scalar.kind != op_kind {
+                    current = self.append_expr(
+                        ectx,
+                        crate::Expression::As {
+                            expr: current,
+                            target: crate::Scalar {
+                                kind: op_kind,
+                                width: src_scalar.width,
+                            },
+                        },
+                        span,
+                    )?;
+                }
+                if src_scalar.width != scalar.width {
+                    current = self.append_expr(
+                        ectx,
+                        crate::Expression::As {
+                            expr: current,
+                            target: crate::Scalar {
+                                kind: op_kind,
+                                width: scalar.width,
+                            },
+                        },
+                        span,
+                    )?;
+                }
+                if scalar.kind != op_kind {
+                    current = self.append_expr(
+                        ectx,
+                        crate::Expression::As {
+                            expr: current,
+                            target: scalar,
+                        },
+                        span,
+                    )?;
+                }
+                return Ok(current);
+            }
+        }
+
+        let expr = crate::Expression::As {
+            expr: value_handle,
+            target: scalar,
+        };
+        self.append_expr(ectx, expr, span)
+    }
+
+    fn parse_expr_composite_extract(
+        &mut self,
+        ectx: &mut ExprContext<'_, '_>,
+        result_type_id: spirv::Word,
+        index_count: u16,
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
+        let base_id = self.next()?;
+        log::trace!("\t\t\tlooking up expr {base_id:?}");
+        let (mut handle, mut type_id) = self.lookup_operand(ectx, base_id, span)?;
+        for _ in 0..index_count {
+            let index = self.next()?;
+            log::trace!("\t\t\tlooking up type {type_id:?}");
+            let type_lookup = self.lookup_type.lookup(type_id)?;
+            type_id = match ectx.types()[type_lookup.handle].inner {
+                crate::TypeInner::Struct { .. } => {
+                    self.lookup_member
+                        .get(&(type_lookup.handle, index))
+                        .ok_or(Error::InvalidAccessType(type_id))?
+                        .type_id
+                }
+                crate::TypeInner::Array { size, .. } => {
+                    if let crate::ArraySize::Constant(count) = size {
+                        if index >= count.get() {
+                            return Err(Error::InvalidAccessIndex(index));
+                        }
+                    }
+                    type_lookup
+                        .base_id
+                        .ok_or(Error::InvalidAccessType(type_id))?
+                }
+                crate::TypeInner::Vector { size, .. }
+                | crate::TypeInner::Matrix { columns: size, .. } => {
+                    if index >= size as u32 {
+                        return Err(Error::InvalidAccessIndex(index));
+                    }
+                    type_lookup
+                        .base_id
+                        .ok_or(Error::InvalidAccessType(type_id))?
+                }
+                ref other => {
+                    log::warn!("composite type {other:?}");
+                    return Err(Error::UnsupportedType(type_lookup.handle));
+                }
+            };
+            handle = self.append_expr(
+                ectx,
+                crate::Expression::AccessIndex {
+                    base: handle,
+                    index,
+                },
+                span,
+            )?;
+        }
+        let extracted_ty = self.lookup_type.lookup(type_id)?.handle;
+        let result_ty = self.lookup_type.lookup(result_type_id)?.handle;
+        if ectx.types()[extracted_ty].inner != ectx.types()[result_ty].inner {
+            return Err(Error::InvalidInnerType(result_type_id));
+        }
+        Ok(handle)
+    }
+
+    fn parse_expr_composite_insert(
+        &mut self,
+        ectx: &mut ExprContext<'_, '_>,
+        result_type_id: spirv::Word,
+        selection_count: u16,
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
+        let object_id = self.next()?;
+        let composite_id = self.next()?;
+        let mut selections = Vec::with_capacity(selection_count as usize);
+        for _ in 0..selection_count {
+            selections.push(self.next()?);
+        }
+
+        let (object_handle, object_type_id) = self.lookup_operand(ectx, object_id, span)?;
+        let (root_handle, root_type_id) = self.lookup_operand(ectx, composite_id, span)?;
+        let root_ty = self.lookup_type.lookup(root_type_id)?.handle;
+        let result_ty = self.lookup_type.lookup(result_type_id)?.handle;
+        if ectx.types()[root_ty].inner != ectx.types()[result_ty].inner {
+            return Err(Error::InvalidInnerType(root_type_id));
+        }
+        self.insert_composite(
+            ectx,
+            root_handle,
+            result_type_id,
+            object_handle,
+            object_type_id,
+            &selections,
+            span,
+        )
+    }
+
+    fn parse_expr_vector_shuffle(
+        &mut self,
+        ectx: &mut ExprContext<'_, '_>,
+        inst: Instruction,
+        result_type_id: spirv::Word,
+        component_count: u16,
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
+        let v1_id = self.next()?;
+        let v2_id = self.next()?;
+
+        let result_ty_handle = self.lookup_type.lookup(result_type_id)?.handle;
+        let (result_size, result_scalar) = match ectx.types()[result_ty_handle].inner {
+            crate::TypeInner::Vector { size, scalar } => (size, scalar),
+            _ => return Err(Error::InvalidInnerType(result_type_id)),
+        };
+        if component_count != result_size as u16 {
+            return Err(Error::InvalidOperandCount(inst.op, inst.wc));
+        }
+
+        let (v1_handle, v1_type_id) = self.lookup_operand(ectx, v1_id, span)?;
+        let v1_lty = self.lookup_type.lookup(v1_type_id)?;
+        let (n1, v1_scalar) = match ectx.types()[v1_lty.handle].inner {
+            crate::TypeInner::Vector { size, scalar } => (size as u32, scalar),
+            _ => return Err(Error::InvalidInnerType(v1_type_id)),
+        };
+        if v1_scalar != result_scalar {
+            return Err(Error::InvalidInnerType(v1_type_id));
+        }
+        let (v2_handle, v2_type_id) = self.lookup_operand(ectx, v2_id, span)?;
+        let v2_lty = self.lookup_type.lookup(v2_type_id)?;
+        let (n2, v2_scalar) = match ectx.types()[v2_lty.handle].inner {
+            crate::TypeInner::Vector { size, scalar } => (size as u32, scalar),
+            _ => return Err(Error::InvalidInnerType(v2_type_id)),
+        };
+        if v2_scalar != result_scalar {
+            return Err(Error::InvalidInnerType(v2_type_id));
+        }
+
+        let mut indices = Vec::with_capacity(component_count as usize);
+        let mut max_component = 0;
+        for _ in 0..component_count {
+            let mut index = self.next()?;
+            if index == u32::MAX {
+                // treat Undefined as X
+                index = 0;
+            }
+            max_component = max_component.max(index);
+            indices.push(index);
+        }
+
+        // Check for swizzle first.
+        let expr = if max_component < n1 {
+            use crate::SwizzleComponent as Sc;
+            let mut pattern = [Sc::X; 4];
+            for (pat, index) in pattern.iter_mut().zip(indices) {
+                *pat = match index {
+                    0 => Sc::X,
+                    1 => Sc::Y,
+                    2 => Sc::Z,
+                    _ => Sc::W,
+                };
+            }
+            crate::Expression::Swizzle {
+                size: result_size,
+                vector: v1_handle,
+                pattern,
+            }
+        } else {
+            // Fall back to access + compose
+            let mut components = Vec::with_capacity(indices.len());
+            for index in indices {
+                let expr = if index < n1 {
+                    crate::Expression::AccessIndex {
+                        base: v1_handle,
+                        index,
+                    }
+                } else if index < n1 + n2 {
+                    crate::Expression::AccessIndex {
+                        base: v2_handle,
+                        index: index - n1,
+                    }
+                } else {
+                    return Err(Error::InvalidAccessIndex(index));
+                };
+                components.push(self.append_expr(ectx, expr, span)?);
+            }
+            crate::Expression::Compose {
+                ty: result_ty_handle,
+                components,
+            }
+        };
+
+        self.append_expr(ectx, expr, span)
+    }
+
+    fn parse_shared_expr_op(
+        &mut self,
+        ectx: &mut ExprContext<'_, '_>,
+        op: spirv::Op,
+        inst: Instruction,
+        operand_count: u16,
+        result_type_id: spirv::Word,
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
+        use spirv::Op;
+
+        let expect = |expected: u16| {
+            if operand_count == expected {
+                Ok(())
+            } else {
+                Err(Error::InvalidOperandCount(inst.op, inst.wc))
+            }
+        };
+        let expect_at_least = |min: u16| {
+            operand_count
+                .checked_sub(min)
+                .ok_or(Error::InvalidOperandCount(inst.op, inst.wc))
+        };
+
+        match op {
+            Op::SNegate => {
+                expect(1)?;
+                self.parse_expr_snegate(ectx, result_type_id, span)
+            }
+            Op::FNegate => {
+                expect(1)?;
+                self.parse_expr_unary_op_sign_adjusted(
+                    ectx,
+                    result_type_id,
+                    crate::UnaryOperator::Negate,
+                    span,
+                )
+            }
+            Op::Not => {
+                expect(1)?;
+                self.parse_expr_unary_op_sign_adjusted(
+                    ectx,
+                    result_type_id,
+                    crate::UnaryOperator::BitwiseNot,
+                    span,
+                )
+            }
+            Op::LogicalNot => {
+                expect(1)?;
+                self.parse_expr_unary_op(ectx, crate::UnaryOperator::LogicalNot, span)
+            }
+            Op::IAdd | Op::ISub | Op::IMul | Op::BitwiseOr | Op::BitwiseXor | Op::BitwiseAnd => {
+                expect(2)?;
+                let operator = map_binary_operator(op)?;
+                self.parse_expr_binary_op_sign_adjusted(
+                    ectx,
+                    result_type_id,
+                    operator,
+                    SignAnchor::Result,
+                    span,
+                )
+            }
+            Op::SDiv | Op::SRem => {
+                expect(2)?;
+                let operator = map_binary_operator(op)?;
+                self.parse_expr_binary_op_with_kind(
+                    ectx,
+                    result_type_id,
+                    operator,
+                    crate::ScalarKind::Sint,
+                    span,
+                )
+            }
+            Op::UDiv | Op::UMod => {
+                expect(2)?;
+                let operator = map_binary_operator(op)?;
+                self.parse_expr_binary_op_with_kind(
+                    ectx,
+                    result_type_id,
+                    operator,
+                    crate::ScalarKind::Uint,
+                    span,
+                )
+            }
+            Op::LogicalAnd => {
+                expect(2)?;
+                self.parse_expr_logical_op(
+                    ectx,
+                    result_type_id,
+                    crate::BinaryOperator::LogicalAnd,
+                    crate::BinaryOperator::And,
+                    span,
+                )
+            }
+            Op::LogicalOr => {
+                expect(2)?;
+                self.parse_expr_logical_op(
+                    ectx,
+                    result_type_id,
+                    crate::BinaryOperator::LogicalOr,
+                    crate::BinaryOperator::InclusiveOr,
+                    span,
+                )
+            }
+            Op::IEqual | Op::INotEqual => {
+                expect(2)?;
+                let operator = map_binary_operator(op)?;
+                self.parse_expr_binary_op_sign_adjusted(
+                    ectx,
+                    result_type_id,
+                    operator,
+                    SignAnchor::Operand,
+                    span,
+                )
+            }
+            Op::FAdd
+            | Op::FSub
+            | Op::FMul
+            | Op::FDiv
+            | Op::FRem
+            | Op::FOrdEqual
+            | Op::FUnordEqual
+            | Op::FOrdNotEqual
+            | Op::FUnordNotEqual
+            | Op::FOrdLessThan
+            | Op::FUnordLessThan
+            | Op::FOrdGreaterThan
+            | Op::FUnordGreaterThan
+            | Op::FOrdLessThanEqual
+            | Op::FUnordLessThanEqual
+            | Op::FOrdGreaterThanEqual
+            | Op::FUnordGreaterThanEqual
+            | Op::LogicalEqual
+            | Op::LogicalNotEqual => {
+                expect(2)?;
+                let operator = map_binary_operator(op)?;
+                self.parse_expr_binary_op(ectx, operator, span)
+            }
+            Op::VectorTimesScalar
+            | Op::VectorTimesMatrix
+            | Op::MatrixTimesScalar
+            | Op::MatrixTimesVector
+            | Op::MatrixTimesMatrix => {
+                expect(2)?;
+                self.parse_expr_binary_op(ectx, crate::BinaryOperator::Multiply, span)
+            }
+            Op::SGreaterThan | Op::SGreaterThanEqual | Op::SLessThan | Op::SLessThanEqual => {
+                expect(2)?;
+                self.parse_expr_int_comparison(
+                    ectx,
+                    map_binary_operator(op)?,
+                    crate::ScalarKind::Sint,
+                    span,
+                )
+            }
+            Op::UGreaterThan | Op::UGreaterThanEqual | Op::ULessThan | Op::ULessThanEqual => {
+                expect(2)?;
+                self.parse_expr_int_comparison(
+                    ectx,
+                    map_binary_operator(op)?,
+                    crate::ScalarKind::Uint,
+                    span,
+                )
+            }
+            Op::ShiftRightLogical | Op::ShiftRightArithmetic | Op::ShiftLeftLogical => {
+                expect(2)?;
+                self.parse_expr_shift_op(ectx, op, result_type_id, span)
+            }
+            Op::SMod => {
+                expect(2)?;
+                self.parse_expr_smod(ectx, result_type_id, span)
+            }
+            Op::Select => {
+                expect(3)?;
+                self.parse_expr_select(ectx, result_type_id, span)
+            }
+            Op::Bitcast
+            | Op::ConvertSToF
+            | Op::ConvertUToF
+            | Op::ConvertFToU
+            | Op::ConvertFToS
+            | Op::FConvert
+            | Op::UConvert
+            | Op::SConvert => {
+                expect(1)?;
+                self.parse_expr_cast(ectx, op, result_type_id, span)
+            }
+            Op::CompositeExtract => {
+                let extra_indices = expect_at_least(2)?;
+                self.parse_expr_composite_extract(ectx, result_type_id, extra_indices + 1, span)
+            }
+            Op::CompositeInsert => {
+                let extra_selections = expect_at_least(3)?;
+                self.parse_expr_composite_insert(ectx, result_type_id, extra_selections + 1, span)
+            }
+            Op::VectorShuffle => {
+                let component_count = expect_at_least(2)?;
+                self.parse_expr_vector_shuffle(ectx, inst, result_type_id, component_count, span)
+            }
+            _ => Err(Error::UnsupportedInstruction(self.state, op)),
+        }
     }
 
     fn parse_expr_derivative(
@@ -1311,8 +2582,8 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         let result_id = self.next()?;
         let arg_id = self.next()?;
 
-        let arg_lexp = self.lookup_expression.lookup(arg_id)?;
-        let arg_handle = self.get_expr_handle(arg_id, arg_lexp, ctx, emitter, block, body_idx);
+        let arg_lexp = self.lookup_expression_in_ctx(arg_id, ctx, Some(emitter), Some(block))?;
+        let arg_handle = self.get_expr_handle(arg_id, &arg_lexp, ctx, emitter, block, body_idx);
 
         let expr = crate::Expression::Derivative {
             axis,
@@ -1332,38 +2603,43 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
 
     #[allow(clippy::too_many_arguments)]
     fn insert_composite(
-        &self,
+        &mut self,
+        ectx: &mut ExprContext<'_, '_>,
         root_expr: Handle<crate::Expression>,
         root_type_id: spirv::Word,
         object_expr: Handle<crate::Expression>,
+        object_type_id: spirv::Word,
         selections: &[spirv::Word],
-        type_arena: &UniqueArena<crate::Type>,
-        expressions: &mut Arena<crate::Expression>,
         span: crate::Span,
     ) -> Result<Handle<crate::Expression>, Error> {
         let selection = match selections.first() {
             Some(&index) => index,
-            None => return Ok(object_expr),
+            None => {
+                let root_ty = self.lookup_type.lookup(root_type_id)?.handle;
+                let object_ty = self.lookup_type.lookup(object_type_id)?.handle;
+                if ectx.types()[root_ty].inner != ectx.types()[object_ty].inner {
+                    return Err(Error::InvalidInnerType(object_type_id));
+                }
+                return Ok(object_expr);
+            }
         };
-        let root_span = expressions.get_span(root_expr);
+        let root_span = ectx.expr_span(root_expr);
         let root_lookup = self.lookup_type.lookup(root_type_id)?;
+        let root_handle = root_lookup.handle;
 
-        let (count, child_type_id) = match type_arena[root_lookup.handle].inner {
+        let (count, child_type_id) = match ectx.types()[root_handle].inner {
             crate::TypeInner::Struct { ref members, .. } => {
                 let child_member = self
                     .lookup_member
-                    .get(&(root_lookup.handle, selection))
+                    .get(&(root_handle, selection))
                     .ok_or(Error::InvalidAccessType(root_type_id))?;
                 (members.len(), child_member.type_id)
             }
             crate::TypeInner::Array { size, .. } => {
                 let size = match size {
                     crate::ArraySize::Constant(size) => size.get(),
-                    crate::ArraySize::Pending(_) => {
-                        unreachable!();
-                    }
-                    // A runtime sized array is not a composite type
-                    crate::ArraySize::Dynamic => {
+                    // An override-sized or runtime-sized array is not constructible
+                    crate::ArraySize::Pending(_) | crate::ArraySize::Dynamic => {
                         return Err(Error::InvalidAccessType(root_type_id))
                     }
                 };
@@ -1384,34 +2660,40 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             _ => return Err(Error::InvalidAccessType(root_type_id)),
         };
 
+        if selection as usize >= count {
+            return Err(Error::InvalidAccessIndex(selection));
+        }
+
         let mut components = Vec::with_capacity(count);
         for index in 0..count as u32 {
-            let expr = expressions.append(
+            let expr = self.append_expr(
+                ectx,
                 crate::Expression::AccessIndex {
                     base: root_expr,
                     index,
                 },
                 if index == selection { span } else { root_span },
-            );
+            )?;
             components.push(expr);
         }
         components[selection as usize] = self.insert_composite(
+            ectx,
             components[selection as usize],
             child_type_id,
             object_expr,
+            object_type_id,
             &selections[1..],
-            type_arena,
-            expressions,
             span,
         )?;
 
-        Ok(expressions.append(
+        self.append_expr(
+            ectx,
             crate::Expression::Compose {
-                ty: root_lookup.handle,
+                ty: root_handle,
                 components,
             },
             span,
-        ))
+        )
     }
 
     /// Return the Naga [`Expression`] for `pointer_id`, and its referent [`Type`].
@@ -1479,7 +2761,9 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             self.get_exp_and_base_ty_handles(pointer_id, ctx, emitter, block, body_idx)?;
 
         log::trace!("\t\t\tlooking up value expr {value_id:?}");
-        let v_lexp_handle = self.lookup_expression.lookup(value_id)?.handle;
+        let v_lexp_handle = self
+            .lookup_expression_in_ctx(value_id, ctx, Some(emitter), Some(block))?
+            .handle;
 
         block.extend(emitter.finish(ctx.expressions));
         // Create an expression for our result
@@ -1545,6 +2829,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             let (expr, span) = match con.inner {
                 Constant::Constant(c) => (crate::Expression::Constant(c), constants.get_span(c)),
                 Constant::Override(o) => (crate::Expression::Override(o), overrides.get_span(o)),
+                Constant::OverrideExpression(_) => continue,
             };
             let handle = expressions.append(expr, span);
             self.lookup_expression.insert(
@@ -1765,6 +3050,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                 Op::ConstantComposite | Op::SpecConstantComposite => {
                     self.parse_composite_constant(inst, &mut module)
                 }
+                Op::SpecConstantOp => self.parse_spec_constant_op(inst, &mut module),
                 Op::ConstantNull | Op::Undef => self.parse_null_constant(inst, &mut module),
                 Op::ConstantTrue | Op::SpecConstantTrue => {
                     self.parse_bool_constant(inst, true, &mut module)
@@ -2385,9 +3671,44 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         let length_id = self.next()?;
         let length_const = self.lookup_constant.lookup(length_id)?;
 
-        let size = resolve_constant(module.to_ctx(), &length_const.inner)
-            .and_then(NonZeroU32::new)
-            .ok_or(Error::InvalidArraySize(length_id))?;
+        let size = match length_const.inner {
+            Constant::Constant(_) => {
+                let count = resolve_array_length(module.to_ctx(), &length_const.inner)
+                    .ok_or(Error::InvalidArraySize(length_id))?;
+                crate::ArraySize::Constant(count)
+            }
+            Constant::Override(o) => match module.types[module.overrides[o].ty].inner {
+                crate::TypeInner::Scalar(
+                    crate::Scalar::I16
+                    | crate::Scalar::U16
+                    | crate::Scalar::I32
+                    | crate::Scalar::U32,
+                ) => crate::ArraySize::Pending(o),
+                _ => return Err(Error::InvalidArraySize(length_id)),
+            },
+            Constant::OverrideExpression(init) => {
+                let ty = self.lookup_type.lookup(length_const.type_id)?.handle;
+                match module.types[ty].inner {
+                    crate::TypeInner::Scalar(
+                        crate::Scalar::I16
+                        | crate::Scalar::U16
+                        | crate::Scalar::I32
+                        | crate::Scalar::U32,
+                    ) => {}
+                    _ => return Err(Error::InvalidArraySize(length_id)),
+                }
+                let o = module.overrides.append(
+                    crate::Override {
+                        name: None,
+                        id: None,
+                        ty,
+                        init: Some(init),
+                    },
+                    self.span_from_with_op(start),
+                );
+                crate::ArraySize::Pending(o)
+            }
+        };
 
         let decor = self.future_decor.remove(&id).unwrap_or_default();
         let base = self.lookup_type.lookup(type_id)?.handle;
@@ -2428,14 +3749,11 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         let inner = if let crate::TypeInner::Image { .. } | crate::TypeInner::Sampler { .. } =
             module.types[base].inner
         {
-            crate::TypeInner::BindingArray {
-                base,
-                size: crate::ArraySize::Constant(size),
-            }
+            crate::TypeInner::BindingArray { base, size }
         } else {
             crate::TypeInner::Array {
                 base,
-                size: crate::ArraySize::Constant(size),
+                size,
                 stride: match decor.array_stride {
                     Some(stride) => stride.get(),
                     None => self.layouter[base].to_stride(),
@@ -2845,14 +4163,27 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         let ty = type_lookup.handle;
 
         let mut components = Vec::with_capacity(inst.wc as usize - 3);
+        let mut has_override = false;
         for _ in 0..components.capacity() {
             let start = self.data_offset;
             let component_id = self.next()?;
             let span = self.span_from_with_op(start);
             let constant = self.lookup_constant.lookup(component_id)?;
-            let expr = module
-                .global_expressions
-                .append(constant.inner.to_expr(), span);
+            let expr = match constant.inner {
+                Constant::Constant(c) => module
+                    .global_expressions
+                    .append(crate::Expression::Constant(c), span),
+                Constant::Override(o) => {
+                    has_override = true;
+                    module
+                        .global_expressions
+                        .append(crate::Expression::Override(o), span)
+                }
+                Constant::OverrideExpression(h) => {
+                    has_override = true;
+                    h
+                }
+            };
             components.push(expr);
         }
 
@@ -2862,7 +4193,112 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             .global_expressions
             .append(crate::Expression::Compose { ty, components }, span);
 
-        self.insert_parsed_constant(module, id, type_id, ty, init, span)
+        if has_override {
+            self.future_decor.remove(&id);
+            self.lookup_constant.insert(
+                id,
+                LookupConstant {
+                    inner: Constant::OverrideExpression(init),
+                    type_id,
+                },
+            );
+            Ok(())
+        } else {
+            self.insert_parsed_constant(module, id, type_id, ty, init, span)
+        }
+    }
+
+    fn parse_spec_constant_op(
+        &mut self,
+        inst: Instruction,
+        module: &mut crate::Module,
+    ) -> Result<(), Error> {
+        let start = self.data_offset;
+        self.switch(ModuleState::Type, inst.op)?;
+        let operand_count = inst.expect_at_least(4)?;
+        let result_type_id = self.next()?;
+        let result_id = self.next()?;
+        let sub_op_word = self.next()?;
+        let sub_op =
+            spirv::Op::from_u32(sub_op_word).ok_or(Error::UnknownSpecConstantOp(sub_op_word))?;
+        let span = crate::Span::from((start - 4)..(start - 4 + 4 * (inst.wc as usize)));
+
+        let ty = self.lookup_type.lookup(result_type_id)?.handle;
+
+        let is_supported = matches!(
+            sub_op,
+            spirv::Op::SConvert
+                | spirv::Op::UConvert
+                | spirv::Op::FConvert
+                | spirv::Op::SNegate
+                | spirv::Op::Not
+                | spirv::Op::IAdd
+                | spirv::Op::ISub
+                | spirv::Op::IMul
+                | spirv::Op::UDiv
+                | spirv::Op::SDiv
+                | spirv::Op::UMod
+                | spirv::Op::SRem
+                | spirv::Op::SMod
+                | spirv::Op::ShiftRightLogical
+                | spirv::Op::ShiftRightArithmetic
+                | spirv::Op::ShiftLeftLogical
+                | spirv::Op::BitwiseOr
+                | spirv::Op::BitwiseXor
+                | spirv::Op::BitwiseAnd
+                | spirv::Op::VectorShuffle
+                | spirv::Op::CompositeExtract
+                | spirv::Op::CompositeInsert
+                | spirv::Op::LogicalOr
+                | spirv::Op::LogicalAnd
+                | spirv::Op::LogicalNot
+                | spirv::Op::LogicalEqual
+                | spirv::Op::LogicalNotEqual
+                | spirv::Op::Select
+                | spirv::Op::IEqual
+                | spirv::Op::INotEqual
+                | spirv::Op::ULessThan
+                | spirv::Op::SLessThan
+                | spirv::Op::UGreaterThan
+                | spirv::Op::SGreaterThan
+                | spirv::Op::ULessThanEqual
+                | spirv::Op::SLessThanEqual
+                | spirv::Op::UGreaterThanEqual
+                | spirv::Op::SGreaterThanEqual
+        );
+        if !is_supported {
+            return Err(Error::UnsupportedInstruction(self.state, sub_op));
+        }
+
+        let mut tracker = mem::take(&mut self.global_expression_kind_tracker);
+        tracker.update(&module.global_expressions);
+
+        let result = {
+            let mut ectx = ExprContext::Global {
+                module,
+                tracker: &mut tracker,
+            };
+            self.parse_shared_expr_op(&mut ectx, sub_op, inst, operand_count, result_type_id, span)
+        };
+
+        let is_const = result.as_ref().is_ok_and(|&h| tracker.is_const(h));
+        self.global_expression_kind_tracker = tracker;
+        let init = result?;
+
+        if is_const {
+            let init = unwrap_constant_expr(module.to_ctx(), init);
+            self.insert_parsed_constant(module, result_id, result_type_id, ty, init, span)
+        } else {
+            self.future_decor.remove(&result_id);
+            self.lookup_constant.insert(
+                result_id,
+                LookupConstant {
+                    inner: Constant::OverrideExpression(init),
+                    type_id: result_type_id,
+                },
+            );
+            Ok(())
+        }
     }
 
     fn parse_null_constant(
@@ -2961,9 +4397,15 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             let init_id = self.next()?;
             let span = self.span_from_with_op(start);
             let lconst = self.lookup_constant.lookup(init_id)?;
-            let expr = module
-                .global_expressions
-                .append(lconst.inner.to_expr(), span);
+            let expr = match lconst.inner {
+                Constant::Constant(c) => module
+                    .global_expressions
+                    .append(crate::Expression::Constant(c), span),
+                Constant::Override(o) => module
+                    .global_expressions
+                    .append(crate::Expression::Override(o), span),
+                Constant::OverrideExpression(h) => h,
+            };
             Some(expr)
         } else {
             None
@@ -3217,16 +4659,243 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
     }
 }
 
+fn unwrap_constant_expr(
+    gctx: crate::proc::GlobalCtx,
+    mut handle: Handle<crate::Expression>,
+) -> Handle<crate::Expression> {
+    while let crate::Expression::Constant(constant) = gctx.global_expressions[handle] {
+        handle = gctx.constants[constant].init;
+    }
+    handle
+}
+
 fn resolve_constant(gctx: crate::proc::GlobalCtx, constant: &Constant) -> Option<u32> {
     let constant = match *constant {
         Constant::Constant(constant) => constant,
-        Constant::Override(_) => return None,
+        Constant::Override(_) | Constant::OverrideExpression(_) => return None,
     };
-    match gctx.global_expressions[gctx.constants[constant].init] {
+    let init = unwrap_constant_expr(gctx, gctx.constants[constant].init);
+    match gctx.global_expressions[init] {
         crate::Expression::Literal(crate::Literal::U32(id)) => Some(id),
         crate::Expression::Literal(crate::Literal::I32(id)) => Some(id as u32),
         _ => None,
     }
+}
+
+fn resolve_array_length(gctx: crate::proc::GlobalCtx, constant: &Constant) -> Option<NonZeroU32> {
+    let constant = match *constant {
+        Constant::Constant(constant) => constant,
+        Constant::Override(_) | Constant::OverrideExpression(_) => return None,
+    };
+    let init = unwrap_constant_expr(gctx, gctx.constants[constant].init);
+    let count = match gctx.global_expressions[init] {
+        crate::Expression::Literal(crate::Literal::U16(v)) => u32::from(v),
+        crate::Expression::Literal(crate::Literal::I16(v)) => u32::try_from(v).ok()?,
+        crate::Expression::Literal(crate::Literal::U32(v)) => v,
+        crate::Expression::Literal(crate::Literal::I32(v)) => u32::try_from(v).ok()?,
+        crate::Expression::Literal(crate::Literal::U64(v)) => u32::try_from(v).ok()?,
+        crate::Expression::Literal(crate::Literal::I64(v)) => u32::try_from(v).ok()?,
+        _ => return None,
+    };
+    NonZeroU32::new(count)
+}
+
+fn collect_unmapped_global_expr_deps(
+    global_expressions: &Arena<crate::Expression>,
+    root: Handle<crate::Expression>,
+    is_mapped: impl Fn(Handle<crate::Expression>) -> bool,
+) -> Vec<Handle<crate::Expression>> {
+    let mut visited = FastHashSet::default();
+    let mut nodes = Vec::new();
+    let mut stack = vec![root];
+    while let Some(h) = stack.pop() {
+        if is_mapped(h) || !visited.insert(h) {
+            continue;
+        }
+        nodes.push(h);
+        use crate::Expression as E;
+        match global_expressions[h] {
+            E::Literal(_) | E::ZeroValue(_) | E::Constant(_) | E::Override(_) => {}
+            E::Compose { ref components, .. } => stack.extend(components.iter().copied()),
+            E::Splat { value, .. } => stack.push(value),
+            E::AccessIndex { base, .. } => stack.push(base),
+            E::Access { base, index } => {
+                stack.push(base);
+                stack.push(index);
+            }
+            E::Swizzle { vector, .. } => stack.push(vector),
+            E::Unary { expr, .. } => stack.push(expr),
+            E::Binary { left, right, .. } => {
+                stack.push(left);
+                stack.push(right);
+            }
+            E::Math {
+                arg,
+                arg1,
+                arg2,
+                arg3,
+                ..
+            } => {
+                stack.push(arg);
+                if let Some(a) = arg1 {
+                    stack.push(a);
+                }
+                if let Some(a) = arg2 {
+                    stack.push(a);
+                }
+                if let Some(a) = arg3 {
+                    stack.push(a);
+                }
+            }
+            E::As { expr, .. } | E::Bitcast { expr, .. } => stack.push(expr),
+            E::Select {
+                condition,
+                accept,
+                reject,
+            } => {
+                stack.push(condition);
+                stack.push(accept);
+                stack.push(reject);
+            }
+            E::Relational { argument, .. } => stack.push(argument),
+            E::ArrayLength(expr) => stack.push(expr),
+            _ => unreachable!("unexpected expression in global_expressions"),
+        }
+    }
+    nodes.sort_unstable();
+    nodes
+}
+
+fn clone_global_expr_node(
+    expr: &crate::Expression,
+    remap: impl Fn(Handle<crate::Expression>) -> Handle<crate::Expression>,
+) -> crate::Expression {
+    use crate::Expression as E;
+    match *expr {
+        E::Compose { ty, ref components } => E::Compose {
+            ty,
+            components: components.iter().map(|&c| remap(c)).collect(),
+        },
+        E::Splat { size, value } => E::Splat {
+            size,
+            value: remap(value),
+        },
+        E::AccessIndex { base, index } => E::AccessIndex {
+            base: remap(base),
+            index,
+        },
+        E::Access { base, index } => E::Access {
+            base: remap(base),
+            index: remap(index),
+        },
+        E::Swizzle {
+            size,
+            vector,
+            pattern,
+        } => E::Swizzle {
+            size,
+            vector: remap(vector),
+            pattern,
+        },
+        E::Unary { op, expr } => E::Unary {
+            op,
+            expr: remap(expr),
+        },
+        E::Binary { op, left, right } => E::Binary {
+            op,
+            left: remap(left),
+            right: remap(right),
+        },
+        E::Math {
+            fun,
+            arg,
+            arg1,
+            arg2,
+            arg3,
+        } => E::Math {
+            fun,
+            arg: remap(arg),
+            arg1: arg1.map(&remap),
+            arg2: arg2.map(&remap),
+            arg3: arg3.map(&remap),
+        },
+        E::As { expr, target } => E::As {
+            expr: remap(expr),
+            target,
+        },
+        E::Bitcast { expr, ty } => E::Bitcast {
+            expr: remap(expr),
+            ty,
+        },
+        E::Select {
+            condition,
+            accept,
+            reject,
+        } => E::Select {
+            condition: remap(condition),
+            accept: remap(accept),
+            reject: remap(reject),
+        },
+        E::Relational { fun, argument } => E::Relational {
+            fun,
+            argument: remap(argument),
+        },
+        E::ArrayLength(expr) => E::ArrayLength(remap(expr)),
+        _ => unreachable!("unexpected expression in global_expressions"),
+    }
+}
+
+fn clone_global_exprs_with_cache(
+    global_expressions: &Arena<crate::Expression>,
+    nodes: &[Handle<crate::Expression>],
+    map: &mut [Option<Handle<crate::Expression>>],
+    dest: &mut Arena<crate::Expression>,
+) -> Option<crate::Range<crate::Expression>> {
+    for &global_h in nodes {
+        let expr = &global_expressions[global_h];
+        if expr.needs_pre_emit() {
+            let local_h = dest.append(expr.clone(), global_expressions.get_span(global_h));
+            map[global_h.index()] = Some(local_h);
+        }
+    }
+
+    let emit_start = dest.len();
+    for &global_h in nodes {
+        let expr = &global_expressions[global_h];
+        if !expr.needs_pre_emit() {
+            let cloned = clone_global_expr_node(expr, |h| map[h.index()].unwrap());
+            let local_h = dest.append(cloned, global_expressions.get_span(global_h));
+            map[global_h.index()] = Some(local_h);
+        }
+    }
+
+    (dest.len() > emit_start).then(|| dest.range_from(emit_start))
+}
+
+fn clone_global_expr_dag(
+    global_expressions: &Arena<crate::Expression>,
+    root: Handle<crate::Expression>,
+    dest: &mut Arena<crate::Expression>,
+) -> Handle<crate::Expression> {
+    let nodes = collect_unmapped_global_expr_deps(global_expressions, root, |_| false);
+    let mut map: FastHashMap<Handle<crate::Expression>, Handle<crate::Expression>> =
+        FastHashMap::with_capacity_and_hasher(nodes.len(), Default::default());
+    for &global_h in &nodes {
+        let expr = &global_expressions[global_h];
+        if expr.needs_pre_emit() {
+            let local_h = dest.append(expr.clone(), global_expressions.get_span(global_h));
+            map.insert(global_h, local_h);
+        }
+    }
+    for &global_h in &nodes {
+        let expr = &global_expressions[global_h];
+        if !expr.needs_pre_emit() {
+            let cloned = clone_global_expr_node(expr, |h| map[&h]);
+            let local_h = dest.append(cloned, global_expressions.get_span(global_h));
+            map.insert(global_h, local_h);
+        }
+    }
+    map[&root]
 }
 
 pub fn parse_u8_slice(data: &[u8], options: &Options) -> Result<crate::Module, Error> {
@@ -3257,7 +4926,7 @@ fn is_parent(mut child: usize, parent: usize, block_ctx: &BlockContext) -> bool 
 
 #[cfg(test)]
 mod test {
-    use alloc::vec;
+    use alloc::{vec, vec::Vec};
 
     #[test]
     fn parse() {
@@ -3271,5 +4940,58 @@ mod test {
             0x01, 0x00, 0x00, 0x00,
         ];
         let _ = super::parse_u8_slice(&bin, &Default::default()).unwrap();
+    }
+
+    #[test]
+    fn parse_raw_spec_constant_op() {
+        let inst = |op: spirv::Op, wc: u32| (wc << 16) | (op as u32);
+        let words: &[u32] = &[
+            spirv::MAGIC_NUMBER,
+            0x0001_0000,
+            0,
+            7,
+            0,
+            inst(spirv::Op::Capability, 2),
+            spirv::Capability::Shader as u32,
+            inst(spirv::Op::MemoryModel, 3),
+            spirv::AddressingModel::Logical as u32,
+            spirv::MemoryModel::GLSL450 as u32,
+            // %1 = OpTypeInt 32 0
+            inst(spirv::Op::TypeInt, 4),
+            1,
+            32,
+            0,
+            // %2 = OpConstant %1 1
+            inst(spirv::Op::Constant, 4),
+            1,
+            2,
+            1,
+            // %3 = OpConstant %1 8
+            inst(spirv::Op::Constant, 4),
+            1,
+            3,
+            8,
+            // %4 = OpSpecConstantOp %1 ShiftLeftLogical %2 %3
+            inst(spirv::Op::SpecConstantOp, 6),
+            1,
+            4,
+            spirv::Op::ShiftLeftLogical as u32,
+            2,
+            3,
+            // %5 = OpSpecConstantOp %1 ISub %4 %2
+            inst(spirv::Op::SpecConstantOp, 6),
+            1,
+            5,
+            spirv::Op::ISub as u32,
+            4,
+            2,
+        ];
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let module = super::parse_u8_slice(&bytes, &Default::default()).unwrap();
+        let last_const = module.constants.iter().last().unwrap().1;
+        assert_eq!(
+            module.global_expressions[last_const.init],
+            crate::Expression::Literal(crate::Literal::U32(255))
+        );
     }
 }
