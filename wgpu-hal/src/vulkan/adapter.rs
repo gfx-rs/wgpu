@@ -2563,6 +2563,10 @@ impl super::Instance {
                 super::Workarounds::POLYFILL_MESH_TASK_WORKGROUP_ZERO_INIT,
                 phd_capabilities.is_driver(vk::DriverId::AMD_PROPRIETARY),
             );
+            workarounds.set(
+                super::Workarounds::BOUNDS_CHECK_BUFFER_ACCESSES,
+                phd_capabilities.is_driver(vk::DriverId::QUALCOMM_PROPRIETARY),
+            );
             // Matched by driver ID rather than vendor ID: Mesa's PanVK also reports Arm's
             // vendor ID and is not affected.
             workarounds.set(
@@ -3214,7 +3218,11 @@ impl super::Adapter {
                 capabilities: Some(capabilities.iter().cloned().collect()),
                 bounds_check_policies: naga::proc::BoundsCheckPolicies {
                     index: naga::proc::BoundsCheckPolicy::Restrict,
-                    buffer: if self.private_caps.robust_buffer_access2 {
+                    buffer: if self.private_caps.robust_buffer_access2
+                        && !self
+                            .workarounds
+                            .contains(super::Workarounds::BOUNDS_CHECK_BUFFER_ACCESSES)
+                    {
                         naga::proc::BoundsCheckPolicy::Unchecked
                     } else {
                         naga::proc::BoundsCheckPolicy::Restrict
