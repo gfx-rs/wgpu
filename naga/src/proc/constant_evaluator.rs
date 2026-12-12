@@ -100,6 +100,15 @@ macro_rules! gen_component_wise_extractor {
             }
 
             let new_expr: Result<Expression, ConstantEvaluatorError> = match sanitize!(exprs.next().unwrap())? {
+                // Constant evaluation of `f64` math functions is not
+                // implemented. Say so, rather than reporting an invalid
+                // argument, so that front ends with `f64`, like GLSL, can
+                // emit the call as a run-time expression instead.
+                &Expression::Literal(Literal::F64(_)) => {
+                    return Err(ConstantEvaluatorError::NotImplemented(
+                        "math function with `f64` arguments".into(),
+                    ))
+                }
                 $(
                     &Expression::Literal(Literal::$literal(x)) => {
                         let mut arr = ArrayVec::<_, N>::new();
