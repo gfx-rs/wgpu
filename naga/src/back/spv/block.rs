@@ -2440,6 +2440,7 @@ impl BlockContext<'_> {
         enum Cast {
             Identity(Word),
             Unary(spirv::Op, Word),
+            WidenThenBitcast(spirv::Op, Word),
             Binary(spirv::Op, Word, Word),
             Ternary(spirv::Op, Word, Word, Word),
         }
@@ -2570,10 +2571,28 @@ impl BlockContext<'_> {
                 Cast::Unary(spirv::Op::UConvert, expr_id)
             }
             (Sk::Uint, Sk::Sint, dst_width) if src_scalar.width != dst_width => {
-                Cast::Unary(spirv::Op::SConvert, expr_id)
+                let scalar = crate::Scalar {
+                    kind: Sk::Uint,
+                    width: dst_width,
+                };
+                let ty = match src_size {
+                    None => NumericType::Scalar(scalar),
+                    Some(size) => NumericType::Vector { size, scalar },
+                };
+                let type_id = self.get_numeric_type_id(ty);
+                Cast::WidenThenBitcast(spirv::Op::UConvert, type_id)
             }
             (Sk::Sint, Sk::Uint, dst_width) if src_scalar.width != dst_width => {
-                Cast::Unary(spirv::Op::UConvert, expr_id)
+                let scalar = crate::Scalar {
+                    kind: Sk::Sint,
+                    width: dst_width,
+                };
+                let ty = match src_size {
+                    None => NumericType::Scalar(scalar),
+                    Some(size) => NumericType::Vector { size, scalar },
+                };
+                let type_id = self.get_numeric_type_id(ty);
+                Cast::WidenThenBitcast(spirv::Op::SConvert, type_id)
             }
             // Converting between signed and unsigned integers of the same
             // width preserves the bits.
@@ -2586,6 +2605,26 @@ impl BlockContext<'_> {
                 block
                     .body
                     .push(Instruction::unary(op, result_type_id, id, op1));
+                id
+            }
+            Cast::WidenThenBitcast(op, intermediate_type_id) => {
+                // Conversion opcodes interpret the source's signedness. Widen to
+                // the source kind at the destination width, then change only
+                // the type's signedness with a bitcast.
+                let widened_id = self.gen_id();
+                block.body.push(Instruction::unary(
+                    op,
+                    intermediate_type_id,
+                    widened_id,
+                    expr_id,
+                ));
+                let id = self.gen_id();
+                block.body.push(Instruction::unary(
+                    spirv::Op::Bitcast,
+                    result_type_id,
+                    id,
+                    widened_id,
+                ));
                 id
             }
             Cast::Binary(op, op1, op2) => {
