@@ -484,6 +484,10 @@ impl PerStageBindingTypeCounter {
         self.vertex += other.vertex;
         self.fragment += other.fragment;
         self.compute += other.compute;
+        self.ray_generation += other.ray_generation;
+        self.miss += other.miss;
+        self.any_hit += other.any_hit;
+        self.closest_hit += other.closest_hit;
     }
 
     pub(crate) fn validate(
