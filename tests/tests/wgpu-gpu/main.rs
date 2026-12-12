@@ -50,6 +50,7 @@ mod immediates;
 mod instance;
 mod life_cycle;
 mod mesh_shader;
+mod multi_draw_indirect_dawn;
 mod multiview;
 mod naga_capabilities;
 mod occlusion_query;
@@ -132,6 +133,7 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     instance::all_tests(&mut tests);
     life_cycle::all_tests(&mut tests);
     mesh_shader::all_tests(&mut tests);
+    multi_draw_indirect_dawn::all_tests(&mut tests);
     multiview::all_tests(&mut tests);
     occlusion_query::all_tests(&mut tests);
     oob_indexing::all_tests(&mut tests);
