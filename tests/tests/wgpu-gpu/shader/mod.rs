@@ -22,6 +22,7 @@ pub mod forwarded_matrix_parameters;
 pub mod module_label;
 pub mod numeric_builtins;
 pub mod struct_layout;
+pub mod uniform_matrix_columns;
 pub mod workgroup_size_overrides;
 pub mod zero_init_workgroup_mem;
 
@@ -33,6 +34,7 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     module_label::all_tests(tests);
     numeric_builtins::all_tests(tests);
     struct_layout::all_tests(tests);
+    uniform_matrix_columns::all_tests(tests);
     workgroup_size_overrides::all_tests(tests);
     zero_init_workgroup_mem::all_tests(tests);
 }

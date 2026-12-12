@@ -266,23 +266,23 @@ OpBranchConditional %140 %142 %143
 %142 = OpLabel
 %172 = OpFunctionCall  %17  %145 %50
 %174 = OpCompositeExtract  %8  %172 0
-%175 = OpAccessChain  %173  %38 %37
+%175 = OpAccessChain  %173  %24 %37 %37
 OpStore %175 %174
 %177 = OpCompositeExtract  %4  %172 1
-%178 = OpAccessChain  %176  %38 %46
+%178 = OpAccessChain  %176  %24 %37 %46
 OpStore %178 %177
 %179 = OpCompositeExtract  %8  %172 3
-%180 = OpAccessChain  %173  %38 %47
+%180 = OpAccessChain  %173  %24 %37 %47
 OpStore %180 %179
 %181 = OpCompositeExtract  %8  %172 6
-%182 = OpAccessChain  %173  %38 %48
+%182 = OpAccessChain  %173  %24 %37 %48
 OpStore %182 %181
 %184 = OpCompositeExtract  %3  %172 7
-%185 = OpAccessChain  %183  %38 %49
+%185 = OpAccessChain  %183  %24 %37 %49
 OpStore %185 %184
 %186 = OpCompositeExtract  %15  %172 8
 %187 = OpSelect  %8  %186 %46 %37
-%189 = OpAccessChain  %173  %38 %188
+%189 = OpAccessChain  %173  %24 %37 %188
 OpStore %189 %187
 OpBranch %141
 %143 = OpLabel
