@@ -2,6 +2,12 @@
 
 ## [Unreleased](changelog.d/)
 
+### Added/New Features
+
+#### WebGL
+
+- Support `Features::CLIP_DISTANCES` on WebGL2 when the browser exposes `WEBGL_clip_cull_distance`. By @JMS55 in [#11064](https://github.com/gfx-rs/wgpu/pull/11064).
+
 ## v31.0.1 (2026-12-04)
 
 ### Bug Fixes
