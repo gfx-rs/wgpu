@@ -2119,8 +2119,7 @@ impl crate::Device for super::Device {
             return Ok(true);
         }
 
-        let gl = &self.shared.context.lock();
-        fence.wait(gl, wait_value, timeout)
+        fence.wait(&self.shared.context, wait_value, timeout)
     }
 
     unsafe fn start_graphics_debugger_capture(&self) -> bool {

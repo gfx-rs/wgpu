@@ -1,10 +1,16 @@
 use alloc::{sync::Arc, vec::Vec};
 use core::sync::atomic::Ordering;
+use std::time::Instant;
 use wgpu_sync::RwLock;
 
 use glow::HasContext;
 
 use crate::AtomicFenceValue;
+
+/// Longest time `wait` holds the context lock in one `glClientWaitSync` call. Shorter slices
+/// let other threads take the context sooner but cost more lock cycles and wakeups. Some
+/// drivers sleep about 1.6 ms for any shorter timeout, so going below 1 ms gains little.
+const WAIT_SLICE_NS: u32 = 1_000_000;
 
 #[derive(Debug)]
 struct GLFence {
@@ -122,9 +128,10 @@ impl Fence {
         });
     }
 
+    /// Takes the context lock itself, so the caller must not hold it.
     pub fn wait(
         &self,
-        gl: &glow::Context,
+        context: &super::AdapterContext,
         wait_value: crate::FenceValue,
         timeout: Option<core::time::Duration>,
     ) -> Result<bool, crate::DeviceError> {
@@ -167,12 +174,24 @@ impl Fence {
                 .unwrap_or(u32::MAX)
         };
 
-        let status = unsafe {
-            gl.client_wait_sync(
-                *sync,
-                glow::SYNC_FLUSH_COMMANDS_BIT,
-                timeout_ns.min(i32::MAX as u32) as i32,
-            )
+        let timeout_ns = timeout_ns.min(i32::MAX as u32);
+        // Instant::now would panic on wasm32-unknown-unknown, but the timeout is 0 so this skips.
+        let start = (timeout_ns > WAIT_SLICE_NS).then(Instant::now);
+        let status = loop {
+            let remaining_ns = start.map_or(timeout_ns, |start| {
+                timeout_ns.saturating_sub(start.elapsed().as_nanos().min(u32::MAX as u128) as u32)
+            });
+            let slice_ns = remaining_ns.min(WAIT_SLICE_NS);
+            let status = unsafe {
+                context.lock().client_wait_sync(
+                    *sync,
+                    glow::SYNC_FLUSH_COMMANDS_BIT,
+                    slice_ns as i32,
+                )
+            };
+            if status != glow::TIMEOUT_EXPIRED || slice_ns == remaining_ns {
+                break status;
+            }
         };
 
         drop(sync);
