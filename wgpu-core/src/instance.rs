@@ -15,7 +15,7 @@ use crate::{
     id::markers,
     limits::{self, check_limits, FailedLimit},
     lock::{rank, Mutex, MutexGuard},
-    present::{ConfigureSurfaceError, Presentation},
+    present::{ConfigureSurfaceError, FailedConfigure, Presentation},
     resource::ResourceType,
     resource_log,
     timestamp_normalization::TimestampNormalizerInitError,
@@ -882,8 +882,9 @@ impl Surface {
     /// Takes the current configuration, destroys its acquired texture and waits
     /// for all work on its device to finish.
     ///
-    /// Returns the device the surface was configured for. The raw surface is
-    /// still configured, so the caller must unconfigure it next.
+    /// Returns the device the raw surface is configured for, or `None` if the
+    /// backend failed to configure it. The caller must unconfigure the raw surface
+    /// from the returned device next.
     fn take_presentation<'a>(
         &self,
         presentation: &mut MutexGuard<'a, Option<Presentation>>,
@@ -923,7 +924,10 @@ impl Surface {
                 }
             }
             result.extend(user_callbacks);
-            device = Some(present.device);
+            // The raw surface is configured only if the hal configure call succeeded.
+            if present.failed.is_none() {
+                device = Some(present.device);
+            }
         }
         (device, result)
     }
@@ -1064,31 +1068,52 @@ impl Surface {
                 }
                 unsafe { surface_raw.configure(device.raw(), &hal_config) }
             };
-            match result {
-                Ok(()) => {
-                    *presentation = Some(Presentation {
-                        device: Arc::clone(device),
-                        config: config.clone(),
-                        acquired_texture: None,
-                    });
-                    Ok(())
-                }
-                Err(error) => Err(match error {
-                    hal::SurfaceError::Outdated
-                    | hal::SurfaceError::Lost
-                    | hal::SurfaceError::Occluded
-                    | hal::SurfaceError::Timeout => E::InvalidSurface,
-                    hal::SurfaceError::Device(error) => E::Device(device.handle_hal_error(error)),
-                    hal::SurfaceError::Other(message) => {
-                        log::error!("surface configuration failed: {message}");
-                        E::InvalidSurface
-                    }
-                }),
-            }
+            Self::finish_configure(&mut presentation, device, config, result)
         };
         user_callbacks.fire();
 
         result
+    }
+
+    /// Stores the configuration after the hal configure call.
+    ///
+    /// If the backend fails with `Outdated`, `Lost`, `Timeout` or `Occluded`, acquiring returns
+    /// `Outdated` or `Lost` until the next configure.
+    fn finish_configure(
+        presentation: &mut Option<Presentation>,
+        device: &Arc<Device>,
+        config: &wgt::SurfaceConfiguration<Vec<wgt::TextureFormat>>,
+        hal_result: Result<(), hal::SurfaceError>,
+    ) -> Result<(), ConfigureSurfaceError> {
+        let failed = match hal_result {
+            Ok(()) => None,
+            Err(hal::SurfaceError::Device(error)) => {
+                return Err(ConfigureSurfaceError::Device(
+                    device.handle_hal_error(error),
+                ));
+            }
+            Err(hal::SurfaceError::Other(message)) => {
+                log::error!("surface configuration failed: {message}");
+                return Err(ConfigureSurfaceError::InvalidSurface);
+            }
+            Err(error) => {
+                // There is no swapchain to wait for, so timeouts and occlusion also mean the
+                // surface needs to be configured again.
+                let failed = match error {
+                    hal::SurfaceError::Lost => FailedConfigure::Lost,
+                    _ => FailedConfigure::Outdated,
+                };
+                log::warn!("surface configuration failed: {error}");
+                Some(failed)
+            }
+        };
+        *presentation = Some(Presentation {
+            device: Arc::clone(device),
+            config: config.clone(),
+            acquired_texture: None,
+            failed,
+        });
+        Ok(())
     }
 }
 
@@ -1600,6 +1625,104 @@ fn normalize_max_resource_per_shader_stage_limits(limits: &mut wgt::Limits) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "noop")]
+    #[test]
+    fn failed_hal_configures_are_recoverable() {
+        use crate::present::SurfaceError;
+        use raw_window_handle::{
+            RawDisplayHandle, RawWindowHandle, WebDisplayHandle, WebWindowHandle,
+        };
+        use wgt::SurfaceStatus;
+
+        let instance = Instance::new(
+            "test",
+            wgt::InstanceDescriptor {
+                backends: Backends::NOOP,
+                // Keep indirect validation off because without the `wgsl` cargo feature
+                // `request_device` panics, we only need `noop` in this test anyways
+                flags: InstanceFlags::empty(),
+                backend_options: wgt::BackendOptions {
+                    noop: wgt::NoopBackendOptions::enabled(),
+                    ..Default::default()
+                },
+                ..wgt::InstanceDescriptor::new_without_display_handle()
+            },
+            None,
+        );
+        let adapter = instance
+            .request_adapter(&wgt::RequestAdapterOptions::default(), Backends::NOOP)
+            .unwrap();
+        let (device, _queue) = adapter
+            .request_device(&wgt::DeviceDescriptor::default())
+            .unwrap();
+        // The noop backend ignores window handles.
+        let surface = unsafe {
+            instance.create_surface(
+                Some(RawDisplayHandle::Web(WebDisplayHandle::new())),
+                RawWindowHandle::Web(WebWindowHandle::new(1)),
+            )
+        }
+        .unwrap();
+        let config = wgt::SurfaceConfiguration {
+            usage: wgt::TextureUsages::RENDER_ATTACHMENT,
+            format: wgt::TextureFormat::Bgra8Unorm,
+            width: 64,
+            height: 64,
+            present_mode: wgt::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgt::CompositeAlphaMode::Opaque,
+            view_formats: Vec::new(),
+            color_space: wgt::SurfaceColorSpace::default(),
+        };
+        let finish = |hal_result| {
+            let mut presentation = surface.presentation.lock();
+            let user_callbacks = surface.unconfigure_inner(&mut presentation);
+            let result = Surface::finish_configure(&mut presentation, &device, &config, hal_result);
+            drop(presentation);
+            user_callbacks.fire();
+            result
+        };
+
+        // Acquiring must not reach the backend, which would time out.
+        finish(Err(hal::SurfaceError::Outdated)).unwrap();
+        let output = surface.get_current_texture_inner().unwrap();
+        assert!(output.texture.is_none());
+        assert!(matches!(output.status, SurfaceStatus::Outdated));
+        assert!(matches!(
+            surface.present_inner(&[]),
+            Err(SurfaceError::NothingToPresent)
+        ));
+
+        finish(Err(hal::SurfaceError::Lost)).unwrap();
+        let output = surface.get_current_texture_inner().unwrap();
+        assert!(output.texture.is_none());
+        assert!(matches!(output.status, SurfaceStatus::Lost));
+
+        // Configuring again reaches the backend, which times out on every acquire.
+        finish(Ok(())).unwrap();
+        let output = surface.get_current_texture_inner().unwrap();
+        assert!(matches!(output.status, SurfaceStatus::Timeout));
+
+        assert!(matches!(
+            finish(Err(hal::SurfaceError::Other("test"))),
+            Err(ConfigureSurfaceError::InvalidSurface)
+        ));
+        assert!(matches!(
+            surface.get_current_texture_inner(),
+            Err(SurfaceError::NotConfigured)
+        ));
+
+        finish(Err(hal::SurfaceError::Outdated)).unwrap();
+        assert!(matches!(
+            finish(Err(hal::SurfaceError::Device(hal::DeviceError::Lost))),
+            Err(ConfigureSurfaceError::Device(DeviceError::Lost))
+        ));
+        assert!(matches!(
+            surface.get_current_texture_inner(),
+            Err(SurfaceError::NotConfigured)
+        ));
+    }
 
     #[test]
     fn non_power_of_two_uniform_alignment_always_rejected() {
