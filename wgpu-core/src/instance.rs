@@ -1545,8 +1545,20 @@ fn filter_features_and_limits(
     limits: &mut wgt::Limits,
 ) {
     if flags.contains(InstanceFlags::STRICT_WEBGPU_COMPLIANCE) {
-        *features &= wgt::Features::all_webgpu_mask() | limits::EXEMPT_FEATURES;
+        let mut allowed = wgt::Features::all_webgpu_mask() | limits::EXEMPT_FEATURES;
+        if flags.contains(InstanceFlags::ALLOW_EXPERIMENTAL_RAY_QUERY) {
+            allowed |= wgt::Features::EXPERIMENTAL_RAY_QUERY;
+        }
+        *features &= allowed;
+        let ray_query_limits = features
+            .contains(wgt::Features::EXPERIMENTAL_RAY_QUERY)
+            .then(|| limits.clone());
         limits.zero_native_only();
+        if let Some(ray_query_limits) = ray_query_limits {
+            *limits = limits
+                .clone()
+                .using_acceleration_structure_values(ray_query_limits);
+        }
     }
 }
 

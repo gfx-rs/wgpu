@@ -1836,11 +1836,7 @@ impl BindGroup {
         self.state().map(|_| ())
     }
 
-    pub(crate) fn invalid(
-        device: Arc<Device>,
-        label: String,
-        layout: Arc<BindGroupLayout>,
-    ) -> Arc<Self> {
+    pub fn invalid(device: Arc<Device>, label: String, layout: Arc<BindGroupLayout>) -> Arc<Self> {
         Arc::new(Self {
             state: ResourceState::Invalid,
             layout,

@@ -1786,6 +1786,15 @@ impl WebGpuError for TimestampWritesError {
 }
 
 impl CommandEncoder {
+    /// Record a validation error in place of an encoder command.
+    pub fn record_error(&self, error: CommandEncoderError, operation: &'static str) {
+        let result = self.data.lock().push_with(|| Err(error));
+        if let Err(error) = result {
+            self.device
+                .handle_error(error, Some(self.label()), operation);
+        }
+    }
+
     fn push_debug_group_inner(self: &Arc<Self>, label: &str) -> Result<(), EncoderStateError> {
         profiling::scope!("CommandEncoder::push_debug_group");
         api_log!("CommandEncoder::push_debug_group {label}");

@@ -27,6 +27,9 @@ targets = [
     "wasm32-unknown-unknown",
 ]
 
+[features]
+experimental-ray-queries = []
+
 [dependencies]
 bitflags = { workspace = true, features = ["serde"] }
 hashbrown = { workspace = true, features = ["serde"] }

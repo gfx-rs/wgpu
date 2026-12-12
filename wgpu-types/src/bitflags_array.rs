@@ -426,9 +426,10 @@ macro_rules! bitflags_array {
                 $(
                     $(
                         $(#[doc $($args)*])*
-                        pub const $Flag: Self = Self {
-                            $lower_inner_name: $inner_name::from_bits_truncate($value),
-                            ..Self::empty()
+                        pub const $Flag: Self = {
+                            let mut flags = Self::empty();
+                            flags.$lower_inner_name = $inner_name::from_bits_truncate($value);
+                            flags
                         };
                     )*
                 )*
@@ -437,10 +438,9 @@ macro_rules! bitflags_array {
             $(
                 impl From<$inner_name> for $name {
                     fn from($lower_inner_name: $inner_name) -> Self {
-                        Self {
-                            $lower_inner_name,
-                            ..Self::empty()
-                        }
+                        let mut flags = Self::empty();
+                        flags.$lower_inner_name = $lower_inner_name;
+                        flags
                     }
                 }
             )*

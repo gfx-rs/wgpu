@@ -27,6 +27,10 @@ targets = [
 [lints]
 workspace = true
 
+[features]
+# Allow trusted browser policy to enable ray-query remoting.
+experimental-ray-queries = ["wgpu-core-remote-types/experimental-ray-queries"]
+
 [dependencies]
 raw-window-handle.workspace = true
 serde = { workspace = true, optional = true }

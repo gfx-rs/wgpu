@@ -73,10 +73,7 @@ impl Global {
         let desc = resource::BufferDescriptor {
             label: desc.label.as_ref().map(|s| Cow::Borrowed(s.deref())),
             size: desc.size,
-            usage: wgt::BufferUsages::from_internal_flags(
-                desc.usage,
-                wgt::BufferUsagesWGPU::empty(),
-            ),
+            usage: wgt::BufferUsages::from(desc.usage),
             mapped_at_creation: desc.mapped_at_creation,
         };
 
@@ -127,10 +124,7 @@ impl Global {
         let desc = resource::BufferDescriptor {
             label: desc.label.as_ref().map(|s| Cow::Borrowed(s.deref())),
             size: desc.size,
-            usage: wgt::BufferUsages::from_internal_flags(
-                desc.usage,
-                wgt::BufferUsagesWGPU::empty(),
-            ),
+            usage: wgt::BufferUsages::from(desc.usage),
             mapped_at_creation: desc.mapped_at_creation,
         };
         buffers.assign(id_in, resource::Buffer::invalid(device, &desc));
@@ -317,10 +311,7 @@ impl Global {
         let desc = resource::BufferDescriptor {
             label: desc.label.as_ref().map(|s| Cow::Borrowed(s.deref())),
             size: desc.size,
-            usage: wgt::BufferUsages::from_internal_flags(
-                desc.usage,
-                wgt::BufferUsagesWGPU::empty(),
-            ),
+            usage: wgt::BufferUsages::from(desc.usage),
             mapped_at_creation: desc.mapped_at_creation,
         };
 
@@ -490,6 +481,26 @@ impl Global {
 
         let device = devices.get(device_id);
 
+        #[cfg(feature = "experimental-ray-queries")]
+        if desc
+            .entries
+            .iter()
+            .any(|entry| entry.acceleration_structure)
+        {
+            if let Err(error) = self.require_experimental_ray_queries(&device) {
+                device.handle_error(
+                    error,
+                    desc.label.as_deref(),
+                    "Device::create_bind_group_layout",
+                );
+                bind_group_layouts.assign(
+                    id_in,
+                    binding_model::BindGroupLayout::invalid(&device, desc.label.to_string()),
+                );
+                return;
+            }
+        }
+
         /// Wrapper for [`BindGroupLayoutEntry`] to implement conversions to [`binding_model::BindGroupLayoutEntry`].
         #[repr(transparent)]
         #[derive(Clone, Copy, Debug)]
@@ -515,6 +526,8 @@ impl Global {
                     texture,
                     storage_texture,
                     external_texture,
+                    #[cfg(feature = "experimental-ray-queries")]
+                    acceleration_structure,
                 }) = entry;
                 binding_model::BindGroupLayoutEntry {
                     binding,
@@ -549,6 +562,13 @@ impl Global {
                     } else {
                         None
                     },
+                    #[cfg(feature = "experimental-ray-queries")]
+                    acceleration_structure: acceleration_structure.then_some(
+                        binding_model::AccelerationStructureBindingLayout {
+                            vertex_return: false,
+                        },
+                    ),
+                    #[cfg(not(feature = "experimental-ray-queries"))]
                     acceleration_structure: None,
                     count: None,
                 }
@@ -634,6 +654,8 @@ impl Global {
             samplers,
             texture_views,
             external_textures,
+            #[cfg(feature = "experimental-ray-queries")]
+            tlases,
             ..
         } = &mut *hub;
 
@@ -641,12 +663,29 @@ impl Global {
 
         let layout = bind_group_layouts.get(desc.layout);
 
+        #[cfg(feature = "experimental-ray-queries")]
+        if desc
+            .entries
+            .iter()
+            .any(|entry| matches!(entry.resource, BindingResource::AccelerationStructure(_)))
+        {
+            if let Err(error) = self.require_experimental_ray_queries(&device) {
+                device.handle_error(error, desc.label.as_deref(), "Device::create_bind_group");
+                bind_groups.assign(
+                    id_in,
+                    binding_model::BindGroup::invalid(device, desc.label.to_string(), layout),
+                );
+                return;
+            }
+        }
+
         fn resolve_entry<'a>(
             e: &'a BindGroupEntry,
             buffers: &mut Registry<Arc<resource::Buffer>>,
             samplers: &mut Registry<Arc<resource::Sampler>>,
             texture_views: &mut Registry<Arc<resource::TextureView>>,
             external_textures: &mut Registry<Arc<resource::ExternalTexture>>,
+            #[cfg(feature = "experimental-ray-queries")] tlases: &mut Registry<Arc<resource::Tlas>>,
         ) -> binding_model::BindGroupEntry<'a> {
             let resolve_buffer = |bb: &BufferBinding| {
                 let buffer = buffers.get(bb.buffer);
@@ -669,6 +708,10 @@ impl Global {
                 BindingResource::TextureView(ref view) => {
                     binding_model::BindingResource::TextureView(resolve_view(view))
                 }
+                #[cfg(feature = "experimental-ray-queries")]
+                BindingResource::AccelerationStructure(id) => {
+                    binding_model::BindingResource::AccelerationStructure(tlases.get(id))
+                }
                 BindingResource::ExternalTexture(ref et) => {
                     binding_model::BindingResource::ExternalTexture(resolve_external_texture(et))
                 }
@@ -682,7 +725,17 @@ impl Global {
         let entries = desc
             .entries
             .iter()
-            .map(|e| resolve_entry(e, buffers, samplers, texture_views, external_textures))
+            .map(|e| {
+                resolve_entry(
+                    e,
+                    buffers,
+                    samplers,
+                    texture_views,
+                    external_textures,
+                    #[cfg(feature = "experimental-ray-queries")]
+                    tlases,
+                )
+            })
             .collect::<Vec<_>>();
         let entries = Cow::Owned(entries);
 
