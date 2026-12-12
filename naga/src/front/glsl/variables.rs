@@ -440,9 +440,7 @@ impl Frontend {
                 let input = storage == StorageQualifier::Input;
                 // TODO: glslang seems to use a counter for variables without
                 // explicit location (even if that causes collisions)
-                let location = qualifiers
-                    .uint_layout_qualifier("location", &mut self.errors)
-                    .unwrap_or(0);
+                let location = qualifiers.uint_layout_qualifier("location", &mut self.errors);
 
                 let interpolation = qualifiers.interpolation.take().map(|(i, _)| i);
                 let sampling = qualifiers.sampling.take().map(|(s, _)| s);
@@ -467,8 +465,24 @@ impl Frontend {
                         _ => None,
                     });
 
+                if blend_src.is_some() {
+                    let message = if input || self.meta.stage != ShaderStage::Fragment {
+                        Some("index is only valid on fragment outputs")
+                    } else if location.is_none() {
+                        Some("index requires an explicit location")
+                    } else {
+                        None
+                    };
+                    if let Some(message) = message {
+                        return Err(Error {
+                            kind: ErrorKind::SemanticError(message.into()),
+                            meta,
+                        });
+                    }
+                }
+
                 let binding = Binding::Location {
-                    location,
+                    location: location.unwrap_or(0),
                     interpolation,
                     sampling,
                     blend_src,
