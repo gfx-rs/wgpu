@@ -1780,15 +1780,12 @@ impl Queue {
                         break 'error Err(e.into());
                     }
 
-                    // execute resource transitions
-                    if let Err(e) = baked.encoder.open_pass(hal_label(
-                        Some("(wgpu internal) Transit"),
-                        self.device.instance_flags,
-                    )) {
+                    // Initialize resources and transition only when there is work for a transit buffer.
+                    if let Err(e) =
+                        baked.initialize_buffer_memory(&mut trackers, &submission.snatch_guard)
+                    {
                         break 'error Err(e.into());
                     }
-
-                    baked.initialize_buffer_memory(&mut trackers, &submission.snatch_guard);
 
                     let depth_slice_discards = match baked.initialize_texture_memory(
                         &mut trackers,
@@ -1796,6 +1793,7 @@ impl Queue {
                         &submission.snatch_guard,
                     ) {
                         Ok(discards) => discards,
+                        Err(ClearError::Device(e)) => break 'error Err(e.into()),
                         Err(e) => {
                             break 'error Err(QueueSubmitError::CommandEncoder(
                                 CommandEncoderError::Clear(e),
@@ -1805,15 +1803,19 @@ impl Queue {
 
                     //Note: stateless trackers are not merged:
                     // device already knows these resources exist.
-                    CommandEncoder::insert_barriers_from_device_tracker(
-                        baked.encoder.raw.as_mut(),
+                    if let Err(e) = CommandEncoder::insert_barriers_from_device_tracker(
+                        &mut baked.encoder,
                         &mut trackers,
                         &baked.trackers,
                         &submission.snatch_guard,
-                    );
-
-                    if let Err(e) = baked.encoder.close_and_push_front() {
+                    ) {
                         break 'error Err(e.into());
+                    }
+
+                    if baked.encoder.is_open {
+                        if let Err(e) = baked.encoder.close_and_push_front() {
+                            break 'error Err(e.into());
+                        }
                     }
 
                     if !depth_slice_discards.is_empty() || !used_surface_textures.is_empty() {

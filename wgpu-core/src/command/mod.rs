@@ -807,6 +807,13 @@ impl InnerCommandEncoder {
 
         Ok(self.raw.as_mut())
     }
+
+    pub(crate) fn open_transit(&mut self) -> Result<&mut dyn hal::DynCommandEncoder, DeviceError> {
+        if self.is_open {
+            return Ok(self.raw.as_mut());
+        }
+        self.open_pass(Some("(wgpu internal) Transit"))
+    }
 }
 
 impl Drop for InnerCommandEncoder {
@@ -1070,11 +1077,11 @@ impl CommandEncoder {
     }
 
     pub(crate) fn insert_barriers_from_device_tracker(
-        raw: &mut dyn hal::DynCommandEncoder,
+        encoder: &mut InnerCommandEncoder,
         base: &mut DeviceTracker,
         head: &Tracker,
         snatch_guard: &SnatchGuard,
-    ) {
+    ) -> Result<(), DeviceError> {
         profiling::scope!("insert_barriers_from_device_tracker");
 
         let buffer_barriers = base
@@ -1087,10 +1094,14 @@ impl CommandEncoder {
             .set_from_tracker_and_drain_transitions(&head.textures, snatch_guard)
             .collect::<Vec<_>>();
 
-        unsafe {
-            raw.transition_buffers(&buffer_barriers);
-            raw.transition_textures(&texture_barriers);
+        if !buffer_barriers.is_empty() || !texture_barriers.is_empty() {
+            let raw = encoder.open_transit()?;
+            unsafe {
+                raw.transition_buffers(&buffer_barriers);
+                raw.transition_textures(&texture_barriers);
+            }
         }
+        Ok(())
     }
 
     fn encode_commands(
