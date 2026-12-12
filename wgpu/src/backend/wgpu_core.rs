@@ -920,6 +920,9 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
                     ImplementedLanguageExtension::TextureAndSamplerLet => {
                         crate::WgslLanguageFeatures::TextureAndSamplerLet
                     }
+                    ImplementedLanguageExtension::SwizzleAssignment => {
+                        crate::WgslLanguageFeatures::SwizzleAssignment
+                    }
                 }
             },
         )
