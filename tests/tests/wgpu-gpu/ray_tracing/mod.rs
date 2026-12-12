@@ -116,6 +116,16 @@ impl AsBuildContext {
     }
 
     pub fn blas_build_entry(&self) -> BlasBuildEntry<'_> {
+        self.blas_build_entry_with_transform(None)
+    }
+
+    /// Like [`Self::blas_build_entry`], placing the triangle by the 3x4 row-major
+    /// matrix at the start of `transform`, if given. The BLAS must have been
+    /// created with [`AccelerationStructureFlags::USE_TRANSFORM`].
+    pub fn blas_build_entry_with_transform<'a>(
+        &'a self,
+        transform: Option<&'a Buffer>,
+    ) -> BlasBuildEntry<'a> {
         BlasBuildEntry {
             blas: &self.blas,
             geometry: BlasGeometries::TriangleGeometries(vec![BlasTriangleGeometry {
@@ -125,8 +135,8 @@ impl AsBuildContext {
                 vertex_stride: mem::size_of::<[f32; 3]>() as BufferAddress,
                 index_buffer: None,
                 first_index: None,
-                transform_buffer: None,
-                transform_buffer_offset: None,
+                transform_buffer: transform,
+                transform_buffer_offset: transform.map(|_| 0),
             }]),
         }
     }
