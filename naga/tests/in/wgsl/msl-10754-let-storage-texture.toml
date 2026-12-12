@@ -1,0 +1,9 @@
+capabilities = """
+  STORAGE_TEXTURE_BINDING_ARRAY
+  | STORAGE_TEXTURE_BINDING_ARRAY_NON_UNIFORM_INDEXING
+"""
+targets = "METAL"
+
+[msl]
+fake_missing_bindings = true
+lang_version = [3, 0]

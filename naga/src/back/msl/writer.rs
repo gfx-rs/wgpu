@@ -216,6 +216,25 @@ impl TypeContext<'_> {
     }
 }
 
+/// Returns the access of a storage texture type, or of the elements of a
+/// binding array of storage textures, for use as [`TypeContext::access`].
+fn storage_texture_access(
+    types: &crate::UniqueArena<crate::Type>,
+    ty: Handle<crate::Type>,
+) -> crate::StorageAccess {
+    let inner = match types[ty].inner {
+        crate::TypeInner::BindingArray { base, .. } => &types[base].inner,
+        ref inner => inner,
+    };
+    match *inner {
+        crate::TypeInner::Image {
+            class: crate::ImageClass::Storage { access, .. },
+            ..
+        } => access,
+        _ => crate::StorageAccess::empty(),
+    }
+}
+
 impl Display for TypeContext<'_> {
     fn fmt(&self, out: &mut Formatter<'_>) -> Result<(), FmtError> {
         let ty = &self.gctx.types[self.handle];
@@ -420,22 +439,7 @@ impl TypedGlobalVariable<'_> {
 
         let storage_access = match var.space {
             crate::AddressSpace::Storage { access } => access,
-            _ => match self.module.types[var.ty].inner {
-                crate::TypeInner::Image {
-                    class: crate::ImageClass::Storage { access, .. },
-                    ..
-                } => access,
-                crate::TypeInner::BindingArray { base, .. } => {
-                    match self.module.types[base].inner {
-                        crate::TypeInner::Image {
-                            class: crate::ImageClass::Storage { access, .. },
-                            ..
-                        } => access,
-                        _ => crate::StorageAccess::default(),
-                    }
-                }
-                _ => crate::StorageAccess::default(),
-            },
+            _ => storage_texture_access(&self.module.types, var.ty),
         };
         let ty_name = TypeContext {
             handle: var.ty,
@@ -4046,7 +4050,7 @@ impl<W: Write> Writer<W> {
                     handle: ty_handle,
                     gctx: context.module.to_ctx(),
                     names: &self.names,
-                    access: crate::StorageAccess::empty(),
+                    access: storage_texture_access(&context.module.types, ty_handle),
                     first_time: false,
                 };
                 write!(self.out, "{ty_name}")?;
@@ -7396,13 +7400,7 @@ template <typename A>
                     handle: arg.ty,
                     gctx: module.to_ctx(),
                     names: &self.names,
-                    access: match module.types[arg.ty].inner {
-                        crate::TypeInner::Image {
-                            class: crate::ImageClass::Storage { access, .. },
-                            ..
-                        } => access,
-                        _ => crate::StorageAccess::empty(),
-                    },
+                    access: storage_texture_access(&module.types, arg.ty),
                     first_time: false,
                 };
                 let separator = separate(
