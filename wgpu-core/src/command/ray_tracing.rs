@@ -693,8 +693,8 @@ impl CommandBufferMutable {
                     command_index_guard.next_acceleration_structure_build_command_index += 1;
                     for blas_build in build.blas_s_built.iter() {
                         let blas = &blas_build.blas;
-                        // Only acceleration structures with `ALLOW_UPDATE` can be updated (`finish`
-                        // checks this), so others need no tracking.
+                        // `build_acceleration_structures` rejects updates of acceleration
+                        // structures without `ALLOW_UPDATE`; we don't need to track others.
                         if blas
                             .flags
                             .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
