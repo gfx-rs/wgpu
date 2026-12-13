@@ -172,6 +172,7 @@ impl<'d> StageCompiler<'d> {
                     message: error.to_string(),
                 })?;
 
+                let naga_stage = stage.to_naga();
                 let interface =
                     validation::Interface::new(&module, &info, self.device.limits.clone());
                 self.io = interface
@@ -184,6 +185,20 @@ impl<'d> StageCompiler<'d> {
                     )
                     .map_err(stage_err)?;
                 self.validated |= stage_bit;
+
+                // This is an internal error, so it comes after all validation of the stage.
+                let ep_index = module
+                    .entry_points
+                    .iter()
+                    .position(|ep| ep.stage == naga_stage && ep.name == entry_point);
+                if let Some(ep_index) = ep_index {
+                    info.get_entry_point(ep_index)
+                        .check_inlined_size()
+                        .map_err(|error| CreatePipelineError::Internal {
+                            stage: stage_bit,
+                            message: error.to_string(),
+                        })?;
+                }
 
                 // `process_overrides` returns a fresh copy when the module has overrides
                 // or more than one entry point; otherwise these `into_owned` calls clone

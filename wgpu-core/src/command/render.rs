@@ -3126,6 +3126,13 @@ fn draw_indexed(
         .vertex
         .limits
         .validate_instance_limit(first_instance, instance_count)?;
+    if base_vertex != 0 {
+        state
+            .pass
+            .base
+            .device
+            .require_downlevel_flags(wgt::DownlevelFlags::BASE_VERTEX)?;
+    }
 
     unsafe {
         if instance_count > 0 && index_count > 0 {
