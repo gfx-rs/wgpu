@@ -2053,10 +2053,67 @@ impl<'a> ConstantEvaluator<'a> {
                 result.register_as_evaluated_expr(self, span)
             }
 
+            crate::MathFunction::Ldexp => {
+                // https://www.w3.org/TR/WGSL/#ldexp-builtin
+                let e1 = self.extract_vec(arg, true)?;
+                let e2 = self.extract_vec(arg1.unwrap(), true)?;
+                if e1.len() != e2.len() {
+                    return Err(ConstantEvaluatorError::InvalidMathArg);
+                }
+                let exponents: ArrayVec<i64, { crate::VectorSize::MAX }> = match e2 {
+                    LiteralVector::I32(e2) => e2.into_iter().map(i64::from).collect(),
+                    LiteralVector::AbstractInt(e2) => e2,
+                    _ => return Err(ConstantEvaluatorError::InvalidMathArg),
+                };
+
+                let result = match e1 {
+                    LiteralVector::AbstractFloat(e1) => LiteralVector::AbstractFloat(
+                        e1.into_iter()
+                            .zip(exponents)
+                            .map(|(e1, e2)| ldexp(e1, e2, 1023))
+                            .collect::<Result<_, _>>()?,
+                    ),
+                    LiteralVector::F32(e1) => LiteralVector::F32(
+                        e1.into_iter()
+                            .zip(exponents)
+                            .map(|(e1, e2)| {
+                                // Every `f32` result is exact in `f64`, so the
+                                // cast is the only rounding.
+                                let result = ldexp(f64::from(e1), e2, 127)? as f32;
+                                if result.is_finite() {
+                                    Ok(result)
+                                } else {
+                                    Err(ConstantEvaluatorError::Overflow("ldexp".into()))
+                                }
+                            })
+                            .collect::<Result<_, _>>()?,
+                    ),
+                    LiteralVector::F16(e1) => LiteralVector::F16(
+                        e1.into_iter()
+                            .zip(exponents)
+                            .map(|(e1, e2)| {
+                                let result = f16::from_f64(ldexp(f64::from(e1), e2, 15)?);
+                                if result.is_finite() {
+                                    Ok(result)
+                                } else {
+                                    Err(ConstantEvaluatorError::Overflow("ldexp".into()))
+                                }
+                            })
+                            .collect::<Result<_, _>>()?,
+                    ),
+                    LiteralVector::F64(_) => {
+                        return Err(ConstantEvaluatorError::NotImplemented(
+                            "`ldexp` with `f64` arguments".into(),
+                        ))
+                    }
+                    _ => return Err(ConstantEvaluatorError::InvalidMathArg),
+                };
+                result.register_as_evaluated_expr(self, span)
+            }
+
             // unimplemented
             crate::MathFunction::Modf
             | crate::MathFunction::Frexp
-            | crate::MathFunction::Ldexp
             | crate::MathFunction::Outer
             | crate::MathFunction::Mix
             | crate::MathFunction::SmoothStep
@@ -4495,6 +4552,39 @@ where
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
     ]
+}
+
+/// Compute `e1 * 2^e2` for the `ldexp` built-in, in `f64`.
+///
+/// `bias` is the exponent bias of the type of `e1`. WGSL makes `e2 > bias + 1`
+/// a shader-creation error in a const-expression, and so is a result that is
+/// not finite.
+fn ldexp(e1: f64, e2: i64, bias: i64) -> Result<f64, ConstantEvaluatorError> {
+    if e2 > bias + 1 {
+        return Err(ConstantEvaluatorError::InvalidMathArgValue("ldexp".into()));
+    }
+
+    // Any finite `f64` scaled by `2^-2200` is zero, so this does not change
+    // the result, and it keeps the loop below short.
+    let mut e2 = e2.max(-2200);
+    let mut result = e1;
+    // Scale in steps that `powi` can represent exactly. Multiplying by a
+    // power of two is exact unless the result is subnormal.
+    while e2 > 1000 {
+        result *= 2f64.powi(1000);
+        e2 -= 1000;
+    }
+    while e2 < -1000 {
+        result *= 2f64.powi(-1000);
+        e2 += 1000;
+    }
+    result *= 2f64.powi(e2 as i32);
+
+    if result.is_finite() {
+        Ok(result)
+    } else {
+        Err(ConstantEvaluatorError::Overflow("ldexp".into()))
+    }
 }
 
 #[cfg(test)]
