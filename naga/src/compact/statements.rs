@@ -142,9 +142,7 @@ impl FunctionTracer<'_> {
                         self.trace_ray_query_function(fun);
                     }
                     St::SubgroupBallot { result, predicate } => {
-                        if let Some(predicate) = predicate {
-                            self.expressions_used.insert(predicate);
-                        }
+                        self.expressions_used.insert(predicate);
                         self.expressions_used.insert(result);
                     }
                     St::SubgroupCollectiveOperation {
@@ -442,9 +440,7 @@ impl FunctionMap {
                         ref mut result,
                         ref mut predicate,
                     } => {
-                        if let Some(ref mut predicate) = *predicate {
-                            adjust(predicate);
-                        }
+                        adjust(predicate);
                         adjust(result);
                     }
                     St::SubgroupCollectiveOperation {

@@ -861,7 +861,8 @@ impl FunctionInfo {
             E::RayQueryGetIntersection {
                 query,
                 committed: _,
-            } => Uniformity {
+            }
+            | E::RayQueryGetCurrentTMax { query } => Uniformity {
                 non_uniform_result: self.add_ref(query),
                 requirements: UniformityRequirements::empty(),
             },
@@ -1195,9 +1196,7 @@ impl FunctionInfo {
                     result: _,
                     predicate,
                 } => {
-                    if let Some(predicate) = predicate {
-                        let _ = self.add_ref(predicate);
-                    }
+                    let _ = self.add_ref(predicate);
                     FunctionUniformity::new()
                 }
                 S::SubgroupCollectiveOperation {
