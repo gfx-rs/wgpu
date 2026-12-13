@@ -30,13 +30,8 @@ fn ray_query_test(ctx: TestingContext, source: &str) {
             label: Some("Acceleration structure build"),
         });
 
-    encoder.build_acceleration_structures(
-        [&as_ctx.blas_build_entry()],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder
+        .build_acceleration_structures([&as_ctx.blas_build_entry()], [&as_ctx.tlas_build_entry()]);
 
     ctx.queue.submit([encoder.finish()]);
 

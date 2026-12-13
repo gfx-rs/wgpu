@@ -3,7 +3,7 @@ use wgpu::util::BufferInitDescriptor;
 use wgpu::{
     util::DeviceExt, Blas, BlasBuildEntry, BlasGeometries, BlasGeometrySizeDescriptors,
     BlasTriangleGeometry, BlasTriangleGeometrySizeDescriptor, Buffer, CreateBlasDescriptor,
-    CreateTlasDescriptor, Tlas, TlasInstance,
+    CreateTlasDescriptor, Tlas, TlasBuildEntry, TlasInstance,
 };
 use wgpu::{
     AccelerationStructureFlags, AccelerationStructureGeometryFlags, BufferAddress, BufferUsages,
@@ -129,6 +129,13 @@ impl AsBuildContext {
                 transform_buffer: None,
                 transform_buffer_offset: None,
             }]),
+        }
+    }
+
+    pub fn tlas_build_entry(&self) -> TlasBuildEntry<'_> {
+        TlasBuildEntry {
+            tlas: &self.tlas,
+            mode: wgpu::AccelerationStructureBuildMode::Build,
         }
     }
 }

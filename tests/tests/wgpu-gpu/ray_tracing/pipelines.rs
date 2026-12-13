@@ -48,13 +48,8 @@ fn pipeline_create_use(ctx: TestingContext) {
         .create_command_encoder(&CommandEncoderDescriptor::default());
 
     // Build the BLAS and the TLAS.
-    encoder.build_acceleration_structures(
-        [&as_ctx.blas_build_entry()],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder
+        .build_acceleration_structures([&as_ctx.blas_build_entry()], [&as_ctx.tlas_build_entry()]);
 
     ctx.queue.submit([encoder.finish()]);
 
@@ -194,13 +189,7 @@ fn pipeline_create_use(ctx: TestingContext) {
     as_ctx.tlas[0].as_mut().unwrap().intersection_index = 1;
 
     // Build the TLAS with the other index.
-    encoder.build_acceleration_structures(
-        [],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder.build_acceleration_structures([], [&as_ctx.tlas_build_entry()]);
 
     // Rerun with the new intersection index.
     {
@@ -218,13 +207,7 @@ fn pipeline_create_use(ctx: TestingContext) {
     as_ctx.tlas[0].as_mut().unwrap().intersection_index = 2;
 
     // Build the TLAS with the invalid index.
-    encoder.build_acceleration_structures(
-        [],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder.build_acceleration_structures([], [&as_ctx.tlas_build_entry()]);
 
     // Rerun with the new intersection index (should fail).
     {
@@ -248,13 +231,7 @@ fn pipeline_create_use(ctx: TestingContext) {
     as_ctx.tlas[0] = None;
 
     // Build the TLAS with the other index.
-    encoder.build_acceleration_structures(
-        [],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder.build_acceleration_structures([], [&as_ctx.tlas_build_entry()]);
 
     // Rerun with the new intersection index.
     {
@@ -436,13 +413,8 @@ fn invocation_reorder_output(ctx: TestingContext) {
     let mut encoder = ctx
         .device
         .create_command_encoder(&CommandEncoderDescriptor::default());
-    encoder.build_acceleration_structures(
-        [&as_ctx.blas_build_entry()],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder
+        .build_acceleration_structures([&as_ctx.blas_build_entry()], [&as_ctx.tlas_build_entry()]);
     ctx.queue.submit([encoder.finish()]);
 
     let ray_gen_source = "
@@ -619,13 +591,8 @@ fn pipeline_swap(ctx: TestingContext) {
         .create_command_encoder(&CommandEncoderDescriptor::default());
 
     // Build the BLAS and the TLAS.
-    encoder.build_acceleration_structures(
-        [&as_ctx.blas_build_entry()],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder
+        .build_acceleration_structures([&as_ctx.blas_build_entry()], [&as_ctx.tlas_build_entry()]);
 
     ctx.queue.submit([encoder.finish()]);
 
@@ -1034,13 +1001,8 @@ fn empty_pipeline_use(ctx: TestingContext) {
         .create_command_encoder(&CommandEncoderDescriptor::default());
 
     // Build the BLAS and the TLAS.
-    encoder.build_acceleration_structures(
-        [&as_ctx.blas_build_entry()],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder
+        .build_acceleration_structures([&as_ctx.blas_build_entry()], [&as_ctx.tlas_build_entry()]);
 
     ctx.queue.submit([encoder.finish()]);
 
@@ -1114,13 +1076,7 @@ fn empty_pipeline_use(ctx: TestingContext) {
     as_ctx.tlas[0] = None;
 
     // Build the TLAS with the other index.
-    encoder.build_acceleration_structures(
-        [],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder.build_acceleration_structures([], [&as_ctx.tlas_build_entry()]);
 
     // Rerun with the new intersection index.
     {
@@ -1159,13 +1115,8 @@ fn intersection_index_bounds(ctx: TestingContext) {
     let mut encoder = ctx
         .device
         .create_command_encoder(&CommandEncoderDescriptor::default());
-    encoder.build_acceleration_structures(
-        [&as_ctx.blas_build_entry()],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder
+        .build_acceleration_structures([&as_ctx.blas_build_entry()], [&as_ctx.tlas_build_entry()]);
     ctx.queue.submit([encoder.finish()]);
 
     let shader = ctx.device.create_shader_module(ShaderModuleDescriptor {
@@ -1269,13 +1220,8 @@ fn intersection_index_no_feature(ctx: TestingContext) {
     let mut encoder = ctx
         .device
         .create_command_encoder(&CommandEncoderDescriptor::default());
-    encoder.build_acceleration_structures(
-        [&as_ctx.blas_build_entry()],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder
+        .build_acceleration_structures([&as_ctx.blas_build_entry()], [&as_ctx.tlas_build_entry()]);
 
     fail(
         &ctx.device,

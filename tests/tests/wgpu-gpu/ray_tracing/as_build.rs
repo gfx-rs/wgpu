@@ -51,13 +51,7 @@ fn unbuilt_blas(ctx: TestingContext) {
         .device
         .create_command_encoder(&CommandEncoderDescriptor::default());
 
-    encoder.build_acceleration_structures(
-        [],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder.build_acceleration_structures([], [&as_ctx.tlas_build_entry()]);
 
     fail(
         &ctx.device,
@@ -244,13 +238,7 @@ fn out_of_order_as_build(ctx: TestingContext) {
             label: Some("TLAS 1"),
         });
 
-    encoder_tlas.build_acceleration_structures(
-        [],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder_tlas.build_acceleration_structures([], [&as_ctx.tlas_build_entry()]);
 
     let mut encoder_blas = ctx
         .device
@@ -293,13 +281,7 @@ fn out_of_order_as_build(ctx: TestingContext) {
             label: Some("TLAS 2"),
         });
 
-    encoder_tlas.build_acceleration_structures(
-        [],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder_tlas.build_acceleration_structures([], [&as_ctx.tlas_build_entry()]);
 
     fail(
         &ctx.device,
@@ -351,13 +333,7 @@ fn out_of_order_as_build_use(ctx: TestingContext) {
             label: Some("TLAS 1"),
         });
 
-    encoder_tlas.build_acceleration_structures(
-        [],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder_tlas.build_acceleration_structures([], [&as_ctx.tlas_build_entry()]);
 
     let mut encoder_blas2 = ctx
         .device
@@ -457,13 +433,7 @@ fn out_of_order_as_build_use(ctx: TestingContext) {
             label: Some("TLAS 2"),
         });
 
-    encoder_tlas.build_acceleration_structures(
-        [],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder_tlas.build_acceleration_structures([], [&as_ctx.tlas_build_entry()]);
 
     ctx.queue.submit([
         encoder_blas.finish(),
@@ -646,13 +616,7 @@ fn only_blas_vertex_return(ctx: TestingContext) {
             label: Some("TLAS 1"),
         });
 
-    encoder_tlas.build_acceleration_structures(
-        [],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder_tlas.build_acceleration_structures([], [&as_ctx.tlas_build_entry()]);
 
     ctx.queue
         .submit([encoder_blas.finish(), encoder_tlas.finish()]);
@@ -777,13 +741,7 @@ fn only_tlas_vertex_return(ctx: TestingContext) {
             label: Some("TLAS 1"),
         });
 
-    encoder_tlas.build_acceleration_structures(
-        [],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder_tlas.build_acceleration_structures([], [&as_ctx.tlas_build_entry()]);
     fail(&ctx.device, || encoder_tlas.finish(), None);
 }
 
@@ -976,13 +934,8 @@ fn invalid_instance_flags(ctx: TestingContext) {
         wgpu::AccelerationStructureInstanceFlags::FORCE_NO_OPAQUE
             | wgpu::AccelerationStructureInstanceFlags::FORCE_OPAQUE;
 
-    encoder.build_acceleration_structures(
-        [&as_ctx.blas_build_entry()],
-        [&wgpu::TlasBuildEntry {
-            tlas: &as_ctx.tlas,
-            mode: wgpu::AccelerationStructureBuildMode::Build,
-        }],
-    );
+    encoder
+        .build_acceleration_structures([&as_ctx.blas_build_entry()], [&as_ctx.tlas_build_entry()]);
 
     fail(&ctx.device, || ctx.queue.submit([encoder.finish()]), None);
 }
