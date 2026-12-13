@@ -834,12 +834,9 @@ impl CommandBufferMutable {
         for action in &self.as_actions {
             match action {
                 AsAction::Build(build) => {
-                    dependencies.extend(
-                        build
-                            .blas_s_built
-                            .iter()
-                            .map(|blas_build| Arc::clone(&blas_build.blas)),
-                    );
+                    for tlas_build in build.tlas_s_built.iter() {
+                        dependencies.extend(tlas_build.dependencies.iter().map(Arc::clone));
+                    }
                 }
                 AsAction::BindTlas(tlas) => {
                     dependencies.extend(tlas.dependencies.read().iter().map(Arc::clone));
