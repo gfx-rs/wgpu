@@ -4977,11 +4977,20 @@ impl Device {
                     {
                         break 'error Some(ColorStateError::FormatNotRenderable(cs.format));
                     }
-                    if cs.blend.is_some() && !format_features.flags.contains(Tfff::BLENDABLE) {
+                    if (cs.blend.is_some()
+                        || (i == 0 && desc.multisample.alpha_to_coverage_enabled))
+                        && !format_features.flags.contains(Tfff::BLENDABLE)
+                    {
                         break 'error Some(ColorStateError::FormatNotBlendable(cs.format));
                     }
                     if !hal::FormatAspects::from(cs.format).contains(hal::FormatAspects::COLOR) {
                         break 'error Some(ColorStateError::FormatNotColor(cs.format));
+                    }
+                    if i == 0
+                        && desc.multisample.alpha_to_coverage_enabled
+                        && !cs.format.channels().contains(wgt::TextureChannel::ALPHA)
+                    {
+                        break 'error Some(ColorStateError::FormatMissingAlphaChannel(cs.format));
                     }
 
                     if desc.multisample.count > 1
@@ -5171,6 +5180,18 @@ impl Device {
             sc
         };
 
+        if desc.multisample.alpha_to_coverage_enabled {
+            if samples <= 1 {
+                return Err(pipeline::RenderError::AlphaToCoverageRequiresMultisampling.into());
+            }
+            if desc.fragment.is_none() {
+                return Err(pipeline::RenderError::AlphaToCoverageWithoutFragmentStage.into());
+            }
+            if color_targets.first().and_then(Option::as_ref).is_none() {
+                return Err(pipeline::RenderError::AlphaToCoverageWithoutFirstColorTarget.into());
+            }
+        }
+
         // Validate and compile each programmable shader stage.
         let mut compiler =
             StageCompiler::new(self, pipeline_layout, io, Some(desc.primitive.topology));
@@ -5210,6 +5231,7 @@ impl Device {
                 let stage = validation::ShaderStageForValidation::Fragment {
                     dual_source_blending,
                     has_depth_attachment,
+                    alpha_to_coverage_enabled: desc.multisample.alpha_to_coverage_enabled,
                 };
                 Some(compiler.compile(&fragment.stage, stage)?)
             }

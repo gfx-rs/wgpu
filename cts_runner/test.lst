@@ -295,6 +295,11 @@ webgpu:api,validation,render_pipeline,misc:no_attachment:*
 webgpu:api,validation,render_pipeline,misc:pipeline_layout,device_mismatch:*
 webgpu:api,validation,render_pipeline,misc:storage_texture,format:*
 webgpu:api,validation,render_pipeline,misc:vertex_state_only:*
+webgpu:api,validation,render_pipeline,multisample_state:alpha_to_coverage,count:*
+webgpu:api,validation,render_pipeline,multisample_state:alpha_to_coverage,first_target_required:*
+webgpu:api,validation,render_pipeline,multisample_state:alpha_to_coverage,fragment_stage_required:*
+webgpu:api,validation,render_pipeline,multisample_state:alpha_to_coverage,sample_mask:*
+webgpu:api,validation,render_pipeline,multisample_state:count:*
 webgpu:api,validation,render_pipeline,primitive_state:*
 webgpu:api,validation,render_pipeline,resource_compatibility:*
 webgpu:api,validation,render_pipeline,shader_module:*

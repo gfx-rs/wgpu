@@ -1053,6 +1053,8 @@ pub enum ColorStateError {
     FormatNotBlendable(wgt::TextureFormat),
     #[error("Format {0:?} does not have a color aspect")]
     FormatNotColor(wgt::TextureFormat),
+    #[error("Format {0:?} does not have an alpha channel")]
+    FormatMissingAlphaChannel(wgt::TextureFormat),
     #[error("Sample count {0} is not supported by format {1:?} on this device. The WebGPU spec guarantees {2:?} samples are supported by this format. With the TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES feature your device supports {3:?}.")]
     InvalidSampleCount(u32, wgt::TextureFormat, Vec<u32>, Vec<u32>),
     #[error("Output format {pipeline} is incompatible with the shader {shader}")]
@@ -1118,6 +1120,12 @@ pub enum RenderError {
     DepthStencilState(#[from] DepthStencilStateError),
     #[error("Invalid sample count {0}")]
     InvalidSampleCount(u32),
+    #[error("Alpha to coverage requires a multisample count greater than 1")]
+    AlphaToCoverageRequiresMultisampling,
+    #[error("Alpha to coverage requires a fragment stage")]
+    AlphaToCoverageWithoutFragmentStage,
+    #[error("Alpha to coverage requires color target 0 to be specified")]
+    AlphaToCoverageWithoutFirstColorTarget,
     #[error("The number of vertex buffers {given} exceeds the limit {limit}")]
     TooManyVertexBuffers { given: u32, limit: u32 },
     #[error("The number of bind groups + vertex buffers {given} exceeds the limit {limit}")]
@@ -1173,6 +1181,9 @@ impl WebGpuError for RenderError {
             | Self::ColorState(_, _)
             | Self::DepthStencilState(_)
             | Self::InvalidSampleCount(_)
+            | Self::AlphaToCoverageRequiresMultisampling
+            | Self::AlphaToCoverageWithoutFragmentStage
+            | Self::AlphaToCoverageWithoutFirstColorTarget
             | Self::TooManyVertexBuffers { .. }
             | Self::TooManyBindGroupsPlusVertexBuffers { .. }
             | Self::TooManyBuffersAndAccelerationStructuresInVertexStage { .. }
