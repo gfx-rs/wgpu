@@ -1,0 +1,4 @@
+targets = "SPIRV"
+
+[spv]
+copy_matrix_parameters = true

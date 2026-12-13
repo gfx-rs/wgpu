@@ -29,7 +29,8 @@ pub(super) struct NestedFunctionInfo<'a> {
     pub(super) mod_info: &'a crate::valid::ModuleInfo,
     pub(super) fun_info: &'a crate::valid::FunctionInfo,
     pub(super) args: Vec<EntryPointArgument>,
-    pub(super) local_invocation_index: Option<&'a NameKey>,
+    /// The name of the local invocation index argument, if the entry point has one.
+    pub(super) local_invocation_index: Option<&'a str>,
     pub(super) nested_name: &'a str,
     pub(super) outer_name: &'a str,
     pub(super) out_mesh_info: Option<MeshOutputInfo>,
@@ -120,10 +121,10 @@ impl<W: core::fmt::Write> super::Writer<W> {
                 let resolved =
                     options.resolve_local_binding(&binding, back::msl::LocationMode::MeshOutput)?;
                 write!(self.out, "{}{} {}", back::INDENT, ty_name, name)?;
+                resolved.try_fmt(&mut self.out)?;
                 if let Some(array_len) = array_len {
                     write!(self.out, " [{array_len}]")?;
                 }
-                resolved.try_fmt(&mut self.out)?;
                 writeln!(self.out, ";")?;
                 *member_names.last_mut().unwrap() = Some(name.clone());
                 existing_names.push(name);
@@ -199,11 +200,9 @@ impl<W: core::fmt::Write> super::Writer<W> {
             writeln!(self.out, "  {NAMESPACE}::mesh_grid_properties {grid_name}")?;
             task_grid_name = Some(grid_name);
         }
-        let local_invocation_index = if let Some(key) = local_invocation_index_key {
-            self.names[key].clone()
-        } else {
-            "__local_invocation_index".to_string()
-        };
+        let local_invocation_index = local_invocation_index_key
+            .unwrap_or("__local_invocation_index")
+            .to_string();
 
         for arg in &args {
             write!(self.out, ", {} {}{}", arg.ty_name, arg.name, arg.binding)?;
@@ -347,6 +346,13 @@ impl<W: core::fmt::Write> super::Writer<W> {
                     "{indent}{indent}{} {out_vert};",
                     mesh_out.out_vertex_ty_name,
                 )?;
+                let crate::TypeInner::Struct {
+                    members: ref vertex_members,
+                    ..
+                } = module.types[info.vertex_output_type].inner
+                else {
+                    unreachable!();
+                };
                 for (member_idx, new_name) in mesh_out.out_vertex_member_names.iter().enumerate() {
                     let in_value = format!(
                         "{in_array}.{WRAPPED_ARRAY_FIELD}[{vert_index}].{}",
@@ -354,7 +360,21 @@ impl<W: core::fmt::Write> super::Writer<W> {
                             [&NameKey::StructMember(info.vertex_output_type, member_idx as u32)]
                     );
                     let out_value = format!("{out_vert}.{}", new_name.as_ref().unwrap());
-                    writeln!(self.out, "{indent}{indent}{out_value} = {in_value};")?;
+                    // Output arrays such as `[[clip_distance]]` are raw arrays, not wrapped structs.
+                    if let crate::TypeInner::Array {
+                        size: crate::ArraySize::Constant(size),
+                        ..
+                    } = module.types[vertex_members[member_idx].ty].inner
+                    {
+                        for j in 0..size.get() {
+                            writeln!(
+                                self.out,
+                                "{indent}{indent}{out_value}[{j}] = {in_value}.{WRAPPED_ARRAY_FIELD}[{j}];"
+                            )?;
+                        }
+                    } else {
+                        writeln!(self.out, "{indent}{indent}{out_value} = {in_value};")?;
+                    }
                 }
                 writeln!(
                     self.out,

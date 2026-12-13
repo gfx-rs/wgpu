@@ -34,7 +34,15 @@ use anyhow::{anyhow, bail, Context};
 use core::fmt;
 use pico_args::Arguments;
 use regex_lite::{Regex, RegexBuilder};
-use std::{env, ffi::OsString, sync::LazyLock};
+use std::{
+    collections::BTreeMap,
+    env,
+    ffi::OsString,
+    fmt::Write as _,
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::LazyLock,
+    time::Instant,
+};
 use xshell::Shell;
 
 use crate::util::{git_version_at_least, parse_binary_from_cargo_json};
@@ -71,6 +79,12 @@ pub fn run_cts(
     let skip_checkout = args.contains("--skip-checkout");
     let llvm_cov = args.contains("--llvm-cov");
     let release = args.contains("--release");
+    let prebuilt_bin = args.opt_value_from_str::<_, String>("--bin")?;
+    let shard = args
+        .opt_value_from_fn("--shard", parse_shard)
+        .context("Invalid `--shard` value; expected `<index>/<count>`")?;
+    let timings_path = args.opt_value_from_str::<_, String>("--timings")?;
+    let save_timings_path = args.opt_value_from_str::<_, String>("--save-timings")?;
 
     // This is used in the Vulkan hal to waive pre-existing validation
     // errors in the CTS, until they can be fixed.
@@ -238,6 +252,26 @@ pub fn run_cts(
         }
     }
 
+    let timings = match &timings_path {
+        Some(path) => parse_timings(&shell.read_file(path)?),
+        None => BTreeMap::new(),
+    };
+    if let Some((index, count)) = shard {
+        let selectors = tests
+            .iter()
+            .map(|test| test.selector.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let mut shards = assign_shards(&selectors, &timings, count).into_iter();
+        tests.retain(|_| shards.next() == Some(index - 1));
+        log::info!(
+            "Shard {index}/{count} runs {} of {} tests",
+            tests.len(),
+            selectors.len()
+        );
+    }
+    let save_timings_path = save_timings_path.map(std::path::absolute).transpose()?;
+    let prebuilt_bin = prebuilt_bin.map(std::path::absolute).transpose()?;
+
     let wgpu_cargo_toml = std::path::absolute(shell.current_dir().join("Cargo.toml"))
         .context("Failed to get path to `Cargo.toml`")?;
 
@@ -393,16 +427,22 @@ pub fn run_cts(
         vec![].into_iter()
     };
 
-    let build_output = shell
-        .cmd("cargo")
-        .envs(env_vars.clone())
-        .args(["build", "--message-format", "json-render-diagnostics"])
-        .args(&cargo_opts)
-        .read()
-        .context("Failed to build `cts_runner`")?;
+    let bin = match prebuilt_bin {
+        Some(bin) => bin,
+        None => {
+            let build_output = shell
+                .cmd("cargo")
+                .envs(env_vars.clone())
+                .args(["build", "--message-format", "json-render-diagnostics"])
+                .args(&cargo_opts)
+                .read()
+                .context("Failed to build `cts_runner`")?;
 
-    let bin = parse_binary_from_cargo_json(&build_output)
-        .context("Failed to identify executable from cargo build output")?;
+            parse_binary_from_cargo_json(&build_output)
+                .context("Failed to identify executable from cargo build output")?
+                .into()
+        }
+    };
 
     let cts_bin = &["./tools/run_deno", "--verbose"];
 
@@ -417,6 +457,7 @@ pub fn run_cts(
     }
 
     log::info!("Running CTS");
+    let mut new_timings = String::new();
     for test in &tests {
         if let Some(running_on_backend) = &running_on_backend {
             if test.fails_if.contains(running_on_backend) {
@@ -439,6 +480,7 @@ pub fn run_cts(
             .args(enable_external_texture.then_some("--enable-external-texture"))
             .args(cts_bin)
             .args([&test.selector]);
+        let start = Instant::now();
 
         match output_filter {
             PrintOutputWhen::TestFails => {
@@ -466,6 +508,18 @@ pub fn run_cts(
                 cmd.run().context("CTS failed")?;
             }
         }
+
+        writeln!(
+            new_timings,
+            "{}\t{}\t{}",
+            start.elapsed().as_millis(),
+            shard.map_or(1, |(index, _)| index),
+            test.selector.to_string_lossy()
+        )?;
+    }
+
+    if let Some(path) = save_timings_path {
+        shell.write_file(path, new_timings)?;
     }
 
     if tests.len() > 1 {
@@ -473,4 +527,134 @@ pub fn run_cts(
     }
 
     Ok(())
+}
+
+/// Parses `<index>/<count>`, where `index` starts at 1.
+fn parse_shard(value: &str) -> anyhow::Result<(usize, usize)> {
+    let (index, count) = value.split_once('/').context("missing `/`")?;
+    let (index, count) = (index.parse()?, count.parse()?);
+    if !(1..=count).contains(&index) {
+        bail!("shard index {index} is not in 1..={count}");
+    }
+    Ok((index, count))
+}
+
+/// The share of the mean shard time by which a shard can be over the mean.
+const SHARD_TOLERANCE_PERCENT: u64 = 10;
+
+/// The run time of a test in milliseconds, and the 1-based shard that ran it.
+type Timing = (u64, usize);
+
+/// Parses lines of `<milliseconds>\t<shard>\t<selector>`, as written by `--save-timings`.
+fn parse_timings(contents: &str) -> BTreeMap<String, Timing> {
+    contents
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(3, '\t');
+            let timing = (fields.next()?.parse().ok()?, fields.next()?.parse().ok()?);
+            Some((fields.next()?.to_owned(), timing))
+        })
+        .collect()
+}
+
+/// Returns the 0-based shard of each selector.
+///
+/// A selector stays in the shard that ran it before, so a small change in the times
+/// does not move tests. A selector with a time but no such shard goes to the shard with
+/// the least time, longest first. A selector without a time goes to a shard chosen by
+/// hash. Then tests move from the longest shard to the shortest shard until the longest
+/// shard is within `SHARD_TOLERANCE_PERCENT` of the mean.
+///
+/// The result depends only on the arguments, so each shard job computes the same
+/// assignment.
+fn assign_shards(
+    selectors: &[String],
+    timings: &BTreeMap<String, Timing>,
+    count: usize,
+) -> Vec<usize> {
+    let mut shards = selectors
+        .iter()
+        .map(|selector| {
+            let mut hasher = DefaultHasher::new();
+            selector.hash(&mut hasher);
+            (hasher.finish() % count as u64) as usize
+        })
+        .collect::<Vec<_>>();
+
+    // The time of each selector, or 0 if it has none.
+    let mut millis = vec![0; selectors.len()];
+    let mut loads = vec![0; count];
+    let mut unplaced = Vec::new();
+    for (i, selector) in selectors.iter().enumerate() {
+        let Some(&(time, shard)) = timings.get(selector) else {
+            continue;
+        };
+        millis[i] = time;
+        if (1..=count).contains(&shard) {
+            shards[i] = shard - 1;
+            loads[shard - 1] += time;
+        } else {
+            unplaced.push(i);
+        }
+    }
+
+    unplaced.sort_unstable_by(|&a, &b| millis[b].cmp(&millis[a]).then(a.cmp(&b)));
+    for i in unplaced {
+        let shard = (0..count).min_by_key(|&shard| loads[shard]).unwrap();
+        shards[i] = shard;
+        loads[shard] += millis[i];
+    }
+
+    let limit = loads.iter().sum::<u64>() * (100 + SHARD_TOLERANCE_PERCENT) / 100;
+    loop {
+        let longest = (0..count).max_by_key(|&shard| loads[shard]).unwrap();
+        let shortest = (0..count).min_by_key(|&shard| loads[shard]).unwrap();
+        if loads[longest] * count as u64 <= limit {
+            break;
+        }
+        // The best test to move has half the difference between the two shards. A test
+        // with the full difference or more does not make the longest shard shorter.
+        let difference = loads[longest] - loads[shortest];
+        let Some(i) = (0..selectors.len())
+            .filter(|&i| shards[i] == longest && (1..difference).contains(&millis[i]))
+            .min_by_key(|&i| (2 * millis[i]).abs_diff(difference))
+        else {
+            break;
+        };
+        shards[i] = shortest;
+        loads[longest] -= millis[i];
+        loads[shortest] += millis[i];
+    }
+    shards
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn selectors() -> [String; 5] {
+        ["a", "b", "c", "d", "new"].map(String::from)
+    }
+
+    #[test]
+    fn shards_keep_the_previous_shard() {
+        let timings = parse_timings("900\t1\ta\n500\t2\tb\n300\t2\tc\n50\t1\td\n700\t1\tgone\n");
+        let shards = assign_shards(&selectors(), &timings, 2);
+        assert_eq!(shards[..4], [0, 1, 1, 0]);
+        assert!(shards[4] < 2);
+    }
+
+    #[test]
+    fn shards_move_tests_from_a_long_shard() {
+        let timings = parse_timings("900\t1\ta\n500\t1\tb\n300\t2\tc\n100\t1\td\n");
+        let shards = assign_shards(&selectors(), &timings, 2);
+        assert_eq!(shards[..4], [0, 1, 1, 1]);
+    }
+
+    #[test]
+    fn shards_place_tests_from_a_removed_shard() {
+        let timings = parse_timings("900\t3\ta\n500\t3\tb\n300\t3\tc\n100\t3\td\n");
+        let shards = assign_shards(&selectors(), &timings, 2);
+        assert_eq!(shards[..4], [0, 1, 1, 1]);
+    }
 }
