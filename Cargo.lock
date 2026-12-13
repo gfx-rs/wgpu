@@ -2443,7 +2443,9 @@ dependencies = [
  "log",
  "num_cpus",
  "pico-args",
+ "serde",
  "shell-words",
+ "toml",
  "which 8.0.7",
 ]
 

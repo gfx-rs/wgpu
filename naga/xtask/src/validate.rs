@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     io::{BufRead, BufReader, Write},
     path::Path,
     process::Stdio,
@@ -90,13 +91,22 @@ fn collect_validation_jobs(jobs: &mut Vec<Job>, cmd: ValidateSubcommand) -> anyh
         ValidateSubcommand::Glsl => {
             let glslang_validator = "glslangValidator";
             which(glslang_validator)?;
+            let skipped_inputs = glsl_skipped_inputs()?;
             for (glob, type_arg) in [
                 ("glsl/*.Vertex.glsl", "vert"),
                 ("glsl/*.Fragment.glsl", "frag"),
                 ("glsl/*.Compute.glsl", "comp"),
             ] {
-                push_job_for_each_file(&snapshots_base_out, glob, jobs, |path| {
-                    validate_glsl(&path, type_arg, glslang_validator)
+                crate::glob::for_each_file(&snapshots_base_out, glob, |path_result| {
+                    if let Ok(path) = &path_result {
+                        if skipped_inputs.contains(glsl_output_input_name(path)) {
+                            log::info!("skipping {path:?}: its input sets `glsl_skip_validation`");
+                            return;
+                        }
+                    }
+                    jobs.push(Box::new(move || {
+                        validate_glsl(&path_result?, type_arg, glslang_validator)
+                    }));
                 });
             }
         }
@@ -334,15 +344,52 @@ fn validate_metal(path: &Path, xcrun: &str) -> anyhow::Result<()> {
     .success()
 }
 
-fn validate_glsl(path: &Path, type_arg: &str, glslang_validator: &str) -> anyhow::Result<()> {
-    // `glslangValidator` doesn't support clip distances in GLSL ES under any extension name.
-    let source =
-        std::fs::read_to_string(path).with_context(|| format!("failed to read {path:?}"))?;
-    if source.contains("_clip_cull_distance") {
-        log::info!("skipping {path:?}: glslang doesn't support GLSL ES clip distances");
-        return Ok(());
+/// Return the snapshot inputs whose parameter file sets `glsl_skip_validation`.
+///
+/// Each is named `{subdirectory}-{file stem}`, as their GLSL output files are.
+fn glsl_skipped_inputs() -> anyhow::Result<BTreeSet<String>> {
+    #[derive(Default, serde::Deserialize)]
+    #[serde(default)]
+    struct Parameters {
+        glsl_skip_validation: bool,
     }
 
+    let mut paths = vec![];
+    crate::glob::for_each_file(join_path(["tests", "in"]), "*/*.toml", |path| {
+        paths.push(path)
+    });
+
+    let mut skipped = BTreeSet::new();
+    for path in paths {
+        let path = path?;
+        let string =
+            std::fs::read_to_string(&path).with_context(|| format!("failed to read {path:?}"))?;
+        let parameters: Parameters =
+            toml::de::from_str(&string).with_context(|| format!("failed to parse {path:?}"))?;
+        if parameters.glsl_skip_validation {
+            let subdirectory = path.parent().and_then(Path::file_name).unwrap();
+            let stem = path.file_stem().unwrap();
+            skipped.insert(format!(
+                "{}-{}",
+                subdirectory.to_string_lossy(),
+                stem.to_string_lossy()
+            ));
+        }
+    }
+    Ok(skipped)
+}
+
+/// Return the input name of a GLSL output file such as `wgsl-foo.main.Vertex.glsl`:
+/// the file name without its entry point, stage and extension.
+fn glsl_output_input_name(path: &Path) -> &str {
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    file_name.rsplitn(4, '.').last().unwrap_or(file_name)
+}
+
+fn validate_glsl(path: &Path, type_arg: &str, glslang_validator: &str) -> anyhow::Result<()> {
     EasyCommand::new(glslang_validator, |cmd| {
         cmd.args([&*path.to_string_lossy(), "-S"]).arg(type_arg)
     })

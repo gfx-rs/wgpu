@@ -243,6 +243,10 @@ pub struct Parameters {
     pub glsl: naga::back::glsl::Options,
     pub glsl_exclude_list: naga::FastHashSet<String>,
     pub glsl_multiview: Option<core::num::NonZeroU32>,
+    /// Don't validate this input's GLSL output with `glslangValidator`.
+    ///
+    /// Read by `cargo xtask validate glsl` in `naga/`.
+    pub glsl_skip_validation: bool,
 
     // -- HLSL options --
     pub hlsl: naga::back::hlsl::Options,

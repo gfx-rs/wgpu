@@ -1,5 +1,7 @@
 capabilities = "CLIP_DISTANCES"
 targets = "GLSL"
+# glslang doesn't support clip distances in GLSL ES under any extension name.
+glsl_skip_validation = true
 
 [glsl]
 version.Embedded = { is_webgl = true, version = 300 }
