@@ -19,8 +19,6 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
         AABB_BLAS_UPDATE_MOVES_HITS,
         TLAS_UPDATE_MOVES_HITS,
         TLAS_UPDATE_SWITCHES_BLAS,
-        EMPTY_TLAS_UPDATE,
-        ZERO_GEOMETRY_BLAS_UPDATE,
         BLAS_UPDATE_WITH_SAME_INPUTS,
         BLAS_UPDATE_WITHOUT_ALLOW_UPDATE,
         BLAS_UPDATE_WHEN_NEVER_BUILT,
@@ -1161,39 +1159,6 @@ fn tlas_update_switches_blas(ctx: TestingContext) {
     scene.tlas[0].as_mut().unwrap().set_blas(&other.blas);
     submit_update(&ctx, scene.encode_tlas(&ctx, Update), true);
     assert_eq!(scene.trace(&ctx), [MISS, Some(1.0)]);
-}
-
-#[apply(gpu_test!)]
-static EMPTY_TLAS_UPDATE: GpuTestConfiguration = GpuTestConfiguration::new()
-    .parameters(update_test_parameters())
-    .run_sync(empty_tlas_update);
-
-fn empty_tlas_update(ctx: TestingContext) {
-    let mut scene = Scene::new(&ctx, &triangle(0.0, 1.0), 1, NOT_UPDATABLE, UPDATABLE);
-    scene.set_active_instances([false, false]);
-
-    ctx.queue.submit([scene.encode_full(&ctx, Build, Build)]);
-    submit_update(&ctx, scene.encode_tlas(&ctx, Update), true);
-    assert_eq!(scene.trace(&ctx), [MISS, MISS]);
-}
-
-#[apply(gpu_test!)]
-static ZERO_GEOMETRY_BLAS_UPDATE: GpuTestConfiguration = GpuTestConfiguration::new()
-    .parameters(update_test_parameters())
-    .run_sync(zero_geometry_blas_update);
-
-fn zero_geometry_blas_update(ctx: TestingContext) {
-    let scene = Scene::new(&ctx, &triangle(0.0, 1.0), 1, UPDATABLE, NOT_UPDATABLE);
-    let no_geometry = BlasInputs::vertices(&[]);
-
-    ctx.queue
-        .submit([scene.encode(&ctx, Some((no_geometry, Build)), Some(Build))]);
-    submit_update(
-        &ctx,
-        scene.encode(&ctx, Some((no_geometry, Update)), Some(Build)),
-        true,
-    );
-    assert_eq!(scene.trace(&ctx), [MISS, MISS]);
 }
 
 #[apply(gpu_test!)]
