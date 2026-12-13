@@ -151,8 +151,20 @@ impl fmt::Display for Version {
     }
 }
 
-/// Mapping between resources and bindings.
-pub type BindingMap = alloc::collections::BTreeMap<crate::ResourceBinding, u8>;
+/// Binding target for a single resource.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serialize", derive(serde::Serialize))]
+#[cfg_attr(feature = "deserialize", derive(serde::Deserialize))]
+pub struct BindTarget {
+    /// Binding slot for the resource (texture unit, buffer binding point, image unit, or sampler).
+    pub binding: u8,
+    /// Uniform buffer binding point for `NagaExternalTextureParams`, used only for external textures.
+    #[cfg_attr(feature = "deserialize", serde(default))]
+    pub params: Option<u8>,
+}
+
+/// Mapping between resources and binding targets.
+pub type BindingMap = alloc::collections::BTreeMap<crate::ResourceBinding, BindTarget>;
 
 /// Separate type from `naga::ScalarKind` so that naga can easily add impl's
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
