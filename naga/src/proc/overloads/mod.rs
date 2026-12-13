@@ -95,7 +95,7 @@ use core::fmt;
 ///
 /// - If the call is rejected, you can use `OverloadSet` to help produce
 ///   diagnostic messages that explain exactly what went wrong. `OverloadSet`
-///   implementations are meant to be cheap to [`Clone`], so it is fine to keep
+///   implementations are meant to be cheap to [`Copy`], so it is fine to keep
 ///   the original overload set value around, and re-run the selection process,
 ///   attempting to supply the rejected argument at each step to see exactly
 ///   which preceding argument ruled it out. The [`overload_list`] and
@@ -112,8 +112,8 @@ use core::fmt;
 /// This module contains two private implementations of `OverloadSet`:
 ///
 /// - The [`List`] type is a straightforward list of overloads. It is general,
-///   but verbose to use. The [`utils`] module exports functions that construct
-///   `List` overload sets for the functions that need this.
+///   but verbose to use. The [`utils`] module provides constants and a const
+///   builder for static `List` overload sets.
 ///
 /// - The [`Regular`] type is a compact, efficient representation for the kinds
 ///   of overload sets commonly seen for Naga IR mathematical functions.
@@ -124,7 +124,7 @@ use core::fmt;
 /// [`List`]: list::List
 /// [`Regular`]: regular::Regular
 /// [`regular!`]: regular::regular
-pub trait OverloadSet: Clone {
+pub trait OverloadSet: Copy {
     /// Return true if `self` is the empty set of overloads.
     fn is_empty(&self) -> bool;
 

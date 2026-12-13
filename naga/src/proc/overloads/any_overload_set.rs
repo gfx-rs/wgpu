@@ -11,7 +11,7 @@ use core::fmt;
 macro_rules! define_any_overload_set {
     { $( $module:ident :: $name:ident, )* } => {
         /// An [`OverloadSet`] that dynamically dispatches to concrete implementations.
-        #[derive(Clone)]
+        #[derive(Clone, Copy)]
         pub(in crate::proc::overloads) enum AnyOverloadSet {
             $(
                 $name ( $module :: $name ),
