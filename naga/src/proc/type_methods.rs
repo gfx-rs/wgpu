@@ -106,31 +106,32 @@ impl crate::Scalar {
     }
 }
 
+pub(crate) const CONCRETE_INT_SCALARS: [ir::Scalar; 6] = [
+    ir::Scalar::I32,
+    ir::Scalar::U32,
+    ir::Scalar::I16,
+    ir::Scalar::U16,
+    ir::Scalar::I64,
+    ir::Scalar::U64,
+];
+
+pub(crate) const VECTOR_SIZES: [ir::VectorSize; 3] = [
+    ir::VectorSize::Bi,
+    ir::VectorSize::Tri,
+    ir::VectorSize::Quad,
+];
+
 /// Produce all concrete integer [`ir::Scalar`]s.
 ///
 /// Note that `I32` and `U32` must come first; this represents conversion rank
 /// in overload resolution.
 pub fn concrete_int_scalars() -> impl Iterator<Item = ir::Scalar> {
-    [
-        ir::Scalar::I32,
-        ir::Scalar::U32,
-        ir::Scalar::I16,
-        ir::Scalar::U16,
-        ir::Scalar::I64,
-        ir::Scalar::U64,
-    ]
-    .into_iter()
+    CONCRETE_INT_SCALARS.into_iter()
 }
 
 /// Produce all vector sizes.
 pub fn vector_sizes() -> impl Iterator<Item = ir::VectorSize> + Clone {
-    static SIZES: [ir::VectorSize; 3] = [
-        ir::VectorSize::Bi,
-        ir::VectorSize::Tri,
-        ir::VectorSize::Quad,
-    ];
-
-    SIZES.iter().cloned()
+    VECTOR_SIZES.into_iter()
 }
 
 const POINTER_SPAN: u32 = 4;
