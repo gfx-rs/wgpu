@@ -1755,10 +1755,10 @@ impl Queue {
                 }
 
                 // Failures after this point lose the device, so the recorded inputs of the
-                // builds in this submission only need to be restored here.
+                // builds in this submission only need to be invalidated here.
                 let as_builds = &mut submission.command_index_guard.submission_as_builds;
                 if let Some(first_error) = first_error {
-                    as_builds.restore_last_builds();
+                    as_builds.invalidate_last_builds();
                     break 'error Err(first_error);
                 }
                 as_builds.clear();

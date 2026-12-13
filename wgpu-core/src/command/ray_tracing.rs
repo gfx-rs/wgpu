@@ -71,12 +71,15 @@ fn find_duplicate<'a, T: 'a>(resources: impl Iterator<Item = &'a Arc<T>>) -> Opt
         .map(|pair| pair[0])
 }
 
-/// The recorded build inputs of the acceleration structures built by the command buffers of one
-/// submission, from before the submission.
+/// The updatable acceleration structures built by the command buffers of one submission.
+///
+/// Validating a command buffer records the inputs of its builds. If the submission then fails,
+/// none of its builds execute, so [`Self::invalidate_last_builds`] forgets the recorded inputs, and
+/// the next build of each of these acceleration structures must be a full build.
 #[derive(Default)]
 pub struct SubmissionAsBuilds {
-    blases: Vec<(Arc<Blas>, Option<BlasBuildSignature>)>,
-    tlases: Vec<(Arc<Tlas>, Option<u32>)>,
+    blases: Vec<Arc<Blas>>,
+    tlases: Vec<Arc<Tlas>>,
 }
 
 impl SubmissionAsBuilds {
@@ -85,38 +88,35 @@ impl SubmissionAsBuilds {
         for action in &cmd_buf.as_actions {
             if let AsAction::Build(build) = action {
                 for blas_build in &build.blas_s_built {
-                    let blas = &blas_build.blas;
-                    if blas
+                    if blas_build
+                        .blas
                         .flags
                         .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
                     {
-                        let last_build = blas.last_build.lock().clone();
-                        self.blases.push((blas.clone(), last_build));
+                        self.blases.push(blas_build.blas.clone());
                     }
                 }
                 for tlas_build in &build.tlas_s_built {
-                    let tlas = &tlas_build.tlas;
-                    if tlas
+                    if tlas_build
+                        .tlas
                         .flags
                         .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
                     {
-                        let last_build = *tlas.last_build.lock();
-                        self.tlases.push((tlas.clone(), last_build));
+                        self.tlases.push(tlas_build.tlas.clone());
                     }
                 }
             }
         }
     }
 
-    /// Restores the recorded inputs from before a submission that did not execute.
-    pub fn restore_last_builds(&mut self) {
-        // In reverse, so that an acceleration structure built by several command buffers gets
-        // the value from before the first one.
-        for (blas, last_build) in self.blases.drain(..).rev() {
-            *blas.last_build.lock() = last_build;
+    /// Forgets the recorded inputs of the builds in a submission that did not execute, so that
+    /// they cannot be the source of an update.
+    pub fn invalidate_last_builds(&mut self) {
+        for blas in self.blases.drain(..) {
+            *blas.last_build.lock() = None;
         }
-        for (tlas, last_build) in self.tlases.drain(..).rev() {
-            *tlas.last_build.lock() = last_build;
+        for tlas in self.tlases.drain(..) {
+            *tlas.last_build.lock() = None;
         }
     }
 
