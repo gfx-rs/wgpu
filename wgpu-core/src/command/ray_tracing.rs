@@ -6,6 +6,7 @@ use core::{
     ops::{Deref, Range},
 };
 
+use bit_vec::BitVec;
 use smallvec::SmallVec;
 use wgt::{math::align_to, BufferUsages, BufferUses, Features};
 
@@ -167,7 +168,7 @@ impl super::CommandEncoder {
                         dependencies: Vec::new(),
                         max_intersection_idx: None,
                         required_intersection_types: Vec::new(),
-                        instance_count: None,
+                        active_instances: None,
                         update: false,
                     });
                 }
@@ -340,10 +341,12 @@ pub(crate) fn build_acceleration_structures(
             FastHashSet::<crate::resource::TlasIntersectionType>::default();
 
         let mut instance_count = 0;
+        let mut active_instances = BitVec::new();
 
         let mut max_intersection_idx = None;
         for (instance_idx, instance) in mem::take(&mut package.instances)
             .into_iter()
+            .inspect(|instance| active_instances.push(instance.is_some()))
             .enumerate()
             .flat_map(|(idx, instance)| instance.map(|inst| (idx, inst)))
         {
@@ -474,10 +477,10 @@ pub(crate) fn build_acceleration_structures(
             dependencies,
             max_intersection_idx,
             required_intersection_types,
-            instance_count: tlas
+            active_instances: tlas
                 .flags
                 .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
-                .then_some(instance_count),
+                .then_some(active_instances),
             update,
         });
 
@@ -723,12 +726,12 @@ impl CommandBufferMutable {
                             .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
                         {
                             let mut last_build = tlas_build.tlas.last_build.lock();
-                            if tlas_build.update && *last_build != tlas_build.instance_count {
+                            if tlas_build.update && *last_build != tlas_build.active_instances {
                                 return Err(ValidateAsActionsError::InvalidUpdateSource(
                                     tlas_build.tlas.error_ident(),
                                 ));
                             }
-                            *last_build = tlas_build.instance_count;
+                            last_build.clone_from(&tlas_build.active_instances);
                         }
                         for blas in &tlas_build.dependencies {
                             if blas.built_index.read().is_none() {

@@ -78,7 +78,8 @@ pub enum AccelerationStructureBuildMode {
     /// - For a BLAS, the same number of geometries and, for each geometry, the same size
     ///   descriptor, vertex or AABB stride, and use of a transform buffer. Buffers and offsets
     ///   may differ.
-    /// - For a TLAS, the same number of instances. Instances may reference different BLASes.
+    /// - For a TLAS, the same instance slots set to `Some`. Instances may reference different
+    ///   BLASes.
     ///
     /// Otherwise, submitting the command buffer fails. A build marked with
     /// `CommandEncoder::mark_acceleration_structures_built` cannot be updated.

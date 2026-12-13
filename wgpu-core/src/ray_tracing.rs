@@ -9,6 +9,7 @@
 
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
 
+use bit_vec::BitVec;
 #[cfg(feature = "serde")]
 use macro_rules_attribute::apply;
 use thiserror::Error;
@@ -393,8 +394,13 @@ pub(crate) struct TlasBuild {
     pub dependencies: Vec<Arc<Blas>>,
     pub max_intersection_idx: Option<u32>,
     pub required_intersection_types: Vec<resource::TlasIntersectionType>,
-    /// `None` if this build can never be the source of an update.
-    pub instance_count: Option<u32>,
+    /// Which instance slots were `Some`, or `None` if this build can never be the source of an
+    /// update.
+    ///
+    /// An update must fill the same slots as the build it updates, not just the same number of
+    /// them. This keeps updates valid if empty slots are ever passed to the backend as inactive
+    /// instances, because an update must not change which instances are active.
+    pub active_instances: Option<BitVec>,
     pub update: bool,
 }
 

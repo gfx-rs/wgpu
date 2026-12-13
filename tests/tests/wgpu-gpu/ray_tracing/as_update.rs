@@ -32,10 +32,11 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
         AABB_BLAS_UPDATE_WITH_SAME_INPUTS,
         AABB_BLAS_UPDATE_AFTER_PRIMITIVE_COUNT_CHANGE,
         AABB_BLAS_UPDATE_AFTER_STRIDE_CHANGE,
-        TLAS_UPDATE_WITH_SAME_INSTANCE_COUNT,
+        TLAS_UPDATE_WITH_SAME_INSTANCES,
         TLAS_UPDATE_WITHOUT_ALLOW_UPDATE,
         TLAS_UPDATE_WHEN_NEVER_BUILT,
         TLAS_UPDATE_AFTER_INSTANCE_COUNT_CHANGE,
+        TLAS_UPDATE_AFTER_INSTANCE_MOVE,
         UPDATE_BEFORE_BUILD_IN_SAME_COMMAND_BUFFER,
         UPDATE_SUBMISSION_ORDER,
         UPDATE_AFTER_FAILED_SUBMISSION,
@@ -436,11 +437,10 @@ impl Scene {
         encoder.finish()
     }
 
-    /// Keeps the first `count` instances of the TLAS and removes the others.
-    fn set_instance_count(&mut self, count: usize) {
-        for index in 0..2 {
-            self.tlas[index] =
-                (index < count).then(|| TlasInstance::from_blas_untransformed(&self.blas));
+    /// Fills the TLAS instance slots that are set in `active` and empties the others.
+    fn set_active_instances(&mut self, active: [bool; 2]) {
+        for (index, active) in active.into_iter().enumerate() {
+            self.tlas[index] = active.then(|| TlasInstance::from_blas_untransformed(&self.blas));
         }
     }
 
@@ -666,35 +666,46 @@ static AABB_BLAS_UPDATE_AFTER_STRIDE_CHANGE: GpuTestConfiguration = GpuTestConfi
     .parameters(update_test_parameters())
     .run_sync(|ctx| check_aabb_blas_update(ctx, 1, 1, 2 * AABB_STRIDE, false));
 
-/// Checks that a TLAS update with `second` instances after a submitted build with `first`
-/// instances is valid exactly when `valid_update` is set.
-fn check_tlas_update(ctx: TestingContext, first: Option<usize>, second: usize, valid_update: bool) {
+/// Checks that a TLAS update with the instance slots `second` filled, after a submitted build with
+/// `first` filled, is valid exactly when `valid_update` is set.
+fn check_tlas_update(
+    ctx: TestingContext,
+    first: Option<[bool; 2]>,
+    second: [bool; 2],
+    valid_update: bool,
+) {
     let mut scene = Scene::new(&ctx, &triangle(0.0, 1.0), 1, NOT_UPDATABLE, UPDATABLE);
     ctx.queue
         .submit([scene.encode_blas(&ctx, BlasInputs::vertices(&[3]), Build)]);
 
     if let Some(first) = first {
-        scene.set_instance_count(first);
+        scene.set_active_instances(first);
         ctx.queue.submit([scene.encode_tlas(&ctx, Build)]);
     }
-    scene.set_instance_count(second);
+    scene.set_active_instances(second);
     submit_update(&ctx, scene.encode_tlas(&ctx, Update), valid_update);
 }
 
 #[apply(gpu_test!)]
-static TLAS_UPDATE_WITH_SAME_INSTANCE_COUNT: GpuTestConfiguration = GpuTestConfiguration::new()
+static TLAS_UPDATE_WITH_SAME_INSTANCES: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(update_test_parameters())
-    .run_sync(|ctx| check_tlas_update(ctx, Some(1), 1, true));
+    .run_sync(|ctx| check_tlas_update(ctx, Some([true, false]), [true, false], true));
 
 #[apply(gpu_test!)]
 static TLAS_UPDATE_WHEN_NEVER_BUILT: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(update_test_parameters())
-    .run_sync(|ctx| check_tlas_update(ctx, None, 1, false));
+    .run_sync(|ctx| check_tlas_update(ctx, None, [true, false], false));
 
 #[apply(gpu_test!)]
 static TLAS_UPDATE_AFTER_INSTANCE_COUNT_CHANGE: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(update_test_parameters())
-    .run_sync(|ctx| check_tlas_update(ctx, Some(1), 2, false));
+    .run_sync(|ctx| check_tlas_update(ctx, Some([true, false]), [true, true], false));
+
+/// The same number of instances, but in other slots.
+#[apply(gpu_test!)]
+static TLAS_UPDATE_AFTER_INSTANCE_MOVE: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(update_test_parameters())
+    .run_sync(|ctx| check_tlas_update(ctx, Some([false, true]), [true, false], false));
 
 #[apply(gpu_test!)]
 static TLAS_UPDATE_WITHOUT_ALLOW_UPDATE: GpuTestConfiguration = GpuTestConfiguration::new()
@@ -1159,7 +1170,7 @@ static EMPTY_TLAS_UPDATE: GpuTestConfiguration = GpuTestConfiguration::new()
 
 fn empty_tlas_update(ctx: TestingContext) {
     let mut scene = Scene::new(&ctx, &triangle(0.0, 1.0), 1, NOT_UPDATABLE, UPDATABLE);
-    scene.set_instance_count(0);
+    scene.set_active_instances([false, false]);
 
     ctx.queue.submit([scene.encode_full(&ctx, Build, Build)]);
     submit_update(&ctx, scene.encode_tlas(&ctx, Update), true);

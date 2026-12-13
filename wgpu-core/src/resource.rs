@@ -3870,8 +3870,9 @@ pub struct Tlas {
     pub(crate) max_instance_count: u32,
     pub(crate) flags: wgt::AccelerationStructureFlags,
     pub(crate) built_index: RwLock<Option<NonZeroU64>>,
-    /// Instance count of the last submitted build, if it can be the source of an update.
-    pub(crate) last_build: Mutex<Option<u32>>,
+    /// Which instance slots were filled in the last submitted build, if it can be the source of
+    /// an update.
+    pub(crate) last_build: Mutex<Option<bit_vec::BitVec>>,
     pub(crate) dependencies: RwLock<Vec<Arc<Blas>>>,
     pub(crate) max_intersection_index: RwLock<Option<u32>>,
     /// The `label` from the descriptor used to create the resource.
