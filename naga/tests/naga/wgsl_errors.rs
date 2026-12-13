@@ -6988,14 +6988,31 @@ fn ray_query_store() {
             @compute @workgroup_size(1)
             fn main() {
                 var rq: ray_query;
-                var rq_2: ray_query;
-                rq = rq_2;
+                rq = 1u;
             }
         "#:
         Err(naga::valid::ValidationError::EntryPoint {
             stage: naga::ShaderStage::Compute,
             source: naga::valid::EntryPointError::Function(
                 naga::valid::FunctionError::RayQueryStore(_)
+            ),
+            ..
+        }),
+        Capabilities::RAY_QUERY
+    }
+}
+
+#[test]
+fn ray_query_load() {
+    check_validation! {
+        "enable wgpu_ray_query; @compute @workgroup_size(1) fn main() { var a: ray_query; _ = a; }":
+        Err(naga::valid::ValidationError::EntryPoint {
+            stage: naga::ShaderStage::Compute,
+            source: naga::valid::EntryPointError::Function(
+                naga::valid::FunctionError::Expression {
+                    source: naga::valid::ExpressionError::InvalidPointerType(_),
+                    ..
+                },
             ),
             ..
         }),
