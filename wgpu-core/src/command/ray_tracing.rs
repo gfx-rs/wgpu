@@ -62,16 +62,6 @@ fn reserve_scratch(total: &mut u64, size: u64, alignment: u32) -> u64 {
     offset
 }
 
-/// Returns a resource that appears more than once in `resources`.
-fn find_duplicate<'a, T: 'a>(resources: impl Iterator<Item = &'a Arc<T>>) -> Option<&'a Arc<T>> {
-    let mut resources = resources.collect::<SmallVec<[_; 32]>>();
-    resources.sort_unstable_by_key(|resource| Arc::as_ptr(resource));
-    resources
-        .windows(2)
-        .find(|pair| Arc::ptr_eq(pair[0], pair[1]))
-        .map(|pair| pair[0])
-}
-
 /// The updatable acceleration structures built by the command buffers of one submission.
 ///
 /// Validating a command buffer records the inputs of its builds. If the submission then fails,
@@ -295,17 +285,6 @@ pub(crate) fn build_acceleration_structures(
 ) -> Result<(), BuildAccelerationStructureError> {
     profiling::scope!("build_acceleration_structures");
     state.device.require_acceleration_structures()?;
-
-    if let Some(blas) = find_duplicate(blases.iter().map(|entry| &entry.blas)) {
-        return Err(
-            BuildAccelerationStructureError::DuplicateAccelerationStructure(blas.error_ident()),
-        );
-    }
-    if let Some(tlas) = find_duplicate(tlases.iter().map(|package| &package.tlas)) {
-        return Err(
-            BuildAccelerationStructureError::DuplicateAccelerationStructure(tlas.error_ident()),
-        );
-    }
 
     let mut build_command = AsBuild::with_capacity(blases.len(), tlases.len());
     let mut input_barriers = Vec::<hal::BufferBarrier<dyn hal::DynBuffer>>::new();

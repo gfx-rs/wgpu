@@ -41,8 +41,6 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
         UPDATE_AFTER_MARK_BUILT,
         BLAS_UPDATE_AFTER_COMPACTION,
         BLAS_COMPACTION_AFTER_UPDATE,
-        DUPLICATE_BLAS_BUILD,
-        DUPLICATE_TLAS_BUILD,
     ]);
 }
 
@@ -1159,55 +1157,4 @@ fn tlas_update_switches_blas(ctx: TestingContext) {
     scene.tlas[0].as_mut().unwrap().set_blas(&other.blas);
     submit_update(&ctx, scene.encode_tlas(&ctx, Update), true);
     assert_eq!(scene.trace(&ctx), [MISS, Some(1.0)]);
-}
-
-#[apply(gpu_test!)]
-static DUPLICATE_BLAS_BUILD: GpuTestConfiguration = GpuTestConfiguration::new()
-    .parameters(update_test_parameters())
-    .run_sync(duplicate_blas_build);
-
-fn duplicate_blas_build(ctx: TestingContext) {
-    let scene = Scene::new(&ctx, &triangle(0.0, 1.0), 1, UPDATABLE, NOT_UPDATABLE);
-    let entry = BlasBuildEntry {
-        blas: &scene.blas,
-        geometry: BlasGeometries::TriangleGeometries(vec![
-            scene.geometry(&scene.sizes[0], VERTEX_STRIDE)
-        ]),
-        mode: Build,
-    };
-
-    let mut encoder = ctx
-        .device
-        .create_command_encoder(&CommandEncoderDescriptor::default());
-    encoder.build_acceleration_structures([&entry, &entry], []);
-    fail(
-        &ctx.device,
-        || encoder.finish(),
-        Some("more than once in a single build"),
-    );
-}
-
-#[apply(gpu_test!)]
-static DUPLICATE_TLAS_BUILD: GpuTestConfiguration = GpuTestConfiguration::new()
-    .parameters(update_test_parameters())
-    .run_sync(duplicate_tlas_build);
-
-fn duplicate_tlas_build(ctx: TestingContext) {
-    let scene = Scene::new(&ctx, &triangle(0.0, 1.0), 1, NOT_UPDATABLE, UPDATABLE);
-    ctx.queue
-        .submit([scene.encode_blas(&ctx, BlasInputs::vertices(&[3]), Build)]);
-
-    let entry = TlasBuildEntry {
-        tlas: &scene.tlas,
-        mode: Build,
-    };
-    let mut encoder = ctx
-        .device
-        .create_command_encoder(&CommandEncoderDescriptor::default());
-    encoder.build_acceleration_structures([], [&entry, &entry]);
-    fail(
-        &ctx.device,
-        || encoder.finish(),
-        Some("more than once in a single build"),
-    );
 }

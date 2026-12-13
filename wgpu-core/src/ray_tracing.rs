@@ -212,9 +212,6 @@ pub enum BuildAccelerationStructureError {
     )]
     TlasInvalidIntersectionIndex(ResourceErrorIdent, usize, u32),
 
-    #[error("{0:?} is built more than once in a single build call")]
-    DuplicateAccelerationStructure(ResourceErrorIdent),
-
     #[error("{0:?} is updated, but was not created with AccelerationStructureFlags::ALLOW_UPDATE")]
     UpdateWithoutAllowUpdate(ResourceErrorIdent),
 
@@ -256,7 +253,6 @@ impl WebGpuError for BuildAccelerationStructureError {
             | Self::TlasInvalidIntersectionIndex(..)
             | Self::BlasGeometryKindMismatch(..)
             | Self::IncompatibleBlasAabbPrimitiveCount(..)
-            | Self::DuplicateAccelerationStructure(..)
             | Self::UpdateWithoutAllowUpdate(..)
             | Self::UnalignedAabbPrimitiveOffset(..)
             | Self::InvalidAabbStride(..)

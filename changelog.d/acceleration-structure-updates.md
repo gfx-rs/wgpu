@@ -4,7 +4,7 @@ category = "major"
 
 #### Explicit acceleration structure updates (refits)
 
-Each acceleration structure build now says whether it is a full build or an update. `BlasBuildEntry` has a new `mode` field, and `build_acceleration_structures` takes `TlasBuildEntry`s instead of `Tlas`es. `AccelerationStructureBuildMode::Update` refits an acceleration structure created with `AccelerationStructureFlags::ALLOW_UPDATE` in place, which is much cheaper than a full build, e.g. for skinned meshes. The `update_mode` field of `CreateBlasDescriptor` and `CreateTlasDescriptor`, which had no effect, and `AccelerationStructureUpdateMode` are removed. Building the same BLAS or TLAS more than once in a single `build_acceleration_structures` call is now a validation error.
+Each acceleration structure build now says whether it is a full build or an update. `BlasBuildEntry` has a new `mode` field, and `build_acceleration_structures` takes `TlasBuildEntry`s instead of `Tlas`es. `AccelerationStructureBuildMode::Update` refits an acceleration structure created with `AccelerationStructureFlags::ALLOW_UPDATE` in place, which is much cheaper than a full build, e.g. for skinned meshes. The `update_mode` field of `CreateBlasDescriptor` and `CreateTlasDescriptor`, which had no effect, and `AccelerationStructureUpdateMode` are removed.
 
 ```diff
  let blas = device.create_blas(
