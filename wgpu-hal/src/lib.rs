@@ -785,7 +785,7 @@ pub trait Surface: WasmNotSendSync {
     /// Some backends can't support a timeout when acquiring a texture. On these
     /// backends, `timeout` is ignored.
     ///
-    /// On macOS, this returns `Err(SurfaceError::Timeout)` when the window is
+    /// On macOS, this returns `Err(SurfaceError::Occluded)` when the window is
     /// not visible (minimized, fully occluded, or on another virtual desktop)
     /// to avoid blocking in `CAMetalLayer.nextDrawable()`.
     ///
