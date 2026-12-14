@@ -45,6 +45,7 @@ mod external_image_copy;
 mod external_texture;
 mod float32_filterable;
 mod framebuffer_reuse;
+mod host_texture_copy;
 mod image_atomics;
 mod immediates;
 mod instance;
@@ -128,6 +129,7 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     external_texture::all_tests(&mut tests);
     float32_filterable::all_tests(&mut tests);
     framebuffer_reuse::all_tests(&mut tests);
+    host_texture_copy::all_tests(&mut tests);
     image_atomics::all_tests(&mut tests);
     instance::all_tests(&mut tests);
     life_cycle::all_tests(&mut tests);
