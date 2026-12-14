@@ -480,6 +480,10 @@ webgpu:shader,validation,expression,call,builtin,log2:*
 webgpu:shader,validation,expression,call,builtin,max:*
 webgpu:shader,validation,expression,call,builtin,min:*
 webgpu:shader,validation,expression,call,builtin,normalize:*
+webgpu:shader,validation,expression,call,builtin,pack4xI8:*
+webgpu:shader,validation,expression,call,builtin,pack4xI8Clamp:*
+webgpu:shader,validation,expression,call,builtin,pack4xU8:*
+webgpu:shader,validation,expression,call,builtin,pack4xU8Clamp:*
 webgpu:shader,validation,expression,call,builtin,pow:*
 webgpu:shader,validation,expression,call,builtin,radians:*
 webgpu:shader,validation,expression,call,builtin,reflect:args:*
@@ -507,6 +511,8 @@ webgpu:shader,validation,expression,call,builtin,textureNumSamples:*
 fails-if(vulkan) webgpu:shader,validation,expression,call,builtin,textureSampleBaseClampToEdge:*
 webgpu:shader,validation,expression,call,builtin,textureStore:*
 webgpu:shader,validation,expression,call,builtin,trunc:*
+webgpu:shader,validation,expression,call,builtin,unpack4xI8:*
+webgpu:shader,validation,expression,call,builtin,unpack4xU8:*
 webgpu:shader,validation,expression,call,builtin,value_constructor:*
 webgpu:shader,validation,expression,call,builtin,workgroupUniformLoad:*
 webgpu:shader,validation,expression,matrix,*

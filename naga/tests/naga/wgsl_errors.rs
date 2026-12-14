@@ -7669,3 +7669,34 @@ fn ray_query_current_t_max_argument_count() {
         "wrong number of arguments: expected 1, found 2",
     );
 }
+
+/// Checks that `pack4xI8`, `pack4xU8`, their `Clamp` forms, `unpack4xI8` and
+/// `unpack4xU8` are evaluated in constant expressions.
+#[test]
+fn const_pack_unpack_4x8_int() {
+    // Component `i` goes in bits `8 * i` through `8 * i + 7`.
+    check_success("const x = pack4xI8(vec4i(1, -1, 127, -128)); const_assert x == 0x807fff01u;");
+    check_success("const x = pack4xU8(vec4u(1, 2, 255, 256)); const_assert x == 0x00ff0201u;");
+    check_success("const x = pack4xI8(vec4(1, 2, 3, 4)); const_assert x == 0x04030201u;");
+    check_success("const x = pack4xU8(vec4u()); const_assert x == 0u;");
+
+    // The `Clamp` forms clamp each component to the range of an 8-bit
+    // integer instead of keeping its low 8 bits.
+    check_success(
+        "const x = pack4xI8Clamp(vec4i(300, -300, 5, -5)); const_assert x == 0xfb05807fu;",
+    );
+    check_success("const x = pack4xU8Clamp(vec4u(300, 255, 0, 7)); const_assert x == 0x0700ffffu;");
+
+    // `unpack4xI8` sign-extends each byte, `unpack4xU8` does not.
+    check_success(
+        "const x = unpack4xI8(0x807fff01u); const_assert all(x == vec4i(1, -1, 127, -128));",
+    );
+    check_success(
+        "const x = unpack4xU8(0x807fff01u); const_assert all(x == vec4u(1, 255, 127, 128));",
+    );
+    check_success("const x = unpack4xU8(u32()); const_assert all(x == vec4u());");
+    check_success(
+        "const x = unpack4xI8(pack4xI8(vec4i(-2, 3, -4, 5)));
+         const_assert all(x == vec4i(-2, 3, -4, 5));",
+    );
+}
