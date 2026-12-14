@@ -805,6 +805,35 @@ impl crate::CommandEncoder for super::CommandEncoder {
                         binding: binding.clone(),
                     });
                 }
+                super::RawBinding::ExternalTexture {
+                    raw,
+                    target,
+                    params_raw,
+                    params_offset,
+                    params_size,
+                } => {
+                    dirty_textures |= 1 << slot;
+                    self.state.texture_slots[slot as usize].tex_target = target;
+                    self.cmd_buffer.commands.push(C::BindTexture {
+                        slot,
+                        texture: raw,
+                        target,
+                        aspects: crate::FormatAspects::COLOR,
+                        mip_levels: 0..1,
+                    });
+                    let params_slot =
+                        layout.get_external_texture_params_slot(&naga::ResourceBinding {
+                            group: index,
+                            binding: binding_layout.binding,
+                        }) as u32;
+                    self.cmd_buffer.commands.push(C::BindBuffer {
+                        target: glow::UNIFORM_BUFFER,
+                        slot: params_slot,
+                        buffer: params_raw,
+                        offset: params_offset,
+                        size: params_size,
+                    });
+                }
             }
         }
 

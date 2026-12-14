@@ -1630,34 +1630,42 @@ impl super::Queue {
                 unsafe { gl.active_texture(glow::TEXTURE0 + slot) };
                 unsafe { gl.bind_texture(target, Some(texture)) };
 
-                unsafe {
-                    gl.tex_parameter_i32(target, glow::TEXTURE_BASE_LEVEL, mip_levels.start as i32)
-                };
-                unsafe {
-                    gl.tex_parameter_i32(
-                        target,
-                        glow::TEXTURE_MAX_LEVEL,
-                        (mip_levels.end - 1) as i32,
-                    )
-                };
-
-                let version = gl.version();
-                let is_min_es_3_1 = version.is_embedded && (version.major, version.minor) >= (3, 1);
-                let is_min_4_3 = !version.is_embedded && (version.major, version.minor) >= (4, 3);
-                if is_min_es_3_1 || is_min_4_3 {
-                    let mode = match aspects {
-                        crate::FormatAspects::DEPTH => Some(glow::DEPTH_COMPONENT),
-                        crate::FormatAspects::STENCIL => Some(glow::STENCIL_INDEX),
-                        _ => None,
+                if target != super::TEXTURE_EXTERNAL_OES {
+                    unsafe {
+                        gl.tex_parameter_i32(
+                            target,
+                            glow::TEXTURE_BASE_LEVEL,
+                            mip_levels.start as i32,
+                        )
                     };
-                    if let Some(mode) = mode {
-                        unsafe {
-                            gl.tex_parameter_i32(
-                                target,
-                                glow::DEPTH_STENCIL_TEXTURE_MODE,
-                                mode as _,
-                            )
+                    unsafe {
+                        gl.tex_parameter_i32(
+                            target,
+                            glow::TEXTURE_MAX_LEVEL,
+                            (mip_levels.end - 1) as i32,
+                        )
+                    };
+
+                    let version = gl.version();
+                    let is_min_es_3_1 =
+                        version.is_embedded && (version.major, version.minor) >= (3, 1);
+                    let is_min_4_3 =
+                        !version.is_embedded && (version.major, version.minor) >= (4, 3);
+                    if is_min_es_3_1 || is_min_4_3 {
+                        let mode = match aspects {
+                            crate::FormatAspects::DEPTH => Some(glow::DEPTH_COMPONENT),
+                            crate::FormatAspects::STENCIL => Some(glow::STENCIL_INDEX),
+                            _ => None,
                         };
+                        if let Some(mode) = mode {
+                            unsafe {
+                                gl.tex_parameter_i32(
+                                    target,
+                                    glow::DEPTH_STENCIL_TEXTURE_MODE,
+                                    mode as _,
+                                )
+                            };
+                        }
                     }
                 }
             }

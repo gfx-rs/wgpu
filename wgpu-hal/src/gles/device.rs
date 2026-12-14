@@ -137,6 +137,14 @@ impl CompilationContext<'_> {
             }
         }
 
+        for (handle, block_name) in reflection_info.external_texture_params {
+            let var = &module.global_variables[handle];
+            let br = var.binding.as_ref().unwrap();
+            let slot = self.layout.get_external_texture_params_slot(br);
+            self.name_binding_map
+                .insert(block_name, (super::BindingRegister::UniformBuffers, slot));
+        }
+
         for (name, location) in reflection_info.varying {
             match naga_stage {
                 naga::ShaderStage::Vertex => {
@@ -187,6 +195,46 @@ impl super::Device {
             drop_guard: crate::DropGuard::from_option(drop_callback),
             mip_level_count: desc.mip_level_count,
             array_layer_count: desc.array_layer_count(),
+            format: desc.format,
+            format_desc: self.shared.describe_texture_format(desc.format),
+            copy_size: desc.copy_extent(),
+        }
+    }
+
+    /// Wrap an existing `GL_TEXTURE_EXTERNAL_OES` texture as a `wgpu_hal` texture.
+    ///
+    /// # Safety
+    ///
+    /// - `name` must be a non-zero GL texture name bound to `GL_TEXTURE_EXTERNAL_OES`,
+    ///   created respecting `desc` (2D, single mip level, single sample, single layer,
+    ///   `TextureUses::RESOURCE` only).
+    /// - If `drop_callback` is [`None`], `wgpu-hal` takes ownership of the texture. If
+    ///   `drop_callback` is [`Some`], the texture must remain valid until the callback is called.
+    #[cfg(any(native, Emscripten))]
+    pub unsafe fn texture_from_raw_external_oes(
+        &self,
+        name: NonZeroU32,
+        desc: &crate::TextureDescriptor,
+        drop_callback: Option<crate::DropCallback>,
+    ) -> super::Texture {
+        debug_assert_eq!(desc.dimension, wgt::TextureDimension::D2);
+        debug_assert_eq!(desc.mip_level_count, 1);
+        debug_assert_eq!(desc.sample_count, 1);
+        debug_assert_eq!(desc.size.depth_or_array_layers, 1);
+        debug_assert_eq!(
+            desc.usage,
+            wgt::TextureUses::RESOURCE,
+            "EXTERNAL_OES textures are sample-only",
+        );
+
+        super::Texture {
+            inner: super::TextureInner::Texture {
+                raw: glow::NativeTexture(name),
+                target: super::TEXTURE_EXTERNAL_OES,
+            },
+            drop_guard: crate::DropGuard::from_option(drop_callback),
+            mip_level_count: 1,
+            array_layer_count: 1,
             format: desc.format,
             format_desc: self.shared.describe_texture_format(desc.format),
             copy_size: desc.copy_extent(),
@@ -1714,7 +1762,27 @@ impl crate::Device for super::Device {
                         ..
                     } => &mut num_storage_buffers,
                     wgt::BindingType::AccelerationStructure { .. } => unimplemented!(),
-                    wgt::BindingType::ExternalTexture => unimplemented!(),
+                    wgt::BindingType::ExternalTexture => {
+                        let texture_slot = num_textures;
+                        let params_slot = num_uniform_buffers;
+                        let count = entry.count.map_or(1, |c| c.get() as u8);
+
+                        binding_to_slot[entry.binding as usize] = texture_slot;
+                        let br = naga::ResourceBinding {
+                            group: group_index as u32,
+                            binding: entry.binding,
+                        };
+                        binding_map.insert(
+                            br,
+                            glsl::BindTarget {
+                                binding: texture_slot,
+                                params: Some(params_slot),
+                            },
+                        );
+                        num_textures += count;
+                        num_uniform_buffers += count;
+                        continue;
+                    }
                 };
 
                 binding_to_slot[entry.binding as usize] = *counter;
@@ -1722,7 +1790,13 @@ impl crate::Device for super::Device {
                     group: group_index as u32,
                     binding: entry.binding,
                 };
-                binding_map.insert(br, *counter);
+                binding_map.insert(
+                    br,
+                    glsl::BindTarget {
+                        binding: *counter,
+                        params: None,
+                    },
+                );
                 *counter += entry.count.map_or(1, |c| c.get() as u8);
             }
 
@@ -1827,7 +1901,19 @@ impl crate::Device for super::Device {
                     })
                 }
                 wgt::BindingType::AccelerationStructure { .. } => unimplemented!(),
-                wgt::BindingType::ExternalTexture => unimplemented!(),
+                wgt::BindingType::ExternalTexture => {
+                    let ext_tex = &desc.external_textures[entry.resource_index as usize];
+                    let view = ext_tex.planes[0].view;
+                    let (raw, target) = view.inner.as_native();
+                    let params = &ext_tex.params;
+                    super::RawBinding::ExternalTexture {
+                        raw,
+                        target,
+                        params_raw: params.buffer.raw.unwrap(),
+                        params_offset: params.offset as i32,
+                        params_size: params.size.get() as i32,
+                    }
+                }
             };
             contents.push(binding);
         }
