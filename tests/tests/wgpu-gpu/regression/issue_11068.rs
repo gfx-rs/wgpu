@@ -38,6 +38,7 @@ static UNALIGNED_BUFFER_TEXTURE_COPY_MEMORY_BALANCED: GpuTestConfiguration =
                 usage: wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
                 texture_binding_view_dimension: None,
+                mapped_at_creation: false,
             });
             let copy = || {
                 let mut encoder = ctx

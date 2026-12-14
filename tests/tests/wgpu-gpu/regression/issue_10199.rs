@@ -35,6 +35,7 @@ static WHOLE_TEXTURE_FIRST_USE: GpuTestConfiguration = GpuTestConfiguration::new
                 usage,
                 view_formats: &[],
                 texture_binding_view_dimension: None,
+                mapped_at_creation: false,
             })
         };
         let texture = create_texture(
@@ -183,6 +184,7 @@ static MIP_FIRST_USE: GpuTestConfiguration = GpuTestConfiguration::new()
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
             view_formats: &[],
             texture_binding_view_dimension: None,
+            mapped_at_creation: false,
         });
 
         let shader = ctx
