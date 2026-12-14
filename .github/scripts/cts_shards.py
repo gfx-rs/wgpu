@@ -63,7 +63,7 @@ def read_history(timings: Path) -> list[tuple[str, float, float]]:
 
 def seconds(timestamp: str) -> float:
     """Converts a GitHub API timestamp to seconds since the Unix epoch."""
-    return datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%S%z").timestamp()
+    return datetime.fromisoformat(timestamp).timestamp()
 
 
 def plan(platform: str, timings: Path) -> None:
