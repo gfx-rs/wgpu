@@ -96,61 +96,33 @@ enum SrgbFrameBufferKind {
     Khr,
 }
 
+/// Whether the context needs a dummy 1x1 pbuffer to be made current, because the display
+/// cannot bind a context without a surface (EGL < 1.5 without `EGL_KHR_surfaceless_context`).
+fn needs_dummy_pbuffer(version: (i32, i32), display_extensions: &str) -> bool {
+    !(version >= (1, 5)
+        || display_extensions.contains("EGL_KHR_surfaceless_context")
+        || cfg!(Emscripten))
+}
+
 /// Choose GLES framebuffer configuration.
+///
+/// `needs_pbuffer` is [`needs_dummy_pbuffer`]: only then must the config support pbuffers.
+/// Some displays (WSLg's Wayland EGL) offer window-only configs, and asking for
+/// `EGL_PBUFFER_BIT` there leaves no config at all.
 fn choose_config(
     egl: &EglInstance,
     display: khronos_egl::Display,
     srgb_kind: SrgbFrameBufferKind,
+    needs_pbuffer: bool,
 ) -> Result<(khronos_egl::Config, bool), crate::InstanceError> {
     //TODO: EGL_SLOW_CONFIG
-    let tiers = [
-        (
-            "off-screen",
-            &[
-                khronos_egl::SURFACE_TYPE,
-                khronos_egl::PBUFFER_BIT,
-                khronos_egl::RENDERABLE_TYPE,
-                khronos_egl::OPENGL_ES2_BIT,
-            ][..],
-        ),
-        (
-            "presentation",
-            &[khronos_egl::SURFACE_TYPE, khronos_egl::WINDOW_BIT][..],
-        ),
-        #[cfg(not(target_os = "android"))]
-        (
-            "native-render",
-            &[khronos_egl::NATIVE_RENDERABLE, khronos_egl::TRUE as _][..],
-        ),
-    ];
+    let tiers = config_tiers(needs_pbuffer);
 
-    let mut attributes = Vec::with_capacity(15);
     for tier_max in (0..tiers.len()).rev() {
         let name = tiers[tier_max].0;
         log::debug!("\tTrying {name}");
 
-        attributes.clear();
-        let mut surface_type = 0;
-        for &(_, tier_attr) in tiers[..=tier_max].iter() {
-            for attribute in tier_attr.chunks_exact(2) {
-                if attribute[0] == khronos_egl::SURFACE_TYPE {
-                    surface_type |= attribute[1];
-                } else {
-                    attributes.extend_from_slice(attribute);
-                }
-            }
-        }
-        // Duplicate EGL attribute keys are undefined and make Mesa return no configs.
-        attributes.extend_from_slice(&[khronos_egl::SURFACE_TYPE, surface_type]);
-        // make sure the Alpha is enough to support sRGB
-        match srgb_kind {
-            SrgbFrameBufferKind::None => {}
-            _ => {
-                attributes.push(khronos_egl::ALPHA_SIZE);
-                attributes.push(8);
-            }
-        }
-        attributes.push(khronos_egl::NONE);
+        let attributes = config_attributes(&tiers[..=tier_max], srgb_kind);
 
         // Some drivers (e.g. SwiftShader on the Android 11 emulator) list an RGB565 config
         // first when no alpha is requested, which quantizes every presented color.
@@ -199,6 +171,63 @@ fn choose_config(
     Err(crate::InstanceError::new(String::from(
         "unable to find an acceptable EGL framebuffer configuration",
     )))
+}
+
+/// The config tiers [`choose_config`] tries, most capable last; each tier also requires the ones
+/// before it. The off-screen tier asks for `EGL_PBUFFER_BIT` only when `needs_pbuffer`.
+fn config_tiers(needs_pbuffer: bool) -> Vec<(&'static str, &'static [khronos_egl::Int])> {
+    let off_screen: &'static [khronos_egl::Int] = if needs_pbuffer {
+        &[
+            khronos_egl::SURFACE_TYPE,
+            khronos_egl::PBUFFER_BIT,
+            khronos_egl::RENDERABLE_TYPE,
+            khronos_egl::OPENGL_ES2_BIT,
+        ]
+    } else {
+        &[khronos_egl::RENDERABLE_TYPE, khronos_egl::OPENGL_ES2_BIT]
+    };
+    alloc::vec![
+        ("off-screen", off_screen),
+        (
+            "presentation",
+            &[khronos_egl::SURFACE_TYPE, khronos_egl::WINDOW_BIT],
+        ),
+        #[cfg(not(target_os = "android"))]
+        (
+            "native-render",
+            &[khronos_egl::NATIVE_RENDERABLE, khronos_egl::TRUE as _],
+        ),
+    ]
+}
+
+/// The `eglChooseConfig` attribute list for the given tiers, all of them required at once.
+fn config_attributes(
+    tiers: &[(&str, &[khronos_egl::Int])],
+    srgb_kind: SrgbFrameBufferKind,
+) -> Vec<khronos_egl::Int> {
+    let mut attributes = Vec::with_capacity(15);
+    let mut surface_type = 0;
+    for &(_, tier_attr) in tiers {
+        for attribute in tier_attr.chunks_exact(2) {
+            if attribute[0] == khronos_egl::SURFACE_TYPE {
+                surface_type |= attribute[1];
+            } else {
+                attributes.extend_from_slice(attribute);
+            }
+        }
+    }
+    // Duplicate EGL attribute keys are undefined and make Mesa return no configs.
+    attributes.extend_from_slice(&[khronos_egl::SURFACE_TYPE, surface_type]);
+    // make sure the Alpha is enough to support sRGB
+    match srgb_kind {
+        SrgbFrameBufferKind::None => {}
+        _ => {
+            attributes.push(khronos_egl::ALPHA_SIZE);
+            attributes.push(8);
+        }
+    }
+    attributes.push(khronos_egl::NONE);
+    attributes
 }
 
 #[derive(Clone, Debug)]
@@ -499,7 +528,9 @@ impl Inner {
             }
         }
 
-        let (config, supports_native_window) = choose_config(&egl, display, srgb_kind)?;
+        let needs_pbuffer = needs_dummy_pbuffer(version, &display_extensions);
+        let (config, supports_native_window) =
+            choose_config(&egl, display, srgb_kind, needs_pbuffer)?;
 
         let supports_opengl = if version >= (1, 4) {
             let client_apis = egl
@@ -660,10 +691,7 @@ impl Inner {
 
         // Testing if context can be binded without surface
         // and creating dummy pbuffer surface if not.
-        let pbuffer = if version >= (1, 5)
-            || display_extensions.contains("EGL_KHR_surfaceless_context")
-            || cfg!(Emscripten)
-        {
+        let pbuffer = if !needs_pbuffer {
             log::debug!("\tEGL context: +surfaceless");
             None
         } else {
@@ -1571,4 +1599,52 @@ impl crate::Surface for Surface {
         })
     }
     unsafe fn discard_texture(&self, _texture: super::Texture) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{config_attributes, config_tiers, needs_dummy_pbuffer, SrgbFrameBufferKind};
+
+    fn surface_type(attributes: &[khronos_egl::Int]) -> khronos_egl::Int {
+        let at = attributes
+            .chunks_exact(2)
+            .position(|pair| pair[0] == khronos_egl::SURFACE_TYPE)
+            .expect("SURFACE_TYPE is always given");
+        attributes[at * 2 + 1]
+    }
+
+    #[test]
+    fn a_dummy_pbuffer_is_needed_only_without_surfaceless_contexts() {
+        assert!(needs_dummy_pbuffer((1, 4), "EGL_KHR_image_base"));
+        assert!(!needs_dummy_pbuffer(
+            (1, 4),
+            "EGL_KHR_image_base EGL_KHR_surfaceless_context"
+        ));
+        assert!(!needs_dummy_pbuffer((1, 5), ""));
+    }
+
+    #[test]
+    fn configs_need_pbuffer_support_only_for_the_dummy_pbuffer() {
+        for needs_pbuffer in [false, true] {
+            let tiers = config_tiers(needs_pbuffer);
+            for tier_max in 0..tiers.len() {
+                let attributes = config_attributes(&tiers[..=tier_max], SrgbFrameBufferKind::None);
+                assert_eq!(
+                    surface_type(&attributes) & khronos_egl::PBUFFER_BIT != 0,
+                    needs_pbuffer,
+                    "tier {} with needs_pbuffer {needs_pbuffer}",
+                    tiers[tier_max].0
+                );
+                assert_eq!(attributes.last(), Some(&khronos_egl::NONE));
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_only_display_is_matched_by_the_presentation_tier() {
+        // WSLg's Wayland EGL: every config has SURFACE_TYPE = EGL_WINDOW_BIT only.
+        let tiers = config_tiers(false);
+        let attributes = config_attributes(&tiers[..=1], SrgbFrameBufferKind::Core);
+        assert_eq!(surface_type(&attributes), khronos_egl::WINDOW_BIT);
+    }
 }
