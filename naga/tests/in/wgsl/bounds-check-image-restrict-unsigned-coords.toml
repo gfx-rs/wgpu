@@ -4,5 +4,4 @@ targets = "SPIRV"
 image_load = "Restrict"
 
 [spv]
-debug = true
 version = [1, 1]
