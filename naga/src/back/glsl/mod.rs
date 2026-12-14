@@ -506,4 +506,5 @@ pub fn supported_capabilities() -> valid::Capabilities {
         | Caps::MEMORY_DECORATION_VOLATILE
         | Caps::STORAGE_TEXTURE_16BIT_NORM_FORMATS
         | Caps::LINEAR_INTERPOLATION
+        | Caps::UNRESTRICTED_POINTER_PARAMETERS // only while address spaces remain restricted
 }

@@ -309,7 +309,7 @@ use bitflags::bitflags;
 use raw_window_handle::DisplayHandle;
 use thiserror::Error;
 use wgpu_sync::Arc;
-use wgt::WasmNotSendSync;
+use wgt::{backend_map_type, WasmNotSendSync};
 
 // - Vertex + Fragment
 // - Compute
@@ -689,7 +689,17 @@ pub trait Api: Clone + fmt::Debug + Sized + WasmNotSendSync + 'static {
     type PipelineCache: DynPipelineCache;
 
     type AccelerationStructure: DynAccelerationStructure + 'static;
+
+    /// This API's backend-specific adapter options type.
+    type AdapterOptions: wgt::BackendMapValue<dyn wgt::BackendAdapterOptions>;
 }
+
+backend_map_type!(
+    adapter_options,
+    dyn wgt::BackendAdapterOptions,
+    AdapterOptionsType,
+    AdapterOptionsTypeAssignment,
+);
 
 pub trait Instance: Sized + WasmNotSendSync {
     type A: Api;
@@ -704,6 +714,7 @@ pub trait Instance: Sized + WasmNotSendSync {
     unsafe fn enumerate_adapters(
         &self,
         surface_hint: Option<&<Self::A as Api>::Surface>,
+        options: Option<&<Self::A as Api>::AdapterOptions>,
     ) -> Vec<ExposedAdapter<Self::A>>;
 }
 
@@ -823,11 +834,15 @@ pub trait Surface: WasmNotSendSync {
 pub trait Adapter: WasmNotSendSync {
     type A: Api;
 
+    /// Open a device with a single queue from `queue_family`.
+    ///
+    /// `queue_family` must be an index into [`wgt::AdapterInfo::queue_families`].
     unsafe fn open(
         &self,
         features: wgt::Features,
         limits: &wgt::Limits,
         memory_hints: &wgt::MemoryHints,
+        queue_family: u32,
     ) -> Result<OpenDevice<Self::A>, DeviceError>;
 
     /// Return the set of supported capabilities for a texture format.
@@ -1996,6 +2011,29 @@ pub trait CommandEncoder: WasmNotSendSync + fmt::Debug {
     unsafe fn trace_rays<'a>(
         &mut self,
         count: [u32; 3],
+        ray_generation_group_data: PipelineGroupData<'a, <Self::A as Api>::Buffer>,
+        miss_group_data: PipelineGroupData<'a, <Self::A as Api>::Buffer>,
+        intersection_group_data: PipelineGroupData<'a, <Self::A as Api>::Buffer>,
+    );
+
+    /// Same as [`trace_rays`](CommandEncoder::trace_rays), but the ray counts are read
+    /// from `buffer` at `offset` as three `u32`s.
+    ///
+    /// # Safety
+    ///
+    /// - The device must have been created with
+    ///   [`wgt::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT`].
+    /// - `buffer` must have been created with [`wgt::BufferUses::INDIRECT`] and must be in the
+    ///   [`wgt::BufferUses::INDIRECT`] state.
+    /// - If `buffer` was not created by [`Device::create_buffer`], it must meet the requirements
+    ///   in the backend's documentation for buffer import.
+    /// - `offset` must be a multiple of 4, and `offset + 12` must not exceed the buffer size.
+    /// - The ray counts in the buffer must not exceed the per-dimension and total ray dispatch
+    ///   limits of the device.
+    unsafe fn trace_rays_indirect<'a>(
+        &mut self,
+        buffer: &<Self::A as Api>::Buffer,
+        offset: wgt::BufferAddress,
         ray_generation_group_data: PipelineGroupData<'a, <Self::A as Api>::Buffer>,
         miss_group_data: PipelineGroupData<'a, <Self::A as Api>::Buffer>,
         intersection_group_data: PipelineGroupData<'a, <Self::A as Api>::Buffer>,
@@ -3308,6 +3346,7 @@ pub struct TlasInstance {
     pub transform: [f32; 12],
     pub custom_data: u32,
     pub mask: u8,
+    pub flags: wgt::AccelerationStructureInstanceFlags,
     pub blas_address: u64,
     /// The offset for the index into the intersection hit
     /// group calculation. Number is in hit groups.

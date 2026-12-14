@@ -3,6 +3,7 @@ name: Shaders
 on:
   pull_request:
   # Runs on `trunk` to save the build caches that pull requests read.
+  # Jobs skip scheduled runs in forks.
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
@@ -16,6 +17,7 @@ concurrency:
 
 jobs:
   naga-validate-windows:
+    if: &not-scheduled-in-fork github.event_name != 'schedule' || github.repository_owner == 'gfx-rs'
     name: "Validate: HLSL"
     runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-windows-2025' || 'windows-2025' }}
     permissions: {}
@@ -66,6 +68,7 @@ jobs:
           cargo xtask validate hlsl fxc
 
   naga-validate-macos:
+    if: *not-scheduled-in-fork
     name: "Validate: MSL"
     runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-6vcpu-macos-26' || 'macos-26' }}
     permissions: {}
@@ -99,6 +102,7 @@ jobs:
           cargo xtask validate msl
 
   naga-validate-linux:
+    if: *not-scheduled-in-fork
     name: "Validate: SPIR-V/GLSL/DOT/WGSL"
     runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-26.04' }}
     permissions: {}

@@ -11,7 +11,7 @@ default = ["web"]
 web = ["wgpu/web"]
 
 [dependencies]
-wgpu = { version = "30.0.0", features = [
+wgpu = { version = "31.0.0", features = [
     "custom",
     "wgsl",
 ], default-features = false }
