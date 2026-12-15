@@ -56,6 +56,25 @@ fn check_success(input: &str) {
     }
 }
 
+/// Calls a function on a thread with a stack size chosen to be big enough for these tests.
+///
+/// In debug builds on Windows, some of these parsing tests overflow the default 2 MB stack
+/// of a test thread before it reaches the recursion limit. Use this to avoid that.
+///
+/// To avoid redundant panics, don't unwrap the returned `Result`; return it from the test function.
+fn with_bigger_stack(f: impl FnOnce() + Send) -> ThreadResult {
+    std::thread::scope(|s| {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024 * 4 /* MiB */)
+            .spawn_scoped(s, f)
+            .unwrap()
+            .join()
+            .map_err(drop) // filter out the panic payload; we don't need to look at it twice
+    })
+}
+/// Return type from [`with_bigger_stack()`].
+type ThreadResult = Result<(), ()>;
+
 #[test]
 fn very_negative_integers() {
     // wgpu#4492
@@ -1209,14 +1228,16 @@ fn recursion_depth_expression() {
 }
 
 #[test]
-fn recursion_depth_template() {
-    check(
-        include_str!("deep-template.wgsl"),
-        r#"error: internal WGSL front end error
+fn recursion_depth_template() -> ThreadResult {
+    with_bigger_stack(|| {
+        check(
+            include_str!("deep-template.wgsl"),
+            r#"error: internal WGSL front end error
  = note: Parser recursion limit exceeded
 
 "#,
-    );
+        )
+    })
 }
 
 /// Check the result of validating a WGSL program against a pattern.
@@ -2358,6 +2379,88 @@ fn invalid_functions() {
     );
 }
 
+/// Without `unrestricted_pointer_parameters`, a pointer argument must have the
+/// same memory view as its root identifier.
+///
+/// <https://github.com/gfx-rs/wgpu/issues/6875>
+/// <https://github.com/gfx-rs/wgpu/issues/4540>
+#[test]
+fn derived_pointer_call_argument() {
+    check_validation! {
+        "
+        struct S { a: f32, b: array<f32, 4> }
+        fn take(p: ptr<function, f32>) {}
+        fn f() { var s: S; take(&s.a); }
+        ",
+        "
+        struct S { a: f32, b: array<f32, 4> }
+        fn take(p: ptr<function, f32>) {}
+        fn f() { var s: S; let i = 2; take(&s.b[i]); }
+        ",
+        "
+        struct S { a: f32 }
+        fn take(p: ptr<function, f32>) {}
+        fn f(s: ptr<function, S>) { let p = &(*s).a; take(p); }
+        ":
+        Err(naga::valid::ValidationError::Function {
+            source: naga::valid::FunctionError::InvalidCall {
+                error: naga::valid::CallError::DerivedPointerArgument { index: 0, .. },
+                ..
+            },
+            ..
+        })
+    }
+
+    no_validation_error(
+        "
+        struct S { a: f32 }
+        fn take(p: ptr<function, f32>) {}
+        fn take_value(x: f32) {}
+        fn forward(p: ptr<function, f32>) { take(p); }
+        fn f() { var x: f32; var s: S; take(&x); forward(&x); take_value(s.a); }
+        ",
+        naga::valid::Capabilities::default(),
+    );
+
+    no_validation_error(
+        "
+        struct S { a: f32, b: array<f32, 4> }
+        fn take(p: ptr<function, f32>) {}
+        fn f() { var s: S; let i = 2; take(&s.a); take(&s.b[i]); }
+        ",
+        naga::valid::Capabilities::UNRESTRICTED_POINTER_PARAMETERS,
+    );
+}
+
+/// `Capabilities::UNRESTRICTED_POINTER_PARAMETERS` only allows partial memory
+/// views. Pointer parameters stay limited to the `function` and `private`
+/// address spaces with or without it.
+#[test]
+fn unrestricted_pointer_parameters_keeps_address_space_rule() {
+    let workgroup_shader = "
+        var<workgroup> w: f32;
+        fn take(p: ptr<workgroup, f32>) -> f32 { return *p; }
+        @compute @workgroup_size(1)
+        fn main() { _ = take(&w); }
+    ";
+    for caps in [
+        naga::valid::Capabilities::default(),
+        naga::valid::Capabilities::UNRESTRICTED_POINTER_PARAMETERS,
+    ] {
+        assert!(matches!(
+            validation_error(workgroup_shader, caps),
+            Err(naga::valid::ValidationError::Function {
+                source: naga::valid::FunctionError::InvalidArgumentPointerSpace {
+                    index: 0,
+                    space: naga::AddressSpace::WorkGroup,
+                    ..
+                },
+                ..
+            })
+        ));
+    }
+}
+
 /// Regression test for <https://github.com/gfx-rs/wgpu/issues/10046>.
 ///
 /// Loading a value whose type contains an atomic, even nested inside a
@@ -2448,7 +2551,8 @@ fn pointer_type_equivalence() {
                f(pv);
             }
         "#:
-        Ok(_)
+        Ok(_),
+        naga::valid::Capabilities::UNRESTRICTED_POINTER_PARAMETERS
     }
 }
 
@@ -4121,7 +4225,7 @@ fn compaction_preserves_spans() {
 }
 
 #[test]
-fn limit_braced_statement_nesting() {
+fn limit_braced_statement_nesting() -> ThreadResult {
     let too_many_braces = "fn f() {{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{";
 
     let expected_diagnostic = r###"error: brace nesting limit reached
@@ -4134,19 +4238,11 @@ fn limit_braced_statement_nesting() {
 
 "###;
 
-    // In debug builds, we might actually overflow the stack before exercising this error case,
-    // depending on the platform and the `RUST_MIN_STACK` env. var. Use a thread with a custom
-    // stack size that works on all platforms.
-    std::thread::Builder::new()
-        .stack_size(1024 * 1024 * 2 /* MB */)
-        .spawn(|| check(too_many_braces, expected_diagnostic))
-        .unwrap()
-        .join()
-        .unwrap()
+    with_bigger_stack(|| check(too_many_braces, expected_diagnostic))
 }
 
 #[test]
-fn too_many_unclosed_loops() {
+fn too_many_unclosed_loops() -> ThreadResult {
     let too_many_braces = "fn f() {
        loop {
        loop {
@@ -4288,15 +4384,7 @@ fn too_many_unclosed_loops() {
 
 "###;
 
-    // In debug builds, we might actually overflow the stack before exercising this error case,
-    // depending on the platform and the `RUST_MIN_STACK` env. var. Use a thread with a custom
-    // stack size that works on all platforms.
-    std::thread::Builder::new()
-        .stack_size(1024 * 1024 * 2 /* MB */)
-        .spawn(|| check(too_many_braces, expected_diagnostic))
-        .unwrap()
-        .join()
-        .unwrap()
+    with_bigger_stack(|| check(too_many_braces, expected_diagnostic))
 }
 
 #[test]
@@ -6063,7 +6151,12 @@ fn binding_array_requires_capability() {
 
 #[test]
 fn cooperative_matrix_enable_extension() {
-    for ty in ["coop_mat8x8", "coop_mat16x16"] {
+    for ty in [
+        "coop_mat8x8",
+        "coop_mat8x16",
+        "coop_mat16x8",
+        "coop_mat16x16",
+    ] {
         let carets = "^".repeat(ty.len());
 
         check_extension_validation!(
@@ -6118,6 +6211,93 @@ fn cooperative_matrix_enable_extension() {
             })
         );
     }
+}
+
+#[test]
+fn cooperative_matrix_shape_mismatch() {
+    // `A` is MxK, `B` is KxN and `C` is MxN, so each of these disagrees with
+    // the others on exactly one of M, N or K.
+    check_validation! {
+        // K: A has 8 columns, B has 16 rows.
+        "enable wgpu_cooperative_matrix;
+         @compute @workgroup_size(32)
+         fn main() {
+             var a: coop_mat8x8<f32, A>;
+             var b: coop_mat16x16<f32, B>;
+             var c: coop_mat16x8<f32, C>;
+             c = coopMultiplyAdd(a, b, c);
+         }",
+        // M: A has 8 rows, C has 16 rows.
+        "enable wgpu_cooperative_matrix;
+         @compute @workgroup_size(32)
+         fn main() {
+             var a: coop_mat16x8<f32, A>;
+             var b: coop_mat16x16<f32, B>;
+             var c: coop_mat16x16<f32, C>;
+             c = coopMultiplyAdd(a, b, c);
+         }",
+        // N: B has 16 columns, C has 8 columns.
+        "enable wgpu_cooperative_matrix;
+         @compute @workgroup_size(32)
+         fn main() {
+             var a: coop_mat16x8<f32, A>;
+             var b: coop_mat16x16<f32, B>;
+             var c: coop_mat8x8<f32, C>;
+             c = coopMultiplyAdd(a, b, c);
+         }":
+        Err(naga::valid::ValidationError::EntryPoint {
+            source: naga::valid::EntryPointError::Function(
+                naga::valid::FunctionError::Expression {
+                    source: naga::valid::ExpressionError::InvalidCooperativeShapes { .. },
+                    ..
+                },
+            ),
+            ..
+        }),
+        naga::valid::Capabilities::COOPERATIVE_MATRIX
+    }
+}
+
+#[test]
+fn cooperative_matrix_component_type_mismatch() {
+    check_validation! {
+        "enable f16;
+         enable wgpu_cooperative_matrix;
+         @compute @workgroup_size(32)
+         fn main() {
+             var a: coop_mat8x8<f16, A>;
+             var b: coop_mat8x8<f32, B>;
+             var c: coop_mat8x8<f32, C>;
+             c = coopMultiplyAdd(a, b, c);
+         }":
+        Err(naga::valid::ValidationError::EntryPoint {
+            source: naga::valid::EntryPointError::Function(
+                naga::valid::FunctionError::Expression {
+                    source: naga::valid::ExpressionError::InvalidCooperativeComponentType { .. },
+                    ..
+                },
+            ),
+            ..
+        }),
+        naga::valid::Capabilities::COOPERATIVE_MATRIX | naga::valid::Capabilities::SHADER_FLOAT16
+    }
+}
+
+#[test]
+fn cooperative_matrix_mixed_accumulator_type() {
+    // C may be a wider accumulator than A and B.
+    no_validation_error(
+        "enable f16;
+         enable wgpu_cooperative_matrix;
+         @compute @workgroup_size(32)
+         fn main() {
+             var a: coop_mat16x8<f16, A>;
+             var b: coop_mat16x16<f16, B>;
+             var c: coop_mat16x8<f32, C>;
+             c = coopMultiplyAdd(a, b, c);
+         }",
+        naga::valid::Capabilities::COOPERATIVE_MATRIX | naga::valid::Capabilities::SHADER_FLOAT16,
+    );
 }
 
 /// Tests for mesh shader extension validation via WGSL parsing.
@@ -7493,5 +7673,59 @@ fn index_struct() {
   │                   ^ this has a struct type
 
 "#,
+    );
+}
+
+/// Checks that `rayQueryGetCurrentTMax` accepts a ray query pointer and returns an `f32`.
+#[test]
+fn ray_query_current_t_max() {
+    check_success(
+        "
+            enable wgpu_ray_query;
+
+            @compute @workgroup_size(1)
+            fn main() {
+                var rq: ray_query;
+                let t_max: f32 = rayQueryGetCurrentTMax(&rq);
+            }
+        ",
+    );
+}
+
+/// Checks that `rayQueryGetCurrentTMax` rejects arguments that are not pointers to a ray query.
+#[test]
+fn ray_query_current_t_max_invalid_pointer() {
+    for argument in ["&value", "1.0"] {
+        check_error_matches(
+            &format!(
+                "
+                    enable wgpu_ray_query;
+
+                    @compute @workgroup_size(1)
+                    fn main() {{
+                        var value: f32;
+                        let t_max = rayQueryGetCurrentTMax({argument});
+                    }}
+                "
+            ),
+            "ray query operation is done on a pointer to a non-ray-query",
+        );
+    }
+}
+
+/// Checks that `rayQueryGetCurrentTMax` rejects extra arguments.
+#[test]
+fn ray_query_current_t_max_argument_count() {
+    check_error_matches(
+        "
+            enable wgpu_ray_query;
+
+            @compute @workgroup_size(1)
+            fn main() {
+                var rq: ray_query;
+                let t_max = rayQueryGetCurrentTMax(&rq, 1.0);
+            }
+        ",
+        "wrong number of arguments: expected 1, found 2",
     );
 }
