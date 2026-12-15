@@ -3,4 +3,4 @@ category = "bug-fixes"
 area = "general"
 +++
 
-When the backend reports the device lost while `Device::poll` queries submission progress, `Device::poll` no longer panics. It completes pending `Queue::on_submitted_work_done` callbacks and fails pending `map_async` calls with an error.
+When a device is lost or destroyed, `Device::poll` now completes pending `Queue::on_submitted_work_done` callbacks, fails pending `map_async` calls, and invokes the device-lost callback immediately without waiting for in-flight submissions to drain, and no longer panics when a fence query reports device loss.

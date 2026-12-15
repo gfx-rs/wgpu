@@ -15,7 +15,7 @@ use arrayvec::ArrayVec;
 use bitflags::Flags;
 use scopeguard::{guard, ScopeGuard};
 use smallvec::SmallVec;
-use wgpu_sync::atomic::{AtomicBool, Ordering};
+use wgpu_sync::atomic::{AtomicU8, Ordering};
 use wgpu_sync::OnceCell;
 use wgt::{
     error::WebGpuError, math::align_to, ColorWrites, DeviceLostReason, TextureFormat,
@@ -63,7 +63,8 @@ use crate::{
 };
 
 use super::{
-    queue::Queue, DeviceDescriptor, DeviceError, DeviceLostClosure, UserClosures, ZERO_BUFFER_SIZE,
+    queue::{Queue, QueueMaintainMode},
+    DeviceDescriptor, DeviceError, DeviceLostClosure, UserClosures, ZERO_BUFFER_SIZE,
 };
 
 use wgpu_sync::atomic::AtomicU64;
@@ -231,6 +232,25 @@ impl DeferredBufferMapPendingClosures {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum DeviceState {
+    Valid = 0,
+    Destroyed = 1,
+    Lost = 2,
+}
+
+impl DeviceState {
+    fn from_u8(value: u8) -> Self {
+        match value {
+            0 => Self::Valid,
+            1 => Self::Destroyed,
+            2 => Self::Lost,
+            _ => unreachable!("invalid DeviceState value: {value}"),
+        }
+    }
+}
+
 /// Structure describing a logical device. Some members are internally mutable,
 /// stored behind mutexes.
 pub struct Device {
@@ -261,22 +281,23 @@ pub struct Device {
     pub(crate) fence: ManuallyDrop<Box<dyn hal::DynFence>>,
     pub(crate) snatchable_lock: SnatchLock,
 
-    /// Is this device valid? Valid is closely associated with "lose the device",
-    /// which can be triggered by various methods, including at the end of device
-    /// destroy, and by any GPU errors that cause us to no longer trust the state
-    /// of the device. Ideally we would like to fold valid into the storage of
-    /// the device itself (for example as an Error enum), but unfortunately we
-    /// need to continue to be able to retrieve the device in poll_devices to
-    /// determine if it can be dropped. If our internal accesses of devices were
-    /// done through ref-counted references and external accesses checked for
-    /// Error enums, we wouldn't need this. For now, we need it. All the call
-    /// sites where we check it are areas that should be revisited if we start
-    /// using ref-counted references for internal access.
-    pub(crate) valid: AtomicBool,
+    /// Device validity state, encoded as [`DeviceState`]. Valid is closely
+    /// associated with "lose the device", which can be triggered by various
+    /// methods, including [`Device::destroy`], and by any GPU errors that cause
+    /// us to no longer trust the state of the device. Ideally we would like to
+    /// fold valid into the storage of the device itself (for example as an
+    /// Error enum), but unfortunately we need to continue to be able to
+    /// retrieve the device in poll_devices to determine if it can be dropped.
+    /// If our internal accesses of devices were done through ref-counted
+    /// references and external accesses checked for Error enums, we wouldn't
+    /// need this. For now, we need it. All the call sites where we check it are
+    /// areas that should be revisited if we start using ref-counted references
+    /// for internal access.
+    pub(crate) valid: AtomicU8,
 
     /// Closure to be called on "lose the device". This is invoked directly by
-    /// device.lose or by the UserCallbacks returned from maintain when the device
-    /// has been destroyed and its queues are empty.
+    /// [`Device::lose_for_hal_error`] or by the `UserClosures` returned from
+    /// [`Device::maintain`] after [`Device::destroy`].
     pub(crate) device_lost_closure: Mutex<Option<DeviceLostClosure>>,
 
     pub(crate) error_sink: ErrorSink,
@@ -709,7 +730,7 @@ impl Device {
                 last_successful_submission_index: AtomicU64::new(0),
                 fence: ManuallyDrop::new(fence),
                 snatchable_lock: unsafe { SnatchLock::new(rank::DEVICE_SNATCHABLE_LOCK) },
-                valid: AtomicBool::new(true),
+                valid: AtomicU8::new(DeviceState::Valid as u8),
                 device_lost_closure: Mutex::new(rank::DEVICE_LOST_CLOSURE, None),
                 error_sink: ErrorSink::new(),
                 trackers: Mutex::new(
@@ -845,18 +866,22 @@ impl Device {
         &self.adapter
     }
 
+    fn validity_state(&self) -> DeviceState {
+        DeviceState::from_u8(self.valid.load(Ordering::Acquire))
+    }
+
     /// Return true if `self` is still valid.
     ///
     /// Note that a `false` result here does *not* guarantee that no further activity will
     /// occur on the `Device`. A [`Device`] can be marked invalid at any time, even while
     /// locks are held, meaning that operations begun before the `Device` was marked
     /// invalid will still generally run to completion. This is a consequence of
-    /// making [`Device::valid`] an `AtomicBool`. It could be avoided by making
-    /// [`Device::valid`] an ordinary `bool` field protected by the same locks that
-    /// all other operations acquire, but we use an `AtomicBool` because there
+    /// making [`Device::valid`] an `AtomicU8`. It could be avoided by making
+    /// [`Device::valid`] an ordinary field protected by the same locks that
+    /// all other operations acquire, but we use an `AtomicU8` because there
     /// are many device validity checks and we want those to be cheap.
     pub fn is_valid(&self) -> bool {
-        self.valid.load(Ordering::Acquire)
+        self.validity_state() == DeviceState::Valid
     }
 
     /// Return `Err(DeviceError)` if `self` is not valid. Otherwise, return `Ok(())`.
@@ -899,7 +924,7 @@ impl Device {
             hal::DeviceError::OutOfMemory
             | hal::DeviceError::Lost
             | hal::DeviceError::Unexpected => {
-                self.lose(&error.to_string());
+                self.lose_for_hal_error(&error.to_string());
             }
         }
         DeviceError::from_hal(error)
@@ -1073,6 +1098,7 @@ impl Device {
         // If a target submission index was specified, wait for it, and set
         // `wait_succeeded` to `Some(bool)` indicating success or timeout. If
         // no target was specified, set `wait_succeeded` to `None`.
+        let mut hal_error = None;
         let wait_succeeded = if let Some(target_submission_index) = wait_submission_index {
             log::trace!("Device::maintain: waiting for submission index {target_submission_index}");
 
@@ -1091,8 +1117,8 @@ impl Device {
             match wait_result {
                 Ok(succeeded) => Some(succeeded),
                 Err(e) => {
-                    self.handle_hal_error(e);
-                    return self.complete_work_of_lost_device(user_closures, true, snatch_guard);
+                    hal_error = Some(self.handle_hal_error(e));
+                    None
                 }
             }
         } else {
@@ -1101,17 +1127,16 @@ impl Device {
 
         // Get the currently finished submission index. This may be higher than the requested
         // wait, or it may be less than the requested wait if the wait failed.
-        let fence_value_result = unsafe { self.raw().get_fence_value(self.fence.as_ref()) };
-        let current_finished_submission = match fence_value_result {
-            Ok(fence_value) => fence_value,
-            Err(e) => {
-                self.handle_hal_error(e);
-                return self.complete_work_of_lost_device(
-                    user_closures,
-                    wait_submission_index.is_some(),
-                    snatch_guard,
-                );
+        let current_finished_submission = if hal_error.is_none() {
+            match unsafe { self.raw().get_fence_value(self.fence.as_ref()) } {
+                Ok(fence_value) => Some(fence_value),
+                Err(e) => {
+                    hal_error = Some(self.handle_hal_error(e));
+                    None
+                }
             }
+        } else {
+            None
         };
 
         // When a device is marked invalid, we must destroy all its hal resources once its
@@ -1129,27 +1154,33 @@ impl Device {
         // sure that no further work can be submitted. Specifically, we must be sure that
         // if we see the device marked invalid, then so will any subsequent attempts to
         // submit work to the queue, causing them to fail. To accomplish this, it suffices
-        // to hold the same lock while we call `is_valid` that `Queue::allocate_submission`
-        // holds while it does the submission.
-        let device_valid = {
+        // to hold the same lock while we read `validity_state` that
+        // `Queue::allocate_submission` holds while it does the submission.
+        let device_state = {
             let _command_indices_guard = self.command_indices.read();
-            self.is_valid()
+            self.validity_state()
         };
+        let device_valid = device_state == DeviceState::Valid;
 
         // Maintain all finished submissions on the queue, updating the relevant user closures and
-        // collecting if the queue is empty.
+        // collecting if the queue is empty. When the device is invalid, accelerate pending
+        // completions for any remaining in-flight submissions without dropping them.
         //
         // We don't use the result of the wait here, as we want to progress forward as far as
         // possible and the wait could have been for submissions that finished long ago.
         let mut queue_empty = false;
         if let Some(queue) = self.get_queue() {
-            let queue_result = queue.maintain(current_finished_submission, &snatch_guard);
-            (
-                user_closures.submissions,
-                user_closures.mappings,
-                user_closures.blas_compact_ready,
-                queue_empty,
-            ) = queue_result;
+            let mode = match (device_valid, current_finished_submission) {
+                (true, Some(submission_index)) => QueueMaintainMode::Normal(submission_index),
+                (false, last_done) => QueueMaintainMode::Lost { last_done },
+                (true, None) => unreachable!("fence failure always marks the device invalid"),
+            };
+            let (submissions, mappings, blas_compact_ready, empty) =
+                queue.maintain(mode, &snatch_guard);
+            user_closures.submissions = submissions;
+            user_closures.mappings.extend(mappings);
+            user_closures.blas_compact_ready = blas_compact_ready;
+            queue_empty = empty;
             // DEADLOCK PREVENTION: We must drop `snatch_guard` before `queue` goes out of scope.
             //
             // `Queue::drop` acquires the snatch guard. If we still hold it when `queue` is dropped
@@ -1182,51 +1213,45 @@ impl Device {
         // report `WaitSucceeded` if `current_finished_submission` reached the target,
         // and `Timeout` if it didn't. We don't want to risk reporting `QueueEmpty`
         // without actually having seen that the target submission is retired.
-        let result = if queue_empty && wait_succeeded != Some(false) {
-            if let Some(wait_submission_index) = wait_submission_index {
-                // Sanity-check that we don't report `QueueEmpty` without
-                // reaching the target submission index.
-                assert!(
-                    current_finished_submission >= wait_submission_index,
-                    concat!(
-                        "If the queue is empty, the current submission index ",
-                        "({}) should be at least the wait submission index ({})",
-                    ),
-                    current_finished_submission,
-                    wait_submission_index,
-                );
-            } else {
-                // We didn't wait (passive poll), safe to report `QueueEmpty`.
-            }
-
-            Ok(wgt::PollStatus::QueueEmpty)
-        } else if let Some(wait_submission_index) = wait_submission_index {
-            // This is theoretically possible to succeed more than checking on the poll result
-            // as submissions could have finished in the time between the timeout resolving,
-            // the thread getting scheduled again, and us checking the fence value.
-            if current_finished_submission >= wait_submission_index {
-                Ok(wgt::PollStatus::WaitSucceeded)
-            } else {
-                Err(WaitIdleError::Timeout)
-            }
+        let result = if let Some(err) = hal_error {
+            Err(WaitIdleError::Device(err))
         } else {
-            Ok(wgt::PollStatus::Poll)
+            let current_finished_submission = current_finished_submission.unwrap();
+            if queue_empty && wait_succeeded != Some(false) {
+                if let Some(wait_submission_index) = wait_submission_index {
+                    // Sanity-check that we don't report `QueueEmpty` without
+                    // reaching the target submission index.
+                    assert!(
+                        current_finished_submission >= wait_submission_index,
+                        concat!(
+                            "If the queue is empty, the current submission index ",
+                            "({}) should be at least the wait submission index ({})",
+                        ),
+                        current_finished_submission,
+                        wait_submission_index,
+                    );
+                } else {
+                    // We didn't wait (passive poll), safe to report `QueueEmpty`.
+                }
+
+                Ok(wgt::PollStatus::QueueEmpty)
+            } else if let Some(wait_submission_index) = wait_submission_index {
+                // This is theoretically possible to succeed more than checking on the poll result
+                // as submissions could have finished in the time between the timeout resolving,
+                // the thread getting scheduled again, and us checking the fence value.
+                if current_finished_submission >= wait_submission_index {
+                    Ok(wgt::PollStatus::WaitSucceeded)
+                } else {
+                    Err(WaitIdleError::Timeout)
+                }
+            } else {
+                Ok(wgt::PollStatus::Poll)
+            }
         };
 
-        // Detect if we have been destroyed and now need to lose the device.
-        //
-        // If we are invalid (set at start of destroy) and our queue is empty,
-        // and we have a DeviceLostClosure, return the closure to be called by
-        // our caller. This will complete the steps for both destroy and for
-        // "lose the device".
-        let mut should_release_gpu_resource = false;
-        if !device_valid && queue_empty {
-            // We can release gpu resources associated with this device (but not
-            // while holding the life_tracker lock).
-            should_release_gpu_resource = true;
-
-            // If we have a DeviceLostClosure, build an invocation with the
-            // reason DeviceLostReason::Destroyed and no message.
+        // If `Device::destroy` invalidated the device, invoke its device-lost
+        // closure immediately without waiting for the queue to drain.
+        if device_state == DeviceState::Destroyed {
             if let Some(device_lost_closure) = self.device_lost_closure.lock().take() {
                 user_closures
                     .device_lost_invocations
@@ -1238,56 +1263,14 @@ impl Device {
             }
         }
 
-        if should_release_gpu_resource {
+        // Release GPU resources once an invalid device's queue has drained.
+        // Skip this when a fence query failed so we do not unmap active host
+        // mappings while a `BufferMapping` may be held across `poll`.
+        if !device_valid && queue_empty && current_finished_submission.is_some() {
             self.release_gpu_resources();
         }
 
         (user_closures, result)
-    }
-
-    /// Finishes a [`Self::maintain`] whose hal fence query failed, which has
-    /// lost the device.
-    ///
-    /// Outstanding `map_async` and `on_submitted_work_done` operations complete
-    /// per "lose the device", while in-flight submissions remain tracked until
-    /// `Queue::drop`.
-    fn complete_work_of_lost_device(
-        &self,
-        mut user_closures: UserClosures,
-        waited: bool,
-        snatch_guard: SnatchGuard,
-    ) -> (UserClosures, Result<wgt::PollStatus, WaitIdleError>) {
-        if let Some(queue) = self.get_queue() {
-            let (submissions, mappings, blas_compact_ready) =
-                queue.complete_work_of_lost_device(&snatch_guard);
-            user_closures.submissions.extend(submissions);
-            user_closures.mappings.extend(mappings);
-            user_closures.blas_compact_ready.extend(blas_compact_ready);
-            // See the deadlock note in `Self::maintain`.
-            drop(snatch_guard);
-        } else {
-            drop(snatch_guard);
-        }
-
-        // If `Device::destroy` invalidated the device before the fence failed,
-        // `lose` left `device_lost_closure` in place so `Destroyed` is still
-        // reported.
-        if let Some(device_lost_closure) = self.device_lost_closure.lock().take() {
-            user_closures
-                .device_lost_invocations
-                .push(DeviceLostInvocation {
-                    closure: device_lost_closure,
-                    reason: DeviceLostReason::Destroyed,
-                    message: String::new(),
-                });
-        }
-
-        let status = if waited {
-            wgt::PollStatus::WaitSucceeded
-        } else {
-            wgt::PollStatus::Poll
-        };
-        (user_closures, Ok(status))
     }
 
     pub fn create_buffer_inner(
@@ -5636,9 +5619,10 @@ impl Device {
             unsafe { self.raw().wait(self.fence.as_ref(), submission_index, None) }
                 .map_err(|e| self.handle_hal_error(e))?;
             if let Some(queue) = self.get_queue() {
-                let closures = queue.lock_life().triage_submissions(submission_index);
+                let mut life = queue.lock_life();
+                life.triage_submissions(submission_index);
                 assert!(
-                    closures.is_empty(),
+                    life.take_work_done_closures().is_empty(),
                     "wait_for_submit is not expected to work with closures"
                 );
             }
@@ -5720,14 +5704,20 @@ impl Device {
     }
 
     #[track_caller]
-    pub(crate) fn lose(&self, message: &str) {
-        // Follow the steps at https://gpuweb.github.io/gpuweb/#lose-the-device.
-
-        // Mark the device explicitly as invalid. This is checked in various
+    pub(crate) fn lose_for_hal_error(&self, message: &str) {
+        // Mark the device explicitly as lost. This is checked in various
         // places to prevent new work from being submitted. If the device was
-        // already invalidated (e.g. by `Device::destroy`), preserve its pending
-        // loss reason.
-        if !self.valid.swap(false, Ordering::AcqRel) {
+        // already destroyed or lost, preserve its prior state.
+        if self
+            .valid
+            .compare_exchange(
+                DeviceState::Valid as u8,
+                DeviceState::Lost as u8,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_err()
+        {
             return;
         }
 
@@ -5748,21 +5738,9 @@ impl Device {
             info.driver_info,
         );
 
-        // 1) Resolve the GPUDevice device.lost promise.
         if let Some(device_lost_closure) = self.device_lost_closure.lock().take() {
             device_lost_closure(DeviceLostReason::Unknown, message.to_string());
         }
-
-        // 2) Complete any outstanding mapAsync() steps.
-        // 3) Complete any outstanding onSubmittedWorkDone() steps.
-
-        // These parts are passively accomplished by setting valid to false,
-        // since that will prevent any new work from being added to the queues.
-        // Future calls to poll_devices will continue to check the work queues
-        // until they are cleared, and then drop the device. When the hal
-        // itself reports the loss while polling, `maintain` completes them
-        // directly with `complete_work_of_lost_device`, as the queues may
-        // never clear.
     }
 
     fn release_gpu_resources(&self) {
@@ -5817,18 +5795,16 @@ impl Device {
         // It's legal to call destroy multiple times, but if the device
         // is already invalid, there's nothing more to do. There's also
         // no need to return an error.
-        if !self.is_valid() {
-            return;
-        }
-
-        // The last part of destroy is to lose the device. The spec says
-        // delay that until all "currently-enqueued operations on any
-        // queue on this device are completed." This is accomplished by
-        // setting valid to false, and then relying upon maintain to
-        // check for empty queues and a DeviceLostClosure. At that time,
-        // the DeviceLostClosure will be called with "destroyed" as the
-        // reason.
-        self.valid.store(false, Ordering::Release);
+        //
+        // Record `Destroyed` here; the next `Device::maintain` will accelerate
+        // pending completions and invoke `device_lost_closure` with
+        // `DeviceLostReason::Destroyed`.
+        let _ = self.valid.compare_exchange(
+            DeviceState::Valid as u8,
+            DeviceState::Destroyed as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
     }
 
     pub fn get_internal_counters(&self) -> wgt::InternalCounters {
@@ -5854,7 +5830,6 @@ crate::impl_storage_item!(Device);
 #[cfg(test)]
 mod tests {
     use alloc::{boxed::Box, sync::Arc, vec, vec::Vec};
-    use core::{any::Any, time::Duration};
     use wgpu_sync::Mutex as SyncMutex;
 
     use super::*;
@@ -5864,347 +5839,7 @@ mod tests {
         resource::{BufferAccessError, BufferDescriptor},
     };
 
-    #[derive(Clone, Copy)]
-    enum FenceBehavior {
-        HoldAt(hal::FenceValue),
-        Lost,
-    }
-
-    struct FaultyFenceDevice {
-        inner: hal::noop::Context,
-        fence: Arc<SyncMutex<FenceBehavior>>,
-    }
-
-    impl hal::DynResource for FaultyFenceDevice {
-        fn as_any(&self) -> &dyn Any {
-            self
-        }
-
-        fn as_any_mut(&mut self) -> &mut dyn Any {
-            self
-        }
-    }
-
-    impl hal::DynDevice for FaultyFenceDevice {
-        unsafe fn create_buffer(
-            &self,
-            desc: &hal::BufferDescriptor,
-        ) -> Result<(Box<dyn hal::DynBuffer>, wgt::BufferAddress), hal::DeviceError> {
-            unsafe { hal::DynDevice::create_buffer(&self.inner, desc) }
-        }
-
-        unsafe fn destroy_buffer(&self, buffer: Box<dyn hal::DynBuffer>) {
-            unsafe { hal::DynDevice::destroy_buffer(&self.inner, buffer) }
-        }
-
-        unsafe fn add_raw_buffer(&self, buffer: &dyn hal::DynBuffer) {
-            unsafe { hal::DynDevice::add_raw_buffer(&self.inner, buffer) }
-        }
-
-        unsafe fn map_buffer(
-            &self,
-            buffer: &dyn hal::DynBuffer,
-            range: hal::MemoryRange,
-        ) -> Result<hal::BufferMapping, hal::DeviceError> {
-            unsafe { hal::DynDevice::map_buffer(&self.inner, buffer, range) }
-        }
-
-        unsafe fn unmap_buffer(&self, buffer: &dyn hal::DynBuffer) {
-            unsafe { hal::DynDevice::unmap_buffer(&self.inner, buffer) }
-        }
-
-        unsafe fn flush_mapped_ranges(
-            &self,
-            buffer: &dyn hal::DynBuffer,
-            ranges: &[hal::MemoryRange],
-        ) {
-            unsafe { hal::DynDevice::flush_mapped_ranges(&self.inner, buffer, ranges) }
-        }
-
-        unsafe fn invalidate_mapped_ranges(
-            &self,
-            buffer: &dyn hal::DynBuffer,
-            ranges: &[hal::MemoryRange],
-        ) {
-            unsafe { hal::DynDevice::invalidate_mapped_ranges(&self.inner, buffer, ranges) }
-        }
-
-        unsafe fn create_texture(
-            &self,
-            desc: &hal::TextureDescriptor,
-        ) -> Result<Box<dyn hal::DynTexture>, hal::DeviceError> {
-            unsafe { hal::DynDevice::create_texture(&self.inner, desc) }
-        }
-
-        unsafe fn destroy_texture(&self, texture: Box<dyn hal::DynTexture>) {
-            unsafe { hal::DynDevice::destroy_texture(&self.inner, texture) }
-        }
-
-        unsafe fn add_raw_texture(&self, texture: &dyn hal::DynTexture) {
-            unsafe { hal::DynDevice::add_raw_texture(&self.inner, texture) }
-        }
-
-        unsafe fn create_texture_view(
-            &self,
-            texture: &dyn hal::DynTexture,
-            desc: &hal::TextureViewDescriptor,
-        ) -> Result<Box<dyn hal::DynTextureView>, hal::DeviceError> {
-            unsafe { hal::DynDevice::create_texture_view(&self.inner, texture, desc) }
-        }
-
-        unsafe fn destroy_texture_view(&self, view: Box<dyn hal::DynTextureView>) {
-            unsafe { hal::DynDevice::destroy_texture_view(&self.inner, view) }
-        }
-
-        unsafe fn create_sampler(
-            &self,
-            desc: &hal::SamplerDescriptor,
-        ) -> Result<Box<dyn hal::DynSampler>, hal::DeviceError> {
-            unsafe { hal::DynDevice::create_sampler(&self.inner, desc) }
-        }
-
-        unsafe fn destroy_sampler(&self, sampler: Box<dyn hal::DynSampler>) {
-            unsafe { hal::DynDevice::destroy_sampler(&self.inner, sampler) }
-        }
-
-        unsafe fn create_command_encoder(
-            &self,
-            desc: &hal::CommandEncoderDescriptor<dyn hal::DynQueue>,
-        ) -> Result<Box<dyn hal::DynCommandEncoder>, hal::DeviceError> {
-            unsafe { hal::DynDevice::create_command_encoder(&self.inner, desc) }
-        }
-
-        unsafe fn create_bind_group_layout(
-            &self,
-            desc: &hal::BindGroupLayoutDescriptor,
-        ) -> Result<Box<dyn hal::DynBindGroupLayout>, hal::DeviceError> {
-            unsafe { hal::DynDevice::create_bind_group_layout(&self.inner, desc) }
-        }
-
-        unsafe fn destroy_bind_group_layout(&self, bg_layout: Box<dyn hal::DynBindGroupLayout>) {
-            unsafe { hal::DynDevice::destroy_bind_group_layout(&self.inner, bg_layout) }
-        }
-
-        unsafe fn create_pipeline_layout(
-            &self,
-            desc: &hal::PipelineLayoutDescriptor<dyn hal::DynBindGroupLayout>,
-        ) -> Result<Box<dyn hal::DynPipelineLayout>, hal::DeviceError> {
-            unsafe { hal::DynDevice::create_pipeline_layout(&self.inner, desc) }
-        }
-
-        unsafe fn destroy_pipeline_layout(&self, pipeline_layout: Box<dyn hal::DynPipelineLayout>) {
-            unsafe { hal::DynDevice::destroy_pipeline_layout(&self.inner, pipeline_layout) }
-        }
-
-        unsafe fn create_bind_group(
-            &self,
-            desc: &hal::BindGroupDescriptor<
-                dyn hal::DynBindGroupLayout,
-                dyn hal::DynBuffer,
-                dyn hal::DynSampler,
-                dyn hal::DynTextureView,
-                dyn hal::DynAccelerationStructure,
-            >,
-        ) -> Result<Box<dyn hal::DynBindGroup>, hal::DeviceError> {
-            unsafe { hal::DynDevice::create_bind_group(&self.inner, desc) }
-        }
-
-        unsafe fn destroy_bind_group(&self, group: Box<dyn hal::DynBindGroup>) {
-            unsafe { hal::DynDevice::destroy_bind_group(&self.inner, group) }
-        }
-
-        unsafe fn create_shader_module(
-            &self,
-            desc: &hal::ShaderModuleDescriptor,
-            shader: hal::ShaderInput,
-        ) -> Result<Box<dyn hal::DynShaderModule>, hal::ShaderError> {
-            unsafe { hal::DynDevice::create_shader_module(&self.inner, desc, shader) }
-        }
-
-        unsafe fn destroy_shader_module(&self, module: Box<dyn hal::DynShaderModule>) {
-            unsafe { hal::DynDevice::destroy_shader_module(&self.inner, module) }
-        }
-
-        unsafe fn create_render_pipeline(
-            &self,
-            desc: &hal::RenderPipelineDescriptor<
-                dyn hal::DynPipelineLayout,
-                dyn hal::DynShaderModule,
-                dyn hal::DynPipelineCache,
-            >,
-        ) -> Result<Box<dyn hal::DynRenderPipeline>, hal::PipelineError> {
-            unsafe { hal::DynDevice::create_render_pipeline(&self.inner, desc) }
-        }
-
-        unsafe fn destroy_render_pipeline(&self, pipeline: Box<dyn hal::DynRenderPipeline>) {
-            unsafe { hal::DynDevice::destroy_render_pipeline(&self.inner, pipeline) }
-        }
-
-        unsafe fn create_compute_pipeline(
-            &self,
-            desc: &hal::ComputePipelineDescriptor<
-                dyn hal::DynPipelineLayout,
-                dyn hal::DynShaderModule,
-                dyn hal::DynPipelineCache,
-            >,
-        ) -> Result<Box<dyn hal::DynComputePipeline>, hal::PipelineError> {
-            unsafe { hal::DynDevice::create_compute_pipeline(&self.inner, desc) }
-        }
-
-        unsafe fn destroy_compute_pipeline(&self, pipeline: Box<dyn hal::DynComputePipeline>) {
-            unsafe { hal::DynDevice::destroy_compute_pipeline(&self.inner, pipeline) }
-        }
-
-        unsafe fn create_ray_tracing_pipeline(
-            &self,
-            desc: &hal::RayTracingPipelineDescriptor<
-                dyn hal::DynPipelineLayout,
-                dyn hal::DynShaderModule,
-                dyn hal::DynPipelineCache,
-            >,
-        ) -> Result<Box<dyn hal::DynRayTracingPipeline>, hal::PipelineError> {
-            unsafe { hal::DynDevice::create_ray_tracing_pipeline(&self.inner, desc) }
-        }
-
-        unsafe fn destroy_ray_tracing_pipeline(
-            &self,
-            pipeline: Box<dyn hal::DynRayTracingPipeline>,
-        ) {
-            unsafe { hal::DynDevice::destroy_ray_tracing_pipeline(&self.inner, pipeline) }
-        }
-
-        unsafe fn get_raytracing_pipeline_group_data(
-            &self,
-            pipeline: &dyn hal::DynRayTracingPipeline,
-            groups: core::ops::Range<u32>,
-        ) -> Result<Vec<u8>, hal::DeviceError> {
-            unsafe {
-                hal::DynDevice::get_raytracing_pipeline_group_data(&self.inner, pipeline, groups)
-            }
-        }
-
-        unsafe fn create_pipeline_cache(
-            &self,
-            desc: &hal::PipelineCacheDescriptor<'_>,
-        ) -> Result<Box<dyn hal::DynPipelineCache>, hal::PipelineCacheError> {
-            unsafe { hal::DynDevice::create_pipeline_cache(&self.inner, desc) }
-        }
-
-        unsafe fn destroy_pipeline_cache(&self, cache: Box<dyn hal::DynPipelineCache>) {
-            unsafe { hal::DynDevice::destroy_pipeline_cache(&self.inner, cache) }
-        }
-
-        unsafe fn create_query_set(
-            &self,
-            desc: &wgt::QuerySetDescriptor<hal::Label>,
-        ) -> Result<Box<dyn hal::DynQuerySet>, hal::DeviceError> {
-            unsafe { hal::DynDevice::create_query_set(&self.inner, desc) }
-        }
-
-        unsafe fn destroy_query_set(&self, set: Box<dyn hal::DynQuerySet>) {
-            unsafe { hal::DynDevice::destroy_query_set(&self.inner, set) }
-        }
-
-        unsafe fn create_fence(&self) -> Result<Box<dyn hal::DynFence>, hal::DeviceError> {
-            unsafe { hal::DynDevice::create_fence(&self.inner) }
-        }
-
-        unsafe fn destroy_fence(&self, fence: Box<dyn hal::DynFence>) {
-            unsafe { hal::DynDevice::destroy_fence(&self.inner, fence) }
-        }
-
-        unsafe fn get_fence_value(
-            &self,
-            _fence: &dyn hal::DynFence,
-        ) -> Result<hal::FenceValue, hal::DeviceError> {
-            match *self.fence.lock() {
-                FenceBehavior::HoldAt(v) => Ok(v),
-                FenceBehavior::Lost => Err(hal::DeviceError::Lost),
-            }
-        }
-
-        unsafe fn wait(
-            &self,
-            _fence: &dyn hal::DynFence,
-            value: hal::FenceValue,
-            _timeout: Option<Duration>,
-        ) -> Result<bool, hal::DeviceError> {
-            match *self.fence.lock() {
-                FenceBehavior::HoldAt(v) => Ok(v >= value),
-                FenceBehavior::Lost => Err(hal::DeviceError::Lost),
-            }
-        }
-
-        unsafe fn start_graphics_debugger_capture(&self) -> bool {
-            unsafe { hal::DynDevice::start_graphics_debugger_capture(&self.inner) }
-        }
-
-        unsafe fn stop_graphics_debugger_capture(&self) {
-            unsafe { hal::DynDevice::stop_graphics_debugger_capture(&self.inner) }
-        }
-
-        unsafe fn pipeline_cache_get_data(
-            &self,
-            cache: &dyn hal::DynPipelineCache,
-        ) -> Option<Vec<u8>> {
-            unsafe { hal::DynDevice::pipeline_cache_get_data(&self.inner, cache) }
-        }
-
-        unsafe fn create_acceleration_structure(
-            &self,
-            desc: &hal::AccelerationStructureDescriptor,
-        ) -> Result<Box<dyn hal::DynAccelerationStructure>, hal::DeviceError> {
-            unsafe { hal::DynDevice::create_acceleration_structure(&self.inner, desc) }
-        }
-
-        unsafe fn get_acceleration_structure_build_sizes(
-            &self,
-            desc: &hal::GetAccelerationStructureBuildSizesDescriptor<dyn hal::DynBuffer>,
-        ) -> hal::AccelerationStructureBuildSizes {
-            unsafe { hal::DynDevice::get_acceleration_structure_build_sizes(&self.inner, desc) }
-        }
-
-        unsafe fn get_acceleration_structure_device_address(
-            &self,
-            acceleration_structure: &dyn hal::DynAccelerationStructure,
-        ) -> wgt::BufferAddress {
-            unsafe {
-                hal::DynDevice::get_acceleration_structure_device_address(
-                    &self.inner,
-                    acceleration_structure,
-                )
-            }
-        }
-
-        unsafe fn destroy_acceleration_structure(
-            &self,
-            acceleration_structure: Box<dyn hal::DynAccelerationStructure>,
-        ) {
-            unsafe {
-                hal::DynDevice::destroy_acceleration_structure(&self.inner, acceleration_structure)
-            }
-        }
-
-        fn tlas_instance_to_bytes(&self, instance: hal::TlasInstance, to_extend: &mut Vec<u8>) {
-            hal::DynDevice::tlas_instance_to_bytes(&self.inner, instance, to_extend)
-        }
-
-        fn get_internal_counters(&self) -> wgt::HalCounters {
-            hal::DynDevice::get_internal_counters(&self.inner)
-        }
-
-        fn generate_allocator_report(&self) -> Option<wgt::AllocatorReport> {
-            hal::DynDevice::generate_allocator_report(&self.inner)
-        }
-
-        fn check_if_oom(&self) -> Result<(), hal::DeviceError> {
-            hal::DynDevice::check_if_oom(&self.inner)
-        }
-    }
-
-    fn test_device_and_queue() -> (Arc<Device>, Arc<Queue>, Arc<SyncMutex<FenceBehavior>>) {
-        use hal::{Adapter as _, Instance as _};
-
+    fn test_device_and_queue() -> (Arc<Device>, Arc<Queue>) {
         let backend_options = wgt::BackendOptions {
             noop: wgt::NoopBackendOptions::enabled(),
             ..Default::default()
@@ -6212,59 +5847,27 @@ mod tests {
         let instance_desc = wgt::InstanceDescriptor {
             backends: wgt::Backends::NOOP,
             flags: wgt::InstanceFlags::empty(),
-            backend_options: backend_options.clone(),
+            backend_options,
             ..wgt::InstanceDescriptor::new_without_display_handle()
         };
         let mut builder = InstanceBuilder::new("test", instance_desc, None);
         builder.try_add_hal(hal::api::Noop);
         let instance = builder.build();
+        let adapter = instance
+            .enumerate_adapters(wgt::Backends::NOOP, false)
+            .pop()
+            .unwrap();
+        let (device, queue) = adapter
+            .request_device(&wgt::DeviceDescriptor::default())
+            .unwrap();
+        set_fence_behavior(&device, hal::noop::FenceBehavior::HoldAt(0));
+        (device, queue)
+    }
 
-        let hal_instance = unsafe {
-            hal::noop::Context::init(&hal::InstanceDescriptor {
-                name: "test",
-                flags: wgt::InstanceFlags::empty(),
-                memory_budget_thresholds: wgt::MemoryBudgetThresholds::default(),
-                backend_options,
-                telemetry: None,
-                display: None,
-            })
-        }
-        .unwrap();
-        let mut exposed = unsafe { hal_instance.enumerate_adapters(None) };
-        let exposed = exposed.pop().unwrap();
-        let open = unsafe {
-            exposed.adapter.open(
-                wgt::Features::empty(),
-                &wgt::Limits::default(),
-                &Default::default(),
-            )
-        }
-        .unwrap();
-        let adapter = unsafe {
-            instance.create_adapter_from_hal(hal::DynExposedAdapter {
-                adapter: Box::new(exposed.adapter),
-                info: exposed.info,
-                features: exposed.features,
-                capabilities: exposed.capabilities,
-            })
-        };
-
-        let fence = Arc::new(SyncMutex::new(FenceBehavior::HoldAt(0)));
-        let (device, queue) = unsafe {
-            adapter.create_device_and_queue_from_hal(
-                hal::DynOpenDevice {
-                    device: Box::new(FaultyFenceDevice {
-                        inner: open.device,
-                        fence: Arc::clone(&fence),
-                    }),
-                    queue: Box::new(open.queue),
-                },
-                &wgt::DeviceDescriptor::default(),
-            )
-        }
-        .unwrap();
-
-        (device, queue, fence)
+    fn set_fence_behavior(device: &Arc<Device>, behavior: hal::noop::FenceBehavior) {
+        unsafe { device.clone().as_hal::<hal::api::Noop>() }
+            .unwrap()
+            .set_fence_behavior(behavior);
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -6283,7 +5886,7 @@ mod tests {
             },
             wgt::PollType::Poll,
         ] {
-            let (device, queue, fence) = test_device_and_queue();
+            let (device, queue) = test_device_and_queue();
             let events = Arc::new(SyncMutex::new(Vec::new()));
 
             device.set_device_lost_closure({
@@ -6334,12 +5937,11 @@ mod tests {
                 Box::new(move || events.lock().push(Event::WorkDone))
             });
 
-            *fence.lock() = FenceBehavior::Lost;
-            let expected_status = match poll_type {
-                wgt::PollType::Wait { .. } => wgt::PollStatus::WaitSucceeded,
-                wgt::PollType::Poll => wgt::PollStatus::Poll,
-            };
-            assert_eq!(device.poll(poll_type).unwrap(), expected_status);
+            set_fence_behavior(&device, hal::noop::FenceBehavior::Lost);
+            assert!(matches!(
+                device.poll(poll_type),
+                Err(WaitIdleError::Device(DeviceError::Lost))
+            ));
 
             // Existing host mappings stay usable and do not deadlock during poll.
             held_mapping.write_slice().copy_from_slice(&[0xAB; 16]);
@@ -6359,7 +5961,7 @@ mod tests {
 
     #[test]
     fn poll_preserves_destroyed_reason_when_fence_fails_after_destroy() {
-        let (device, queue, fence) = test_device_and_queue();
+        let (device, queue) = test_device_and_queue();
         let events = Arc::new(SyncMutex::new(Vec::new()));
 
         device.set_device_lost_closure({
@@ -6396,16 +5998,14 @@ mod tests {
         });
 
         device.destroy();
-        *fence.lock() = FenceBehavior::Lost;
-        assert_eq!(
-            device
-                .poll(wgt::PollType::Wait {
-                    submission_index: None,
-                    timeout: None,
-                })
-                .unwrap(),
-            wgt::PollStatus::WaitSucceeded
-        );
+        set_fence_behavior(&device, hal::noop::FenceBehavior::Lost);
+        assert!(matches!(
+            device.poll(wgt::PollType::Wait {
+                submission_index: None,
+                timeout: None,
+            }),
+            Err(WaitIdleError::Device(DeviceError::Lost))
+        ));
 
         assert_eq!(
             *events.lock(),
@@ -6414,6 +6014,98 @@ mod tests {
                 Event::WorkDone,
                 Event::Lost(DeviceLostReason::Destroyed, false),
             ]
+        );
+    }
+
+    #[test]
+    fn poll_accelerates_completions_and_fires_destroyed_while_in_flight() {
+        let (device, queue) = test_device_and_queue();
+        let events = Arc::new(SyncMutex::new(Vec::new()));
+
+        device.set_device_lost_closure({
+            let events = Arc::clone(&events);
+            Box::new(move |reason, message| {
+                events.lock().push(Event::Lost(reason, !message.is_empty()));
+            })
+        });
+
+        let in_flight = device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: 16,
+            usage: wgt::BufferUsages::MAP_READ | wgt::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(in_flight.clone(), 0, &[1, 2, 3, 4]);
+        queue.submit(&[]).unwrap();
+
+        in_flight.map_async(
+            resource::MapModeFlags::READ,
+            0,
+            None,
+            Some({
+                let events = Arc::clone(&events);
+                Box::new(move |res| {
+                    let lost = matches!(res, Err(BufferAccessError::Device(DeviceError::Lost)));
+                    events.lock().push(Event::Mapped(lost));
+                })
+            }),
+        );
+        queue.on_submitted_work_done({
+            let events = Arc::clone(&events);
+            Box::new(move || events.lock().push(Event::WorkDone))
+        });
+
+        device.destroy();
+        assert_eq!(
+            device.poll(wgt::PollType::Poll).unwrap(),
+            wgt::PollStatus::Poll
+        );
+        assert_eq!(
+            *events.lock(),
+            vec![
+                Event::Mapped(true),
+                Event::WorkDone,
+                Event::Lost(DeviceLostReason::Destroyed, false),
+            ]
+        );
+
+        // Once the GPU submission finishes, the next poll drains the queue
+        // without re-invoking any callbacks.
+        set_fence_behavior(&device, hal::noop::FenceBehavior::Normal);
+        assert_eq!(
+            device.poll(wgt::PollType::Poll).unwrap(),
+            wgt::PollStatus::QueueEmpty
+        );
+        assert_eq!(events.lock().len(), 3);
+    }
+
+    #[test]
+    fn queue_submit_ignores_device_lost_in_cleanup_poll() {
+        let (device, queue) = test_device_and_queue();
+        let events = Arc::new(SyncMutex::new(Vec::new()));
+
+        device.set_device_lost_closure({
+            let events = Arc::clone(&events);
+            Box::new(move |reason, message| {
+                events.lock().push(Event::Lost(reason, !message.is_empty()));
+            })
+        });
+
+        let buffer = device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: 16,
+            usage: wgt::BufferUsages::MAP_READ | wgt::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(buffer.clone(), 0, &[1, 2, 3, 4]);
+        set_fence_behavior(&device, hal::noop::FenceBehavior::Lost);
+
+        // The submission itself succeeds; its cleanup poll loses the device
+        // without failing `submit`.
+        assert_eq!(queue.submit(&[]).unwrap(), 1);
+        assert_eq!(
+            *events.lock(),
+            vec![Event::Lost(DeviceLostReason::Unknown, true)]
         );
     }
 }

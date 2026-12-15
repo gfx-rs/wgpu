@@ -231,14 +231,18 @@ impl Queue {
 
     /// Maintains the queue's list of finished command buffers.
     ///
-    /// Command buffers submitted before `submission_index` was submitted
-    /// stop being tracked and callbacks which are waiting for them are
-    /// returned. Also returned is whether the queue is empty. This may
-    /// be stale unless new submissions are prevented by locking
-    /// [`Device::command_indices`]
+    /// In [`QueueMaintainMode::Normal`], command buffers submitted at or before
+    /// `submission_index` stop being tracked and callbacks waiting for them are
+    /// returned. In [`QueueMaintainMode::Lost`], any submissions confirmed
+    /// finished by `last_done` are retired as usual, and pending callbacks on
+    /// remaining in-flight submissions are accelerated without dropping those
+    /// submissions.
+    ///
+    /// Also returned is whether the queue is empty. This may be stale unless
+    /// new submissions are prevented by locking [`Device::command_indices`].
     pub(crate) fn maintain(
         &self,
-        submission_index: u64,
+        mode: QueueMaintainMode,
         snatch_guard: &SnatchGuard,
     ) -> (
         SmallVec<[SubmittedWorkDoneClosure; 1]>,
@@ -247,8 +251,19 @@ impl Queue {
         bool,
     ) {
         let mut life_tracker = self.lock_life();
-        let submission_closures = life_tracker.triage_submissions(submission_index);
+        match mode {
+            QueueMaintainMode::Normal(submission_index) => {
+                life_tracker.triage_submissions(submission_index);
+            }
+            QueueMaintainMode::Lost { last_done } => {
+                if let Some(submission_index) = last_done {
+                    life_tracker.triage_submissions(submission_index);
+                }
+                life_tracker.accelerate_completions_for_lost_device();
+            }
+        }
 
+        let submission_closures = life_tracker.take_work_done_closures();
         let mapping_closures = life_tracker.handle_mapping(snatch_guard);
         let blas_closures = life_tracker.handle_compact_read_back();
 
@@ -261,26 +276,16 @@ impl Queue {
             queue_empty,
         )
     }
+}
 
-    /// Completes the user-visible work of a device the hal reported lost.
-    ///
-    /// In-flight submissions stay tracked so their resources outlive any
-    /// execution the hal has not confirmed finished. The device must already be
-    /// marked invalid.
-    pub(crate) fn complete_work_of_lost_device(
-        &self,
-        snatch_guard: &SnatchGuard,
-    ) -> (
-        SmallVec<[SubmittedWorkDoneClosure; 1]>,
-        Vec<super::BufferMapPendingClosure>,
-        Vec<BlasCompactReadyPendingClosure>,
-    ) {
-        let mut life_tracker = self.lock_life();
-        let submission_closures = life_tracker.take_pending_work_of_lost_device();
-        let mapping_closures = life_tracker.handle_mapping(snatch_guard);
-        let blas_closures = life_tracker.handle_compact_read_back();
-        (submission_closures, mapping_closures, blas_closures)
-    }
+/// Selects how [`Queue::maintain`] processes in-flight submissions.
+pub(crate) enum QueueMaintainMode {
+    /// Retire submissions up through the given index.
+    Normal(SubmissionIndex),
+    /// The device is lost: retire any submissions confirmed finished by
+    /// `last_done`, and accelerate pending completions for remaining in-flight
+    /// submissions without dropping them.
+    Lost { last_done: Option<SubmissionIndex> },
 }
 
 crate::impl_resource_type!(Queue);
@@ -323,7 +328,10 @@ impl Drop for Queue {
 
         let snatch_guard = self.device.snatchable_lock.read();
         let (submission_closures, mapping_closures, blas_compact_ready_closures, queue_empty) =
-            self.maintain(last_successful_submission_index, &snatch_guard);
+            self.maintain(
+                QueueMaintainMode::Normal(last_successful_submission_index),
+                &snatch_guard,
+            );
         drop(snatch_guard);
 
         assert!(queue_empty);
@@ -1899,9 +1907,8 @@ impl Queue {
 
             profiling::scope!("cleanup");
 
-            // Failing in `Device::maintain` won't put resource state at risk, but returning
-            // an error from a successful submission could be confusing, do we really want
-            // to do that?
+            // The submission has already succeeded, so failures in the cleanup
+            // poll below should not fail `submit`.
             lose_device_on_error = false;
 
             // This will schedule destruction of all resources that are no longer needed
@@ -1915,7 +1922,10 @@ impl Queue {
                         wgt::PollStatus::QueueEmpty | wgt::PollStatus::Poll
                     ));
                 }
-                Err(WaitIdleError::Device(err)) => break 'error Err(QueueSubmitError::Queue(err)),
+                Err(WaitIdleError::Device(_)) => {
+                    // The submission already succeeded and `maintain` has already
+                    // handled the device loss and collected pending closures.
+                }
                 Err(WaitIdleError::WrongSubmissionIndex(..)) => {
                     unreachable!("Cannot get WrongSubmissionIndex from Poll")
                 }
@@ -1929,7 +1939,7 @@ impl Queue {
             Ok(ok) => ok,
             Err(e) => {
                 if lose_device_on_error {
-                    self.device.lose("submission failed");
+                    self.device.lose_for_hal_error("submission failed");
                 }
                 return Err(Box::new((
                     successfully_submitted.then_some(submit_index),

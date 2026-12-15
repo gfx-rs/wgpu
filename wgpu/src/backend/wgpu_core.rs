@@ -1738,8 +1738,14 @@ impl dispatch::DeviceInterface for CoreDevice {
     }
 
     fn poll(&self, poll_type: wgt::PollType<u64>) -> Result<crate::PollStatus, crate::PollError> {
+        let is_wait = poll_type.is_wait();
         match self.wgpu_device.poll(poll_type) {
             Ok(status) => Ok(status),
+            Err(wgc::device::WaitIdleError::Device(_)) => Ok(if is_wait {
+                crate::PollStatus::WaitSucceeded
+            } else {
+                crate::PollStatus::Poll
+            }),
             Err(err) => {
                 if let Some(poll_error) = err.to_poll_error() {
                     return Err(poll_error);

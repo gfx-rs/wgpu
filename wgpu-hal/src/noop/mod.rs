@@ -3,7 +3,7 @@
 use alloc::{string::String, sync::Arc, vec, vec::Vec};
 use core::{ptr, sync::atomic::Ordering, time::Duration};
 
-use wgpu_sync::atomic::AtomicU64;
+use wgpu_sync::atomic::{AtomicU64, AtomicU8};
 
 use crate::TlasInstance;
 
@@ -15,9 +15,66 @@ pub use command::CommandBuffer;
 #[derive(Clone, Debug)]
 pub struct Api;
 
+const FENCE_MODE_NORMAL: u8 = 0;
+const FENCE_MODE_HOLD_AT: u8 = 1;
+const FENCE_MODE_LOST: u8 = 2;
+
+/// Controls how [`crate::Device::get_fence_value`] and [`crate::Device::wait`]
+/// behave on a noop device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FenceBehavior {
+    /// Normal noop behavior: every submission finishes synchronously during `submit`.
+    #[default]
+    Normal,
+    /// Report the fence as held at a fixed value.
+    HoldAt(crate::FenceValue),
+    /// Fail fence queries with [`crate::DeviceError::Lost`].
+    Lost,
+}
+
 #[derive(Debug)]
 pub struct Context {
     options: Arc<wgt::NoopBackendOptions>,
+    fence_mode: AtomicU8,
+    fence_hold_value: AtomicU64,
+}
+
+impl Context {
+    fn new(options: Arc<wgt::NoopBackendOptions>) -> Self {
+        Self {
+            options,
+            fence_mode: AtomicU8::new(FENCE_MODE_NORMAL),
+            fence_hold_value: AtomicU64::new(0),
+        }
+    }
+
+    /// Override the behavior of [`crate::Device::get_fence_value`] and
+    /// [`crate::Device::wait`] on this noop device.
+    pub fn set_fence_behavior(&self, behavior: FenceBehavior) {
+        match behavior {
+            FenceBehavior::Normal => {
+                self.fence_mode.store(FENCE_MODE_NORMAL, Ordering::Release);
+            }
+            FenceBehavior::HoldAt(value) => {
+                self.fence_hold_value.store(value, Ordering::Release);
+                self.fence_mode.store(FENCE_MODE_HOLD_AT, Ordering::Release);
+            }
+            FenceBehavior::Lost => {
+                self.fence_mode.store(FENCE_MODE_LOST, Ordering::Release);
+            }
+        }
+    }
+
+    fn fence_behavior(&self) -> FenceBehavior {
+        match self.fence_mode.load(Ordering::Acquire) {
+            FENCE_MODE_NORMAL => FenceBehavior::Normal,
+            FENCE_MODE_HOLD_AT => {
+                FenceBehavior::HoldAt(self.fence_hold_value.load(Ordering::Acquire))
+            }
+            FENCE_MODE_LOST => FenceBehavior::Lost,
+            mode => unreachable!("invalid noop fence mode: {mode}"),
+        }
+    }
 }
 #[derive(Debug)]
 pub struct Encoder;
@@ -98,7 +155,7 @@ impl crate::Instance for Context {
     unsafe fn init(desc: &crate::InstanceDescriptor<'_>) -> Result<Self, crate::InstanceError> {
         let options = Arc::new(desc.backend_options.noop.clone());
         if options.enable {
-            Ok(Context { options })
+            Ok(Context::new(options))
         } else {
             Err(crate::InstanceError::new(String::from(
                 "noop backend disabled because NoopBackendOptions::enable is false",
@@ -110,9 +167,7 @@ impl crate::Instance for Context {
         _display_handle: raw_window_handle::RawDisplayHandle,
         _window_handle: raw_window_handle::RawWindowHandle,
     ) -> Result<Context, crate::InstanceError> {
-        Ok(Context {
-            options: Arc::clone(&self.options),
-        })
+        Ok(Context::new(Arc::clone(&self.options)))
     }
     unsafe fn enumerate_adapters(
         &self,
@@ -146,9 +201,7 @@ impl crate::Instance for Context {
         };
 
         vec![crate::ExposedAdapter {
-            adapter: Context {
-                options: Arc::clone(&self.options),
-            },
+            adapter: Context::new(Arc::clone(&self.options)),
             info,
             features,
             capabilities,
@@ -229,12 +282,8 @@ impl crate::Adapter for Context {
         _memory_hints: &wgt::MemoryHints,
     ) -> DeviceResult<crate::OpenDevice<Api>> {
         Ok(crate::OpenDevice {
-            device: Context {
-                options: Arc::clone(&self.options),
-            },
-            queue: Context {
-                options: Arc::clone(&self.options),
-            },
+            device: Context::new(Arc::clone(&self.options)),
+            queue: Context::new(Arc::clone(&self.options)),
         })
     }
     unsafe fn texture_format_capabilities(
@@ -438,7 +487,11 @@ impl crate::Device for Context {
     }
     unsafe fn destroy_fence(&self, fence: Fence) {}
     unsafe fn get_fence_value(&self, fence: &Fence) -> DeviceResult<crate::FenceValue> {
-        Ok(fence.value.load(Ordering::Acquire))
+        match self.fence_behavior() {
+            FenceBehavior::Normal => Ok(fence.value.load(Ordering::Acquire)),
+            FenceBehavior::HoldAt(value) => Ok(value),
+            FenceBehavior::Lost => Err(crate::DeviceError::Lost),
+        }
     }
     unsafe fn wait(
         &self,
@@ -446,14 +499,20 @@ impl crate::Device for Context {
         value: crate::FenceValue,
         timeout: Option<Duration>,
     ) -> DeviceResult<bool> {
-        // The relevant commands must have already been submitted, and noop-backend commands are
-        // executed synchronously, so there is no waiting — either it is already done,
-        // or this method was called incorrectly.
-        assert!(
-            fence.value.load(Ordering::Acquire) >= value,
-            "submission must have already been done"
-        );
-        Ok(true)
+        match self.fence_behavior() {
+            FenceBehavior::Normal => {
+                // The relevant commands must have already been submitted, and noop-backend commands are
+                // executed synchronously, so there is no waiting — either it is already done,
+                // or this method was called incorrectly.
+                assert!(
+                    fence.value.load(Ordering::Acquire) >= value,
+                    "submission must have already been done"
+                );
+                Ok(true)
+            }
+            FenceBehavior::HoldAt(current) => Ok(current >= value),
+            FenceBehavior::Lost => Err(crate::DeviceError::Lost),
+        }
     }
 
     unsafe fn start_graphics_debugger_capture(&self) -> bool {

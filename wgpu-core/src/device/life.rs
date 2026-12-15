@@ -196,10 +196,11 @@ pub(crate) struct LifetimeTracker {
     /// queue submission still in flight.
     ready_to_compact: Vec<Arc<Blas>>,
 
-    /// Queue "on_submitted_work_done" closures that were initiated for while there is no
-    /// currently pending submissions. These cannot be immediately invoked as they
-    /// must happen _after_ all mapped buffer callbacks are mapped, so we defer them
-    /// here until the next time the device is maintained.
+    /// Queue "on_submitted_work_done" closures that are ready to fire (either
+    /// submitted with no active work, or moved out of completed or lost
+    /// submissions). These cannot be immediately invoked as they must happen
+    /// _after_ all mapped buffer callbacks are mapped, so we defer them here
+    /// until the next time the device is maintained.
     work_done_closures: SmallVec<[SubmittedWorkDoneClosure; 1]>,
 }
 
@@ -318,23 +319,21 @@ impl LifetimeTracker {
     ///     Add any buffers in the submission's [`mapped`] list to
     ///     [`self.ready_to_map`], where [`LifetimeTracker::handle_mapping`]
     ///     will find them.
-    ///
-    /// Return a list of [`SubmittedWorkDoneClosure`]s to run.
+    /// -   BLASes used by those submissions are now ready to read back their
+    ///     compacted size, if requested. Move them to [`self.ready_to_compact`].
+    /// -   Move [`SubmittedWorkDoneClosure`]s to [`self.work_done_closures`].
     ///
     /// [`mapped`]: ActiveSubmission::mapped
     /// [`self.ready_to_map`]: LifetimeTracker::ready_to_map
+    /// [`self.ready_to_compact`]: LifetimeTracker::ready_to_compact
+    /// [`self.work_done_closures`]: LifetimeTracker::work_done_closures
     /// [`SubmittedWorkDoneClosure`]: crate::device::queue::SubmittedWorkDoneClosure
-    #[must_use]
-    pub fn triage_submissions(
-        &mut self,
-        last_done: SubmissionIndex,
-    ) -> SmallVec<[SubmittedWorkDoneClosure; 1]> {
+    pub fn triage_submissions(&mut self, last_done: SubmissionIndex) {
         profiling::scope!("triage_submissions");
 
         debug_assert!(self.active.is_sorted_by_key(|a| a.index));
         let done_count = self.active.partition_point(|a| a.index <= last_done);
 
-        let mut work_done_closures: SmallVec<_> = self.work_done_closures.drain(..).collect();
         for a in self.active.drain(..done_count) {
             self.ready_to_map.extend(a.mapped);
             self.ready_to_compact.extend(a.compact_read_back);
@@ -344,9 +343,28 @@ impl LifetimeTracker {
                 profiling::scope!("drop command buffer trackers");
                 drop(encoder);
             }
-            work_done_closures.extend(a.work_done_closures);
+            self.work_done_closures.extend(a.work_done_closures);
         }
-        work_done_closures
+    }
+
+    /// Move pending completion work out of all in-flight submissions for a lost
+    /// device so callbacks run immediately without waiting for the GPU.
+    ///
+    /// In-flight [`ActiveSubmission`]s stay in place so their resources outlive
+    /// any GPU execution the hal has not confirmed finished.
+    pub fn accelerate_completions_for_lost_device(&mut self) {
+        for a in &mut self.active {
+            self.ready_to_map.append(&mut a.mapped);
+            self.ready_to_compact.append(&mut a.compact_read_back);
+            self.work_done_closures
+                .extend(a.work_done_closures.drain(..));
+        }
+    }
+
+    /// Return all ready [`SubmittedWorkDoneClosure`]s.
+    #[must_use]
+    pub fn take_work_done_closures(&mut self) -> SmallVec<[SubmittedWorkDoneClosure; 1]> {
+        core::mem::take(&mut self.work_done_closures)
     }
 
     pub fn schedule_resource_destruction(
@@ -385,21 +403,6 @@ impl LifetimeTracker {
                 None
             }
         }
-    }
-
-    /// Hand over all pending user-visible work of a lost device.
-    ///
-    /// In-flight [`ActiveSubmission`]s stay in place so their resources outlive
-    /// any GPU execution the hal has not confirmed finished.
-    #[must_use]
-    pub fn take_pending_work_of_lost_device(&mut self) -> SmallVec<[SubmittedWorkDoneClosure; 1]> {
-        let mut work_done_closures: SmallVec<_> = self.work_done_closures.drain(..).collect();
-        for a in &mut self.active {
-            self.ready_to_map.append(&mut a.mapped);
-            self.ready_to_compact.append(&mut a.compact_read_back);
-            work_done_closures.extend(a.work_done_closures.drain(..));
-        }
-        work_done_closures
     }
 
     /// Map the buffers in `self.ready_to_map`.
