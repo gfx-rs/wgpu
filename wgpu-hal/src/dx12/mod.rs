@@ -89,6 +89,8 @@ mod shader_compilation;
 mod suballocation;
 mod view;
 
+pub use instance::Dx12AdapterOptions;
+
 use alloc::{borrow::ToOwned as _, string::String, sync::Arc, vec::Vec};
 use core::{ffi, fmt, ops::Deref};
 
@@ -178,6 +180,8 @@ impl crate::Api for Api {
     type PipelineCache = PipelineCache;
 
     type AccelerationStructure = AccelerationStructure;
+
+    type AdapterOptions = Dx12AdapterOptions;
 }
 
 crate::impl_dyn_resource!(
@@ -1087,7 +1091,11 @@ pub struct ComputePipeline {
     layout: PipelineLayoutShared,
 }
 
-impl crate::DynComputePipeline for ComputePipeline {}
+impl crate::ComputePipeline for ComputePipeline {
+    fn get_subgroup_size(&self) -> Option<u32> {
+        None
+    }
+}
 
 unsafe impl Send for ComputePipeline {}
 unsafe impl Sync for ComputePipeline {}

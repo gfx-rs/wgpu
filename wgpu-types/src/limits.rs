@@ -1299,6 +1299,22 @@ bitflags::bitflags! {
         ///
         /// See <https://gpuweb.github.io/gpuweb/#dom-gpudevice-createtexture>
         const ARBITRARY_BINDING_VIEW_DIMENSIONS = 1 << 27;
+
+        /// Supports function arguments that are pointers to a struct member or
+        /// matrix/vector/array element rather than the entire value.
+        ///
+        /// Note that this only relaxes the memory view restriction and does not
+        /// allow pointer parameters in the `storage`, `uniform`, or `workgroup`
+        /// address spaces.
+        ///
+        /// Supported by:
+        /// - DX12
+        /// - Metal
+        /// - GLES / WebGL
+        ///
+        /// Not supported by:
+        /// - Vulkan
+        const UNRESTRICTED_POINTER_PARAMETERS = 1 << 28;
         // Free flag slot at 1 << 23
     }
 }
@@ -1313,17 +1329,22 @@ impl DownlevelFlags {
     ///   correspond to a WebGPU canvas, and most users of `wgpu` desiring
     ///   strict WebGPU compliance implement canvas view formats by means
     ///   other than [`Surface`].
+    /// - [`Self::UNRESTRICTED_POINTER_PARAMETERS`], because the WGSL
+    ///   `unrestricted_pointer_parameters` language extension is optional and
+    ///   not required for WebGPU compliance.
     ///
     #[doc = link_to_wgpu_item!(struct Surface)]
     #[must_use]
     pub const fn compliant() -> Self {
         // We use manual bit twiddling to make this a const fn as `Sub` and `.remove` aren't const
 
-        // WebGPU doesn't actually require aniso
-        // or surface view formats, which only apply to `wgpu::Surface`
+        // WebGPU doesn't actually require aniso, surface view formats (which only apply to
+        // `wgpu::Surface`), or unrestricted pointer parameters.
         Self::from_bits_truncate(
             Self::all().bits()
-                & !(Self::ANISOTROPIC_FILTERING.bits() | Self::SURFACE_VIEW_FORMATS.bits()),
+                & !(Self::ANISOTROPIC_FILTERING.bits()
+                    | Self::SURFACE_VIEW_FORMATS.bits()
+                    | Self::UNRESTRICTED_POINTER_PARAMETERS.bits()),
         )
     }
 }

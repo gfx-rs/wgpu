@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 5
 
     name: Cancel runs
+    # GitHub-hosted, because the token of this job has a write permission.
     runs-on: ubuntu-26.04
 
     permissions:

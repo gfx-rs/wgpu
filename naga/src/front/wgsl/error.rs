@@ -356,6 +356,7 @@ pub(crate) enum Error<'a> {
     InvalidBreakIf(Span),
     InvalidGatherComponent(Span),
     InvalidConstructorComponentType(Span, i32),
+    ArrayConstructorTooManyElements(Span),
     InvalidIdentifierUnderscore(Span),
     ReservedIdentifierPrefix(Span),
     UnknownAddressSpace(Span),
@@ -524,6 +525,10 @@ pub(crate) enum Error<'a> {
     FunctionMustUseUnused(Span),
     FunctionMustUseReturnsVoid(Span, Span),
     FunctionMustUseOnNonFunction(Span),
+    ResourceBindingOnNonVariable {
+        group_span: Span,
+        binding_span: Span,
+    },
     InvalidWorkGroupUniformLoad(Span),
     InvalidStringLiteral {
         span: Span,
@@ -734,6 +739,7 @@ impl<'a> Error<'a> {
                 | Error::PipelineConstantIDValue(span)
                 | Error::NotBool(span)
                 | Error::ConstAssertFailed(span)
+                | Error::ArrayConstructorTooManyElements(span)
                 | Error::ExpectedGlobalVariable { name_span: span }
                 | Error::UnexpectedExprForEnumerant(span)
                 | Error::UnexpectedTemplate(span)
@@ -774,6 +780,10 @@ impl<'a> Error<'a> {
                     Error::TypeNotInferable(_) => (
                         "type can't be inferred",
                         "type can't be inferred"
+                    ),
+                    Error::ArrayConstructorTooManyElements(_) => (
+                        "array constructor exceeds the maximum of 2047 elements",
+                        "exceeded array constructor maximum of 2047 elements"
                     ),
                     Error::InvalidAddrOfOperand(_) => (
                         "cannot take the address of a vector component",
@@ -1371,6 +1381,15 @@ impl<'a> Error<'a> {
                     "place `@must_use` on a function declaration with a return type".into(),
                 ],
                 message: "attribute `@must_use` is only valid on function declarations".into(),
+            },
+            Error::ResourceBindingOnNonVariable {
+                group_span,
+                binding_span,
+            } => ParseError {
+                labels: vec![(*group_span, "".into()), (*binding_span, "".into())],
+                notes: vec![],
+                message: "attributes `@group` and `@binding` are only valid on `var` declarations"
+                    .into(),
             },
             Error::InvalidWorkGroupUniformLoad(span) => ParseError {
                 labels: vec![(*span, "".into())],
