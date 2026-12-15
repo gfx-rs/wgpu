@@ -18,9 +18,9 @@ layout(set = 0, binding = 2, std140) uniform _6_14
     uvec4 _m0;
 } _14[2];
 
-uint _16(uint _18, uint _19)
+uint _16(uint _17, uint _18)
 {
-    return _18 % ((_19 == 0u) ? 1u : _19);
+    return _17 % ((_18 == 0u) ? 1u : _18);
 }
 
 void main()

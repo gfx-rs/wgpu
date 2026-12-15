@@ -240,9 +240,44 @@ bitflags::bitflags! {
         /// Only useful together with [`Capabilities::RAY_TRACING_PIPELINE`], since
         /// hit objects exist only in ray tracing pipeline stages.
         const RAY_TRACING_INVOCATION_REORDER = 1 << 46;
+        /// Allows function arguments to be pointers that refer to a struct
+        /// member or matrix/vector/array element, rather than to the entire
+        /// value.
+        ///
+        /// This capability is not the same as WGSL's
+        /// [`unrestricted_pointer_parameters`] language extension. The
+        /// capability only relaxes the "memory view" restriction described
+        /// above. Unlike the language extension, this capability does not allow
+        /// pointers to the storage, uniform, or workgroup address spaces to
+        /// appear in function arguments.
+        ///
+        /// As currently defined, the capability is supported on GLSL, HLSL, and
+        /// MSL, but not SPIR-V. Eventually, the
+        /// [`unrestricted_pointer_parameters`] language extension will be
+        /// supported on all backends by transforming the Naga module.
+        /// At that point, this capability may be removed, or may be redefined/
+        /// repurposed to describe which backends require the transformation.
+        ///
+        /// [`unrestricted_pointer_parameters`]: https://www.w3.org/TR/WGSL/#language_extension-unrestricted_pointer_parameters
+        const UNRESTRICTED_POINTER_PARAMETERS = 1 << 47;
 
         // Free flag slot at 1 << 28
     }
+}
+
+/// A cooperative matrix configuration that a target supports for `C = A * B + C`.
+///
+/// `A` has `m` rows and `k` columns, `B` has `k` rows and `n` columns, and `C`
+/// has `m` rows and `n` columns.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CooperativeMatrixConfiguration {
+    pub m: u32,
+    pub n: u32,
+    pub k: u32,
+    /// Component type of `A` and `B`.
+    pub ab_scalar: crate::Scalar,
+    /// Component type of `C`.
+    pub c_scalar: crate::Scalar,
 }
 
 impl Capabilities {
@@ -443,6 +478,11 @@ pub struct Validator {
     /// The type of the ray payload, this must always be the same type in a particular
     /// entrypoint
     trace_rays_payload_type: Option<Handle<crate::Type>>,
+
+    /// Configurations that cooperative matrices are allowed to use.
+    ///
+    /// `None` allows every configuration.
+    cooperative_matrix_configurations: Option<Vec<CooperativeMatrixConfiguration>>,
 }
 
 #[derive(Debug)]
@@ -662,7 +702,21 @@ impl Validator {
             needs_visit: HandleSet::new(),
             trace_rays_vertex_return: TraceRayVertexReturnState::NoTraceRays,
             trace_rays_payload_type: None,
+            cooperative_matrix_configurations: None,
         }
+    }
+
+    /// Restrict cooperative matrices to `configurations`.
+    ///
+    /// Each cooperative matrix type must be the `A`, `B` or `C` matrix of one
+    /// configuration, and the operands of each `coopMultiplyAdd` must all be
+    /// from one configuration. Without this call, every configuration is valid.
+    pub fn cooperative_matrix_configurations(
+        &mut self,
+        configurations: impl IntoIterator<Item = CooperativeMatrixConfiguration>,
+    ) -> &mut Self {
+        self.cooperative_matrix_configurations = Some(configurations.into_iter().collect());
+        self
     }
 
     // TODO(https://github.com/gfx-rs/wgpu/issues/8207): Consider removing this
