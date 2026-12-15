@@ -96,6 +96,75 @@ fn error_from_js(js_error: js_sys::Object) -> crate::Error {
     }
 }
 
+#[derive(Default)]
+struct DeviceState {
+    uncaptured_error_handler: RefCell<Option<Arc<dyn crate::UncapturedErrorHandler>>>,
+    device_lost_callback: RefCell<Option<dispatch::BoxDeviceLostCallback>>,
+    lost: Cell<bool>,
+}
+
+impl core::fmt::Debug for DeviceState {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("DeviceState").finish_non_exhaustive()
+    }
+}
+
+impl DeviceState {
+    /// An `InvalidStateError` means the GPU process is gone but `lost` has not resolved yet.
+    /// A `RangeError` is a failed `mappedAtCreation` allocation, and leaves the device usable.
+    fn report_throw(&self, call: &str, error: &JsValue) {
+        let name = js_sys::Reflect::get(error, &JsValue::from_str("name"))
+            .ok()
+            .and_then(|name| name.as_string())
+            .unwrap_or_default();
+        let description = format!("`{call}` threw: {error:?}");
+        let device_lost = name == "InvalidStateError";
+
+        if self.lost.get() {
+            log::debug!("{description}");
+            return;
+        }
+        log::error!("{description}");
+        self.lost.set(device_lost);
+
+        let source = Box::<dyn core::error::Error + Send + Sync>::from("<WebGPU Error>");
+        let handler = self.uncaptured_error_handler.borrow().clone();
+        if let Some(handler) = handler {
+            handler(if name == "RangeError" {
+                crate::Error::OutOfMemory { source }
+            } else {
+                crate::Error::Internal {
+                    source,
+                    description: description.clone(),
+                }
+            });
+        }
+
+        if device_lost {
+            let callback = self.device_lost_callback.borrow_mut().take();
+            if let Some(callback) = callback {
+                callback(crate::DeviceLostReason::Unknown, description);
+            }
+        }
+    }
+}
+
+/// On a throw, returns a stand-in for the object the browser failed to create.
+fn catch_throw<T: JsCast>(
+    state: Option<&DeviceState>,
+    call: &str,
+    result: Result<T, JsValue>,
+) -> T {
+    result.unwrap_or_else(|error| {
+        if let Some(state) = state {
+            state.report_throw(call, &error);
+        } else {
+            log::error!("`{call}` threw: {error:?}");
+        }
+        JsValue::UNDEFINED.unchecked_into()
+    })
+}
+
 /// A callback invoked when wgpu releases its reference to an externally
 /// owned WebGPU resource (e.g. a `GpuTexture` passed to
 /// [`crate::Device::create_texture_from_webgpu_handle`]).
@@ -1010,6 +1079,7 @@ fn future_request_device(
                     ident: crate::cmp::Identifier::create(),
                     error_scope_count: Rc::new(Cell::new(0)),
                     uncaptured_error_listener: Rc::new(RefCell::new(None)),
+                    state: Rc::new(DeviceState::default()),
                     cached_properties: Rc::new(CachedProperties::default()),
                     queue: queue.clone(),
                 }
@@ -1249,6 +1319,7 @@ pub struct WebDevice {
     /// The `uncapturederror` listener currently registered on the device, so
     /// that setting a new handler can unregister the previous one.
     uncaptured_error_listener: Rc<RefCell<Option<js_sys::Function>>>,
+    state: Rc<DeviceState>,
     /// Cached Rust values for the device's properties.
     cached_properties: Rc<CachedProperties>,
     /// The default queue associated with this device.
@@ -1379,6 +1450,7 @@ pub struct WebTexture {
     /// Unique identifier for this Texture.
     ident: crate::cmp::Identifier,
     desc: crate::TextureDescriptor<'static>,
+    device_state: Option<Rc<DeviceState>>,
 }
 
 /// A video source for [`Device::import_external_texture`].
@@ -1460,6 +1532,7 @@ pub struct WebCommandEncoder {
     pub(crate) inner: webgpu_sys::GpuCommandEncoder,
     /// Unique identifier for this CommandEncoder.
     ident: crate::cmp::Identifier,
+    device_state: Rc<DeviceState>,
 }
 
 #[derive(Debug)]
@@ -1951,6 +2024,7 @@ impl WebDevice {
                 view_formats: &[],
                 ..desc.clone()
             },
+            device_state: Some(self.state.clone()),
         }
         .into()
     }
@@ -2365,7 +2439,11 @@ impl dispatch::DeviceInterface for WebDevice {
         if let Some(label) = desc.label {
             mapped_desc.set_label(label);
         }
-        let bind_group_layout = self.inner.create_bind_group_layout(&mapped_desc).unwrap();
+        let bind_group_layout = catch_throw(
+            Some(&self.state),
+            "GPUDevice.createBindGroupLayout",
+            self.inner.create_bind_group_layout(&mapped_desc),
+        );
 
         WebBindGroupLayout {
             inner: bind_group_layout,
@@ -2579,7 +2657,11 @@ impl dispatch::DeviceInterface for WebDevice {
         let mapped_primitive = map_primitive_state(&desc.primitive);
         mapped_desc.set_primitive(&mapped_primitive);
 
-        let render_pipeline = self.inner.create_render_pipeline(&mapped_desc).unwrap();
+        let render_pipeline = catch_throw(
+            Some(&self.state),
+            "GPUDevice.createRenderPipeline",
+            self.inner.create_render_pipeline(&mapped_desc),
+        );
 
         WebRenderPipeline {
             inner: render_pipeline,
@@ -2656,7 +2738,12 @@ impl dispatch::DeviceInterface for WebDevice {
         if let Some(label) = desc.label {
             mapped_desc.set_label(label);
         }
-        WebBuffer::new(self.inner.create_buffer(&mapped_desc).unwrap(), desc).into()
+        let buffer = catch_throw(
+            Some(&self.state),
+            "GPUDevice.createBuffer",
+            self.inner.create_buffer(&mapped_desc),
+        );
+        WebBuffer::new(buffer, desc).into()
     }
 
     fn create_texture(&self, desc: &crate::TextureDescriptor<'_>) -> dispatch::DispatchTexture {
@@ -2682,7 +2769,11 @@ impl dispatch::DeviceInterface for WebDevice {
             .collect::<Vec<js_sys::JsString>>();
         mapped_desc.set_view_formats(&mapped_view_formats);
 
-        let texture = self.inner.create_texture(&mapped_desc).unwrap();
+        let texture = catch_throw(
+            Some(&self.state),
+            "GPUDevice.createTexture",
+            self.inner.create_texture(&mapped_desc),
+        );
         WebTexture {
             inner: texture,
             drop_guard: None,
@@ -2692,6 +2783,7 @@ impl dispatch::DeviceInterface for WebDevice {
                 view_formats: &[],
                 ..desc.clone()
             },
+            device_state: Some(self.state.clone()),
         }
         .into()
     }
@@ -2758,7 +2850,11 @@ impl dispatch::DeviceInterface for WebDevice {
             mapped_desc.set_label(label);
         }
 
-        let query_set = self.inner.create_query_set(&mapped_desc).unwrap();
+        let query_set = catch_throw(
+            Some(&self.state),
+            "GPUDevice.createQuerySet",
+            self.inner.create_query_set(&mapped_desc),
+        );
 
         WebQuerySet {
             inner: query_set,
@@ -2785,6 +2881,7 @@ impl dispatch::DeviceInterface for WebDevice {
         WebCommandEncoder {
             inner: command_encoder,
             ident: crate::cmp::Identifier::create(),
+            device_state: self.state.clone(),
         }
         .into()
     }
@@ -2816,10 +2913,11 @@ impl dispatch::DeviceInterface for WebDevice {
         }
         mapped_desc.set_sample_count(desc.sample_count);
 
-        let render_bundle_encoder = self
-            .inner
-            .create_render_bundle_encoder(&mapped_desc)
-            .unwrap();
+        let render_bundle_encoder = catch_throw(
+            Some(&self.state),
+            "GPUDevice.createRenderBundleEncoder",
+            self.inner.create_render_bundle_encoder(&mapped_desc),
+        );
 
         WebRenderBundleEncoder {
             inner: render_bundle_encoder,
@@ -2829,17 +2927,25 @@ impl dispatch::DeviceInterface for WebDevice {
     }
 
     fn set_device_lost_callback(&self, device_lost_callback: dispatch::BoxDeviceLostCallback) {
+        *self.state.device_lost_callback.borrow_mut() = Some(device_lost_callback);
+        let state = self.state.clone();
         let closure = Closure::once(move |info: webgpu_sys::GpuDeviceLostInfo| {
-            device_lost_callback(
-                match info.reason() {
-                    webgpu_sys::GpuDeviceLostReason::Destroyed => {
-                        crate::DeviceLostReason::Destroyed
-                    }
-                    webgpu_sys::GpuDeviceLostReason::Unknown => crate::DeviceLostReason::Unknown,
-                    _ => crate::DeviceLostReason::Unknown,
-                },
-                info.message(),
-            );
+            state.lost.set(true);
+            let callback = state.device_lost_callback.borrow_mut().take();
+            if let Some(callback) = callback {
+                callback(
+                    match info.reason() {
+                        webgpu_sys::GpuDeviceLostReason::Destroyed => {
+                            crate::DeviceLostReason::Destroyed
+                        }
+                        webgpu_sys::GpuDeviceLostReason::Unknown => {
+                            crate::DeviceLostReason::Unknown
+                        }
+                        _ => crate::DeviceLostReason::Unknown,
+                    },
+                    info.message(),
+                );
+            }
         });
         let _ = self.inner.lost().then(&closure);
         // Release memory management of this closure from Rust to the JS GC.
@@ -2848,6 +2954,7 @@ impl dispatch::DeviceInterface for WebDevice {
     }
 
     fn on_uncaptured_error(&self, handler: Arc<dyn crate::UncapturedErrorHandler>) {
+        *self.state.uncaptured_error_handler.borrow_mut() = Some(handler.clone());
         let f = Closure::wrap(Box::new(move |event: webgpu_sys::GpuUncapturedErrorEvent| {
             let error = error_from_js(event.error().value_of());
             handler(error);
@@ -3251,7 +3358,11 @@ impl dispatch::TextureInterface for WebTexture {
         mapped.set_usage(desc.usage.unwrap_or(wgt::TextureUsages::empty()).bits());
         mapped.set_swizzle(&map_texture_component_swizzle(desc.swizzle));
 
-        let view = self.inner.create_view_with_descriptor(&mapped).unwrap();
+        let view = catch_throw(
+            self.device_state.as_deref(),
+            "GPUTexture.createView",
+            self.inner.create_view_with_descriptor(&mapped),
+        );
 
         WebTextureView {
             inner: view,
@@ -3629,7 +3740,11 @@ impl dispatch::CommandEncoderInterface for WebCommandEncoder {
             mapped_desc.set_timestamp_writes(&writes);
         }
 
-        let render_pass = self.inner.begin_render_pass(&mapped_desc).unwrap();
+        let render_pass = catch_throw(
+            Some(&self.device_state),
+            "GPUCommandEncoder.beginRenderPass",
+            self.inner.begin_render_pass(&mapped_desc),
+        );
 
         WebRenderPassEncoder {
             inner: render_pass,
@@ -4723,6 +4838,7 @@ impl dispatch::SurfaceInterface for WebSurface {
             inner: surface_texture,
             drop_guard: None,
             ident: crate::cmp::Identifier::create(),
+            device_state: None,
         };
 
         (
