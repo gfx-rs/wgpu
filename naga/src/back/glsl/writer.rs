@@ -3926,6 +3926,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
             }
             // not supported yet
             Expression::RayQueryGetIntersection { .. }
+            | Expression::RayQueryGetCurrentTMax { .. }
             | Expression::RayQueryVertexPositions { .. }
             | Expression::HitObjectQuery { .. }
             | Expression::CooperativeLoad { .. }

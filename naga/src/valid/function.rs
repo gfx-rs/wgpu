@@ -35,6 +35,11 @@ pub enum CallError {
     },
     #[error("The emitted expression doesn't match the call")]
     ExpressionMismatch(Option<Handle<crate::Expression>>),
+    #[error("Argument {index} pointer {seen_expression:?} does not have the same memory view as its root identifier")]
+    DerivedPointerArgument {
+        index: usize,
+        seen_expression: Handle<crate::Expression>,
+    },
 }
 
 #[derive(Clone, Debug, thiserror::Error)]
@@ -395,6 +400,23 @@ impl super::Validator {
                 return Err(CallError::ArgumentType {
                     index,
                     required: arg.ty,
+                    seen_expression: expr,
+                }
+                .with_span_handle(expr, context.expressions));
+            }
+            // A pointer argument must refer to its whole root variable or
+            // parameter, not to a member or element of it.
+            if !self
+                .capabilities
+                .contains(super::Capabilities::UNRESTRICTED_POINTER_PARAMETERS)
+                && context.types[arg.ty].inner.pointer_space().is_some()
+                && matches!(
+                    context.expressions[expr],
+                    crate::Expression::Access { .. } | crate::Expression::AccessIndex { .. }
+                )
+            {
+                return Err(CallError::DerivedPointerArgument {
+                    index,
                     seen_expression: expr,
                 }
                 .with_span_handle(expr, context.expressions));
@@ -885,6 +907,7 @@ impl super::Validator {
                             | Ex::Bitcast { .. }
                             | Ex::ArrayLength(_)
                             | Ex::RayQueryGetIntersection { .. }
+                            | Ex::RayQueryGetCurrentTMax { .. }
                             | Ex::RayQueryVertexPositions { .. }
                             | Ex::HitObjectQuery { .. }
                             | Ex::CooperativeLoad { .. }
