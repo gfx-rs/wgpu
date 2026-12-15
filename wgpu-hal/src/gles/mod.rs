@@ -569,6 +569,7 @@ impl crate::DynTextureView for TextureView {}
 #[derive(Debug)]
 pub struct Sampler {
     raw: glow::Sampler,
+    raw_external: Option<glow::Sampler>,
 }
 
 impl crate::DynSampler for Sampler {}
@@ -640,7 +641,10 @@ enum RawBinding {
         //TODO: array layers
     },
     Image(ImageBinding),
-    Sampler(glow::Sampler),
+    Sampler {
+        raw: glow::Sampler,
+        raw_external: Option<glow::Sampler>,
+    },
     ExternalTexture {
         raw: glow::Texture,
         target: BindTarget,

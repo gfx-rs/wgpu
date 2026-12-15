@@ -1662,12 +1662,38 @@ impl crate::Device for super::Device {
 
         self.counters.samplers.add(1);
 
-        Ok(super::Sampler { raw })
+        let raw_external = if self
+            .shared
+            .features
+            .contains(wgt::Features::EXTERNAL_TEXTURE)
+            && desc.compare.is_none()
+        {
+            let ext = unsafe { gl.create_sampler().unwrap() };
+            let ext_min = match desc.min_filter {
+                wgt::FilterMode::Nearest => glow::NEAREST,
+                wgt::FilterMode::Linear => glow::LINEAR,
+            };
+            unsafe {
+                gl.sampler_parameter_i32(ext, glow::TEXTURE_MIN_FILTER, ext_min as i32);
+                gl.sampler_parameter_i32(ext, glow::TEXTURE_MAG_FILTER, mag as i32);
+                gl.sampler_parameter_i32(ext, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+                gl.sampler_parameter_i32(ext, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+                gl.sampler_parameter_i32(ext, glow::TEXTURE_WRAP_R, glow::CLAMP_TO_EDGE as i32);
+            }
+            Some(ext)
+        } else {
+            None
+        };
+
+        Ok(super::Sampler { raw, raw_external })
     }
 
     unsafe fn destroy_sampler(&self, sampler: super::Sampler) {
         let gl = &self.shared.context.lock();
         unsafe { gl.delete_sampler(sampler.raw) };
+        if let Some(raw_external) = sampler.raw_external {
+            unsafe { gl.delete_sampler(raw_external) };
+        }
         self.counters.samplers.sub(1);
     }
 
@@ -1856,7 +1882,10 @@ impl crate::Device for super::Device {
                 }
                 wgt::BindingType::Sampler { .. } => {
                     let sampler = desc.samplers[entry.resource_index as usize];
-                    super::RawBinding::Sampler(sampler.raw)
+                    super::RawBinding::Sampler {
+                        raw: sampler.raw,
+                        raw_external: sampler.raw_external,
+                    }
                 }
                 wgt::BindingType::Texture { view_dimension, .. } => {
                     let view = desc.textures[entry.resource_index as usize].view;
