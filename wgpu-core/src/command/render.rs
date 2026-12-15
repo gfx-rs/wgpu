@@ -2301,10 +2301,13 @@ pub(super) fn encode_render_pass(
                     .has_discarded_texture(&attachment.view.parent)
         })
         && !base.commands.iter().any(|command| match command {
-            ArcRenderCommand::DrawIndirect { .. }
-            | ArcRenderCommand::MultiDrawIndirectCount { .. } => {
-                device.indirect_validation.is_some()
+            // Indirect validation and backend deferred multi-draw setup
+            // (`encode_deferred_multi_draws`) both run in the pre-pass and must
+            // execute before the render pass.
+            ArcRenderCommand::DrawIndirect { count, .. } => {
+                *count > 1 || device.indirect_validation.is_some()
             }
+            ArcRenderCommand::MultiDrawIndirectCount { .. } => true,
             // Bundles may contain indirect draws and texture initialization actions.
             ArcRenderCommand::ExecuteBundle(_) => true,
             ArcRenderCommand::SetBindGroup {

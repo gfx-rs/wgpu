@@ -2308,8 +2308,25 @@ pub struct Alignments {
 
 #[derive(Clone, Debug)]
 pub struct Capabilities {
-    /// Buffer/texture transitions and query resets are no-ops, so they may be
-    /// recorded after the pass that uses the resources.
+    /// Whether [`CommandEncoder::transition_buffers`],
+    /// [`CommandEncoder::transition_textures`], and
+    /// [`CommandEncoder::reset_queries`] are no-ops.
+    ///
+    /// When `true`, `wgpu-core` may append a render or compute pass directly
+    /// onto the current command buffer instead of opening a separate command
+    /// buffer and swapping its pre-pass command buffer ahead of it. In that
+    /// case, the pass's pre-pass block (barriers, query resets, and any other
+    /// calls made in that block) is recorded *after* the pass in the same
+    /// command buffer rather than before it.
+    ///
+    /// Any pass with pre-pass work that must execute *before* the pass—such as
+    /// discarded-texture initialization fixups, indirect validation passes,
+    /// render bundles, or indirect multi-draws that may queue work for
+    /// [`CommandEncoder::encode_deferred_multi_draws`]—must not be appended
+    /// and still gets a separate pre-pass command buffer. Backends setting this
+    /// flag must only enqueue work for
+    /// [`CommandEncoder::encode_deferred_multi_draws`] from indirect multi-draw
+    /// calls (`draw_count > 1` or `*_indirect_count`).
     pub pass_barriers_are_noop: bool,
     pub limits: wgt::Limits,
     pub alignments: Alignments,
