@@ -168,6 +168,15 @@ impl crate::Api for Api {
     type RenderPipeline = RenderPipeline;
     type ComputePipeline = ComputePipeline;
     type RayTracingPipeline = RayTracingPipeline;
+
+    type AdapterOptions = GlAdapterOptions;
+}
+
+crate::adapter_options! {
+    /// Options for enumerating GL adapters.
+    #[backend(wgt::Backend::Gl)]
+    #[derive(Clone, Debug)]
+    pub struct GlAdapterOptions;
 }
 
 crate::impl_dyn_resource!(
@@ -780,7 +789,11 @@ pub struct ComputePipeline {
     inner: Arc<PipelineInner>,
 }
 
-impl crate::DynComputePipeline for ComputePipeline {}
+impl crate::ComputePipeline for ComputePipeline {
+    fn get_subgroup_size(&self) -> Option<u32> {
+        None
+    }
+}
 
 #[derive(Debug)]
 pub struct RayTracingPipeline {}

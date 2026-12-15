@@ -3,6 +3,7 @@ name: cargo-generate
 on:
   pull_request:
   # Runs on `trunk` to save the build caches that pull requests read.
+  # Jobs skip scheduled runs in forks.
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
@@ -25,11 +26,12 @@ concurrency:
 
 jobs:
   discover-standalone-examples:
+    if: github.event_name != 'schedule' || github.repository_owner == 'gfx-rs'
     permissions: {}
 
     timeout-minutes: 5
 
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-26.04' }}
 
     name: "Discover Standalone Examples"
 
@@ -58,7 +60,7 @@ jobs:
 
     timeout-minutes: 5
 
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-26.04' }}
 
     needs: discover-standalone-examples
 
@@ -98,7 +100,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/trunk' }}
 
       - name: Install `cargo-generate`
-        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-generate
 

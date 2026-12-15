@@ -14,6 +14,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         BIND_GROUP_NONFILTERING_LAYOUT_MIPMAP_SAMPLER,
         BIND_GROUP_WITH_MAX_BINDING_INDEX,
         BIND_GROUP_STAGE_ORDER,
+        BIND_GROUP_ABOVE_PIPELINE_LAYOUT_GAP,
     ]);
 }
 
@@ -539,3 +540,107 @@ static BIND_GROUP_STAGE_ORDER: GpuTestConfiguration = GpuTestConfiguration::new(
             .features(wgpu::Features::EXPERIMENTAL_MESH_SHADER),
     )
     .run_async(bind_group_stage_order);
+
+/// Regression test for https://github.com/gfx-rs/wgpu/issues/10813.
+async fn bind_group_above_pipeline_layout_gap(ctx: TestingContext) {
+    let device = &ctx.device;
+
+    let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("bgl"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
+
+    let bufs = [0, 1].map(|i| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(&format!("buf{i}")),
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+            contents: bytemuck::bytes_of(&0u32),
+        })
+    });
+
+    let bgs = [0, 1].map(|i| {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(&format!("bg{i}")),
+            layout: &bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: bufs[i].as_entire_binding(),
+            }],
+        })
+    });
+
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("shader"),
+        source: wgpu::ShaderSource::Wgsl(
+            "
+            @group(1) @binding(0) var<storage, read_write> v: u32;
+
+            @compute @workgroup_size(1)
+            fn main() {
+                v += 1u;
+            }
+            "
+            .into(),
+        ),
+    });
+
+    let make_pipeline = |label: &str, bind_group_layouts: &[Option<&wgpu::BindGroupLayout>]| {
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(label),
+            bind_group_layouts,
+            immediate_size: 0,
+        });
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(label),
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        })
+    };
+
+    let full = make_pipeline("full", &[Some(&bgl), Some(&bgl)]);
+    let gap = make_pipeline("gap", &[None, Some(&bgl)]);
+
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("readback"),
+        size: 8,
+        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+        pass.set_bind_group(0, &bgs[0], &[]);
+        pass.set_bind_group(1, &bgs[1], &[]);
+        pass.set_pipeline(&full);
+        pass.dispatch_workgroups(1, 1, 1);
+        pass.set_pipeline(&gap);
+        pass.dispatch_workgroups(1, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&bufs[0], 0, &readback, 0, 4);
+    encoder.copy_buffer_to_buffer(&bufs[1], 0, &readback, 4, 4);
+    ctx.queue.submit(Some(encoder.finish()));
+
+    readback.slice(..).map_async(wgpu::MapMode::Read, |_| ());
+    device.poll(PollType::wait_indefinitely()).unwrap();
+
+    let result: [u32; 2] = *bytemuck::from_bytes(&readback.slice(..).get_mapped_range().unwrap());
+    assert_eq!(result, [0, 2]);
+}
+
+#[apply(gpu_test!)]
+static BIND_GROUP_ABOVE_PIPELINE_LAYOUT_GAP: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(TestParameters::default().test_features_limits())
+    .run_async(bind_group_above_pipeline_layout_gap);

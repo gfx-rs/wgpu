@@ -251,8 +251,17 @@ impl Frontend {
         name: &str,
         meta: Span,
     ) -> Result<Handle<Expression>> {
+        let vector_type;
         let (ty, is_pointer) = match *ctx.resolve_type(expression, meta)? {
             TypeInner::Pointer { base, .. } => (&ctx.module.types[base].inner, true),
+            TypeInner::ValuePointer {
+                size: Some(size),
+                scalar,
+                ..
+            } => {
+                vector_type = TypeInner::Vector { size, scalar };
+                (&vector_type, true)
+            }
             ref ty => (ty, false),
         };
         match *ty {
@@ -458,15 +467,13 @@ impl Frontend {
                         _ => None,
                     });
 
-                let mut binding = Binding::Location {
+                let binding = Binding::Location {
                     location,
                     interpolation,
                     sampling,
                     blend_src,
                     per_primitive: false,
                 };
-
-                binding.apply_default_interpolation(&ctx.module.types[ty].inner);
 
                 let idx = self.entry_args.len();
                 self.entry_args.push(EntryArg {

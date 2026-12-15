@@ -16,6 +16,7 @@ mod regression {
     pub mod issue_9316;
 
     pub mod issue_10038;
+    pub mod issue_11068;
 }
 
 mod adapter;
@@ -43,6 +44,7 @@ mod encoder;
 mod external_image_copy;
 mod external_texture;
 mod float32_filterable;
+mod framebuffer_reuse;
 mod image_atomics;
 mod immediates;
 mod instance;
@@ -125,6 +127,7 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     encoder::all_tests(&mut tests);
     external_texture::all_tests(&mut tests);
     float32_filterable::all_tests(&mut tests);
+    framebuffer_reuse::all_tests(&mut tests);
     image_atomics::all_tests(&mut tests);
     instance::all_tests(&mut tests);
     life_cycle::all_tests(&mut tests);
@@ -162,6 +165,7 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     regression::issue_9115::all_tests(&mut tests);
     regression::issue_9316::all_tests(&mut tests);
     regression::issue_10038::all_tests(&mut tests);
+    regression::issue_11068::all_tests(&mut tests);
     render_pass_ownership::all_tests(&mut tests);
     render_target::all_tests(&mut tests);
     resource_descriptor_accessor::all_tests(&mut tests);
