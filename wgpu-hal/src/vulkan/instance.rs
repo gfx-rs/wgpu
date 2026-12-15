@@ -358,8 +358,8 @@ impl super::Instance {
             extensions.push(ext::acquire_drm_display::NAME);
             extensions.push(ext::direct_mode_display::NAME);
             extensions.push(khr::display::NAME);
-            extensions.push(khr::get_physical_device_properties2::NAME);
             extensions.push(khr::get_display_properties2::NAME);
+            // VK_KHR_get_physical_device_properties2 is requested unconditionally below
         }
 
         if flags.intersects(wgt::InstanceFlags::DEBUG | wgt::InstanceFlags::DEBUG_PRINTF) {
@@ -374,6 +374,7 @@ impl super::Instance {
         // VK_KHR_get_physical_device_properties2
         // Even though the extension was promoted to Vulkan 1.1, we still require the extension
         // so that we don't have to conditionally use the functions provided by the 1.1 instance
+        // TODO(https://github.com/gfx-rs/wgpu/issues/11465#issuecomment-7783381728): don't require the extension
         extensions.push(khr::get_physical_device_properties2::NAME);
 
         // Only keep available extensions.

@@ -581,6 +581,10 @@ struct PrivateCapabilities {
 
     /// True if `VK_KHR_incremental_present` is enabled on the device.
     incremental_present: bool,
+
+    /// Whether dmabuf imports are supported on the device.
+    #[cfg(unix)]
+    dmabuf_import: Result<(), ImportTextureError>,
 }
 
 bitflags::bitflags!(
