@@ -184,7 +184,7 @@ unsafe extern "system" fn debug_utils_messenger_callback(
     // <https://github.com/gfx-rs/wgpu/issues/9187>.
     #[cfg(all(
         debug_assertions,
-        feature = "internal_error_panic",
+        feature = "unexpected_error_panic",
         not(target_vendor = "apple")
     ))]
     if level == log::Level::Error
@@ -204,7 +204,7 @@ unsafe extern "system" fn debug_utils_messenger_callback(
 /// is set in `xtask/src/cts.rs`.
 #[cfg(all(
     debug_assertions,
-    feature = "internal_error_panic",
+    feature = "unexpected_error_panic",
     not(target_vendor = "apple")
 ))]
 fn cts_error_is_waived(message_id_number: i32) -> bool {

@@ -1924,10 +1924,10 @@ fn map_pipeline_err(err: vk::Result) -> crate::DeviceError {
     map_host_device_oom_err(err)
 }
 
-/// Returns [`crate::DeviceError::Unexpected`] or panics if the `internal_error_panic`
-/// feature flag is enabled.
+/// Returns [`crate::DeviceError::Unexpected`], or panics if the
+/// `unexpected_error_panic` feature flag is enabled.
 fn get_unexpected_err(err: vk::Result) -> crate::DeviceError {
-    #[cfg(feature = "internal_error_panic")]
+    #[cfg(feature = "unexpected_error_panic")]
     panic!("Unexpected Vulkan error: {err:?}");
 
     // `DeviceError::Unexpected` cannot carry the result, so log it here.
