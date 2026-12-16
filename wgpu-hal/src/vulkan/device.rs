@@ -694,10 +694,6 @@ impl super::Device {
     /// Import a DMA-buf as a texture. All memory planes of the DMA-buf must be
     /// in the single `fd`.
     ///
-    /// If `alias` is true, the image is created with `VK_IMAGE_CREATE_ALIAS_BIT`.
-    /// This is needed if another image with identical creation parameters is
-    /// bound to the same memory and must interpret its contents consistently.
-    ///
     /// # Safety
     ///
     /// - Requires the VK_KHR_external_memory_fd, VK_EXT_external_memory_dma_buf, and
@@ -714,7 +710,6 @@ impl super::Device {
         desc: &crate::TextureDescriptor,
         drm_modifier: u64,
         plane_layouts: &[super::DmaBufPlaneLayout],
-        alias: bool,
     ) -> Result<super::Texture, ImportTextureError> {
         let planes: Vec<_> = plane_layouts
             .iter()
@@ -723,7 +718,7 @@ impl super::Device {
                 layout,
             })
             .collect();
-        unsafe { self.texture_from_dmabuf_fds(vec![fd], &planes, desc, drm_modifier, alias) }
+        unsafe { self.texture_from_dmabuf_fds(vec![fd], &planes, desc, drm_modifier) }
     }
 
     /// Import a texture whose memory planes are in one or more DMA-buf objects.
@@ -734,11 +729,6 @@ impl super::Device {
     /// [`Self::texture_from_dmabuf_fd`]. Otherwise, the image is created with
     /// `VK_IMAGE_CREATE_DISJOINT_BIT` and each DMA-buf object is imported
     /// separately.
-    ///
-    /// `alias` specifies whether to set `VK_IMAGE_CREATE_ALIAS_BIT`. To comply
-    /// with `VUID-VkImageCreateInfo-format-01577`, ALIAS will be set
-    /// automatically for disjoint imports when `desc.format` is a multi-planar
-    /// format.
     ///
     /// # Safety
     ///
@@ -760,7 +750,6 @@ impl super::Device {
         planes: &[super::DmaBufPlane],
         desc: &crate::TextureDescriptor,
         drm_modifier: u64,
-        alias: bool,
     ) -> Result<super::Texture, ImportTextureError> {
         if planes.is_empty() || planes.len() > MEMORY_PLANE_ASPECTS.len() {
             return Err(ImportTextureError::InvalidPlaneCount {
@@ -847,13 +836,15 @@ impl super::Device {
             .drm_format_modifier(drm_modifier)
             .plane_layouts(&vk_plane_layouts);
 
-        let mut flags = vk::ImageCreateFlags::empty();
+        // Setting ALIAS_BIT here should be redundant:
+        //
+        // > If the pNext chain includes a `VkExternalMemoryImageCreateInfo` [...] structure
+        // > whose `handleTypes` member is not 0, it is as if `VK_IMAGE_CREATE_ALIAS_BIT` is set.
+        //
+        // <https://docs.vulkan.org/refpages/latest/refpages/source/VkImageCreateFlagBits.html#:~:text=If%20the%20pNext%20chain%20includes>:
+        let mut flags = vk::ImageCreateFlags::ALIAS;
         if disjoint {
             flags |= vk::ImageCreateFlags::DISJOINT;
-        }
-        if alias | (disjoint & desc.format.is_multi_planar_format()) {
-            // `VUID-VkImageCreateInfo-format-01577`: Multi-planar DISJOINT requires ALIAS
-            flags |= vk::ImageCreateFlags::ALIAS;
         }
 
         let raw = self.create_vk_image(
