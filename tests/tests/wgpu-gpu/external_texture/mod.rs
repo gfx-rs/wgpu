@@ -15,7 +15,12 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         EXTERNAL_TEXTURE_SAMPLE_TRANSFORM,
         EXTERNAL_TEXTURE_FROM_VIEW_ZERO_INIT_AFTER_DISCARD,
         EXTERNAL_TEXTURE_ZERO_INIT_AFTER_DISCARD,
-        #[cfg(all(unix, not(target_vendor = "apple"), not(target_family = "wasm")))]
+        #[cfg(all(
+            unix,
+            not(target_vendor = "apple"),
+            not(target_family = "wasm"),
+            not(wasm_test)
+        ))]
         EXTERNAL_TEXTURE_GLES_OES,
     ]);
 }
@@ -1262,7 +1267,12 @@ static EXTERNAL_TEXTURE_ZERO_INIT_AFTER_DISCARD: GpuTestConfiguration = GpuTestC
         assert_eq!(&loads, &[TRANSPARENT_BLACK_F32; 4]);
     });
 
-#[cfg(all(unix, not(target_vendor = "apple"), not(target_family = "wasm")))]
+#[cfg(all(
+    unix,
+    not(target_vendor = "apple"),
+    not(target_family = "wasm"),
+    not(wasm_test)
+))]
 fn create_oes_external_texture_and_view(
     ctx: &TestingContext,
     width: u32,
@@ -1469,7 +1479,12 @@ fn create_oes_external_texture_and_view(
     Some(texture.create_view(&wgpu::TextureViewDescriptor::default()))
 }
 
-#[cfg(all(unix, not(target_vendor = "apple"), not(target_family = "wasm")))]
+#[cfg(all(
+    unix,
+    not(target_vendor = "apple"),
+    not(target_family = "wasm"),
+    not(wasm_test)
+))]
 fn get_signed_loads(
     ctx: &TestingContext,
     coords: &[[i32; 2]],
@@ -1566,7 +1581,12 @@ fn get_signed_loads(
     bytemuck::cast_slice(&data).to_vec()
 }
 
-#[cfg(all(unix, not(target_vendor = "apple"), not(target_family = "wasm")))]
+#[cfg(all(
+    unix,
+    not(target_vendor = "apple"),
+    not(target_family = "wasm"),
+    not(wasm_test)
+))]
 #[apply(gpu_test!)]
 static EXTERNAL_TEXTURE_GLES_OES: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(
