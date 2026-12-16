@@ -188,10 +188,18 @@ pub struct InstanceShared {
     android_sdk_version: u32,
     /// The instance API version.
     ///
-    /// Which is the version of Vulkan supported for instance-level functionality.
+    /// The instance API version indicates the supported instance-level Vulkan APIs. It is
+    /// associated with a `VkInstance` and its children, except for `VkPhysicalDevice`s and
+    /// their children. For device-level functionality, see [`device_api_version`]. The
+    /// supported instance API version is the lower of `instance_api_version` and
+    /// [`vk::ApplicationInfo::api_version`].
     ///
-    /// It is associated with a `VkInstance` and its children,
-    /// except for a `VkPhysicalDevice` and its children.
+    /// More information about API compatibility can be found in the [`VkApplicationInfo`]
+    /// documentation.
+    ///
+    /// [`device_api_version`]: `adapter::PhysicalDeviceProperties::device_api_version`
+    /// [`vk::ApplicationInfo::api_version`]: `field@vk::ApplicationInfo::api_version`
+    /// [`VkApplicationInfo`]: https://docs.vulkan.org/refpages/latest/refpages/source/VkApplicationInfo.html
     instance_api_version: u32,
 
     /// The kind of swapchain used by surfaces created by this instance.
