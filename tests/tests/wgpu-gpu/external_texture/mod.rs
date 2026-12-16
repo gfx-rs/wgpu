@@ -15,6 +15,8 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         EXTERNAL_TEXTURE_SAMPLE_TRANSFORM,
         EXTERNAL_TEXTURE_FROM_VIEW_ZERO_INIT_AFTER_DISCARD,
         EXTERNAL_TEXTURE_ZERO_INIT_AFTER_DISCARD,
+        #[cfg(all(unix, not(target_vendor = "apple"), not(target_family = "wasm")))]
+        EXTERNAL_TEXTURE_GLES_OES,
     ]);
 }
 
@@ -474,7 +476,8 @@ static EXTERNAL_TEXTURE_DIMENSIONS: GpuTestConfiguration = GpuTestConfiguration:
     .parameters(
         TestParameters::default()
             .test_features_limits()
-            .features(wgpu::Features::EXTERNAL_TEXTURE),
+            .features(wgpu::Features::EXTERNAL_TEXTURE)
+            .skip(wgpu_test::FailureCase::backend(wgpu::Backends::GL)),
     )
     .run_async(|ctx| async move {
         const TEXTURE_WIDTH: u32 = 128;
@@ -525,7 +528,8 @@ static EXTERNAL_TEXTURE_LOAD: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(
         TestParameters::default()
             .test_features_limits()
-            .features(wgpu::Features::EXTERNAL_TEXTURE),
+            .features(wgpu::Features::EXTERNAL_TEXTURE)
+            .skip(wgpu_test::FailureCase::backend(wgpu::Backends::GL)),
     )
     .run_async(|ctx| async move {
         let view = create_texture_and_view(
@@ -576,7 +580,8 @@ static EXTERNAL_TEXTURE_LOAD_YUV: GpuTestConfiguration = GpuTestConfiguration::n
     .parameters(
         TestParameters::default()
             .test_features_limits()
-            .features(wgpu::Features::EXTERNAL_TEXTURE),
+            .features(wgpu::Features::EXTERNAL_TEXTURE)
+            .skip(wgpu_test::FailureCase::backend(wgpu::Backends::GL)),
     )
     .run_async(|ctx| async move {
         let y_view = create_texture_and_view(
@@ -647,7 +652,8 @@ static EXTERNAL_TEXTURE_LOAD_TRANSFORM: GpuTestConfiguration = GpuTestConfigurat
     .parameters(
         TestParameters::default()
             .test_features_limits()
-            .features(wgpu::Features::EXTERNAL_TEXTURE),
+            .features(wgpu::Features::EXTERNAL_TEXTURE)
+            .skip(wgpu_test::FailureCase::backend(wgpu::Backends::GL)),
     )
     .run_async(|ctx| async move {
         let view_2x2 = create_texture_and_view(
@@ -823,7 +829,8 @@ static EXTERNAL_TEXTURE_LOAD_INVALID_ADDRESS: GpuTestConfiguration = GpuTestConf
     .parameters(
         TestParameters::default()
             .test_features_limits()
-            .features(wgpu::Features::EXTERNAL_TEXTURE),
+            .features(wgpu::Features::EXTERNAL_TEXTURE)
+            .skip(wgpu_test::FailureCase::backend(wgpu::Backends::GL)),
     )
     .run_async(|ctx| async move {
         // Create a 2x2 texture, but specify the width and height of the
@@ -881,7 +888,8 @@ static EXTERNAL_TEXTURE_SAMPLE: GpuTestConfiguration = GpuTestConfiguration::new
     .parameters(
         TestParameters::default()
             .test_features_limits()
-            .features(wgpu::Features::EXTERNAL_TEXTURE),
+            .features(wgpu::Features::EXTERNAL_TEXTURE)
+            .skip(wgpu_test::FailureCase::backend(wgpu::Backends::GL)),
     )
     .run_async(|ctx| async move {
         let view = create_texture_and_view(
@@ -932,7 +940,8 @@ static EXTERNAL_TEXTURE_SAMPLE_YUV: GpuTestConfiguration = GpuTestConfiguration:
     .parameters(
         TestParameters::default()
             .test_features_limits()
-            .features(wgpu::Features::EXTERNAL_TEXTURE),
+            .features(wgpu::Features::EXTERNAL_TEXTURE)
+            .skip(wgpu_test::FailureCase::backend(wgpu::Backends::GL)),
     )
     .run_async(|ctx| async move {
         let y_view = create_texture_and_view(
@@ -1008,7 +1017,8 @@ static EXTERNAL_TEXTURE_SAMPLE_TRANSFORM: GpuTestConfiguration = GpuTestConfigur
     .parameters(
         TestParameters::default()
             .test_features_limits()
-            .features(wgpu::Features::EXTERNAL_TEXTURE),
+            .features(wgpu::Features::EXTERNAL_TEXTURE)
+            .skip(wgpu_test::FailureCase::backend(wgpu::Backends::GL)),
     )
     .run_async(|ctx| async move {
         let view_2x2 = create_texture_and_view(
@@ -1195,7 +1205,8 @@ static EXTERNAL_TEXTURE_FROM_VIEW_ZERO_INIT_AFTER_DISCARD: GpuTestConfiguration 
         .parameters(
             TestParameters::default()
                 .test_features_limits()
-                .features(wgpu::Features::EXTERNAL_TEXTURE),
+                .features(wgpu::Features::EXTERNAL_TEXTURE)
+                .skip(wgpu_test::FailureCase::backend(wgpu::Backends::GL)),
         )
         .run_async(|ctx| async move {
             let view = create_discarded_texture_and_view(&ctx);
@@ -1221,7 +1232,8 @@ static EXTERNAL_TEXTURE_ZERO_INIT_AFTER_DISCARD: GpuTestConfiguration = GpuTestC
     .parameters(
         TestParameters::default()
             .test_features_limits()
-            .features(wgpu::Features::EXTERNAL_TEXTURE),
+            .features(wgpu::Features::EXTERNAL_TEXTURE)
+            .skip(wgpu_test::FailureCase::backend(wgpu::Backends::GL)),
     )
     .run_async(|ctx| async move {
         let view = create_discarded_texture_and_view(&ctx);
@@ -1248,4 +1260,679 @@ static EXTERNAL_TEXTURE_ZERO_INIT_AFTER_DISCARD: GpuTestConfiguration = GpuTestC
             wgpu::BindingResource::ExternalTexture(&external_texture),
         );
         assert_eq!(&loads, &[TRANSPARENT_BLACK_F32; 4]);
+    });
+
+#[cfg(all(unix, not(target_vendor = "apple"), not(target_family = "wasm")))]
+fn create_oes_external_texture_and_view(
+    ctx: &TestingContext,
+    width: u32,
+    height: u32,
+    rgba_data: &[u8],
+) -> Option<wgpu::TextureView> {
+    use core::ffi::c_void;
+    use glow::HasContext;
+
+    const EGL_GL_TEXTURE_2D_KHR: u32 = 0x30B1;
+
+    type EglCreateImageKhrFn = unsafe extern "system" fn(
+        khronos_egl::EGLDisplay,
+        khronos_egl::EGLContext,
+        u32,
+        *mut c_void,
+        *const khronos_egl::Int,
+    ) -> *mut c_void;
+    type EglDestroyImageKhrFn =
+        unsafe extern "system" fn(khronos_egl::EGLDisplay, *mut c_void) -> khronos_egl::Boolean;
+    type GlEglImageTargetTexture2dOesFn = unsafe extern "system" fn(u32, *mut c_void);
+
+    let oes_tex = unsafe {
+        let hal_device = ctx.device.as_hal::<wgpu::hal::gles::Api>()?;
+        let egl_ctx = hal_device.context();
+        let egl = egl_ctx.egl_instance()?;
+        let display = *egl_ctx.raw_display()?;
+        let raw_context = egl_ctx.raw_context();
+        if raw_context.is_null() {
+            return None;
+        }
+        let extensions = egl
+            .query_string(Some(display), khronos_egl::EXTENSIONS)
+            .ok()?
+            .to_string_lossy();
+        if !extensions
+            .split_whitespace()
+            .any(|e| e == "EGL_KHR_image_base")
+            || !extensions
+                .split_whitespace()
+                .any(|e| e == "EGL_KHR_gl_texture_2D_image")
+        {
+            return None;
+        }
+
+        let egl_create_image: EglCreateImageKhrFn =
+            core::mem::transmute(egl.get_proc_address("eglCreateImageKHR")?);
+        let egl_destroy_image: EglDestroyImageKhrFn =
+            core::mem::transmute(egl.get_proc_address("eglDestroyImageKHR")?);
+        let image_target_texture: GlEglImageTargetTexture2dOesFn =
+            core::mem::transmute(egl.get_proc_address("glEGLImageTargetTexture2DOES")?);
+
+        let gl = egl_ctx.lock();
+        while gl.get_error() != glow::NO_ERROR {}
+        gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, None);
+        gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, 0);
+
+        let src_tex = gl.create_texture().unwrap();
+        gl.bind_texture(glow::TEXTURE_2D, Some(src_tex));
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_MIN_FILTER,
+            glow::NEAREST as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_MAG_FILTER,
+            glow::NEAREST as i32,
+        );
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_BASE_LEVEL, 0);
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAX_LEVEL, 0);
+        gl.tex_storage_2d(
+            glow::TEXTURE_2D,
+            1,
+            glow::RGBA8,
+            width as i32,
+            height as i32,
+        );
+        gl.tex_sub_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            0,
+            0,
+            width as i32,
+            height as i32,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(Some(rgba_data)),
+        );
+        // Materialize texture storage on GPU before exporting to EGLImage (NVIDIA
+        // defers staging upload until the texture is referenced by a GPU op).
+        let fbo = gl.create_framebuffer().unwrap();
+        gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(fbo));
+        gl.framebuffer_texture_2d(
+            glow::READ_FRAMEBUFFER,
+            glow::COLOR_ATTACHMENT0,
+            glow::TEXTURE_2D,
+            Some(src_tex),
+            0,
+        );
+        let mut sync_px = [0u8; 4];
+        gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+        gl.pixel_store_i32(glow::PACK_ROW_LENGTH, 0);
+        gl.read_pixels(
+            0,
+            0,
+            1,
+            1,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelPackData::Slice(Some(&mut sync_px)),
+        );
+        gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
+        gl.delete_framebuffer(fbo);
+        gl.bind_texture(glow::TEXTURE_2D, None);
+
+        let attrs = [khronos_egl::NONE];
+        let egl_image = egl_create_image(
+            display.as_ptr(),
+            raw_context,
+            EGL_GL_TEXTURE_2D_KHR,
+            src_tex.0.get() as usize as *mut c_void,
+            attrs.as_ptr(),
+        );
+        assert!(
+            !egl_image.is_null(),
+            "eglCreateImageKHR failed: {:?}",
+            egl.get_error()
+        );
+
+        let oes_tex = gl.create_texture().unwrap();
+        gl.bind_texture(wgpu::hal::gles::TEXTURE_EXTERNAL_OES, Some(oes_tex));
+        gl.tex_parameter_i32(
+            wgpu::hal::gles::TEXTURE_EXTERNAL_OES,
+            glow::TEXTURE_MIN_FILTER,
+            glow::NEAREST as i32,
+        );
+        gl.tex_parameter_i32(
+            wgpu::hal::gles::TEXTURE_EXTERNAL_OES,
+            glow::TEXTURE_MAG_FILTER,
+            glow::NEAREST as i32,
+        );
+        gl.tex_parameter_i32(
+            wgpu::hal::gles::TEXTURE_EXTERNAL_OES,
+            glow::TEXTURE_WRAP_S,
+            glow::CLAMP_TO_EDGE as i32,
+        );
+        gl.tex_parameter_i32(
+            wgpu::hal::gles::TEXTURE_EXTERNAL_OES,
+            glow::TEXTURE_WRAP_T,
+            glow::CLAMP_TO_EDGE as i32,
+        );
+        image_target_texture(wgpu::hal::gles::TEXTURE_EXTERNAL_OES, egl_image);
+        gl.bind_texture(wgpu::hal::gles::TEXTURE_EXTERNAL_OES, None);
+
+        let err = gl.get_error();
+        assert_eq!(err, glow::NO_ERROR, "GL error importing OES texture");
+
+        assert_ne!(egl_destroy_image(display.as_ptr(), egl_image), 0);
+        gl.delete_texture(src_tex);
+        oes_tex
+    };
+
+    let size = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let hal_desc = wgpu::hal::TextureDescriptor {
+        label: Some("oes_external_test"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUses::RESOURCE,
+        memory_flags: wgpu::hal::MemoryFlags::empty(),
+        view_formats: Vec::new(),
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
+    };
+    let hal_tex = unsafe {
+        let hal_device = ctx.device.as_hal::<wgpu::hal::gles::Api>().unwrap();
+        hal_device.texture_from_raw_external_oes(oes_tex.0, &hal_desc, None)
+    };
+    let wgpu_desc = wgpu::TextureDescriptor {
+        label: Some("oes_external_test"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    };
+    let texture = unsafe {
+        ctx.device.create_texture_from_hal::<wgpu::hal::gles::Api>(
+            hal_tex,
+            &wgpu_desc,
+            wgpu::TextureUses::RESOURCE,
+            true,
+        )
+    };
+    Some(texture.create_view(&wgpu::TextureViewDescriptor::default()))
+}
+
+#[cfg(all(unix, not(target_vendor = "apple"), not(target_family = "wasm")))]
+fn get_signed_loads(
+    ctx: &TestingContext,
+    coords: &[[i32; 2]],
+    texture_resource: wgpu::BindingResource,
+) -> Vec<[f32; 4]> {
+    let module = ctx
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(
+                r#"
+                @group(0) @binding(0) var tex: texture_external;
+                @group(0) @binding(1) var<storage, read> coords: array<vec2<i32>>;
+                @group(0) @binding(2) var<storage, read_write> output: array<vec4<f32>>;
+
+                @compute @workgroup_size(1)
+                fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+                    output[id.x] = textureLoad(tex, coords[id.x]);
+                }
+                "#
+                .into(),
+            ),
+        });
+    let pipeline = ctx
+        .device
+        .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: None,
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+
+    let coords_buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: std::mem::size_of_val(coords) as _,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    ctx.queue
+        .write_buffer(&coords_buffer, 0, bytemuck::cast_slice(coords));
+
+    let output_buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (coords.len() * std::mem::size_of::<[f32; 4]>()) as _,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let download_buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: output_buffer.size(),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
+    let bind_group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: texture_resource,
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: coords_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: output_buffer.as_entire_binding(),
+            },
+        ],
+    });
+
+    let mut encoder = ctx
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+    {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.dispatch_workgroups(coords.len() as _, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&output_buffer, 0, &download_buffer, 0, output_buffer.size());
+    ctx.queue.submit(Some(encoder.finish()));
+    let buffer_slice = download_buffer.slice(..);
+    buffer_slice.map_async(wgpu::MapMode::Read, |_| {});
+    ctx.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+
+    let data = buffer_slice.get_mapped_range().unwrap();
+    bytemuck::cast_slice(&data).to_vec()
+}
+
+#[cfg(all(unix, not(target_vendor = "apple"), not(target_family = "wasm")))]
+#[apply(gpu_test!)]
+static EXTERNAL_TEXTURE_GLES_OES: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .test_features_limits()
+            .features(wgpu::Features::EXTERNAL_TEXTURE)
+            .skip(wgpu_test::FailureCase::backend(!wgpu::Backends::GL)),
+    )
+    .run_async(|ctx| async move {
+        use glow::HasContext;
+
+        let Some(view_2x2) =
+            create_oes_external_texture_and_view(&ctx, 2, 2, RGBA_TEXTURE_DATA.as_flattened())
+        else {
+            return;
+        };
+
+        // 1. textureDimensions() via TextureView and ExternalTexture
+        assert_eq!(
+            get_dimensions(&ctx, wgpu::BindingResource::TextureView(&view_2x2)),
+            [2, 2]
+        );
+
+        let ext_2x2 = ctx.device.create_external_texture(
+            &wgpu::ExternalTextureDescriptor {
+                label: None,
+                width: 32,
+                height: 16,
+                format: wgpu::ExternalTextureFormat::Rgba,
+                yuv_conversion_matrix: IDENTITY_YUV_CONVERSION_MATRIX,
+                gamut_conversion_matrix: IDENTITY_GAMUT_CONVERSION_MATRIX,
+                src_transfer_function: Default::default(),
+                dst_transfer_function: Default::default(),
+                sample_transform: IDENTITY_SAMPLE_TRANSFORM,
+                load_transform: IDENTITY_LOAD_TRANSFORM,
+            },
+            &[&view_2x2],
+        );
+        assert_eq!(
+            get_dimensions(&ctx, wgpu::BindingResource::ExternalTexture(&ext_2x2)),
+            [32, 16]
+        );
+
+        // 2. textureLoad() identity, transforms, crop, and negative/OOB clamping
+        let loads = get_loads(
+            &ctx,
+            &[[0, 0], [1, 0], [0, 1], [1, 1]],
+            wgpu::BindingResource::TextureView(&view_2x2),
+        );
+        assert_eq!(&loads, &[RED_F32, GREEN_F32, BLUE_F32, YELLOW_F32]);
+
+        let ext_flip_h = ctx.device.create_external_texture(
+            &wgpu::ExternalTextureDescriptor {
+                label: None,
+                width: 2,
+                height: 2,
+                format: wgpu::ExternalTextureFormat::Rgba,
+                yuv_conversion_matrix: IDENTITY_YUV_CONVERSION_MATRIX,
+                gamut_conversion_matrix: IDENTITY_GAMUT_CONVERSION_MATRIX,
+                src_transfer_function: Default::default(),
+                dst_transfer_function: Default::default(),
+                sample_transform: HORIZONTAL_FLIP_2X2_SAMPLE_TRANSFORM,
+                load_transform: HORIZONTAL_FLIP_2X2_LOAD_TRANSFORM,
+            },
+            &[&view_2x2],
+        );
+        assert_eq!(
+            &get_loads(
+                &ctx,
+                &[[0, 0], [1, 0], [0, 1], [1, 1]],
+                wgpu::BindingResource::ExternalTexture(&ext_flip_h),
+            ),
+            &[GREEN_F32, RED_F32, YELLOW_F32, BLUE_F32]
+        );
+
+        let ext_crop_2x2 = ctx.device.create_external_texture(
+            &wgpu::ExternalTextureDescriptor {
+                label: None,
+                width: 2,
+                height: 2,
+                format: wgpu::ExternalTextureFormat::Rgba,
+                yuv_conversion_matrix: IDENTITY_YUV_CONVERSION_MATRIX,
+                gamut_conversion_matrix: IDENTITY_GAMUT_CONVERSION_MATRIX,
+                src_transfer_function: Default::default(),
+                dst_transfer_function: Default::default(),
+                sample_transform: IDENTITY_SAMPLE_TRANSFORM,
+                load_transform: IDENTITY_LOAD_TRANSFORM,
+            },
+            &[&view_2x2],
+        );
+        assert_eq!(
+            &get_signed_loads(
+                &ctx,
+                &[[-1, -1], [99, 99]],
+                wgpu::BindingResource::ExternalTexture(&ext_crop_2x2),
+            ),
+            &[YELLOW_F32, YELLOW_F32]
+        );
+
+        let view_4x4 = create_oes_external_texture_and_view(
+            &ctx,
+            4,
+            4,
+            RGBA_TEXTURE_DATA_WITH_BORDER.as_flattened(),
+        )
+        .unwrap();
+        let ext_4x4_crop = ctx.device.create_external_texture(
+            &wgpu::ExternalTextureDescriptor {
+                label: None,
+                width: 2,
+                height: 2,
+                format: wgpu::ExternalTextureFormat::Rgba,
+                yuv_conversion_matrix: IDENTITY_YUV_CONVERSION_MATRIX,
+                gamut_conversion_matrix: IDENTITY_GAMUT_CONVERSION_MATRIX,
+                src_transfer_function: Default::default(),
+                dst_transfer_function: Default::default(),
+                sample_transform: CROP_4X4_SAMPLE_TRANSFORM,
+                load_transform: CROP_4X4_LOAD_TRANSFORM,
+            },
+            &[&view_4x4],
+        );
+        assert_eq!(
+            &get_loads(
+                &ctx,
+                &[[0, 0], [1, 0], [0, 1], [1, 1]],
+                wgpu::BindingResource::ExternalTexture(&ext_4x4_crop),
+            ),
+            &[RED_F32, GREEN_F32, BLUE_F32, YELLOW_F32]
+        );
+
+        // 3. Color-space conversion including negative out-of-gamut linear channel
+        let ext_colorspace = ctx.device.create_external_texture(
+            &wgpu::ExternalTextureDescriptor {
+                label: None,
+                width: 2,
+                height: 2,
+                format: wgpu::ExternalTextureFormat::Rgba,
+                yuv_conversion_matrix: IDENTITY_YUV_CONVERSION_MATRIX,
+                gamut_conversion_matrix: BT601_TO_SRGB_GAMUT_CONVERSION_MATRIX,
+                src_transfer_function: SRGB_TRANSFER_FUNCTION,
+                dst_transfer_function: SRGB_TRANSFER_FUNCTION,
+                sample_transform: IDENTITY_SAMPLE_TRANSFORM,
+                load_transform: IDENTITY_LOAD_TRANSFORM,
+            },
+            &[&view_2x2],
+        );
+        let cs_loads = get_loads(
+            &ctx,
+            &[[0, 0], [1, 0], [0, 1], [1, 1]],
+            wgpu::BindingResource::ExternalTexture(&ext_colorspace),
+        );
+        let cs_actual = cs_loads
+            .iter()
+            .map(|arr| arr.as_slice())
+            .collect::<Vec<_>>();
+        let cs_expected = [RED_SRGB_F32, GREEN_SRGB_F32, BLUE_SRGB_F32, YELLOW_SRGB_F32];
+        let cs_expected = cs_expected.each_ref().map(|arr| arr.as_slice());
+        assert_abs_diff_eq!(cs_actual.as_slice(), cs_expected.as_slice(), epsilon = 0.01);
+
+        // 4. textureSampleBaseClampToEdge() identity, flips, crop, and alpha preservation
+        assert_eq!(
+            &get_samples(
+                &ctx,
+                &[[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]],
+                wgpu::BindingResource::TextureView(&view_2x2),
+            ),
+            &[RED_F32, GREEN_F32, BLUE_F32, YELLOW_F32]
+        );
+        assert_eq!(
+            &get_samples(
+                &ctx,
+                &[[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]],
+                wgpu::BindingResource::ExternalTexture(&ext_flip_h),
+            ),
+            &[GREEN_F32, RED_F32, YELLOW_F32, BLUE_F32]
+        );
+        let ext_flip_v = ctx.device.create_external_texture(
+            &wgpu::ExternalTextureDescriptor {
+                label: None,
+                width: 2,
+                height: 2,
+                format: wgpu::ExternalTextureFormat::Rgba,
+                yuv_conversion_matrix: IDENTITY_YUV_CONVERSION_MATRIX,
+                gamut_conversion_matrix: IDENTITY_GAMUT_CONVERSION_MATRIX,
+                src_transfer_function: Default::default(),
+                dst_transfer_function: Default::default(),
+                sample_transform: VERTICAL_FLIP_2X2_SAMPLE_TRANSFORM,
+                load_transform: VERTICAL_FLIP_2X2_LOAD_TRANSFORM,
+            },
+            &[&view_2x2],
+        );
+        assert_eq!(
+            &get_samples(
+                &ctx,
+                &[[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]],
+                wgpu::BindingResource::ExternalTexture(&ext_flip_v),
+            ),
+            &[BLUE_F32, YELLOW_F32, RED_F32, GREEN_F32]
+        );
+        assert_eq!(
+            &get_samples(
+                &ctx,
+                &[[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]],
+                wgpu::BindingResource::ExternalTexture(&ext_4x4_crop),
+            ),
+            &[RED_F32, GREEN_F32, BLUE_F32, YELLOW_F32]
+        );
+
+        let semi_alpha = [[0xFFu8, 0x00, 0x00, 0x80]; 4];
+        let view_alpha =
+            create_oes_external_texture_and_view(&ctx, 2, 2, semi_alpha.as_flattened()).unwrap();
+        let alpha_samples = get_samples(
+            &ctx,
+            &[[0.5, 0.5]],
+            wgpu::BindingResource::TextureView(&view_alpha),
+        );
+        assert_abs_diff_eq!(alpha_samples[0][0], 1.0, epsilon = 0.01);
+        assert_abs_diff_eq!(alpha_samples[0][3], 128.0 / 255.0, epsilon = 0.01);
+
+        // 5. Render pass (fragment shader) sampling external texture
+        let render_module = ctx
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: None,
+                source: wgpu::ShaderSource::Wgsl(
+                    r#"
+                    @group(0) @binding(0) var tex: texture_external;
+                    @group(0) @binding(1) var samp: sampler;
+
+                    @vertex
+                    fn vs_main(@builtin(vertex_index) idx: u32) -> @builtin(position) vec4<f32> {
+                        let pos = array<vec2<f32>, 3>(
+                            vec2<f32>(-1.0, -1.0),
+                            vec2<f32>(3.0, -1.0),
+                            vec2<f32>(-1.0, 3.0),
+                        );
+                        return vec4<f32>(pos[idx], 0.0, 1.0);
+                    }
+
+                    @fragment
+                    fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+                        let uv = pos.xy / vec2<f32>(textureDimensions(tex));
+                        return textureSampleBaseClampToEdge(tex, samp, uv);
+                    }
+                    "#
+                    .into(),
+                ),
+            });
+        let render_pipeline = ctx
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: None,
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &render_module,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &render_module,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+        let sampler = ctx
+            .device
+            .create_sampler(&wgpu::SamplerDescriptor::default());
+        let render_bg = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &render_pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::ExternalTexture(&ext_crop_2x2),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        let rt_size = wgpu::Extent3d {
+            width: 2,
+            height: 2,
+            depth_or_array_layers: 1,
+        };
+        let rt = ctx.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: rt_size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let rt_view = rt.create_view(&wgpu::TextureViewDescriptor::default());
+        let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 512,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = ctx
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &rt_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&render_pipeline);
+            pass.set_bind_group(0, &render_bg, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        encoder.copy_texture_to_buffer(
+            rt.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(256),
+                    rows_per_image: None,
+                },
+            },
+            rt_size,
+        );
+        ctx.queue.submit(Some(encoder.finish()));
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        ctx.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        {
+            let data = slice.get_mapped_range().unwrap();
+            assert_eq!(&data[0..8], [RED_U8, GREEN_U8].as_flattened());
+            assert_eq!(&data[256..264], [BLUE_U8, YELLOW_U8].as_flattened());
+        }
+
+        unsafe {
+            let hal_device = ctx.device.as_hal::<wgpu::hal::gles::Api>().unwrap();
+            let gl = hal_device.context().lock();
+            assert_eq!(gl.get_error(), glow::NO_ERROR);
+        }
     });
