@@ -36,7 +36,7 @@ mod compute_pass_transition_resources;
 mod create_surface_error;
 mod device;
 mod dispatch_workgroups_indirect;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(wasm_test)))]
 mod dmabuf;
 mod draw_index;
 mod draw_indirect;
@@ -122,7 +122,7 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
 
     device::all_tests(&mut tests);
     dispatch_workgroups_indirect::all_tests(&mut tests);
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(wasm_test)))]
     dmabuf::all_tests(&mut tests);
     draw_index::all_tests(&mut tests);
     draw_indirect::all_tests(&mut tests);

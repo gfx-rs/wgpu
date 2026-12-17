@@ -7,9 +7,10 @@
 //! the tests fail (rather than silently skip) if required support is not
 //! present. `FailureCase`s are configured to tolerate this, as necessary.
 //!
-//! These tests can fail on llvmpipe if the user does not have access to
-//! `/dev/udmabuf`.
+//! On llvmpipe, access to `/dev/udmabuf` is required, which unfortunately
+//! means these tests don't run in CI.
 
+use std::fs::File;
 use std::os::fd::OwnedFd;
 
 use ash::vk;
@@ -35,11 +36,21 @@ const RGBA_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
         | vk::ImageUsageFlags::TRANSFER_DST.as_raw(),
 );
 
+fn vulkan_dmabuf_test_parameters() -> TestParameters {
+    let mut params =
+        TestParameters::default().skip(FailureCase::backend(Backends::all() - Backends::VULKAN));
+
+    // llvmpipe uses `/dev/udmabuf` to write data to DMA-bufs. Sadly, it is not available in CI.
+    if File::open("/dev/udmabuf").is_err() {
+        params = params.skip(FailureCase::llvmpipe());
+    }
+
+    params
+}
+
 #[apply(gpu_test!)]
 pub static VULKAN_IMPORT_RGBA_SINGLE_FD: GpuTestConfiguration = GpuTestConfiguration::new()
-    .parameters(
-        TestParameters::default().skip(FailureCase::backend(Backends::all() - Backends::VULKAN)),
-    )
+    .parameters(vulkan_dmabuf_test_parameters())
     .run_async(|ctx| async move {
         rgba_round_trip(&ctx, false).await;
     });
@@ -63,11 +74,7 @@ pub static VULKAN_IMPORT_RGBA_MULTI_FD: GpuTestConfiguration = GpuTestConfigurat
 
 #[apply(gpu_test!)]
 pub static VULKAN_IMPORT_NV12_SINGLE_FD: GpuTestConfiguration = GpuTestConfiguration::new()
-    .parameters(
-        TestParameters::default()
-            .skip(FailureCase::backend(Backends::all() - Backends::VULKAN))
-            .features(Features::TEXTURE_FORMAT_NV12),
-    )
+    .parameters(vulkan_dmabuf_test_parameters().features(Features::TEXTURE_FORMAT_NV12))
     .run_async(|ctx| async move {
         nv12_import(&ctx, false).await;
     });
@@ -75,9 +82,7 @@ pub static VULKAN_IMPORT_NV12_SINGLE_FD: GpuTestConfiguration = GpuTestConfigura
 #[apply(gpu_test!)]
 pub static VULKAN_IMPORT_NV12_MULTI_FD: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(
-        TestParameters::default()
-            .skip(FailureCase::backend(Backends::all() - Backends::VULKAN))
-            .features(Features::TEXTURE_FORMAT_NV12)
+        vulkan_dmabuf_test_parameters()
             // Support is not universal, and test will fail if missing.
             // TODO: Identify some working hardware and require when possible.
             // lavapipe almost supports this, but has a bug.
