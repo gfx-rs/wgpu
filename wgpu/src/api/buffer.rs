@@ -470,6 +470,9 @@ impl Buffer {
 
     /// Returns the underlying [`webgpu::GpuBuffer`] handle if this `Buffer`
     /// is on the WebGPU backend, otherwise `None`.
+    ///
+    /// wgpu calls `GpuBuffer.destroy()` when nothing in wgpu uses the buffer any more. Keep this
+    /// `Buffer` for as long as you use the handle.
     #[cfg(webgpu)]
     pub fn as_webgpu(&self) -> Option<&webgpu::GpuBuffer> {
         self.inner.as_webgpu_opt().map(|wb| &wb.inner)

@@ -79,6 +79,9 @@ impl TextureView {
     /// Returns the underlying [`webgpu::GpuTextureView`] handle if this view
     /// is on the WebGPU backend, otherwise `None`.
     ///
+    /// Keep this `TextureView` or its [`Texture`] for as long as you use the handle. Otherwise
+    /// wgpu may destroy the texture, as described in [`Texture::as_webgpu`].
+    ///
     /// [`webgpu::GpuTextureView`]: crate::webgpu::GpuTextureView
     #[cfg(webgpu)]
     pub fn as_webgpu(&self) -> Option<&webgpu::GpuTextureView> {
