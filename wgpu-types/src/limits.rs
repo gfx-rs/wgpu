@@ -716,7 +716,7 @@ impl Limits {
         }
     }
 
-    /// Sets each limit to `i32::MAX` (or 1, in the case of lower-is-better limits).
+    /// Sets each maximum limit to `i32::MAX`, and each minimum limit to 32.
     ///
     /// These values do not reflect the capabilities of any actual device. They are
     /// used by the noop backend, and by the test that makes sure `with_limits!` is
@@ -759,8 +759,8 @@ impl Limits {
             max_vertex_attributes: ALLOC_MAX_U32,
             max_vertex_buffer_array_stride: ALLOC_MAX_U32,
             max_inter_stage_shader_variables: ALLOC_MAX_U32,
-            min_uniform_buffer_offset_alignment: 1,
-            min_storage_buffer_offset_alignment: 1,
+            min_uniform_buffer_offset_alignment: 32,
+            min_storage_buffer_offset_alignment: 32,
             max_color_attachments: ALLOC_MAX_U32,
             max_color_attachment_bytes_per_sample: ALLOC_MAX_U32,
             max_compute_workgroup_storage_size: ALLOC_MAX_U32,
@@ -1398,7 +1398,7 @@ mod tests {
                 if $ordering == Ordering::Less {
                     limits.$name = i32::MAX as _;
                 } else {
-                    limits.$name = 1;
+                    limits.$name = 32;
                 }
             };
         }
@@ -1417,5 +1417,14 @@ mod tests {
                 ),
             )
         );
+    }
+
+    #[test]
+    fn unlimited_alignments_meet_spec_minimum() {
+        let limits = Limits::unlimited();
+        assert!(limits.min_uniform_buffer_offset_alignment >= 32);
+        assert!(limits.min_uniform_buffer_offset_alignment.is_power_of_two());
+        assert!(limits.min_storage_buffer_offset_alignment >= 32);
+        assert!(limits.min_storage_buffer_offset_alignment.is_power_of_two());
     }
 }
