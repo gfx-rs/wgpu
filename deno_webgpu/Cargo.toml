@@ -14,7 +14,9 @@ publish = false
 [lib]
 path = "lib.rs"
 
-[lints]
+[lints.clippy]
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
 
 # We make all dependencies conditional on not being wasm,
 # so the whole workspace can built as wasm.
