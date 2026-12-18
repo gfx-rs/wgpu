@@ -300,6 +300,7 @@ impl ValidationPipeline {
             module: alloc::borrow::Cow::Owned(module),
             info,
             debug_source: None,
+            overrides_resolved: false,
         });
         let module_label = format!("(wgpu internal) Indirect {name} validation shader module");
         let hal_desc = hal::ShaderModuleDescriptor {
