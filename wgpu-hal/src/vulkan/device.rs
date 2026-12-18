@@ -331,7 +331,19 @@ impl super::Device {
             copy_size: desc.copy_extent(),
             identity,
             present_transition: super::PresentTransition::PresentSrc,
+            resolve_with_command: false,
         }
+    }
+
+    /// Whether [`super::Workarounds::RESOLVE_WITH_COMMAND`] applies to a texture
+    /// created with `desc`.
+    fn resolves_with_command(&self, desc: &crate::TextureDescriptor) -> bool {
+        self.shared
+            .workarounds
+            .contains(super::Workarounds::RESOLVE_WITH_COMMAND)
+            && desc.dimension == wgt::TextureDimension::D2
+            && desc.usage.contains(wgt::TextureUses::COLOR_TARGET)
+            && !desc.format.is_depth_stencil_format()
     }
 
     fn find_memory_type_index(
@@ -411,6 +423,13 @@ impl super::Device {
         }
 
         let mut usage = conv::map_texture_usage(desc.usage);
+        if external_memory_image_create_info.is_none() && self.resolves_with_command(desc) {
+            usage |= if desc.sample_count > 1 {
+                vk::ImageUsageFlags::TRANSFER_SRC
+            } else {
+                vk::ImageUsageFlags::TRANSFER_DST
+            };
+        }
         // wgpu allows views of textures that are only ever copied to or from, but Vulkan
         // requires a viewable image to carry at least one of `VIEWABLE_IMAGE_USAGES`. Add a
         // usage the format supports so that such views stay valid. Images backed by external
@@ -1318,14 +1337,16 @@ impl crate::Device for super::Device {
         self.counters.texture_memory.add(allocation.size() as isize);
         self.counters.textures.add(1);
 
-        Ok(unsafe {
+        let mut texture = unsafe {
             self.texture_from_raw(
                 image.raw,
                 desc,
                 None,
                 super::TextureMemory::Allocation(allocation),
             )
-        })
+        };
+        texture.resolve_with_command = self.resolves_with_command(desc);
+        Ok(texture)
     }
 
     unsafe fn destroy_texture(&self, texture: super::Texture) {
@@ -1420,6 +1441,8 @@ impl crate::Device for super::Device {
             format: desc.format,
             raw_format,
             base_mip_level: desc.range.base_mip_level,
+            base_array_layer: desc.range.base_array_layer,
+            resolve_with_command: texture.resolve_with_command,
             dimension: desc.dimension,
             texture_identity: texture.identity,
             view_identity: identity,
@@ -1519,6 +1542,8 @@ impl crate::Device for super::Device {
             free: Vec::new(),
             discarded: Vec::new(),
             rpass_debug_marker_active: false,
+            rpass_has_draws: false,
+            pending_resolves: Vec::new(),
             end_of_pass_timer_query: None,
             framebuffers: Default::default(),
             temp_texture_views: Default::default(),

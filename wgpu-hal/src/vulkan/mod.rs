@@ -613,6 +613,15 @@ bitflags::bitflags!(
         /// [`Fence`]: super::Fence
         /// [`FencePool`]: super::FencePool
         const DISABLE_TIMELINE_SEMAPHORES = 1 << 4;
+        /// Resolve some multisampled color attachments with `vkCmdResolveImage` after
+        /// the render pass instead of with a resolve attachment.
+        ///
+        /// Qualcomm's proprietary driver, seen on the Adreno 540 and 740, averages
+        /// the encoded values when a render pass resolves an sRGB attachment, and
+        /// skips the resolve of a render pass that loads its attachments and records
+        /// no draws. This is done for sRGB attachments, and after draw-less passes
+        /// that load theirs, when wgpu-hal created both images.
+        const RESOLVE_WITH_COMMAND = 1 << 5;
     }
 );
 
@@ -1030,6 +1039,9 @@ pub struct Texture {
     identity: ResourceIdentity<vk::Image>,
     /// What a transition of this texture to `TextureUses::PRESENT` does.
     present_transition: PresentTransition,
+    /// The image has the transfer usage that [`Workarounds::RESOLVE_WITH_COMMAND`]
+    /// needs.
+    resolve_with_command: bool,
 
     // The `drop_guard` field must be the last field of this struct so it is dropped last.
     // Do not add new fields after it.
@@ -1037,6 +1049,19 @@ pub struct Texture {
 }
 
 impl crate::DynTexture for Texture {}
+
+/// A resolve for [`Workarounds::RESOLVE_WITH_COMMAND`].
+#[derive(Debug)]
+struct PendingResolve {
+    src: vk::Image,
+    src_subresource: vk::ImageSubresourceLayers,
+    dst: vk::Image,
+    dst_subresource: vk::ImageSubresourceLayers,
+    extent: vk::Extent3D,
+    /// Resolve even if the pass recorded draws, because the render pass has no
+    /// resolve attachment for it.
+    always: bool,
+}
 
 impl Texture {
     /// # Safety
@@ -1063,6 +1088,8 @@ pub struct TextureView {
     format: wgt::TextureFormat,
     raw_format: vk::Format,
     base_mip_level: u32,
+    base_array_layer: u32,
+    resolve_with_command: bool,
     dimension: wgt::TextureViewDimension,
     texture_identity: ResourceIdentity<vk::Image>,
     view_identity: ResourceIdentity<vk::ImageView>,
@@ -1071,6 +1098,16 @@ pub struct TextureView {
 impl crate::DynTextureView for TextureView {}
 
 impl TextureView {
+    /// The view's first mip level and array layer, for copies.
+    fn subresource_layers(&self) -> vk::ImageSubresourceLayers {
+        vk::ImageSubresourceLayers {
+            aspect_mask: vk::ImageAspectFlags::COLOR,
+            mip_level: self.base_mip_level,
+            base_array_layer: self.base_array_layer,
+            layer_count: 1,
+        }
+    }
+
     /// # Safety
     ///
     /// - The image view handle must not be manually destroyed
@@ -1290,6 +1327,12 @@ pub struct CommandEncoder {
     /// If set, the end of the next render/compute pass will write a timestamp at
     /// the given pool & location.
     end_of_pass_timer_query: Option<(vk::QueryPool, u32)>,
+
+    /// Whether the active render pass has recorded a draw.
+    rpass_has_draws: bool,
+    /// Resolves to do with `vkCmdResolveImage` when the active render pass ends,
+    /// for [`Workarounds::RESOLVE_WITH_COMMAND`].
+    pending_resolves: Vec<PendingResolve>,
 
     framebuffers: FastHashMap<FramebufferKey, vk::Framebuffer>,
     temp_texture_views: FastHashMap<TempTextureViewKey, IdentifiedTextureView>,
