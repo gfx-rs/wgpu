@@ -57,6 +57,28 @@ fn device_and_buffers() {
     assert!(done2.load(Relaxed));
 }
 
+#[test]
+fn write_buffer_with_readback() {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let data = [1, 2, 3, 4];
+    let size = wgpu::BufferSize::new(data.len() as u64).unwrap();
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: size.get(),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
+    let mut view = queue.write_buffer_with(&buffer, 0, size).unwrap();
+    view.copy_from_slice(&data);
+    drop(view);
+    queue.submit([]);
+
+    buffer.map_async(wgpu::MapMode::Read, .., |result| result.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    assert_eq!(*buffer.get_mapped_range(..).unwrap(), data);
+}
+
 /// Validated indirect draws do not panic on noop.
 #[test]
 fn draw_indirect_with_indirect_validation() {
