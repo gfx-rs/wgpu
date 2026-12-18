@@ -923,6 +923,8 @@ impl Device {
 }
 
 /// [`Features::EXPERIMENTAL_RAY_QUERY`] must be enabled on the device in order to call these functions.
+///
+#[doc = wgt::link_to_ray_query_feature!("wgt")]
 impl Device {
     /// Create a bottom level acceleration structure, used inside a top level acceleration structure for ray tracing.
     /// - `desc`: The descriptor of the acceleration structure.
@@ -938,8 +940,8 @@ impl Device {
     ///       may be queried with [`Features::allowed_vertex_formats_for_blas`]).
     ///     - Both or neither of `geo_desc.index_format` and `geo_desc.index_count` must be provided.
     ///
-    /// [`Features::EXPERIMENTAL_RAY_QUERY`]: wgt::Features::EXPERIMENTAL_RAY_QUERY
     /// [`Features::allowed_vertex_formats_for_blas`]: wgt::Features::allowed_vertex_formats_for_blas
+    #[doc = wgt::link_to_ray_query_feature!("wgt")]
     #[must_use]
     pub fn create_blas(
         &self,
@@ -962,7 +964,7 @@ impl Device {
     ///
     /// The device ***must*** have [`Features::EXPERIMENTAL_RAY_QUERY`] enabled.
     ///
-    /// [`Features::EXPERIMENTAL_RAY_QUERY`]: wgt::Features::EXPERIMENTAL_RAY_QUERY
+    #[doc = wgt::link_to_ray_query_feature!("wgt")]
     #[must_use]
     pub fn create_tlas(&self, desc: &CreateTlasDescriptor<'_>) -> Tlas {
         let tlas = self.inner.create_tlas(desc);

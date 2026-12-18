@@ -85,6 +85,32 @@ pub use write_only::*;
 
 pub(crate) use bitflags_array::*;
 
+#[doc(hidden)]
+#[cfg(feature = "experimental-ray-queries")]
+#[macro_export]
+macro_rules! link_to_ray_query_feature {
+    ($types:literal) => {
+        concat!(
+            "\n[`Features::EXPERIMENTAL_RAY_QUERY`]: ",
+            $types,
+            "::Features::EXPERIMENTAL_RAY_QUERY\n"
+        )
+    };
+}
+
+#[doc(hidden)]
+#[cfg(not(feature = "experimental-ray-queries"))]
+#[macro_export]
+macro_rules! link_to_ray_query_feature {
+    ($types:literal) => {
+        concat!(
+            "\n[`Features::EXPERIMENTAL_RAY_QUERY`]: ",
+            $types,
+            "::ExperimentalFeatures\n"
+        )
+    };
+}
+
 pub(crate) use macros::ConstDefault;
 
 /// Create a Markdown link definition referring to the `wgpu` crate.

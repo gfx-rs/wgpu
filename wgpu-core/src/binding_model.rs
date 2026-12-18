@@ -168,6 +168,8 @@ pub enum CreateBindGroupError {
     #[error(transparent)]
     Device(#[from] DeviceError),
     #[error(transparent)]
+    MissingFeatures(#[from] MissingFeatures),
+    #[error(transparent)]
     DestroyedResource(#[from] DestroyedResourceError),
     #[error(transparent)]
     BindingError(#[from] BindingError),
@@ -298,6 +300,7 @@ impl WebGpuError for CreateBindGroupError {
     fn webgpu_error_type(&self) -> ErrorType {
         match self {
             Self::Device(e) => e.webgpu_error_type(),
+            Self::MissingFeatures(e) => e.webgpu_error_type(),
             Self::DestroyedResource(e) => e.webgpu_error_type(),
             Self::BindingError(e) => e.webgpu_error_type(),
             Self::MissingBufferUsage(e) => e.webgpu_error_type(),

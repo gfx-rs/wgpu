@@ -339,18 +339,26 @@ pub struct Limits {
     /// The maximum number of primitive (ex: triangles, aabbs) a BLAS is allowed to have. Requesting
     /// more than 0 during device creation only makes sense if [`Features::EXPERIMENTAL_RAY_QUERY`]
     /// is enabled.
+    ///
+    #[doc = crate::link_to_ray_query_feature!("crate")]
     pub max_blas_primitive_count: u32,
     /// The maximum number of geometry descriptors a BLAS is allowed to have. Requesting
     /// more than 0 during device creation only makes sense if [`Features::EXPERIMENTAL_RAY_QUERY`]
     /// is enabled.
+    ///
+    #[doc = crate::link_to_ray_query_feature!("crate")]
     pub max_blas_geometry_count: u32,
     /// The maximum number of instances a TLAS is allowed to have. Requesting more than 0 during
     /// device creation only makes sense if [`Features::EXPERIMENTAL_RAY_QUERY`]
     /// is enabled.
+    ///
+    #[doc = crate::link_to_ray_query_feature!("crate")]
     pub max_tlas_instance_count: u32,
     /// The maximum number of acceleration structures allowed to be used in a shader stage.
     /// Requesting more than 0 during device creation only makes sense if [`Features::EXPERIMENTAL_RAY_QUERY`]
     /// is enabled.
+    ///
+    #[doc = crate::link_to_ray_query_feature!("crate")]
     pub max_acceleration_structures_per_shader_stage: u32,
     /// The combined number of buffers (storage and uniform), vertex buffers, and acceleration
     /// structures that can be bound in a single shader stage.
@@ -825,7 +833,9 @@ impl Limits {
         }
     }
 
-    /// The minimum guaranteed limits for acceleration structures if you enable [`Features::EXPERIMENTAL_RAY_QUERY`]
+    /// The minimum guaranteed limits for acceleration structures if you enable [`Features::EXPERIMENTAL_RAY_QUERY`].
+    ///
+    #[doc = crate::link_to_ray_query_feature!("crate")]
     #[must_use]
     pub const fn using_minimum_supported_acceleration_structure_values(self) -> Self {
         Self {

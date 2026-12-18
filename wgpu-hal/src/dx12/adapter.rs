@@ -715,9 +715,10 @@ impl super::Adapter {
             && shader_model >= naga::back::hlsl::ShaderModel::V6_5
             && has_features5;
 
+        #[cfg(feature = "experimental-ray-queries")]
+        features.set(wgt::Features::EXPERIMENTAL_RAY_QUERY, supports_ray_tracing);
         features.set(
-            wgt::Features::EXPERIMENTAL_RAY_QUERY
-                | wgt::Features::EXTENDED_ACCELERATION_STRUCTURE_VERTEX_FORMATS,
+            wgt::Features::EXTENDED_ACCELERATION_STRUCTURE_VERTEX_FORMATS,
             supports_ray_tracing,
         );
 

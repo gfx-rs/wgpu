@@ -1120,6 +1120,19 @@ pub struct Adapter {
 
 impl Adapter {
     pub(crate) fn new(raw: hal::DynExposedAdapter, instance: Arc<Instance>) -> Arc<Self> {
+        #[cfg(feature = "experimental-ray-queries")]
+        let mut raw = raw;
+        #[cfg(feature = "experimental-ray-queries")]
+        if instance
+            .flags
+            .contains(InstanceFlags::STRICT_WEBGPU_COMPLIANCE)
+            && !instance
+                .flags
+                .contains(InstanceFlags::ALLOW_EXPERIMENTAL_RAY_QUERY)
+        {
+            raw.features.remove(wgt::Features::EXPERIMENTAL_RAY_QUERY);
+        }
+
         Arc::new(Self {
             raw,
             instance,
@@ -1279,6 +1292,8 @@ impl Adapter {
         profiling::scope!("Adapter::create_device_and_queue_from_hal");
         api_log!("Adapter::create_device_and_queue_from_hal");
 
+        self.validate_requested_feature_bits(desc.required_features)?;
+
         if self
             .instance
             .flags
@@ -1354,6 +1369,8 @@ impl Adapter {
         &self,
         desc: &mut DeviceDescriptor,
     ) -> Result<(), RequestDeviceError> {
+        self.validate_requested_feature_bits(desc.required_features)?;
+
         filter_features_and_limits(
             self.instance.flags,
             &mut desc.required_features,
@@ -1408,6 +1425,21 @@ impl Adapter {
 
         normalize_max_resource_per_shader_stage_limits(&mut desc.required_limits);
 
+        Ok(())
+    }
+
+    fn validate_requested_feature_bits(
+        &self,
+        requested: wgt::Features,
+    ) -> Result<(), RequestDeviceError> {
+        let unsupported = requested - wgt::Features::all();
+        #[cfg(feature = "experimental-ray-queries")]
+        // Check the requested ray-query bit before strict filtering can remove it.
+        let unsupported =
+            unsupported | ((requested & wgt::Features::EXPERIMENTAL_RAY_QUERY) - self.raw.features);
+        if !unsupported.is_empty() {
+            return Err(RequestDeviceError::UnsupportedFeature(unsupported));
+        }
         Ok(())
     }
 
@@ -1550,8 +1582,25 @@ fn filter_features_and_limits(
     limits: &mut wgt::Limits,
 ) {
     if flags.contains(InstanceFlags::STRICT_WEBGPU_COMPLIANCE) {
-        *features &= wgt::Features::all_webgpu_mask() | limits::EXEMPT_FEATURES;
+        let allowed = wgt::Features::all_webgpu_mask() | limits::EXEMPT_FEATURES;
+        #[cfg(feature = "experimental-ray-queries")]
+        let (allowed, ray_query_limits) =
+            if flags.contains(InstanceFlags::ALLOW_EXPERIMENTAL_RAY_QUERY) {
+                (
+                    allowed | wgt::Features::EXPERIMENTAL_RAY_QUERY,
+                    Some(limits.clone()),
+                )
+            } else {
+                (allowed, None)
+            };
+        *features &= allowed;
         limits.zero_native_only();
+        #[cfg(feature = "experimental-ray-queries")]
+        if let Some(ray_query_limits) = ray_query_limits {
+            *limits = limits
+                .clone()
+                .using_acceleration_structure_values(ray_query_limits);
+        }
     }
 }
 

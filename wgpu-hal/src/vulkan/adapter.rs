@@ -180,7 +180,7 @@ pub struct PhysicalDeviceFeatures {
     /// [`Features::EXPERIMENTAL_RAY_QUERY`] is requested.
     ///
     /// [`Instance::expose_adapter`]: super::Instance::expose_adapter
-    /// [`Features::EXPERIMENTAL_RAY_QUERY`]: wgt::Features::EXPERIMENTAL_RAY_QUERY
+    #[doc = wgt::link_to_ray_query_feature!("wgt")]
     buffer_device_address: Option<vk::PhysicalDeviceBufferDeviceAddressFeaturesKHR<'static>>,
 
     /// Features provided by `VK_KHR_ray_query`,
@@ -1093,11 +1093,12 @@ impl PhysicalDeviceFeatures {
                     features.descriptor_binding_acceleration_structure_update_after_bind != 0
                 });
 
+        #[cfg(feature = "experimental-ray-queries")]
+        features.set(F::EXPERIMENTAL_RAY_QUERY, supports_ray_query);
+        // Although this doesn't really require ray queries, it does not make sense to be enabled if acceleration structures
+        // aren't enabled.
         features.set(
-            F::EXPERIMENTAL_RAY_QUERY
-            // Although this doesn't really require ray queries, it does not make sense to be enabled if acceleration structures
-            // aren't enabled.
-                | F::EXTENDED_ACCELERATION_STRUCTURE_VERTEX_FORMATS,
+            F::EXTENDED_ACCELERATION_STRUCTURE_VERTEX_FORMATS,
             supports_ray_query,
         );
 
@@ -1575,16 +1576,19 @@ impl PhysicalDeviceProperties {
         }
 
         // Require `VK_KHR_deferred_host_operations`, `VK_KHR_acceleration_structure` `VK_KHR_buffer_device_address` (for acceleration structures) if either `EXPERIMENTAL_RAY_QUERY` or `EXPERIMENTAL_RAY_TRACING_PIPELINES` were requested.
-        if requested_features
-            .intersects(wgt::Features::EXPERIMENTAL_RAY_QUERY | RAY_TRACING_PIPELINE_FEATURES)
-        {
+        #[cfg(not(feature = "experimental-ray-queries"))]
+        let ray_query_requested = false;
+        #[cfg(feature = "experimental-ray-queries")]
+        let ray_query_requested =
+            requested_features.contains(wgt::Features::EXPERIMENTAL_RAY_QUERY);
+        if ray_query_requested || requested_features.intersects(RAY_TRACING_PIPELINE_FEATURES) {
             extensions.push(khr::deferred_host_operations::NAME);
             extensions.push(khr::acceleration_structure::NAME);
             extensions.push(khr::buffer_device_address::NAME);
         }
 
         // Require `VK_KHR_ray_query` if `EXPERIMENTAL_RAY_QUERY` was requested
-        if requested_features.contains(wgt::Features::EXPERIMENTAL_RAY_QUERY) {
+        if ray_query_requested {
             extensions.push(khr::ray_query::NAME);
         }
 
@@ -3077,6 +3081,7 @@ impl super::Adapter {
                 capabilities.push(spv::Capability::StorageImageWriteWithoutFormat);
             }
 
+            #[cfg(feature = "experimental-ray-queries")]
             if features.contains(wgt::Features::EXPERIMENTAL_RAY_QUERY) {
                 capabilities.push(spv::Capability::RayQueryKHR);
             }
@@ -3158,6 +3163,7 @@ impl super::Adapter {
                     && (self.instance.instance_api_version >= vk::API_VERSION_1_3
                         || enabled_extensions.contains(&khr::shader_non_semantic_info::NAME)),
             );
+            #[cfg(feature = "experimental-ray-queries")]
             if features.contains(wgt::Features::EXPERIMENTAL_RAY_QUERY) {
                 capabilities.push(spv::Capability::RayQueryKHR);
             }
