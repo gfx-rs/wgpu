@@ -26,6 +26,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         WAIT_OUT_OF_ORDER,
         WAIT_AFTER_BAD_SUBMISSION,
         WAIT_ON_FAILED_SUBMISSION,
+        WAIT_TIMES_OUT_ON_BLOCKED_SUBMISSIONS,
     ]);
 }
 
@@ -477,4 +478,100 @@ async fn wait_on_failed_submission(ctx: TestingContext) {
         timeout: Some(Duration::from_secs(5)),
     });
     let _ = result;
+}
+
+#[apply(gpu_test!)]
+static WAIT_TIMES_OUT_ON_BLOCKED_SUBMISSIONS: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default().skip(FailureCase::backend(Backends::all() - Backends::VULKAN)),
+    )
+    .run_sync(|ctx| match ctx.adapter_info.backend {
+        #[cfg(not(any(target_vendor = "apple", target_arch = "wasm32")))]
+        wgpu::Backend::Vulkan => vulkan::wait_times_out_on_blocked_submissions(&ctx),
+        other => unreachable!(
+            "test is configured to skip all backends except Vulkan, but ran on {other:?}"
+        ),
+    });
+
+#[cfg(not(any(target_vendor = "apple", target_arch = "wasm32")))]
+mod vulkan {
+    use std::{
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use ash::{khr, vk};
+    use wgpu::{hal::api::Vulkan, PollError, PollType};
+    use wgpu_test::TestingContext;
+
+    pub fn wait_times_out_on_blocked_submissions(ctx: &TestingContext) {
+        let hal_adapter = unsafe { ctx.adapter.as_hal::<Vulkan>() }.unwrap();
+        let instance = hal_adapter.shared_instance();
+        let physical_device = hal_adapter.raw_physical_device();
+        let caps = hal_adapter.physical_device_capabilities();
+        let promoted = caps.properties().api_version >= vk::API_VERSION_1_2;
+        if instance.instance_api_version() < vk::API_VERSION_1_1
+            || !(promoted || caps.supports_extension(khr::timeline_semaphore::NAME))
+        {
+            return;
+        }
+        let mut timeline = vk::PhysicalDeviceTimelineSemaphoreFeatures::default();
+        let mut features = vk::PhysicalDeviceFeatures2::default().push_next(&mut timeline);
+        unsafe {
+            instance
+                .raw_instance()
+                .get_physical_device_features2(physical_device, &mut features)
+        };
+        if timeline.timeline_semaphore == vk::FALSE {
+            return;
+        }
+
+        let raw = unsafe { ctx.device.as_hal::<Vulkan>() }
+            .unwrap()
+            .raw_device()
+            .clone();
+        // Below Vulkan 1.2, wgpu-hal uses timeline semaphores through `VK_KHR_timeline_semaphore`.
+        let khr = (!promoted)
+            .then(|| khr::timeline_semaphore::Device::new(instance.raw_instance(), &raw));
+        let mut type_info =
+            vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
+        let info = vk::SemaphoreCreateInfo::default().push_next(&mut type_info);
+        let gate = unsafe { raw.create_semaphore(&info, None) }.unwrap();
+        unsafe { ctx.queue.as_hal::<Vulkan>() }
+            .unwrap()
+            .add_wait_semaphore(gate, Some(1), vk::PipelineStageFlags::TOP_OF_PIPE);
+        let index = ctx.queue.submit([]).unwrap();
+
+        // Open the gate after a while, even if the poll never returns. If the poll ignores its
+        // timeout, the test then fails instead of hanging.
+        let (polled, poll_returned) = mpsc::channel::<()>();
+        let opener = thread::spawn({
+            let raw = raw.clone();
+            move || {
+                let _ = poll_returned.recv_timeout(Duration::from_secs(5));
+                let signal = vk::SemaphoreSignalInfo::default().semaphore(gate).value(1);
+                match khr {
+                    Some(khr) => unsafe { khr.signal_semaphore(&signal) },
+                    None => unsafe { raw.signal_semaphore(&signal) },
+                }
+                .unwrap();
+            }
+        });
+
+        let start = Instant::now();
+        let result = ctx.device.poll(PollType::Wait {
+            submission_index: Some(index),
+            timeout: Some(Duration::from_millis(100)),
+        });
+        let elapsed = start.elapsed();
+        drop(polled);
+        opener.join().unwrap();
+
+        assert!(matches!(result, Err(PollError::Timeout)), "{result:?}");
+        assert!(elapsed < Duration::from_secs(4), "poll took {elapsed:?}");
+
+        ctx.device.poll(PollType::wait_indefinitely()).unwrap();
+        unsafe { raw.destroy_semaphore(gate, None) };
+    }
 }
