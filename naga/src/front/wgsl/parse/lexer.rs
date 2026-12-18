@@ -684,6 +684,25 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// Split a `--` token that `next` just returned into two `-` tokens,
+    /// returning the span of the first and putting the second back.
+    pub(in crate::front::wgsl) fn split_decrement(&mut self) -> Span {
+        let end = self.last_end_offset;
+        let middle = end - 1;
+        let second = (Token::Operation('-'), Span::from(middle..end));
+        self.tokens.push((second, self.input));
+        self.input = &self.source[middle..];
+        self.last_end_offset = middle;
+        Span::from(middle - 1..middle)
+    }
+
+    /// Consume the next binary operator, only the first `-` is consumed for `--`.
+    pub(in crate::front::wgsl) fn next_binary_operator(&mut self) {
+        if let (Token::DecrementOperation, _) = self.next() {
+            self.split_decrement();
+        }
+    }
+
     pub(in crate::front::wgsl) fn expect_span(&mut self, expected: Token<'a>) -> Result<'a, Span> {
         let next = self.next();
         if next.0 == expected {
