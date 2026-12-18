@@ -40,11 +40,12 @@ use core::{fmt, iter, ops, ptr::NonNull};
 use bitflags::bitflags;
 use hashbrown::HashMap;
 use naga::FastHashMap;
+#[cfg(feature = "metal-rust")]
+use objc2::Message;
 use objc2::{
     available,
     rc::{autoreleasepool, Retained},
     runtime::ProtocolObject,
-    Message,
 };
 use objc2_foundation::{ns_string, NSString};
 use objc2_metal::{
