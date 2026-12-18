@@ -7611,6 +7611,28 @@ fn f16_conversion_overflow() {
     check_success("enable f16; const x: f16 = 65504; const y: f16 = f16(65519u);");
 }
 
+#[test]
+fn for_body_redeclares_initializer() {
+    check(
+        "
+        fn f() {
+            for (var i = 0; i < 4; i++) {
+                var i = 1;
+            }
+        }
+        ",
+        r#"error: redefinition of `i`
+  ┌─ wgsl:3:22
+  │
+3 │             for (var i = 0; i < 4; i++) {
+  │                      ^ previous definition of `i`
+4 │                 var i = 1;
+  │                     ^ redefinition of `i`
+
+"#,
+    );
+}
+
 /// Checks that `rayQueryGetCurrentTMax` accepts a ray query pointer and returns an `f32`.
 #[test]
 fn ray_query_current_t_max() {

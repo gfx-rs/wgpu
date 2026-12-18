@@ -26,7 +26,9 @@ fn loopLexicalScope(a: bool) {
 
 fn forLexicalScope(a: f32) {
     for (var a = 0; a < 1; a++) {
-        let a = true;
+        {
+            let a = true;
+        }
     }
     let test: f32 = a;
 }

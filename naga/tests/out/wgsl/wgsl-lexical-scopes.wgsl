@@ -30,6 +30,8 @@ fn forLexicalScope(a_3: f32) {
             break;
         }
         {
+            {
+            }
         }
         continuing {
             let _e8 = a_4;
