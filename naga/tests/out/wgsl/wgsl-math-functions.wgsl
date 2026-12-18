@@ -29,8 +29,7 @@ fn main() {
     let ctz_h = vec2<i32>(0i, 0i);
     let clz_c = vec2<i32>(0i, 0i);
     let clz_d = vec2<u32>(31u, 31u);
-    let lde_a = ldexp(1f, 2i);
-    let lde_b = ldexp(vec2<f32>(1f, 2f), vec2<i32>(3i, 4i));
+    let lde_b = vec2<f32>(8f, 32f);
     let modf_a = modf(1.5f);
     let modf_b = modf(1.5f).fract;
     let modf_c = modf(1.5f).whole;
