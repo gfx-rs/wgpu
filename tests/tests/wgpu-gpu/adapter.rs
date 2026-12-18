@@ -21,6 +21,12 @@ static STRICT_WEBGPU_COMPLIANCE_ADAPTER: GpuTestConfiguration = GpuTestConfigura
             .adapter
             .get_downlevel_capabilities()
             .is_webgpu_compliant());
+        if let Some(core_instance) = ctx.instance.as_core() {
+            // WebGPU requires normalized timestamps.
+            assert!(core_instance
+                .flags
+                .contains(wgpu::InstanceFlags::AUTOMATIC_TIMESTAMP_NORMALIZATION));
+        }
         let mut limits = wgpu::Limits::defaults();
         limits.zero_native_only();
         assert!(limits.check_limits(&ctx.adapter.limits()));

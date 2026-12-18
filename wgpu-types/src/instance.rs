@@ -229,18 +229,24 @@ bitflags::bitflags! {
         /// Enable automatic timestamp normalization. This means that in [`CommandEncoder::resolve_query_set`][rqs],
         /// the timestamps will automatically be normalized to be in nanoseconds instead of the raw timestamp values.
         ///
-        /// This is disabled by default because it introduces a compute shader into the resolution of query sets.
+        /// This is set automatically if [`STRICT_WEBGPU_COMPLIANCE`][strict] is active. Otherwise,
+        /// it is disabled by default because it introduces a compute shader into the resolution of query sets.
         ///
-        /// This can be useful for users that need to read timestamps on the gpu, as the normalization
+        /// Setting this can be useful for users that need to read timestamps on the gpu, as the normalization
         /// can be a hassle to do manually. When this is enabled, the timestamp period returned by the queue
         /// will always be `1.0`.
         ///
+        /// [strict]: `Self::STRICT_WEBGPU_COMPLIANCE`
         #[doc = link_to_wgpu_docs!(["rqs"]: "struct.CommandEncoder.html#method.resolve_query_set")]
         const AUTOMATIC_TIMESTAMP_NORMALIZATION = 1 << 6;
 
         /// Restrict the available feature set to the one defined by the WebGPU specification.
         ///
+        /// Setting this flag also enables [`AUTOMATIC_TIMESTAMP_NORMALIZATION`][tn].
+        ///
         /// When `Self::from_env()` is used takes value from `WGPU_STRICT_WEBGPU_COMPLIANCE` environment variable.
+        ///
+        /// [tn]: `Self::AUTOMATIC_TIMESTAMP_NORMALIZATION`
         const STRICT_WEBGPU_COMPLIANCE = 1 << 7;
 
         /// Enable capturing the output of shader `debugPrintf`.
