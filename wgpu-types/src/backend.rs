@@ -1121,13 +1121,22 @@ pub enum Dx12SwapchainKind {
     /// [`IDCompositionVisual`]: https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nn-dcomp-idcompositionvisual
     #[doc = link_to_wgpu_docs!(["CV"]: "struct.SurfaceTargetUnsafe.html#variant.CompositionVisual")]
     DxgiFromVisual,
+    /// Like [`Self::DxgiFromVisual`], but the visual goes above the child windows of the window
+    /// instead of below them: the `topmost` argument of [`IDCompositionDevice::CreateTargetForHwnd`].
+    ///
+    /// For example to draw over child windows that show other content, like a webview, which
+    /// then shows through where the surface is transparent.
+    ///
+    /// [`IDCompositionDevice::CreateTargetForHwnd`]: https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositiondevice-createtargetforhwnd
+    DxgiFromTopmostVisual,
 }
 
 impl Dx12SwapchainKind {
     /// Choose which presentation system to use from the environment variable `WGPU_DX12_PRESENTATION_SYSTEM`.
     ///
     /// Valid values, case insensitive:
-    /// - `DxgiFromVisual` or `Visual`
+    /// - `DxgiFromVisual` or `Visual` for [`Self::DxgiFromVisual`]
+    /// - `DxgiFromTopmostVisual` or `TopmostVisual` for [`Self::DxgiFromTopmostVisual`]
     /// - `DxgiFromHwnd` or `Hwnd` for [`Self::DxgiFromHwnd`]
     #[must_use]
     pub fn from_env() -> Option<Self> {
@@ -1136,6 +1145,7 @@ impl Dx12SwapchainKind {
             .to_lowercase();
         match value.as_str() {
             "dxgifromvisual" | "visual" => Some(Self::DxgiFromVisual),
+            "dxgifromtopmostvisual" | "topmostvisual" => Some(Self::DxgiFromTopmostVisual),
             "dxgifromhwnd" | "hwnd" => Some(Self::DxgiFromHwnd),
             _ => None,
         }
