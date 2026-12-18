@@ -1,4 +1,6 @@
-use alloc::{borrow::ToOwned as _, collections::BTreeMap, ffi::CString, sync::Arc, vec::Vec};
+use alloc::{
+    borrow::ToOwned as _, boxed::Box, collections::BTreeMap, ffi::CString, sync::Arc, vec::Vec,
+};
 use core::{
     ffi::CStr,
     mem::{self, MaybeUninit},
@@ -760,11 +762,30 @@ impl super::Device {
         Ok(raw)
     }
 
+    /// Assigns push constant slots to the storage buffers of a pipeline layout, for
+    /// [`super::Workarounds::BUFFER_SIZES_IN_PUSH_CONSTANTS`].
+    fn buffer_sizes_layout(
+        &self,
+        desc: &crate::PipelineLayoutDescriptor<super::BindGroupLayout>,
+    ) -> super::BufferSizesLayout {
+        let groups = desc
+            .bind_group_layouts
+            .iter()
+            .map(|layout| layout.map_or(&[][..], |layout| &layout.entries[..]))
+            .collect::<Vec<_>>();
+        buffer_sizes_layout(
+            desc.immediate_size,
+            self.shared.private_caps.max_push_constants_size,
+            &groups,
+        )
+    }
+
     fn compile_stage(
         &self,
         stage: &crate::ProgrammableStage<super::ShaderModule>,
         naga_stage: naga::ShaderStage,
         binding_map: &naga::back::spv::BindingMap,
+        buffer_sizes: Option<&naga::back::spv::BufferSizes>,
     ) -> Result<CompiledStage, crate::PipelineError> {
         let stage_flags = crate::auxil::map_naga_stage(naga_stage);
         let vk_module = match *stage.module {
@@ -787,6 +808,7 @@ impl super::Device {
                     && self.naga_options.zero_initialize_workgroup_memory
                         == naga::back::spv::ZeroInitializeWorkgroupMemoryMode::Native;
                 let needs_temp_options = polyfill_zero_init
+                    || buffer_sizes.is_some()
                     || !runtime_checks.bounds_checks
                     || !runtime_checks.force_loop_bounding
                     || !runtime_checks.ray_query_initialization_tracking
@@ -817,6 +839,7 @@ impl super::Device {
                     if !binding_map.is_empty() {
                         temp_options.binding_map = binding_map.clone();
                     }
+                    temp_options.buffer_sizes = buffer_sizes.cloned();
 
                     if let Some(ref debug) = naga_shader.debug_source {
                         temp_options.debug_info = Some(naga::back::spv::DebugInfo {
@@ -1740,11 +1763,23 @@ impl crate::Device for super::Device {
                 }
             })
             .collect::<Vec<_>>();
-        let vk_immediates_ranges: Option<vk::PushConstantRange> = if desc.immediate_size != 0 {
+        let buffer_sizes = self
+            .shared
+            .workarounds
+            .contains(super::Workarounds::BUFFER_SIZES_IN_PUSH_CONSTANTS)
+            .then(|| self.buffer_sizes_layout(desc));
+        // Vulkan keeps descriptor sets bound across pipeline layouts only if their
+        // push constant ranges match, so every layout gets the whole range.
+        let push_constant_size = if buffer_sizes.is_some() {
+            self.shared.private_caps.max_push_constants_size
+        } else {
+            desc.immediate_size
+        };
+        let vk_immediates_ranges: Option<vk::PushConstantRange> = if push_constant_size != 0 {
             Some(vk::PushConstantRange {
                 stage_flags: vk::ShaderStageFlags::ALL,
                 offset: 0,
-                size: desc.immediate_size,
+                size: push_constant_size,
             })
         } else {
             None
@@ -1792,7 +1827,11 @@ impl crate::Device for super::Device {
         }
 
         self.counters.pipeline_layouts.add(1);
-        Ok(super::PipelineLayout { raw, binding_map })
+        Ok(super::PipelineLayout {
+            raw,
+            binding_map,
+            buffer_sizes,
+        })
     }
     unsafe fn destroy_pipeline_layout(&self, pipeline_layout: super::PipelineLayout) {
         unsafe {
@@ -2065,7 +2104,30 @@ impl crate::Device for super::Device {
 
         self.counters.bind_groups.add(1);
 
-        Ok(super::BindGroup { set })
+        let buffer_sizes = if self
+            .shared
+            .workarounds
+            .contains(super::Workarounds::BUFFER_SIZES_IN_PUSH_CONSTANTS)
+        {
+            desc.layout
+                .entries
+                .iter()
+                .filter(|entry| is_sized_storage_buffer(entry))
+                .map(|layout_entry| {
+                    desc.entries
+                        .iter()
+                        .find(|entry| entry.binding == layout_entry.binding)
+                        .map_or(0, |entry| {
+                            let size = desc.buffers[entry.resource_index as usize].size.get();
+                            u32::try_from(size).unwrap_or(u32::MAX)
+                        })
+                })
+                .collect()
+        } else {
+            Box::default()
+        };
+
+        Ok(super::BindGroup { set, buffer_sizes })
     }
 
     unsafe fn destroy_bind_group(&self, group: super::BindGroup) {
@@ -2218,6 +2280,7 @@ impl crate::Device for super::Device {
                     vertex_stage,
                     naga::ShaderStage::Vertex,
                     &desc.layout.binding_map,
+                    desc.layout.buffer_sizes.as_ref().map(|sizes| &sizes.naga),
                 )?);
                 stages.push(compiled_vs.as_ref().unwrap().create_info);
             }
@@ -2230,6 +2293,7 @@ impl crate::Device for super::Device {
                         t,
                         naga::ShaderStage::Task,
                         &desc.layout.binding_map,
+                        desc.layout.buffer_sizes.as_ref().map(|sizes| &sizes.naga),
                     )?);
                     stages.push(compiled_ts.as_ref().unwrap().create_info);
                 }
@@ -2237,6 +2301,7 @@ impl crate::Device for super::Device {
                     mesh_stage,
                     naga::ShaderStage::Mesh,
                     &desc.layout.binding_map,
+                    desc.layout.buffer_sizes.as_ref().map(|sizes| &sizes.naga),
                 )?);
                 stages.push(compiled_ms.as_ref().unwrap().create_info);
             }
@@ -2247,6 +2312,7 @@ impl crate::Device for super::Device {
                     stage,
                     naga::ShaderStage::Fragment,
                     &desc.layout.binding_map,
+                    desc.layout.buffer_sizes.as_ref().map(|sizes| &sizes.naga),
                 )?;
                 stages.push(compiled.create_info);
                 Some(compiled)
@@ -2469,6 +2535,7 @@ impl crate::Device for super::Device {
             &desc.stage,
             naga::ShaderStage::Compute,
             &desc.layout.binding_map,
+            desc.layout.buffer_sizes.as_ref().map(|sizes| &sizes.naga),
         )?;
 
         let vk_infos = [{
@@ -2527,6 +2594,7 @@ impl crate::Device for super::Device {
             &desc.ray_generation,
             naga::ShaderStage::RayGeneration,
             &desc.layout.binding_map,
+            desc.layout.buffer_sizes.as_ref().map(|sizes| &sizes.naga),
         )?;
 
         groups.push(
@@ -2544,6 +2612,7 @@ impl crate::Device for super::Device {
             &desc.miss,
             naga::ShaderStage::Miss,
             &desc.layout.binding_map,
+            desc.layout.buffer_sizes.as_ref().map(|sizes| &sizes.naga),
         )?;
 
         groups.push(
@@ -2566,6 +2635,7 @@ impl crate::Device for super::Device {
                 &group.closest_hit,
                 naga::ShaderStage::ClosestHit,
                 &desc.layout.binding_map,
+                desc.layout.buffer_sizes.as_ref().map(|sizes| &sizes.naga),
             )?;
 
             let closest_idx = stages.len();
@@ -2587,6 +2657,7 @@ impl crate::Device for super::Device {
                     any_hit,
                     naga::ShaderStage::AnyHit,
                     &desc.layout.binding_map,
+                    desc.layout.buffer_sizes.as_ref().map(|sizes| &sizes.naga),
                 )?;
 
                 let any_idx = stages.len();
@@ -3371,4 +3442,146 @@ impl super::DeviceShared {
 struct ImageWithoutMemory {
     raw: vk::Image,
     requirements: vk::MemoryRequirements,
+}
+
+/// Whether `entry` is a storage buffer whose size shaders may need for
+/// [`super::Workarounds::BUFFER_SIZES_IN_PUSH_CONSTANTS`].
+/// Assigns each sized storage buffer of a pipeline layout a `u32` slot after the
+/// immediates, in bind group and binding order. Storage buffers that don't fit in
+/// `max_push_constants_size` get no slot and keep using `OpArrayLength`.
+fn buffer_sizes_layout(
+    immediate_size: u32,
+    max_push_constants_size: u32,
+    bind_groups: &[&[wgt::BindGroupLayoutEntry]],
+) -> super::BufferSizesLayout {
+    let base = immediate_size.next_multiple_of(4);
+    let available = (max_push_constants_size.saturating_sub(base) / 4) as usize;
+    let mut offsets = BTreeMap::new();
+    let mut groups = Vec::with_capacity(bind_groups.len());
+    let mut slot = 0usize;
+    let mut dropped = 0usize;
+    for (group, entries) in bind_groups.iter().enumerate() {
+        let first_slot = slot;
+        for entry in entries
+            .iter()
+            .filter(|entry| is_sized_storage_buffer(entry))
+        {
+            if slot == available {
+                dropped += 1;
+                continue;
+            }
+            offsets.insert(
+                naga::ResourceBinding {
+                    group: group as u32,
+                    binding: entry.binding,
+                },
+                base + 4 * slot as u32,
+            );
+            slot += 1;
+        }
+        groups.push((base + 4 * first_slot as u32, slot - first_slot));
+    }
+    if dropped != 0 {
+        log::warn!(
+            "{dropped} storage buffers of a pipeline layout have no room for their size in \
+             push constants and use OpArrayLength, which can crash Adreno 5xx drivers"
+        );
+    }
+    super::BufferSizesLayout {
+        naga: naga::back::spv::BufferSizes {
+            push_constant_size: base + 4 * slot as u32,
+            offsets,
+        },
+        groups,
+    }
+}
+
+fn is_sized_storage_buffer(entry: &wgt::BindGroupLayoutEntry) -> bool {
+    entry.count.is_none()
+        && matches!(
+            entry.ty,
+            wgt::BindingType::Buffer {
+                ty: wgt::BufferBindingType::Storage { .. },
+                ..
+            }
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::buffer_sizes_layout;
+
+    fn entry(binding: u32, ty: wgt::BindingType) -> wgt::BindGroupLayoutEntry {
+        wgt::BindGroupLayoutEntry {
+            binding,
+            visibility: wgt::ShaderStages::all(),
+            ty,
+            count: None,
+        }
+    }
+
+    fn storage(binding: u32) -> wgt::BindGroupLayoutEntry {
+        entry(
+            binding,
+            wgt::BindingType::Buffer {
+                ty: wgt::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+        )
+    }
+
+    fn uniform(binding: u32) -> wgt::BindGroupLayoutEntry {
+        entry(
+            binding,
+            wgt::BindingType::Buffer {
+                ty: wgt::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+        )
+    }
+
+    fn offset(layout: &super::super::BufferSizesLayout, group: u32, binding: u32) -> Option<u32> {
+        layout
+            .naga
+            .offsets
+            .get(&naga::ResourceBinding { group, binding })
+            .copied()
+    }
+
+    #[test]
+    fn buffer_size_slots_follow_immediates_in_binding_order() {
+        let group0 = [storage(0), uniform(1), storage(3)];
+        let group1 = [uniform(0)];
+        let group2 = [storage(2)];
+        let layout = buffer_sizes_layout(6, 128, &[&group0, &group1, &group2]);
+        assert_eq!(offset(&layout, 0, 0), Some(8));
+        assert_eq!(offset(&layout, 0, 1), None);
+        assert_eq!(offset(&layout, 0, 3), Some(12));
+        assert_eq!(offset(&layout, 2, 2), Some(16));
+        assert_eq!(layout.groups, [(8, 2), (16, 0), (16, 1)]);
+        assert_eq!(layout.naga.push_constant_size, 20);
+    }
+
+    #[test]
+    fn buffer_size_slots_keep_offsets_across_layouts() {
+        let group0 = [storage(0), storage(1)];
+        let short = buffer_sizes_layout(0, 128, &[&group0]);
+        let long = buffer_sizes_layout(0, 128, &[&group0, &[storage(0)]]);
+        assert_eq!(short.groups[0], long.groups[0]);
+        assert_eq!(offset(&short, 0, 1), offset(&long, 0, 1));
+    }
+
+    #[test]
+    fn buffer_size_slots_stop_at_push_constant_limit() {
+        let group0 = [storage(0), storage(1), storage(2)];
+        let layout = buffer_sizes_layout(8, 16, &[&group0, &[storage(0)]]);
+        assert_eq!(offset(&layout, 0, 0), Some(8));
+        assert_eq!(offset(&layout, 0, 1), Some(12));
+        assert_eq!(offset(&layout, 0, 2), None);
+        assert_eq!(offset(&layout, 1, 0), None);
+        assert_eq!(layout.groups, [(8, 2), (16, 0)]);
+        assert_eq!(layout.naga.push_constant_size, 16);
+    }
 }

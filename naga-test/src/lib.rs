@@ -78,6 +78,39 @@ where
     Ok(map)
 }
 
+#[derive(serde::Deserialize)]
+struct BufferSizeSerialization {
+    resource_binding: naga::ResourceBinding,
+    offset: u32,
+}
+
+#[derive(serde::Deserialize)]
+struct BufferSizesSerialization {
+    push_constant_size: u32,
+    offsets: Vec<BufferSizeSerialization>,
+}
+
+pub fn deserialize_buffer_sizes<'de, D>(
+    deserializer: D,
+) -> Result<Option<naga::back::spv::BufferSizes>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+
+    let Some(sizes) = Option::<BufferSizesSerialization>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    Ok(Some(naga::back::spv::BufferSizes {
+        push_constant_size: sizes.push_constant_size,
+        offsets: sizes
+            .offsets
+            .into_iter()
+            .map(|size| (size.resource_binding, size.offset))
+            .collect(),
+    }))
+}
+
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(default)]
 pub struct WriterSharedOptions {
@@ -130,6 +163,8 @@ pub struct SpirvOutParameters {
     pub ray_query_initialization_tracking: bool,
     pub use_storage_input_output_16: bool,
     pub emit_int_div_checks: bool,
+    #[serde(deserialize_with = "deserialize_buffer_sizes")]
+    pub buffer_sizes: Option<naga::back::spv::BufferSizes>,
 }
 impl Default for SpirvOutParameters {
     fn default() -> Self {
@@ -146,6 +181,7 @@ impl Default for SpirvOutParameters {
             use_storage_input_output_16: true,
             emit_int_div_checks: true,
             binding_map: naga::back::spv::BindingMap::default(),
+            buffer_sizes: None,
         }
     }
 }
@@ -188,6 +224,7 @@ impl SpirvOutParameters {
             mesh_shader_primitive_indices_clamp: shared_info.mesh_output_validation,
             trace_ray_argument_validation: true,
             emit_int_div_checks: self.emit_int_div_checks,
+            buffer_sizes: self.buffer_sizes.clone(),
         }
     }
 }
