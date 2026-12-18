@@ -2563,6 +2563,10 @@ impl super::Instance {
                 super::Workarounds::POLYFILL_MESH_TASK_WORKGROUP_ZERO_INIT,
                 phd_capabilities.is_driver(vk::DriverId::AMD_PROPRIETARY),
             );
+            workarounds.set(
+                super::Workarounds::CLEAR_BUFFERS_WITH_COPIES,
+                phd_capabilities.is_driver(vk::DriverId::QUALCOMM_PROPRIETARY),
+            );
             // Matched by driver ID rather than vendor ID: Mesa's PanVK also reports Arm's
             // vendor ID and is not affected.
             workarounds.set(
@@ -3279,6 +3283,15 @@ impl super::Adapter {
                 .map_err(super::map_host_device_oom_err)?
         };
 
+        let zero_buffer = if self
+            .workarounds
+            .contains(super::Workarounds::CLEAR_BUFFERS_WITH_COPIES)
+        {
+            Some(unsafe { self.create_zero_buffer(&raw_device) }?)
+        } else {
+            None
+        };
+
         let shared = Arc::new(super::DeviceShared {
             raw: raw_device,
             family_index,
@@ -3315,6 +3328,7 @@ impl super::Adapter {
             texture_identity_factory: super::ResourceIdentityFactory::new(),
             texture_view_identity_factory: super::ResourceIdentityFactory::new(),
             empty_descriptor_set_layout,
+            zero_buffer,
             #[cfg(windows)]
             dxgi_interop: wgpu_sync::OnceCell::new(),
         });
@@ -3444,6 +3458,72 @@ impl super::Adapter {
                 0,
             )
         }
+    }
+}
+
+impl super::Adapter {
+    /// Creates a zeroed, host-visible buffer of [`super::ZERO_BUFFER_SIZE`] bytes to
+    /// copy from, for [`super::Workarounds::CLEAR_BUFFERS_WITH_COPIES`].
+    unsafe fn create_zero_buffer(
+        &self,
+        device: &ash::Device,
+    ) -> Result<(vk::Buffer, vk::DeviceMemory), crate::DeviceError> {
+        let size = super::ZERO_BUFFER_SIZE;
+        let buffer = unsafe {
+            device.create_buffer(
+                &vk::BufferCreateInfo::default()
+                    .size(size)
+                    .usage(vk::BufferUsageFlags::TRANSFER_SRC)
+                    .sharing_mode(vk::SharingMode::EXCLUSIVE),
+                None,
+            )
+        }
+        .map_err(super::map_host_device_oom_err)?;
+        let requirements = unsafe { device.get_buffer_memory_requirements(buffer) };
+        let properties = unsafe {
+            self.instance
+                .raw
+                .get_physical_device_memory_properties(self.raw)
+        };
+        let wanted = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+        let Some(type_index) = (0..properties.memory_type_count).find(|&i| {
+            requirements.memory_type_bits & (1 << i) != 0
+                && properties.memory_types[i as usize]
+                    .property_flags
+                    .contains(wanted)
+        }) else {
+            unsafe { device.destroy_buffer(buffer, None) };
+            return Err(crate::DeviceError::OutOfMemory);
+        };
+        let free = |memory| unsafe {
+            device.destroy_buffer(buffer, None);
+            device.free_memory(memory, None);
+        };
+        let memory = unsafe {
+            device.allocate_memory(
+                &vk::MemoryAllocateInfo::default()
+                    .allocation_size(requirements.size)
+                    .memory_type_index(type_index),
+                None,
+            )
+        }
+        .map_err(|err| {
+            unsafe { device.destroy_buffer(buffer, None) };
+            super::map_host_device_oom_err(err)
+        })?;
+        let result = unsafe { device.bind_buffer_memory(buffer, memory, 0) }.and_then(|()| {
+            let ptr = unsafe { device.map_memory(memory, 0, size, vk::MemoryMapFlags::empty()) }?;
+            unsafe {
+                ptr.cast::<u8>().write_bytes(0, size as usize);
+                device.unmap_memory(memory);
+            }
+            Ok(())
+        });
+        if let Err(err) = result {
+            free(memory);
+            return Err(super::map_host_device_oom_err(err));
+        }
+        Ok((buffer, memory))
     }
 }
 
