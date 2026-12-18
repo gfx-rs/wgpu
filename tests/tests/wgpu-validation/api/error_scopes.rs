@@ -127,3 +127,59 @@ fn drop_during_unwind() {
 
     assert_eq!(*res.unwrap_err().downcast_ref::<&str>().unwrap(), "unwind");
 }
+
+fn device_with_per_device_error_scopes() -> wgpu::Device {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = wgpu::Backends::NOOP;
+    desc.backend_options.noop.enable = true;
+    desc.flags |= wgpu::InstanceFlags::PER_DEVICE_ERROR_SCOPES;
+    let instance = wgpu::Instance::new(desc);
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    let (device, _queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    device
+}
+
+// Test that with `PER_DEVICE_ERROR_SCOPES` a scope captures errors raised on any thread.
+#[test]
+fn per_device_scope_captures_errors_from_other_threads() {
+    let device = device_with_per_device_error_scopes();
+
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    std::thread::scope(|s| {
+        s.spawn(|| raise_validation_error(&device));
+    });
+
+    let error = pollster::block_on(scope.pop()).unwrap();
+    assert_matches_string(&error, ERR);
+}
+
+// Test that with `PER_DEVICE_ERROR_SCOPES` a scope can be pushed on one thread and popped on another.
+// `wgpu`'s scope guard can't be sent between threads, so this uses wgpu-core directly.
+#[test]
+fn per_device_scope_moves_between_threads() {
+    use wgpu_core::{instance::Instance, resource::BufferDescriptor};
+
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = wgpu::Backends::NOOP;
+    desc.backend_options.noop.enable = true;
+    desc.flags |= wgpu::InstanceFlags::PER_DEVICE_ERROR_SCOPES;
+    let (device, _queue) = Instance::new("per-device error scopes", desc, None)
+        .request_adapter(&Default::default(), wgpu::Backends::NOOP)
+        .unwrap()
+        .request_device(&Default::default())
+        .unwrap();
+
+    std::thread::scope(|s| {
+        s.spawn(|| device.push_error_scope(wgpu::ErrorFilter::Validation));
+    });
+    device.create_buffer(&BufferDescriptor {
+        label: None,
+        size: 1 << 63, // Too large!
+        usage: wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let error = std::thread::scope(|s| s.spawn(|| device.pop_error_scope()).join().unwrap());
+
+    let error = error.unwrap().unwrap();
+    assert_matches_string(&error, ERR);
+}
