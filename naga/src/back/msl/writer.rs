@@ -46,6 +46,7 @@ pub(crate) const DIV_FUNCTION: &str = "naga_div";
 pub(crate) const DOT_FUNCTION_PREFIX: &str = "naga_dot";
 pub(crate) const MOD_FUNCTION: &str = "naga_mod";
 pub(crate) const NEG_FUNCTION: &str = "naga_neg";
+pub(crate) const MATRIX_COLUMN_FUNCTION: &str = "naga_matrix_column";
 pub(crate) const F2I32_FUNCTION: &str = "naga_f2i32";
 pub(crate) const F2U32_FUNCTION: &str = "naga_f2u32";
 pub(crate) const F2I64_FUNCTION: &str = "naga_f2i64";
@@ -69,6 +70,18 @@ pub(crate) const ARGUMENT_BUFFER_WRAPPER_STRUCT: &str = "NagaArgumentBufferWrapp
 pub(crate) const EXTERNAL_TEXTURE_WRAPPER_STRUCT: &str = "NagaExternalTextureWrapper";
 pub(crate) const COOPERATIVE_LOAD_FUNCTION: &str = "NagaCooperativeLoad";
 pub(crate) const COOPERATIVE_MULTIPLY_ADD_FUNCTION: &str = "NagaCooperativeMultiplyAdd";
+
+/// The column count of `ty`, if it is a `matCx3<f32>`.
+const fn is_three_row_f32_matrix(ty: &crate::TypeInner) -> Option<crate::VectorSize> {
+    match *ty {
+        crate::TypeInner::Matrix {
+            columns,
+            rows: crate::VectorSize::Tri,
+            scalar: crate::Scalar::F32,
+        } => Some(columns),
+        _ => None,
+    }
+}
 
 /// Write the Metal name for a Naga numeric type: scalar, vector, or matrix.
 ///
@@ -544,6 +557,9 @@ pub(super) enum WrappedFunction {
     },
     /// Helper that returns the largest `t` that a new hit may have.
     RayQueryGetCurrentTMax,
+    MatrixColumn {
+        columns: crate::VectorSize,
+    },
 }
 
 #[expect(missing_debug_implementations, reason = "would be way too verbose?")]
@@ -580,6 +596,11 @@ pub struct Writer<W> {
     pub(super) namer: proc::Namer,
     pub(super) wrapped_functions: FastHashSet<WrappedFunction>,
     emit_int_div_checks: bool,
+    wrap_dynamic_matrix_column_reads: bool,
+    launder_primitive_index: bool,
+    polyfill_bool_vector_dynamic_store: bool,
+    /// Whether the access chain being written is read from, not stored to.
+    reading_access_chain: bool,
     /// Map from (struct type, struct field index) to the size in bytes of the
     /// padding inserted **before** that field (i.e. between fields at index - 1
     /// and index). An index equal to the member count denotes trailing padding.
@@ -1035,6 +1056,10 @@ impl<W: Write> Writer<W> {
             namer: proc::Namer::default(),
             wrapped_functions: FastHashSet::default(),
             emit_int_div_checks: true,
+            wrap_dynamic_matrix_column_reads: false,
+            launder_primitive_index: false,
+            polyfill_bool_vector_dynamic_store: false,
+            reading_access_chain: false,
             struct_member_pads: FastHashMap::default(),
             needs_object_memory_barriers: false,
         }
@@ -2362,6 +2387,7 @@ impl<W: Write> Writer<W> {
                 // for index expressions and the base object, we will never see intermediate
                 // `Access` or `AccessIndex` expressions here.
                 let policy = context.choose_bounds_check_policy(base);
+                let is_value = context.resolve_type(base).pointer_space().is_none();
                 if policy == index::BoundsCheckPolicy::ReadZeroSkipWrite
                     && self.put_bounds_checks(
                         expr_handle,
@@ -2371,10 +2397,14 @@ impl<W: Write> Writer<W> {
                     )?
                 {
                     write!(self.out, " ? ")?;
-                    self.put_access_chain(expr_handle, policy, context)?;
+                    if is_value {
+                        self.put_read_access_chain(expr_handle, policy, context)?;
+                    } else {
+                        self.put_access_chain(expr_handle, policy, context)?;
+                    }
                     write!(self.out, " : ")?;
 
-                    if context.resolve_type(base).pointer_space().is_some() {
+                    if !is_value {
                         // We can't just use `DefaultConstructible` if this is a pointer.
                         // Instead, we create a dummy local variable to serve as pointer
                         // target if the access is out of bounds.
@@ -2412,6 +2442,8 @@ impl<W: Write> Writer<W> {
                     if !is_scoped {
                         write!(self.out, ")")?;
                     }
+                } else if is_value {
+                    self.put_read_access_chain(expr_handle, policy, context)?;
                 } else {
                     self.put_access_chain(expr_handle, policy, context)?;
                 }
@@ -2440,7 +2472,16 @@ impl<W: Write> Writer<W> {
                     }
                 };
                 let name = &self.names[&name_key];
-                write!(self.out, "{name}")?;
+                let binding = context.function.arguments[index as usize].binding.as_ref();
+                if matches!(context.origin, FunctionOrigin::EntryPoint(_)) && self.launders(binding)
+                {
+                    write!(
+                        self.out,
+                        "{NAMESPACE}::reverse_bits({NAMESPACE}::reverse_bits({name}))"
+                    )?;
+                } else {
+                    write!(self.out, "{name}")?;
+                }
             }
             crate::Expression::GlobalVariable(handle) => {
                 let name = &self.names[&NameKey::GlobalVariable(handle)];
@@ -3744,11 +3785,20 @@ impl<W: Write> Writer<W> {
         let accessing_wrapped_binding_array =
             matches!(*base_ty, crate::TypeInner::BindingArray { .. });
 
+        let wrapping_matrix_column = self.reading_access_chain
+            && self.wraps_dynamic_matrix_column_read(base, base_ty, index, context);
+        if wrapping_matrix_column {
+            write!(self.out, "{MATRIX_COLUMN_FUNCTION}(")?;
+        }
         self.put_access_chain(base, policy, context)?;
         if accessing_wrapped_array {
             write!(self.out, ".{WRAPPED_ARRAY_FIELD}")?;
         }
-        write!(self.out, "[")?;
+        write!(
+            self.out,
+            "{}",
+            if wrapping_matrix_column { ", " } else { "[" }
+        )?;
 
         // Decide whether this index needs to be clamped to fall within range.
         let restriction_needed = if policy == index::BoundsCheckPolicy::Restrict {
@@ -3776,13 +3826,89 @@ impl<W: Write> Writer<W> {
             self.put_index(index, context, true)?;
         }
 
-        write!(self.out, "]")?;
+        write!(
+            self.out,
+            "{}",
+            if wrapping_matrix_column { ")" } else { "]" }
+        )?;
 
         if accessing_wrapped_binding_array {
             write!(self.out, ".{WRAPPED_ARRAY_FIELD}")?;
         }
 
         Ok(())
+    }
+
+    /// Whether reading `base[index]` needs [`MATRIX_COLUMN_FUNCTION`].
+    ///
+    /// Columns read straight from a buffer are not affected.
+    fn wraps_dynamic_matrix_column_read(
+        &self,
+        base: Handle<crate::Expression>,
+        base_ty: &crate::TypeInner,
+        index: index::GuardedIndex,
+        context: &ExpressionContext,
+    ) -> bool {
+        self.wrap_dynamic_matrix_column_reads
+            && matches!(index, index::GuardedIndex::Expression(_))
+            && is_three_row_f32_matrix(base_ty).is_some()
+            && matches!(
+                context.resolve_type(base).pointer_space(),
+                None | Some(crate::AddressSpace::Function | crate::AddressSpace::Private)
+            )
+    }
+
+    /// If a store to `pointer` needs the `select` polyfill, return the vector
+    /// pointer, its size and the component index.
+    fn bool_vector_dynamic_store(
+        &self,
+        pointer: Handle<crate::Expression>,
+        context: &ExpressionContext,
+    ) -> Option<(
+        Handle<crate::Expression>,
+        crate::VectorSize,
+        Handle<crate::Expression>,
+    )> {
+        if !self.polyfill_bool_vector_dynamic_store {
+            return None;
+        }
+        let crate::Expression::Access { base, index } = context.function.expressions[pointer]
+        else {
+            return None;
+        };
+        let crate::TypeInner::Pointer { base: ty, .. } = *context.resolve_type(base) else {
+            return None;
+        };
+        match context.module.types[ty].inner {
+            crate::TypeInner::Vector {
+                size,
+                scalar: crate::Scalar::BOOL,
+            } => Some((base, size, index)),
+            _ => None,
+        }
+    }
+
+    /// Whether an entry point input with `binding` is read through
+    /// `reverse_bits(reverse_bits(..))`.
+    const fn launders(&self, binding: Option<&crate::Binding>) -> bool {
+        self.launder_primitive_index
+            && matches!(
+                binding,
+                Some(&crate::Binding::BuiltIn(crate::BuiltIn::PrimitiveIndex))
+            )
+    }
+
+    /// Write `chain` as a value that is read, rather than a place stored to.
+    fn put_read_access_chain(
+        &mut self,
+        chain: Handle<crate::Expression>,
+        policy: index::BoundsCheckPolicy,
+        context: &ExpressionContext,
+    ) -> BackendResult {
+        let outer = core::mem::replace(&mut self.reading_access_chain, true);
+        let result = self.put_access_chain(chain, policy, context);
+        self.reading_access_chain = outer;
+        result
     }
 
     fn put_load(
@@ -3837,7 +3963,7 @@ impl<W: Write> Writer<W> {
             // We don't do any dereferencing with `*` here as pointer arguments to functions
             // are done by `&` references and not `*` pointers. These do not need to be
             // dereferenced.
-            self.put_access_chain(pointer, policy, context)?;
+            self.put_read_access_chain(pointer, policy, context)?;
         }
 
         Ok(())
@@ -4885,6 +5011,27 @@ impl<W: Write> Writer<W> {
             write!(self.out, ", ")?;
             self.put_expression(value, &context.expression, true)?;
             writeln!(self.out, ", {NAMESPACE}::memory_order_relaxed);")?;
+        } else if let Some((vector, size, index)) =
+            self.bool_vector_dynamic_store(pointer, &context.expression)
+        {
+            // vector = select(vector, boolN(value), uintN(index) == uintN(0, 1, ..));
+            let context = &context.expression;
+            let components = size as u32;
+            let size = common::vector_size_str(size);
+            write!(self.out, "{level}")?;
+            self.put_access_chain(vector, policy, context)?;
+            write!(self.out, " = {NAMESPACE}::select(")?;
+            self.put_access_chain(vector, policy, context)?;
+            write!(self.out, ", {NAMESPACE}::bool{size}(")?;
+            self.put_expression(value, context, true)?;
+            write!(self.out, "), {NAMESPACE}::uint{size}(")?;
+            self.put_expression(index, context, true)?;
+            write!(self.out, ") == {NAMESPACE}::uint{size}(")?;
+            for component in 0..components {
+                let separator = if component == 0 { "" } else { ", " };
+                write!(self.out, "{separator}{component}u")?;
+            }
+            writeln!(self.out, "));")?;
         } else {
             write!(self.out, "{level}")?;
             self.put_access_chain(pointer, policy, &context.expression)?;
@@ -4904,6 +5051,9 @@ impl<W: Write> Writer<W> {
         pipeline_options: &PipelineOptions,
     ) -> Result<TranslationInfo, Error> {
         self.emit_int_div_checks = options.emit_int_div_checks;
+        self.wrap_dynamic_matrix_column_reads = options.wrap_dynamic_matrix_column_reads;
+        self.launder_primitive_index = options.launder_primitive_index;
+        self.polyfill_bool_vector_dynamic_store = options.polyfill_bool_vector_dynamic_store;
         self.names.clear();
         self.namer.reset(
             module,
@@ -6706,6 +6856,36 @@ template <typename A>
         Ok(())
     }
 
+    fn write_wrapped_matrix_column(
+        &mut self,
+        module: &crate::Module,
+        func_ctx: &back::FunctionCtx,
+        base: Handle<crate::Expression>,
+    ) -> BackendResult {
+        let mut base_ty = func_ctx.resolve_type(base, &module.types);
+        if let crate::TypeInner::Pointer { base, space: _ } = *base_ty {
+            base_ty = &module.types[base].inner;
+        }
+        let Some(columns) = is_three_row_f32_matrix(base_ty) else {
+            return Ok(());
+        };
+        if !self
+            .wrapped_functions
+            .insert(WrappedFunction::MatrixColumn { columns })
+        {
+            return Ok(());
+        }
+        let rows = crate::VectorSize::Tri;
+        put_numeric_type(&mut self.out, crate::Scalar::F32, &[rows])?;
+        write!(self.out, " {MATRIX_COLUMN_FUNCTION}(")?;
+        put_numeric_type(&mut self.out, crate::Scalar::F32, &[rows, columns])?;
+        writeln!(self.out, " matrix, uint column) {{")?;
+        writeln!(self.out, "{}return matrix[column];", back::Level(1))?;
+        writeln!(self.out, "}}")?;
+        writeln!(self.out)?;
+        Ok(())
+    }
+
     /// Helper function used by [`Self::write_wrapped_image_load`] and
     /// [`Self::write_wrapped_image_sample`] to write the shared YUV to RGB
     /// conversion code for external textures. Expects the preceding code to
@@ -7221,6 +7401,11 @@ template <typename A>
                 }
                 crate::Expression::RayQueryGetCurrentTMax { .. } => {
                     self.write_rq_get_current_t_max_function(options)?;
+                }
+                crate::Expression::Access { base, .. }
+                    if options.wrap_dynamic_matrix_column_reads =>
+                {
+                    self.write_wrapped_matrix_column(module, func_ctx, base)?;
                 }
                 _ => {}
             }
@@ -8648,7 +8833,14 @@ template <typename A>
                                 }
                                 _ => (),
                             }
-                            write!(self.out, "{name}")?;
+                            if self.launders(member.binding.as_ref()) {
+                                write!(
+                                    self.out,
+                                    "{NAMESPACE}::reverse_bits({NAMESPACE}::reverse_bits({name}))"
+                                )?;
+                            } else {
+                                write!(self.out, "{name}")?;
+                            }
                         }
                         writeln!(self.out, " }};")?;
                     }

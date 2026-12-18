@@ -1,0 +1,6 @@
+capabilities = "PRIMITIVE_INDEX"
+targets = "METAL"
+
+[msl]
+lang_version = [2, 3]
+launder_primitive_index = true

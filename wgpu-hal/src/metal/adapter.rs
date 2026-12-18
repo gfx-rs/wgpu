@@ -2183,6 +2183,9 @@ impl super::PrivateDisabilities {
             broken_viewport_near_depth: is_intel
                 && !device.supportsFeatureSet(MTLFeatureSet::macOS_GPUFamily1_v4),
             broken_layered_clear_image: is_intel,
+            broken_dynamic_matrix_column_read: is_intel,
+            broken_primitive_id_passthrough: is_intel,
+            broken_bool_vector_dynamic_store: is_intel,
         }
     }
 }
