@@ -111,6 +111,7 @@ impl Writer {
             global_variables: HandleVec::new(),
             external_textures: crate::FastHashMap::default(),
             std140_compat_uniform_types: crate::FastHashMap::default(),
+            binding_array_block_types: crate::FastHashSet::default(),
             fake_missing_bindings: options.fake_missing_bindings,
             binding_map: options.binding_map.clone(),
             saved_cached: CachedExpressions::default(),
@@ -212,6 +213,7 @@ impl Writer {
             global_variables: take(&mut self.global_variables).reclaim(),
             external_textures: take(&mut self.external_textures).reclaim(),
             std140_compat_uniform_types: take(&mut self.std140_compat_uniform_types).reclaim(),
+            binding_array_block_types: take(&mut self.binding_array_block_types).reclaim(),
             saved_cached: take(&mut self.saved_cached).reclaim(),
             temp_list: take(&mut self.temp_list).reclaim(),
             ray_query_functions: take(&mut self.ray_query_functions).reclaim(),
@@ -3906,12 +3908,12 @@ impl Writer {
 
             pointer_type_id
         } else {
-            // This is a global variable in the Storage address space. The only
-            // way it could have `global_needs_wrapper() == false` is if it has
-            // a runtime-sized or binding array.
+            // This is a global variable in the Storage or Uniform address
+            // space. The only way it could have `global_needs_wrapper() == false`
+            // is if it has a runtime-sized or binding array.
             // Runtime-sized arrays were decorated when iterating through struct content.
             // Now binding arrays require Block decorating.
-            if let crate::AddressSpace::Storage { .. } = space {
+            if let crate::AddressSpace::Storage { .. } | crate::AddressSpace::Uniform = space {
                 if let Some(base) = binding_array_base {
                     let ty = &ir_module.types[base];
                     let mut should_decorate = true;
@@ -3932,7 +3934,10 @@ impl Writer {
                     }
                     if should_decorate {
                         let decorated_id = self.get_handle_type_id(base);
-                        self.decorate(decorated_id, Decoration::Block, &[]);
+                        // Other binding arrays may share the element type.
+                        if self.binding_array_block_types.insert(decorated_id) {
+                            self.decorate(decorated_id, Decoration::Block, &[]);
+                        }
                     }
                 }
             }
