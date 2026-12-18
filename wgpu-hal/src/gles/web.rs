@@ -283,9 +283,9 @@ impl Surface {
     ) -> Result<(), crate::SurfaceError> {
         let gl = &context.glow_context;
         let swapchain = self.swapchain.read();
-        let swapchain = swapchain.as_ref().ok_or(crate::SurfaceError::Other(
-            "need to configure surface before presenting",
-        ))?;
+        let swapchain = swapchain.as_ref().ok_or_else(|| {
+            crate::SurfaceError::Other("need to configure surface before presenting".into())
+        })?;
 
         if swapchain.format.has_srgb_suffix() {
             // Important to set the viewport since we don't know in what state the user left it.

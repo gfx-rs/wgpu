@@ -266,7 +266,7 @@ impl Surface for NativeSurface {
                     vk::Result::ERROR_SURFACE_LOST_KHR
                     | vk::Result::ERROR_INITIALIZATION_FAILED => crate::SurfaceError::Lost,
                     vk::Result::ERROR_NATIVE_WINDOW_IN_USE_KHR => {
-                        crate::SurfaceError::Other("Native window is in use")
+                        crate::SurfaceError::Other("Native window is in use".into())
                     }
                     // We don't use VK_EXT_image_compression_control
                     // VK_ERROR_COMPRESSION_EXHAUSTED_EXT
