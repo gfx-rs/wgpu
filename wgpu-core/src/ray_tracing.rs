@@ -1,7 +1,6 @@
 // Ray tracing
 // Major missing optimizations (no api surface changes needed):
 // - use custom tracker to track build state
-// - no forced rebuilt (build mode deduction)
 // - lazy instance buffer allocation
 // - maybe share scratch and instance staging buffer allocation
 // - partial instance buffer uploads (api surface already designed with this in mind)
@@ -10,6 +9,7 @@
 
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
 
+use bit_vec::BitVec;
 #[cfg(feature = "serde")]
 use macro_rules_attribute::apply;
 use thiserror::Error;
@@ -212,6 +212,9 @@ pub enum BuildAccelerationStructureError {
     )]
     TlasInvalidIntersectionIndex(ResourceErrorIdent, usize, u32),
 
+    #[error("{0:?} is updated, but was not created with AccelerationStructureFlags::ALLOW_UPDATE")]
+    UpdateWithoutAllowUpdate(ResourceErrorIdent),
+
     #[error("Tlas instance has invalid flags {0:?}")]
     TlasInstanceFlagsInvalid(wgt::AccelerationStructureInstanceFlags),
 }
@@ -250,6 +253,7 @@ impl WebGpuError for BuildAccelerationStructureError {
             | Self::TlasInvalidIntersectionIndex(..)
             | Self::BlasGeometryKindMismatch(..)
             | Self::IncompatibleBlasAabbPrimitiveCount(..)
+            | Self::UpdateWithoutAllowUpdate(..)
             | Self::UnalignedAabbPrimitiveOffset(..)
             | Self::InvalidAabbStride(..)
             | Self::TlasInstanceFlagsInvalid(..) => ErrorType::Validation,
@@ -271,6 +275,9 @@ pub enum ValidateAsActionsError {
     #[error("Blas {0:?} is newer than the containing Tlas {1:?}")]
     BlasNewerThenTlas(ResourceErrorIdent, ResourceErrorIdent),
 
+    #[error("{0:?} is updated, but it was not built through `build_acceleration_structures` before, or its last build had different inputs")]
+    InvalidUpdateSource(ResourceErrorIdent),
+
     #[error("Tlas {0:?} has an intersection index {1:?} out of bounds of the length of the intersection array {2:?}")]
     TlasIntersectionInvalid(ResourceErrorIdent, u32, u32),
 
@@ -290,6 +297,7 @@ impl WebGpuError for ValidateAsActionsError {
             Self::UsedUnbuiltTlas(..)
             | Self::UsedUnbuiltBlas(..)
             | Self::BlasNewerThenTlas(..)
+            | Self::InvalidUpdateSource(..)
             | Self::TlasIntersectionInvalid(..)
             | Self::TlasInstancesIntersectionIndicesDiffer(..) => ErrorType::Validation,
         }
@@ -324,6 +332,7 @@ pub enum BlasGeometries<'a, Buffer = Arc<resource::Buffer>> {
 pub struct BlasBuildEntry<'a, Blas = Arc<resource::Blas>, Buffer = Arc<resource::Buffer>> {
     pub blas: Blas,
     pub geometries: BlasGeometries<'a, Buffer>,
+    pub mode: wgt::AccelerationStructureBuildMode,
 }
 
 #[derive(Debug, Clone)]
@@ -347,6 +356,32 @@ pub struct TlasPackage<'a, Tlas = Arc<resource::Tlas>, Blas = Arc<resource::Blas
     pub tlas: Tlas,
     pub instances: Box<dyn Iterator<Item = Option<TlasInstance<'a, Blas>>> + 'a>,
     pub lowest_unmodified: u32,
+    pub mode: wgt::AccelerationStructureBuildMode,
+}
+
+/// The parts of a BLAS build that an update must not change, and that are not already fixed by
+/// validation against the creation descriptor (geometry kind, formats, flags, transform use).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BlasGeometrySignature {
+    Triangles {
+        vertex_count: u32,
+        index_count: Option<u32>,
+        vertex_stride: BufferAddress,
+    },
+    Aabbs {
+        primitive_count: u32,
+        stride: BufferAddress,
+    },
+}
+
+pub(crate) type BlasBuildSignature = Arc<[BlasGeometrySignature]>;
+
+#[derive(Debug, Clone)]
+pub(crate) struct BlasBuild {
+    pub blas: Arc<Blas>,
+    /// `None` if this build can never be the source of an update.
+    pub signature: Option<BlasBuildSignature>,
+    pub update: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -355,11 +390,19 @@ pub(crate) struct TlasBuild {
     pub dependencies: Vec<Arc<Blas>>,
     pub max_intersection_idx: Option<u32>,
     pub required_intersection_types: Vec<resource::TlasIntersectionType>,
+    /// Which instance slots were `Some`, or `None` if this build can never be the source of an
+    /// update.
+    ///
+    /// An update must fill the same slots as the build it updates, not just the same number of
+    /// them. This keeps updates valid if empty slots are ever passed to the backend as inactive
+    /// instances, because an update must not change which instances are active.
+    pub active_instances: Option<BitVec>,
+    pub update: bool,
 }
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AsBuild {
-    pub blas_s_built: Vec<Arc<Blas>>,
+    pub blas_s_built: Vec<BlasBuild>,
     pub tlas_s_built: Vec<TlasBuild>,
 }
 
@@ -435,6 +478,8 @@ pub type ArcBlasGeometries = OwnedBlasGeometries<ArcReferences>;
 pub struct OwnedBlasBuildEntry<R: ReferenceType> {
     pub blas: R::Blas,
     pub geometries: OwnedBlasGeometries<R>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub mode: wgt::AccelerationStructureBuildMode,
 }
 
 pub type ArcBlasBuildEntry = OwnedBlasBuildEntry<ArcReferences>;
@@ -458,6 +503,8 @@ pub struct OwnedTlasPackage<R: ReferenceType> {
     pub tlas: R::Tlas,
     pub instances: Vec<Option<OwnedTlasInstance<R>>>,
     pub lowest_unmodified: u32,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub mode: wgt::AccelerationStructureBuildMode,
 }
 
 pub type ArcTlasPackage = OwnedTlasPackage<ArcReferences>;

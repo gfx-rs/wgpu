@@ -77,6 +77,7 @@ pub(crate) use self::{
     clear::clear_texture,
     encoder::EncodingState,
     memory_init::CommandBufferTextureMemoryActions,
+    ray_tracing::SubmissionAsBuilds,
     ray_tracing_pass::max_trace_rays_dimensions,
     render::{get_dst_stride_of_indirect_args, get_src_stride_of_indirect_args, VertexState},
     transfer::{
