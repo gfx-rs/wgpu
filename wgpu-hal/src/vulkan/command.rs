@@ -4,7 +4,6 @@ use ash::vk;
 use core::{mem, ops::Range};
 use hashbrown::hash_map::Entry;
 
-const ALLOCATION_GRANULARITY: u32 = 16;
 const DST_IMAGE_LAYOUT: vk::ImageLayout = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
 
 /// The layout for `usage`. Identical to [`conv::derive_image_layout`] except that
@@ -235,9 +234,11 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
     unsafe fn begin_encoding(&mut self, label: crate::Label) -> Result<(), crate::DeviceError> {
         if self.free.is_empty() {
+            // Allocate one at a time: Adreno 5xx drivers back every allocated
+            // command buffer with kernel memory, even if it is never recorded.
             let vk_info = vk::CommandBufferAllocateInfo::default()
                 .command_pool(self.raw)
-                .command_buffer_count(ALLOCATION_GRANULARITY);
+                .command_buffer_count(1);
             let cmd_buf_vec = unsafe {
                 self.device
                     .raw
