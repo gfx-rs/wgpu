@@ -501,6 +501,8 @@ pub struct Interface {
 pub enum BindingError {
     #[error("Binding is missing from the pipeline layout")]
     Missing,
+    #[error("Group index {group} exceeds the device's `max_bind_groups` limit of {limit}")]
+    GroupIndexExceedsLimit { group: u32, limit: u32 },
     #[error("Visibility flags don't include the shader stage")]
     Invisible,
     #[error(
@@ -1712,6 +1714,12 @@ impl Interface {
         for &handle in entry_point.resources.iter() {
             let res = &self.resources[handle];
             let result = 'err: {
+                if res.bind.group >= self.limits.max_bind_groups {
+                    break 'err Err(BindingError::GroupIndexExceedsLimit {
+                        group: res.bind.group,
+                        limit: self.limits.max_bind_groups,
+                    });
+                }
                 match layout {
                     BindingLayoutSource::Provided(pipeline_layout) => {
                         // update the required binding size for this buffer
