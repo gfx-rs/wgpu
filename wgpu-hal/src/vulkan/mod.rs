@@ -719,6 +719,10 @@ pub struct Device {
     mem_allocator: MemoryAllocators,
     desc_allocator: Mutex<descriptor::DescriptorAllocator>,
     valid_ash_memory_types: u32,
+    /// Subset of `valid_ash_memory_types` that are `HOST_VISIBLE | HOST_COHERENT`
+    /// and not `DEVICE_LOCAL`, used to place staging buffers in host memory rather
+    /// than device-local BAR / ReBAR VRAM.
+    host_only_memory_types: u32,
     naga_options: naga::back::spv::Options<'static>,
     #[cfg(feature = "renderdoc")]
     render_doc: crate::auxil::renderdoc::RenderDoc,
