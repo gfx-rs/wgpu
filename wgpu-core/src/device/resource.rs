@@ -5660,10 +5660,6 @@ impl Device {
             }
         }
 
-        if desc.count == 0 {
-            return Err(Error::ZeroCount);
-        }
-
         if desc.count > wgt::QUERY_SET_MAX_QUERIES {
             return Err(Error::TooManyQueries {
                 count: desc.count,
@@ -5671,7 +5667,12 @@ impl Device {
             });
         }
 
-        let hal_desc = desc.map_label(|label| label.to_hal(self.instance_flags));
+        let mut hal_desc = desc.map_label(|label| label.to_hal(self.instance_flags));
+        // WebGPU allows query sets with no queries, but the backends don't, so
+        // create one with a single query. The query set's own `desc` keeps the
+        // requested count, which is what queries are validated against, so the
+        // extra query is never used.
+        hal_desc.count = hal_desc.count.max(1);
 
         let raw = unsafe { self.raw().create_query_set(&hal_desc) }
             .map_err(|e| self.handle_hal_error_with_nonfatal_oom(e))?;

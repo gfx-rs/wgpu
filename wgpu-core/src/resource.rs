@@ -3389,8 +3389,6 @@ impl WebGpuError for CreateSamplerError {
 pub enum CreateQuerySetError {
     #[error(transparent)]
     Device(#[from] DeviceError),
-    #[error("QuerySets cannot be made with zero queries")]
-    ZeroCount,
     #[error("{count} is too many queries for a single QuerySet. QuerySets cannot be made more than {maximum} queries.")]
     TooManyQueries { count: u32, maximum: u32 },
     #[error(transparent)]
@@ -3403,7 +3401,7 @@ impl WebGpuError for CreateQuerySetError {
             Self::Device(e) => e.webgpu_error_type(),
             Self::MissingFeatures(e) => e.webgpu_error_type(),
 
-            Self::TooManyQueries { .. } | Self::ZeroCount => ErrorType::Validation,
+            Self::TooManyQueries { .. } => ErrorType::Validation,
         }
     }
 }
