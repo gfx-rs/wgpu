@@ -27,5 +27,5 @@ renderdoc = ["wgpu-hal/renderdoc"]
 drm = ["wgpu-hal/drm"]
 
 # Depend on wgpu-hal conditionally, so that the above features only apply to wgpu-hal on this set of platforms.
-[target.'cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "netbsd"))'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
 wgpu-hal = { workspace = true, default-features = true }
