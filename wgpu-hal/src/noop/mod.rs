@@ -18,6 +18,7 @@ pub struct Api;
 #[derive(Debug)]
 pub struct Context {
     options: Arc<wgt::NoopBackendOptions>,
+    flags: wgt::InstanceFlags,
 }
 #[derive(Debug)]
 pub struct Encoder;
@@ -104,10 +105,17 @@ crate::adapter_options! {
 impl crate::Instance for Context {
     type A = Api;
 
+    fn creation_flags(&self) -> wgt::InstanceFlags {
+        self.flags
+    }
+
     unsafe fn init(desc: &crate::InstanceDescriptor<'_>) -> Result<Self, crate::InstanceError> {
         let options = Arc::new(desc.backend_options.noop.clone());
         if options.enable {
-            Ok(Context { options })
+            Ok(Context {
+                options,
+                flags: desc.flags,
+            })
         } else {
             Err(crate::InstanceError::new(String::from(
                 "noop backend disabled because NoopBackendOptions::enable is false",
@@ -121,6 +129,7 @@ impl crate::Instance for Context {
     ) -> Result<Context, crate::InstanceError> {
         Ok(Context {
             options: Arc::clone(&self.options),
+            flags: self.flags,
         })
     }
     unsafe fn enumerate_adapters(
@@ -159,6 +168,7 @@ impl crate::Instance for Context {
         vec![crate::ExposedAdapter {
             adapter: Context {
                 options: Arc::clone(&self.options),
+                flags: self.flags,
             },
             info,
             features,
@@ -275,9 +285,11 @@ impl crate::Adapter for Context {
         Ok(crate::OpenDevice {
             device: Context {
                 options: Arc::clone(&self.options),
+                flags: self.flags,
             },
             queue: Context {
                 options: Arc::clone(&self.options),
+                flags: self.flags,
             },
         })
     }
