@@ -34,6 +34,8 @@ static SUBGROUP_OPERATIONS: GpuTestConfiguration = GpuTestConfiguration::new()
                 .panic("thread 1 failed tests: 28,\n")
                 // 14.3 fails 27 and 28
                 .panic("thread 0 failed tests: 27,\nthread 1 failed tests: 27, 28,\n")
+                // Intel Iris Plus 655 on 14.4 fails only 27, on every thread
+                .panic("thread 0 failed tests: 27,\nthread 1 failed tests: 27,\n")
                 // Prior versions fail 27, 28, and 29
                 .panic("thread 0 failed tests: 27, 29,\nthread 1 failed tests: 27, 28, 29,\n")
         })

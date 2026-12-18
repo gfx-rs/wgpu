@@ -63,6 +63,17 @@ static PARTIAL_BINDING_ARRAY_STORAGE_TEXTURES: GpuTestConfiguration = GpuTestCon
     .run_async(|ctx| async move { binding_array_storage_textures(ctx, true).await });
 
 async fn binding_array_storage_textures(ctx: TestingContext, partially_bound: bool) {
+    // Metal's first read-write texture tier (Intel Macs) does not cover `rgba8unorm`.
+    if !ctx
+        .adapter
+        .get_texture_format_features(TextureFormat::Rgba8Unorm)
+        .flags
+        .contains(TextureFormatFeatureFlags::STORAGE_READ_WRITE)
+    {
+        log::info!("Skipping: no read-write storage access to Rgba8Unorm");
+        return;
+    }
+
     let shader = r#"
         enable wgpu_binding_array;
         @group(0) @binding(0)
