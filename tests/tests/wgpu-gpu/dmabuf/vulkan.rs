@@ -157,7 +157,8 @@ async fn rgba_round_trip(ctx: &TestingContext, multi_fd: bool) {
             source.fd,
             &hal_descriptor(&desc),
             source.modifier.modifier,
-            &source.layouts,
+            source.layouts[0].stride,
+            source.layouts[0].offset,
         )
     }
     .unwrap();
@@ -287,14 +288,8 @@ async fn nv12_import(ctx: &TestingContext, multi_fd: bool) {
         TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC,
     );
     let hal_desc = hal_descriptor(&desc);
-    let hal_texture = if multi_fd {
-        unsafe {
-            hal_device.texture_from_dmabuf_fds(fds, &planes, &hal_desc, DRM_FORMAT_MOD_LINEAR)
-        }
-    } else {
-        let fd = fds.pop().unwrap();
-        let layouts = planes.map(|plane| plane.layout);
-        unsafe { hal_device.texture_from_dmabuf_fd(fd, &hal_desc, DRM_FORMAT_MOD_LINEAR, &layouts) }
+    let hal_texture = unsafe {
+        hal_device.texture_from_dmabuf_fds(fds, &planes, &hal_desc, DRM_FORMAT_MOD_LINEAR)
     }
     .unwrap();
     let texture = wrap_imported(ctx, hal_texture, &desc, TextureUses::UNINITIALIZED);

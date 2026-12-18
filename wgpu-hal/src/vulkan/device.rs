@@ -753,31 +753,32 @@ impl super::Device {
         })
     }
 
-    /// Import a DMA-buf as a texture. All memory planes of the DMA-buf must be
-    /// in the single `fd`.
+    /// Import a DMA-buf as a texture.
+    ///
+    /// This function only supports single-plane textures. For multi-planar
+    /// textures, use [`texture_from_dmabuf_fds`].
     ///
     /// # Safety
     ///
     /// - `fd` must be a valid DMA-buf file descriptor. On success, Vulkan
     ///   takes ownership of the file descriptor. On failure, the file
     ///   descriptor is closed.
-    /// - `desc`, `drm_modifier` and `plane_layouts` must match the DMA-buf,
-    ///   and planes must be in memory plane order.
+    /// - `desc`, `drm_modifier`, `stride`, and `offset` must match the DMA-buf.
+    ///
+    /// [`texture_from_dmabuf_fds`]: `Self::texture_from_dmabuf_fds`
     #[cfg(unix)]
     pub unsafe fn texture_from_dmabuf_fd(
         &self,
         fd: std::os::unix::io::OwnedFd,
         desc: &crate::TextureDescriptor,
         drm_modifier: u64,
-        plane_layouts: &[super::DmaBufPlaneLayout],
+        stride: u64,
+        offset: u64,
     ) -> Result<super::Texture, ImportTextureError> {
-        let planes: Vec<_> = plane_layouts
-            .iter()
-            .map(|&layout| super::DmaBufPlane {
-                fd_index: 0,
-                layout,
-            })
-            .collect();
+        let planes = vec![super::DmaBufPlane {
+            fd_index: 0,
+            layout: super::DmaBufPlaneLayout { offset, stride },
+        }];
         unsafe { self.texture_from_dmabuf_fds(vec![fd], &planes, desc, drm_modifier) }
     }
 
