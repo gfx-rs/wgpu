@@ -1098,6 +1098,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38"
 dependencies = [
  "bitflags 2.13.2",
+ "block2 0.6.2",
  "objc2 0.6.5",
 ]
 
@@ -2292,6 +2293,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "metal-rust"
+version = "1.0.1"
+source = "git+https://github.com/maple-quartz18/Metal-Rust?rev=332b9124c0b2bfe62fc6e820fd37d44a936f8ee9#332b9124c0b2bfe62fc6e820fd37d44a936f8ee9"
+dependencies = [
+ "metal-rust-ffi",
+ "raw-window-handle",
+]
+
+[[package]]
+name = "metal-rust-ffi"
+version = "1.0.1"
+source = "git+https://github.com/maple-quartz18/Metal-Rust?rev=332b9124c0b2bfe62fc6e820fd37d44a936f8ee9#332b9124c0b2bfe62fc6e820fd37d44a936f8ee9"
+dependencies = [
+ "block2 0.6.2",
+ "cc",
+ "dispatch2",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "raw-window-handle",
+]
+
+[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2830,7 +2857,9 @@ checksum = "a0125f776a10d00af4152d74616409f0d4a2053a6f57fa5b7d6aa2854ac04794"
 dependencies = [
  "bitflags 2.13.2",
  "block2 0.6.2",
+ "dispatch2",
  "objc2 0.6.5",
+ "objc2-core-foundation",
  "objc2-foundation 0.3.2",
 ]
 
@@ -4924,6 +4953,7 @@ dependencies = [
  "libloading",
  "log",
  "mach-dxcompiler-rs",
+ "metal-rust",
  "naga",
  "naga-types",
  "ndk-sys",
