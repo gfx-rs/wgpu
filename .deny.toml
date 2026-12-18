@@ -53,4 +53,4 @@ unknown-git = "deny"
 required-git-spec = "rev"
 
 [sources.allow-org]
-github = []
+github = ["maple-quartz18"]
