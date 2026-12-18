@@ -33,7 +33,7 @@ kernel void wgpu_generate_mesh_mdi_icb(
     device WgpuIcbArguments& icb_args [[buffer(0)]],
     const device WgpuDispatchIndirectArgs* draw_args [[buffer(1)]],
     constant WgpuMeshThreadgroupSizes& sizes [[buffer(2)]],
-    constant uint& draw_count [[buffer(3)]],
+    const device uint& draw_count [[buffer(3)]],
     uint tid [[thread_position_in_grid]])
 {
     if (tid >= draw_count) {
