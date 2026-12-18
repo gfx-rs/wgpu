@@ -76,7 +76,7 @@ impl ApplicationHandler for App {
                 state.surface_config.height = size.height;
                 state
                     .surface
-                    .configure(&state.device, &state.surface_config);
+                    .configure(&state.device, &state.surface_config, Default::default());
             }
             WindowEvent::RedrawRequested => state.render_frame(),
             _ => {}
@@ -135,7 +135,7 @@ impl State {
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
-        surface.configure(&device, &surface_config);
+        surface.configure(&device, &surface_config, Default::default());
 
         let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
 
@@ -279,16 +279,19 @@ impl State {
             wgpu::CurrentSurfaceTexture::Success(f) => f,
             wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
                 drop(texture);
-                self.surface.configure(&self.device, &self.surface_config);
+                self.surface
+                    .configure(&self.device, &self.surface_config, Default::default());
                 return;
             }
             wgpu::CurrentSurfaceTexture::Outdated => {
-                self.surface.configure(&self.device, &self.surface_config);
+                self.surface
+                    .configure(&self.device, &self.surface_config, Default::default());
                 return;
             }
             wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface = self.instance.create_surface(self.window.clone()).unwrap();
-                self.surface.configure(&self.device, &self.surface_config);
+                self.surface
+                    .configure(&self.device, &self.surface_config, Default::default());
                 return;
             }
             _ => return,

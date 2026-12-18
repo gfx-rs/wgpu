@@ -59,24 +59,28 @@ impl ApplicationHandler for App {
                 state.surface_config.height = size.height;
                 state
                     .surface
-                    .configure(&state.device, &state.surface_config);
+                    .configure(&state.device, &state.surface_config, Default::default());
             }
             WindowEvent::RedrawRequested => {
                 let frame = match state.surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(f) => f,
                     wgpu::CurrentSurfaceTexture::Suboptimal(_)
                     | wgpu::CurrentSurfaceTexture::Outdated => {
-                        state
-                            .surface
-                            .configure(&state.device, &state.surface_config);
+                        state.surface.configure(
+                            &state.device,
+                            &state.surface_config,
+                            Default::default(),
+                        );
                         return;
                     }
                     wgpu::CurrentSurfaceTexture::Lost => {
                         state.surface =
                             state.instance.create_surface(state.window.clone()).unwrap();
-                        state
-                            .surface
-                            .configure(&state.device, &state.surface_config);
+                        state.surface.configure(
+                            &state.device,
+                            &state.surface_config,
+                            Default::default(),
+                        );
                         return;
                     }
                     _ => return,
@@ -132,7 +136,7 @@ impl State {
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
-        surface.configure(&device, &surface_config);
+        surface.configure(&device, &surface_config, Default::default());
 
         State {
             window,

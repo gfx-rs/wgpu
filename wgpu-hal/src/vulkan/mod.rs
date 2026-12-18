@@ -65,7 +65,10 @@ use semaphore_list::SemaphoreList;
 pub use memory::MemoryAllocation;
 use memory::{MemoryAllocators, MemoryPool};
 
-use crate::vulkan::semaphore_list::{SemaphoreListMode, SemaphoreType};
+use crate::{
+    surface_configuration,
+    vulkan::semaphore_list::{SemaphoreListMode, SemaphoreType},
+};
 
 const MAX_TOTAL_ATTACHMENTS: usize = crate::MAX_COLOR_ATTACHMENTS * 2 + 1;
 
@@ -344,42 +347,40 @@ impl Surface {
             .expect("Surface should have a native Vulkan swapchain");
         unsafe { swapchain.set_next_present_chain(chain) };
     }
+}
 
-    /// Set a `pNext` chain of extension structs to attach to the
-    /// [`vk::SwapchainCreateInfoKHR`] used by the next configuration of this surface.
-    ///
-    /// This supports swapchain extensions that `wgpu-hal` has no dedicated support
-    /// for. One example is `VkSwapchainLatencyCreateInfoNV` from [VK_NV_low_latency2].
-    /// The device extension itself must be enabled at device creation, for example
-    /// with [`Adapter::open_with_callback()`](super::vulkan::Adapter::open_with_callback).
-    ///
-    /// The next configuration consumes the chain. A later call replaces a chain that
-    /// hasn't been consumed yet. If the surface is dropped first, the chain is
-    /// discarded unread. Every configuration creates a new swapchain, so you must set
-    /// the chain again before each configuration, including on resize.
-    ///
-    /// # Safety
-    ///
-    /// - `chain` must point to a valid `pNext` chain of structs that can extend
-    ///   [`vk::SwapchainCreateInfoKHR`]. The extensions in the chain must be enabled
-    ///   on the device the surface is configured with.
-    /// - The chain must stay valid until the configuration that consumes it returns
-    ///   or the surface is dropped. Don't read or write the chain during that time.
-    ///   Fields the driver wrote during swapchain creation may be read afterwards.
-    ///
-    /// # Panics
-    ///
-    /// - If the surface isn't a native Vulkan surface, such as a DXGI surface.
-    ///
-    /// [VK_NV_low_latency2]: https://registry.khronos.org/vulkan/specs/latest/man/html/VK_NV_low_latency2.html
-    #[track_caller]
-    pub unsafe fn set_next_swapchain_create_chain(&self, chain: *mut c_void) {
-        let surface = self
-            .inner
-            .as_any()
-            .downcast_ref::<swapchain::NativeSurface>()
-            .expect("Surface should be a native Vulkan surface");
-        unsafe { surface.set_next_swapchain_create_chain(chain) };
+surface_configuration! {
+    #[backend(wgt::Backend::Vulkan)]
+    #[derive(Debug)]
+    pub struct VulkanSurfaceConfiguration {
+        /// A caller-provided `pNext` chain to attach to the [`vk::SwapchainCreateInfoKHR`]
+        /// of the created swapchain.
+        ///
+        /// This supports swapchain extensions that `wgpu-hal` has no dedicated support
+        /// for. One example is `VkSwapchainLatencyCreateInfoNV` from [VK_NV_low_latency2].
+        /// The device extension itself must be enabled at device creation, for example
+        /// with [`Adapter::open_with_callback()`](super::vulkan::Adapter::open_with_callback).
+        ///
+        /// Every configuration creates a new swapchain, so you must set the chain again
+        /// each time you call `Surface::configure`, including on resize.
+        ///
+        /// # Safety
+        ///
+        /// - This field must point to a valid `pNext` chain of structs that can extend
+        ///   [`vk::SwapchainCreateInfoKHR`]. The extensions in the chain must be enabled
+        ///   on the device the surface is configured with.
+        /// - The chain must not be modified by the application until `Surface::configure`
+        ///   completes.
+        ///
+        /// # Panics
+        ///
+        /// - If the surface isn't a native Vulkan surface, such as a DXGI surface.
+        ///
+        /// [VK_NV_low_latency2]: https://registry.khronos.org/vulkan/specs/latest/man/html/VK_NV_low_latency2.html
+        pub swapchain_create_chain: Option<PnextChain>,
+        /// Caller-provided flags to include in [`vk::SwapchainCreateFlagsKHR`] when
+        /// creating the swapchain.
+        pub swapchain_create_flags: vk::SwapchainCreateFlagsKHR,
     }
 }
 

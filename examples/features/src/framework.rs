@@ -168,7 +168,7 @@ impl SurfaceWrapper {
         };
         config.desired_maximum_frame_latency = 3;
 
-        surface.configure(&context.device, &config);
+        surface.configure(&context.device, &config, Default::default());
         self.config = Some(config);
     }
 
@@ -180,7 +180,7 @@ impl SurfaceWrapper {
         config.width = size.width.max(1);
         config.height = size.height.max(1);
         let surface = self.surface.as_ref().unwrap();
-        surface.configure(&context.device, config);
+        surface.configure(&context.device, config, Default::default());
     }
 
     /// Acquire the next surface texture.
@@ -202,7 +202,7 @@ impl SurfaceWrapper {
             // If the surface is outdated or suboptimal, reconfigure and retry.
             CurrentSurfaceTexture::Suboptimal(texture) => {
                 drop(texture);
-                surface.configure(&context.device, self.config());
+                surface.configure(&context.device, self.config(), Default::default());
                 match surface.get_current_texture() {
                     CurrentSurfaceTexture::Success(frame)
                     | CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
@@ -210,7 +210,7 @@ impl SurfaceWrapper {
                 }
             }
             CurrentSurfaceTexture::Outdated => {
-                surface.configure(&context.device, self.config());
+                surface.configure(&context.device, self.config(), Default::default());
                 match surface.get_current_texture() {
                     CurrentSurfaceTexture::Success(frame)
                     | CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
@@ -223,10 +223,11 @@ impl SurfaceWrapper {
             // If the surface is lost, recreate and reconfigure it.
             CurrentSurfaceTexture::Lost => {
                 self.surface = Some(context.instance.create_surface(window).unwrap());
-                self.surface
-                    .as_ref()
-                    .unwrap()
-                    .configure(&context.device, self.config());
+                self.surface.as_ref().unwrap().configure(
+                    &context.device,
+                    self.config(),
+                    Default::default(),
+                );
                 match self.surface.as_ref().unwrap().get_current_texture() {
                     CurrentSurfaceTexture::Success(frame)
                     | CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),

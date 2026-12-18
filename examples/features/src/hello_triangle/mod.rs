@@ -67,7 +67,7 @@ impl App {
         wgpu_state.config.height = new_size.height.max(1);
         wgpu_state
             .surface
-            .configure(&wgpu_state.device, &wgpu_state.config);
+            .configure(&wgpu_state.device, &wgpu_state.config, Default::default());
 
         // On macos the window needs to be redrawn manually after resizing
         if let Some(window) = &self.window {
@@ -193,7 +193,7 @@ impl ApplicationHandler<TriangleAction> for App {
                 .get_default_config(&adapter, size.width, size.height)
                 .unwrap();
 
-            surface.configure(&device, &config);
+            surface.configure(&device, &config, Default::default());
 
             let _ = proxy.send_event(TriangleAction::Initialized(WgpuState {
                 instance,
@@ -248,18 +248,22 @@ impl ApplicationHandler<TriangleAction> for App {
                     CurrentSurfaceTexture::Suboptimal(texture) => {
                         drop(texture);
 
-                        wgpu_state
-                            .surface
-                            .configure(&wgpu_state.device, &wgpu_state.config);
+                        wgpu_state.surface.configure(
+                            &wgpu_state.device,
+                            &wgpu_state.config,
+                            Default::default(),
+                        );
                         if let Some(window) = &self.window {
                             window.request_redraw();
                         }
                         return;
                     }
                     CurrentSurfaceTexture::Outdated => {
-                        wgpu_state
-                            .surface
-                            .configure(&wgpu_state.device, &wgpu_state.config);
+                        wgpu_state.surface.configure(
+                            &wgpu_state.device,
+                            &wgpu_state.config,
+                            Default::default(),
+                        );
                         if let Some(window) = &self.window {
                             window.request_redraw();
                         }
@@ -273,9 +277,11 @@ impl ApplicationHandler<TriangleAction> for App {
                             .instance
                             .create_surface(wgpu_state.window.clone())
                             .unwrap();
-                        wgpu_state
-                            .surface
-                            .configure(&wgpu_state.device, &wgpu_state.config);
+                        wgpu_state.surface.configure(
+                            &wgpu_state.device,
+                            &wgpu_state.config,
+                            Default::default(),
+                        );
                         if let Some(window) = &self.window {
                             window.request_redraw();
                         }

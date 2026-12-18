@@ -23,6 +23,7 @@ pub trait DynSurface: DynResource {
         &self,
         device: &dyn DynDevice,
         config: &SurfaceConfiguration,
+        backend_config: wgt::BackendSurfaceConfiguration,
     ) -> Result<(), SurfaceError>;
 
     /// Dynamic version of [Surface::unconfigure]
@@ -44,9 +45,13 @@ impl<S: Surface + DynResource> DynSurface for S {
         &self,
         device: &dyn DynDevice,
         config: &SurfaceConfiguration,
+        backend_config: wgt::BackendSurfaceConfiguration,
     ) -> Result<(), SurfaceError> {
+        // Normally, we would downcast `backend_config` here as well, but
+        // surfaces are special because Vulkan can have either a native or DXGI
+        // swapchain, so we defer downcasting to the backend.
         let device = device.expect_downcast_ref();
-        unsafe { S::configure(self, device, config) }
+        unsafe { S::configure(self, device, config, backend_config) }
     }
 
     unsafe fn unconfigure(&self, device: &dyn DynDevice) {

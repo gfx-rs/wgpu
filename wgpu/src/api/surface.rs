@@ -115,8 +115,13 @@ impl Surface<'_> {
     /// - The requested color space is unsupported for the requested format
     ///   (see [`SurfaceCapabilities::format_capabilities`]).
     /// - `config.width` or `config.height` is zero.
-    pub fn configure(&self, device: &Device, config: &SurfaceConfiguration) {
-        self.inner.configure(&device.inner, config);
+    pub fn configure(
+        &self,
+        device: &Device,
+        config: &SurfaceConfiguration,
+        backend_config: wgt::BackendSurfaceConfiguration,
+    ) {
+        self.inner.configure(&device.inner, config, backend_config);
 
         let mut conf = self.config.lock();
         *conf = Some(config.clone());
