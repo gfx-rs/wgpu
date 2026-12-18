@@ -1298,7 +1298,16 @@ impl crate::Device for super::Device {
                     },
                     location: gpu_allocator::MemoryLocation::GpuOnly,
                     linear: false,
-                    allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
+                    allocation_scheme: if desc.format == wgt::TextureFormat::Rg8Unorm
+                        && self
+                            .shared
+                            .workarounds
+                            .contains(super::Workarounds::DEDICATED_RG8_IMAGES)
+                    {
+                        gpu_allocator::vulkan::AllocationScheme::DedicatedImage(image.raw)
+                    } else {
+                        gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged
+                    },
                 },
             )
             .inspect_err(|_| {
