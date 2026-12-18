@@ -53,25 +53,25 @@ OpDecorate %16 BuiltIn LocalInvocationIndex
 %25 = OpAccessChain  %24  %12 %22
 OpBranch %26
 %26 = OpLabel
-%29 = OpAccessChain  %28  %23 %22 %22
+%29 = OpAccessChain  %28  %9 %22 %22 %22
 %30 = OpLoad  %3  %29
-%31 = OpAccessChain  %27  %23 %22
+%31 = OpAccessChain  %27  %9 %22 %22
 %32 = OpLoad  %4  %31
 %34 = OpExtInst  %8  %1 UMin %18 %33
 %35 = OpVectorExtractDynamic  %3  %32 %34
-%38 = OpAccessChain  %28  %23 %37 %22 %22
+%38 = OpAccessChain  %28  %9 %22 %37 %22 %22
 %39 = OpLoad  %3  %38
-%40 = OpAccessChain  %27  %23 %37 %22
+%40 = OpAccessChain  %27  %9 %22 %37 %22
 %41 = OpLoad  %4  %40
 %42 = OpExtInst  %8  %1 UMin %18 %33
 %43 = OpVectorExtractDynamic  %3  %41 %42
-%45 = OpAccessChain  %44  %25 %22
+%45 = OpAccessChain  %44  %12 %22 %22
 OpStore %45 %30
-%46 = OpAccessChain  %44  %25 %37
+%46 = OpAccessChain  %44  %12 %22 %37
 OpStore %46 %35
-%48 = OpAccessChain  %44  %25 %47
+%48 = OpAccessChain  %44  %12 %22 %47
 OpStore %48 %39
-%49 = OpAccessChain  %44  %25 %33
+%49 = OpAccessChain  %44  %12 %22 %33
 OpStore %49 %43
 OpReturn
 OpFunctionEnd

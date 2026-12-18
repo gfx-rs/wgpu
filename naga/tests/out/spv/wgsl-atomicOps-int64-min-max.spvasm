@@ -75,26 +75,26 @@ OpBranch %37
 %39 = OpAtomicUMax  %3  %29 %40 %28 %38
 %42 = OpLoad  %3  %35
 %43 = OpIAdd  %3  %36 %42
-%46 = OpAccessChain  %27  %31 %45
+%46 = OpAccessChain  %27  %12 %28 %45
 %44 = OpAtomicUMax  %3  %46 %40 %28 %43
-%48 = OpAccessChain  %27  %33 %28
+%48 = OpAccessChain  %27  %15 %28 %28
 %47 = OpAtomicUMax  %3  %48 %40 %28 %36
 %49 = OpCompositeExtract  %6  %24 0
 %50 = OpUConvert  %3  %49
-%52 = OpAccessChain  %27  %33 %45 %45
+%52 = OpAccessChain  %27  %15 %28 %45 %45
 %51 = OpAtomicUMax  %3  %52 %40 %28 %50
 OpControlBarrier %5 %5 %53
 %54 = OpLoad  %3  %35
 %55 = OpAtomicUMin  %3  %29 %40 %28 %54
 %56 = OpLoad  %3  %35
 %57 = OpIAdd  %3  %36 %56
-%59 = OpAccessChain  %27  %31 %45
+%59 = OpAccessChain  %27  %12 %28 %45
 %58 = OpAtomicUMin  %3  %59 %40 %28 %57
-%61 = OpAccessChain  %27  %33 %28
+%61 = OpAccessChain  %27  %15 %28 %28
 %60 = OpAtomicUMin  %3  %61 %40 %28 %36
 %62 = OpCompositeExtract  %6  %24 0
 %63 = OpUConvert  %3  %62
-%65 = OpAccessChain  %27  %33 %45 %45
+%65 = OpAccessChain  %27  %15 %28 %45 %45
 %64 = OpAtomicUMin  %3  %65 %40 %28 %63
 OpReturn
 OpFunctionEnd

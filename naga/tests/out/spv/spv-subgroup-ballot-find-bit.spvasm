@@ -44,7 +44,7 @@ OpBranch %17
 %24 = OpGroupNonUniformBallotFindLSB  %3  %22 %23
 %25 = OpGroupNonUniformBallotFindMSB  %3  %22 %23
 %26 = OpIAdd  %3  %24 %25
-%28 = OpAccessChain  %27  %16 %5
+%28 = OpAccessChain  %27  %9 %5 %5
 OpStore %28 %26
 OpReturn
 OpFunctionEnd
