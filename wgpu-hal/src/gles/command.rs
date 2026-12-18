@@ -15,7 +15,11 @@ pub(super) struct State {
     topology: u32,
     primitive: super::PrimitiveState,
     index_format: wgt::IndexFormat,
+    index_buffer: Option<glow::Buffer>,
     index_offset: wgt::BufferAddress,
+    index_size: wgt::BufferAddress,
+    /// Whether the index scratch buffer holds the current index binding.
+    index_scratch_filled: bool,
     vertex_buffers: [(
         Option<super::VertexBufferDesc>,
         Option<super::BufferBinding>,
@@ -48,7 +52,10 @@ impl Default for State {
             topology: Default::default(),
             primitive: Default::default(),
             index_format: Default::default(),
+            index_buffer: Default::default(),
             index_offset: Default::default(),
+            index_size: Default::default(),
+            index_scratch_filled: Default::default(),
             vertex_buffers: Default::default(),
             vertex_attributes: Default::default(),
             color_targets: Default::default(),
@@ -510,6 +517,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }
 
         self.state.render_size = desc.extent;
+        self.state.index_scratch_filled = false;
         self.state.resolve_attachments.clear();
         self.state.invalidate_attachments.clear();
         if let Some(label) = desc.label {
@@ -1026,11 +1034,13 @@ impl crate::CommandEncoder for super::CommandEncoder {
         binding: crate::BufferBinding<'a, super::Buffer, wgt::BufferAddress>,
         format: wgt::IndexFormat,
     ) {
+        let raw = binding.buffer.raw.unwrap();
+        self.state.index_buffer = Some(raw);
         self.state.index_offset = binding.offset;
+        self.state.index_size = binding.size;
+        self.state.index_scratch_filled = false;
         self.state.index_format = format;
-        self.cmd_buffer
-            .commands
-            .push(C::SetIndexBuffer(binding.buffer.raw.unwrap()));
+        self.cmd_buffer.commands.push(C::SetIndexBuffer(raw));
     }
     unsafe fn set_vertex_buffer<'a>(
         &mut self,
@@ -1163,6 +1173,17 @@ impl crate::CommandEncoder for super::CommandEncoder {
             wgt::IndexFormat::Uint16 => glow::UNSIGNED_SHORT,
             wgt::IndexFormat::Uint32 => glow::UNSIGNED_INT,
         };
+        // GL indirect draws cannot apply an index buffer offset, so draw from a
+        // copy of the bound index range that starts at offset 0.
+        let use_index_scratch = self.state.index_offset != 0;
+        if use_index_scratch && !self.state.index_scratch_filled {
+            self.cmd_buffer.commands.push(C::FillIndexScratch {
+                src: self.state.index_buffer.unwrap(),
+                src_offset: self.state.index_offset,
+                size: self.state.index_size,
+            });
+            self.state.index_scratch_filled = true;
+        }
         for draw in 0..draw_count as wgt::BufferAddress {
             let indirect_offset =
                 offset + draw * size_of::<wgt::DrawIndexedIndirectArgs>() as wgt::BufferAddress;
@@ -1175,6 +1196,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 index_type,
                 indirect_buf: buffer.raw.unwrap(),
                 indirect_offset,
+                use_index_scratch,
                 first_instance_location: self.state.first_instance_location.clone(),
             });
         }
