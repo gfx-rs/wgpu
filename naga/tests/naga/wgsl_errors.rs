@@ -7611,6 +7611,29 @@ fn f16_conversion_overflow() {
     check_success("enable f16; const x: f16 = 65504; const y: f16 = f16(65519u);");
 }
 
+#[test]
+fn const_transpose() {
+    check_success(
+        "const m = transpose(mat2x3(1.0, 2.0, 3.0, 4.0, 5.0, 6.0));
+         const_assert m[0][0] == 1.0 && m[0][1] == 4.0;
+         const_assert m[1][0] == 2.0 && m[1][1] == 5.0;
+         const_assert m[2][0] == 3.0 && m[2][1] == 6.0;",
+    );
+    check_success(
+        "const m: mat3x2f = transpose(mat2x3f(1, 2, 3, 4, 5, 6)); const_assert m[2].y == 6;",
+    );
+    check_success(
+        "enable f16; const m: mat2x4h = transpose(mat4x2h()); const_assert all(m[1] == vec4h());",
+    );
+    check_success("const m = transpose(mat2x2(vec2(1.0), vec2(2.0))); const_assert m[0].y == 2.0;");
+
+    // The result type is checked against the declared type.
+    check_error_matches(
+        "const m: mat2x3f = transpose(mat2x3f(1, 2, 3, 4, 5, 6));",
+        "but got `mat3x2<f32>`",
+    );
+}
+
 /// Checks that `rayQueryGetCurrentTMax` accepts a ray query pointer and returns an `f32`.
 #[test]
 fn ray_query_current_t_max() {
