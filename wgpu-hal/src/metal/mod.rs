@@ -44,6 +44,7 @@ use objc2::{
     available,
     rc::{autoreleasepool, Retained},
     runtime::ProtocolObject,
+    Message,
 };
 use objc2_foundation::{ns_string, NSString};
 use objc2_metal::{
@@ -205,6 +206,19 @@ impl crate::Instance for Instance {
         _surface_hint: Option<&Surface>,
         _options: Option<&MetalAdapterOptions>,
     ) -> Vec<crate::ExposedAdapter<Api>> {
+        #[cfg(feature = "metal-rust")]
+        let devices = metal_rust::metal::Device::all()
+            .into_iter()
+            .map(|device| {
+                // SAFETY: this only retains the same native device. The HAL
+                // owns its retained reference and all later HAL work uses
+                // resources created for this device. The temporary wrapper
+                // stays on this thread and is dropped before adapter state is
+                // shared across wgpu threads.
+                unsafe { device.__private_ffi_device().as_mtl_device() }.retain()
+            })
+            .collect::<Vec<_>>();
+        #[cfg(not(feature = "metal-rust"))]
         let devices = objc2_metal::MTLCopyAllDevices();
         let instance_flags = self.flags;
         let mut adapters: Vec<crate::ExposedAdapter<Api>> = devices
