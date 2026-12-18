@@ -2556,6 +2556,11 @@ impl super::Instance {
                 phd_capabilities.properties.vendor_id == db::qualcomm::VENDOR,
             );
             workarounds.set(
+                super::Workarounds::NONEMPTY_DESCRIPTOR_SET_LAYOUT,
+                phd_capabilities.properties.vendor_id == db::qualcomm::VENDOR
+                    && (0x0500_0000..0x0600_0000).contains(&phd_capabilities.properties.device_id),
+            );
+            workarounds.set(
                 super::Workarounds::FORCE_FILL_BUFFER_WITH_SIZE_GREATER_4096_ALIGNED_OFFSET_16,
                 phd_capabilities.properties.vendor_id == db::nvidia::VENDOR,
             );
@@ -3273,9 +3278,12 @@ impl super::Adapter {
 
         let drop_guard = crate::DropGuard::from_option(drop_callback);
 
+        let placeholder = self.workarounds.empty_set_placeholder();
+        let empty_layout =
+            vk::DescriptorSetLayoutCreateInfo::default().bindings(placeholder.as_slice());
         let empty_descriptor_set_layout = unsafe {
             raw_device
-                .create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default(), None)
+                .create_descriptor_set_layout(&empty_layout, None)
                 .map_err(super::map_host_device_oom_err)?
         };
 
