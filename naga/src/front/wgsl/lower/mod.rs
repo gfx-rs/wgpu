@@ -258,7 +258,10 @@ impl<'a, 'temp> StatementContext<'a, 'temp, '_> {
         }
     }
 
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "unused, kept for parity with `ExpressionContext::as_global`"
+    )]
     const fn as_global(&mut self) -> GlobalContext<'a, '_, '_> {
         GlobalContext {
             enable_extensions: self.enable_extensions,
@@ -436,7 +439,6 @@ impl<'source, 'temp, 'out> ExpressionContext<'source, 'temp, 'out> {
         }
     }
 
-    #[allow(dead_code)]
     const fn as_const(&mut self) -> ExpressionContext<'source, '_, '_> {
         ExpressionContext {
             enable_extensions: self.enable_extensions,
@@ -3138,7 +3140,10 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
     }
 
     /// Generate Naga IR for a call to a WGSL builtin function.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the builtin's name, arguments, template list and spans are passed separately"
+    )]
     fn call_builtin<'phrase>(
         &mut self,
         function_name: &'source str,

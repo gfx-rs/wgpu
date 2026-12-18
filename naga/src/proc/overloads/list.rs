@@ -162,12 +162,13 @@ impl crate::proc::overloads::OverloadSet for List {
 }
 
 const fn len_to_full_mask(n: usize) -> u64 {
-    #[expect(
+    #[allow(
         clippy::allow_attributes,
-        reason = "This is a const function, which _sometimes_ gets called, \
-            so this lint is _sometimes_ triggered, depending on feature set."
+        clippy::panic,
+        reason = "an overload list longer than 63 rules is a bug in naga; this is a const \
+            function that only sometimes gets called, so whether the lint fires depends \
+            on the feature set and toolchain"
     )]
-    #[allow(clippy::panic)]
     if n >= 64 {
         panic!("List::rules can only hold up to 63 rules");
     }
