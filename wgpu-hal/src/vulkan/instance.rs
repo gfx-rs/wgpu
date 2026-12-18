@@ -395,8 +395,10 @@ impl super::Instance {
     ///
     /// - `raw_instance` must be created from `entry`
     /// - `raw_instance` must be created respecting `instance_api_version`, `extensions` and `flags`
+    /// - `raw_instance` must be created with the same `vk::ApplicationInfo::apiVersion`
+    ///   that `wgpu` would use (and which may be different from `instance_api_version`)
     /// - `extensions` must be a superset of `desired_extensions()` and must be created from the
-    ///   same entry, `instance_api_version`` and flags.
+    ///   same entry, `instance_api_version` and flags.
     /// - `android_sdk_version` is ignored and can be `0` for all platforms besides Android
     /// - If `drop_callback` is [`None`], wgpu-hal will take ownership of `raw_instance`. If
     ///   `drop_callback` is [`Some`], `raw_instance` must be valid until the callback is called.
