@@ -2567,6 +2567,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                     }
                 }
 
+                // WGSL only allows indexing arrays, vectors and matrices. Naga IR uses
+                // `AccessIndex` for struct members too, so the validator would accept
+                // a constant index into a struct.
+                // <https://www.w3.org/TR/WGSL/#indexing-expression>
+                let base_is_struct = match lowered_base {
+                    Typed::Reference(handle) => resolve_inner!(ctx, handle)
+                        .pointer_base_type()
+                        .is_some_and(|ty| {
+                            matches!(
+                                *ty.inner_with(&ctx.module.types),
+                                ir::TypeInner::Struct { .. }
+                            )
+                        }),
+                    Typed::Plain(handle) => {
+                        matches!(*resolve_inner!(ctx, handle), ir::TypeInner::Struct { .. })
+                    }
+                };
+                if base_is_struct {
+                    let span = ctx.ast_expressions.get_span(base);
+                    return Err(Box::new(Error::IndexStruct(span)));
+                }
+
                 lowered_base.try_map(|base| match ctx.get_const_val(index).ok() {
                     Some(index) => Ok::<_, Box<Error>>(ir::Expression::AccessIndex { base, index }),
                     None => {
