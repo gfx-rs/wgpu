@@ -269,11 +269,12 @@ impl GPUBuffer {
     let done_ = done.clone();
     let device_poll_fut = async move {
       while !*done.borrow() {
+        match self
+          .wgpu_device
+          .poll(wgpu_types::PollType::wait_indefinitely())
         {
-          self
-            .wgpu_device
-            .poll(wgpu_types::PollType::wait_indefinitely())
-            .unwrap();
+          Ok(_) | Err(wgpu_core::device::WaitIdleError::Device(_)) => {}
+          Err(err) => panic!("{err}"),
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
       }
