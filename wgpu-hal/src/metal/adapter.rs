@@ -2183,6 +2183,12 @@ impl super::PrivateDisabilities {
             broken_viewport_near_depth: is_intel
                 && !device.supportsFeatureSet(MTLFeatureSet::macOS_GPUFamily1_v4),
             broken_layered_clear_image: is_intel,
+            stale_workgroup_loads_after_barrier: !available!(
+                macos = 10.0,
+                ios = 17.0,
+                tvos = 17.0,
+                visionos = 1.0
+            ),
         }
     }
 }
