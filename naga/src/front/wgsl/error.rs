@@ -525,6 +525,9 @@ pub(crate) enum Error<'a> {
     FunctionMustUseUnused(Span),
     FunctionMustUseReturnsVoid(Span, Span),
     FunctionMustUseOnNonFunction(Span),
+    OverrideIdOnNonOverride(Span),
+    ShaderStageOnNonFunction(Span),
+    WorkgroupSizeOnNonComputeShader(Span),
     ResourceBindingOnNonVariable {
         group_span: Span,
         binding_span: Span,
@@ -1381,6 +1384,25 @@ impl<'a> Error<'a> {
                     "place `@must_use` on a function declaration with a return type".into(),
                 ],
                 message: "attribute `@must_use` is only valid on function declarations".into(),
+            },
+            Error::OverrideIdOnNonOverride(attr) => ParseError {
+                labels: vec![(*attr, "".into())],
+                notes: vec![],
+                message: "attribute `@id` is only valid on `override` declarations".into(),
+            },
+            Error::ShaderStageOnNonFunction(attr) => ParseError {
+                labels: vec![(*attr, "".into())],
+                notes: vec![],
+                message: "shader stage attributes are only valid on function declarations".into(),
+            },
+            Error::WorkgroupSizeOnNonComputeShader(attr) => ParseError {
+                labels: vec![(*attr, "".into())],
+                notes: vec![
+                    "`@workgroup_size` can only be used with `@compute`, `@task` or `@mesh`"
+                        .into(),
+                ],
+                message: "attribute `@workgroup_size` is only valid on compute shader entry points"
+                    .into(),
             },
             Error::ResourceBindingOnNonVariable {
                 group_span,
