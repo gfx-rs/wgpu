@@ -65,7 +65,8 @@ impl super::DeviceShared {
         let name = CStr::from_bytes_until_nul(name_bytes).expect("We have added a null byte");
 
         let _result = unsafe {
-            extension.set_debug_utils_object_name(
+            (extension.set_debug_utils_object_name_ext)(
+                self.raw.handle(),
                 &vk::DebugUtilsObjectNameInfoEXT::default()
                     .object_handle(object)
                     .object_name(name),

@@ -423,7 +423,7 @@ enum ExtensionFn<T> {
 }
 
 struct DeviceExtensionFunctions {
-    debug_utils: Option<ext::debug_utils::Device>,
+    debug_utils: Option<ext::debug_utils::DeviceFn>,
     draw_indirect_count: Option<khr::draw_indirect_count::Device>,
     timeline_semaphore: Option<ExtensionFn<khr::timeline_semaphore::Device>>,
     ray_tracing: Option<RayTracingDeviceExtensionFunctions>,
