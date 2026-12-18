@@ -1098,6 +1098,10 @@ pub struct Override {
     ///
     /// This [`Handle`] refers to [`Module::global_expressions`], not
     /// any [`Function::expressions`] arena.
+    ///
+    /// If this is [`None`], then the constant has no default value and a value must be
+    /// given at pipeline creation if this constant is used by the shader entry point
+    /// called by that pipeline.
     pub init: Option<Handle<Expression>>,
 }
 
@@ -1180,14 +1184,34 @@ pub struct GlobalVariable {
     /// Name of the variable, if any.
     pub name: Option<String>,
     /// How this variable is to be stored.
+    ///
+    /// Cannot be [`AddressSpace::Function`].
     pub space: AddressSpace,
     /// For resources, defines the binding point.
     pub binding: Option<ResourceBinding>,
     /// The type of this variable.
     pub ty: Handle<Type>,
-    /// Initial value for this variable.
+    /// Initializer expression, giving the initial value for this variable.
     ///
     /// This refers to an [`Expression`] in [`Module::global_expressions`].
+    ///
+    /// The interpretation of this [`Option`], and the variable’s initial value if [`None`],
+    /// depends on `self.space`:
+    ///
+    /// | `self.space`                         | `self.init`   | Value used when `None` |
+    /// | ------------------------------------ | ------------- | ---------------------- |
+    /// | [`AddressSpace::Private`]            | Optional      | If [`None`], the zero value of the type is used instead. |         
+    /// | [`AddressSpace::WorkGroup`]          | Only [`None`] | Zero or uninitialized, depending on pipeline. |
+    /// | [`AddressSpace::Uniform`]            | Only [`None`] | Value provided externally. |
+    /// | [`AddressSpace::Storage`]            | Only [`None`] | Value provided externally. |
+    /// | [`AddressSpace::Handle`]             | Only [`None`] | Value provided externally. |
+    /// | [`AddressSpace::Immediate`]          | Only [`None`] | Value provided externally. |
+    /// | [`AddressSpace::TaskPayload`]        | Only [`None`] | |
+    /// | [`AddressSpace::RayPayload`]         | Only [`None`] | |
+    /// | [`AddressSpace::IncomingRayPayload`] | Only [`None`] | |
+    ///
+    /// Naga’s validator checks that `init` is [`None`] when required,
+    /// so backends do not need to handle those cases.
     pub init: Option<Handle<Expression>>,
     /// Memory decorations for this variable.
     ///
