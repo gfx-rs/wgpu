@@ -776,7 +776,17 @@ fn map_map_mode(mode: crate::MapMode) -> u32 {
     }
 }
 
-fn map_wgt_features(supported_features: webgpu_sys::GpuSupportedFeatures) -> wgt::Features {
+/// WebGPU has no feature name for immediates. Implementations that support them
+/// expose the `maxImmediateSize` limit.
+fn supports_immediates(limits: &webgpu_sys::GpuSupportedLimits) -> bool {
+    js_sys::Reflect::has(limits, &wasm_bindgen::JsValue::from_str("maxImmediateSize"))
+        .unwrap_or(false)
+}
+
+fn map_wgt_features(
+    supported_features: webgpu_sys::GpuSupportedFeatures,
+    limits: &webgpu_sys::GpuSupportedLimits,
+) -> wgt::Features {
     let mut wgpu_features = wgt::Features::default();
     for feature in supported_features.values().into_iter() {
         let feature = feature.expect("`GpuSupportedFeatures` elements should be valid");
@@ -784,6 +794,9 @@ fn map_wgt_features(supported_features: webgpu_sys::GpuSupportedFeatures) -> wgt
             .as_string()
             .expect("`GpuSupportedFeatures` should be string set");
         wgpu_features |= feature.parse::<wgt::Features>().unwrap_or_default();
+    }
+    if supports_immediates(limits) {
+        wgpu_features |= wgt::Features::IMMEDIATES;
     }
     wgpu_features
 }
@@ -830,7 +843,11 @@ fn map_wgt_limits(limits: webgpu_sys::GpuSupportedLimits) -> wgt::Limits {
         max_compute_workgroup_size_y: limits.max_compute_workgroup_size_y(),
         max_compute_workgroup_size_z: limits.max_compute_workgroup_size_z(),
         max_compute_workgroups_per_dimension: limits.max_compute_workgroups_per_dimension(),
-        max_immediate_size: wgt::Limits::default().max_immediate_size,
+        max_immediate_size: if supports_immediates(&limits) {
+            limits.max_immediate_size()
+        } else {
+            0
+        },
         max_non_sampler_bindings: wgt::Limits::default().max_non_sampler_bindings,
 
         max_task_workgroup_total_count: wgt::Limits::default().max_task_workgroup_total_count,
@@ -951,6 +968,11 @@ fn map_js_sys_limits(limits: &wgt::Limits) -> js_sys::Object<js_sys::Number> {
         (maxComputeWorkgroupSizeZ, max_compute_workgroup_size_z),
         (maxComputeWorkgroupsPerDimension, max_compute_workgroups_per_dimension),
     ];
+
+    // Implementations without immediates reject an unknown limit.
+    if limits.max_immediate_size > 0 {
+        set_properties![(limits) => (object): (maxImmediateSize, max_immediate_size)];
+    }
 
     object
 }
@@ -1809,8 +1831,19 @@ impl dispatch::AdapterInterface for WebAdapter {
         // Note that `ALLOWED_ON_WEB_BACKEND` may include bits in `FeaturesWGPU` for
         // standards-track features that have not yet been migrated to `FeaturesWebGPU`.
         let blocked_features = wgt::Features::ALLOWED_ON_WEB_BACKEND.complement();
-        let required_features = match desc
-            .required_features
+        let mut required_features = desc.required_features;
+        // `immediates` is not a WebGPU feature name, so the implementation cannot check it.
+        if required_features.contains(wgt::Features::IMMEDIATES) {
+            if !dispatch::AdapterInterface::features(self).contains(wgt::Features::IMMEDIATES) {
+                return Box::pin(core::future::ready(Err(crate::RequestDeviceError {
+                    inner: crate::RequestDeviceErrorKind::WebGpu(
+                        "Requested unsupported feature `immediates`.".into(),
+                    ),
+                })));
+            }
+            required_features.remove(wgt::Features::IMMEDIATES);
+        }
+        let required_features = match required_features
             .iter()
             .map(|feat| {
                 let name = feat.as_str().unwrap();
@@ -1874,7 +1907,8 @@ impl dispatch::AdapterInterface for WebAdapter {
         // Note that `ALLOWED_ON_WEB_BACKEND` may include bits in `FeaturesWGPU` for
         // standards-track features that have not yet been migrated to `FeaturesWebGPU`.
         *self.cached_properties.features.get_or_init(|| {
-            map_wgt_features(self.inner.features()) & wgt::Features::ALLOWED_ON_WEB_BACKEND
+            map_wgt_features(self.inner.features(), &self.inner.limits())
+                & wgt::Features::ALLOWED_ON_WEB_BACKEND
         })
     }
 
@@ -2050,7 +2084,7 @@ impl dispatch::DeviceInterface for WebDevice {
         *self
             .cached_properties
             .features
-            .get_or_init(|| map_wgt_features(self.inner.features()))
+            .get_or_init(|| map_wgt_features(self.inner.features(), &self.inner.limits()))
     }
 
     fn limits(&self) -> crate::Limits {
@@ -2462,6 +2496,7 @@ impl dispatch::DeviceInterface for WebDevice {
             })
             .collect::<Vec<js_sys::JsNullable<webgpu_sys::GpuBindGroupLayout>>>();
         let mapped_desc = webgpu_sys::GpuPipelineLayoutDescriptor::new(&temp_layouts);
+        mapped_desc.set_immediate_size(desc.immediate_size);
         if let Some(label) = desc.label {
             mapped_desc.set_label(label);
         }
@@ -3802,8 +3837,10 @@ impl dispatch::ComputePassInterface for WebComputePassEncoder {
         }
     }
 
-    fn set_immediates(&mut self, _offset: u32, _data: &[u8]) {
-        panic!("IMMEDIATES feature must be enabled to call set_immediates")
+    fn set_immediates(&mut self, offset: u32, data: &[u8]) {
+        self.inner
+            .set_immediates_with_u8_slice(offset, data)
+            .unwrap();
     }
 
     fn insert_debug_marker(&mut self, label: &str) {
@@ -3939,8 +3976,10 @@ impl dispatch::RenderPassInterface for WebRenderPassEncoder {
         }
     }
 
-    fn set_immediates(&mut self, _offset: u32, _data: &[u8]) {
-        panic!("IMMEDIATES feature must be enabled to call set_immediates")
+    fn set_immediates(&mut self, offset: u32, data: &[u8]) {
+        self.inner
+            .set_immediates_with_u8_slice(offset, data)
+            .unwrap();
     }
 
     fn set_blend_constant(&mut self, color: crate::Color) {
@@ -4271,8 +4310,10 @@ impl dispatch::RenderBundleEncoderInterface for WebRenderBundleEncoder {
         }
     }
 
-    fn set_immediates(&mut self, _offset: u32, _data: &[u8]) {
-        panic!("IMMEDIATES feature must be enabled to call set_immediates")
+    fn set_immediates(&mut self, offset: u32, data: &[u8]) {
+        self.inner
+            .set_immediates_with_u8_slice(offset, data)
+            .unwrap();
     }
 
     fn insert_debug_marker(&mut self, label: &str) {
