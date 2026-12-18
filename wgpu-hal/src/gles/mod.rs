@@ -940,6 +940,7 @@ enum Command {
         dst: glow::Texture,
         dst_target: BindTarget,
         copy: crate::TextureCopy,
+        aspects: crate::FormatAspects,
     },
     CopyBufferToTexture {
         src: Buffer,
