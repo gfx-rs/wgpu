@@ -562,6 +562,44 @@ impl super::Device {
         Some(metal_rust::RenderPipelineState::from_ffi_render_pipeline_state(state))
     }
 
+    /// Imports the dynamic state associated with this render pipeline.
+    ///
+    /// # Safety
+    /// The pipeline owner and resources must remain live through native GPU completion.
+    #[cfg(feature = "metal-rust")]
+    pub unsafe fn metal_rust_render_state(
+        &self,
+        pipeline: &super::RenderPipeline,
+    ) -> Option<super::MetalRustRenderState> {
+        if !core::ptr::eq(&*pipeline.raw.device(), &*self.shared.device) {
+            return None;
+        }
+        let (depth_stencil, depth_bias) = if let Some((state, bias)) = &pipeline.depth_stencil {
+            // SAFETY: this retained state belongs to the pipeline's native device.
+            let state = unsafe {
+                metal_rust_ffi::__private::objects::metal::DepthStencilState::from_mtl_depth_stencil_state(state)
+            };
+            (
+                Some(metal_rust::metal::DepthStencilState::from_ffi_depth_stencil_state(state)),
+                Some((bias.constant as f32, bias.slope_scale, bias.clamp)),
+            )
+        } else {
+            (None, None)
+        };
+        Some(super::MetalRustRenderState {
+            cull_mode: pipeline.raw_cull_mode.0.try_into().ok()?,
+            front_winding: pipeline.raw_front_winding.0.try_into().ok()?,
+            fill_mode: pipeline.raw_triangle_fill_mode.0.try_into().ok()?,
+            depth_clip: pipeline
+                .raw_depth_clip_mode
+                .map(|mode| mode.0.try_into())
+                .transpose()
+                .ok()?,
+            depth_stencil,
+            depth_bias,
+        })
+    }
+
     /// Imports a compute pipeline owned by this device.
     ///
     /// # Safety

@@ -1318,6 +1318,30 @@ pub struct RenderPipeline {
     )>,
 }
 
+/// Dynamic state paired with an imported Metal render pipeline.
+#[cfg(feature = "metal-rust")]
+pub struct MetalRustRenderState {
+    pub cull_mode: metal_rust::metal::CullMode,
+    pub front_winding: metal_rust::metal::Winding,
+    pub fill_mode: metal_rust::metal::TriangleFillMode,
+    pub depth_clip: Option<metal_rust::metal::DepthClipMode>,
+    pub depth_stencil: Option<metal_rust::metal::DepthStencilState>,
+    pub depth_bias: Option<(f32, f32, f32)>,
+}
+
+#[cfg(feature = "metal-rust")]
+impl fmt::Debug for MetalRustRenderState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MetalRustRenderState")
+            .field("cull_mode", &self.cull_mode)
+            .field("front_winding", &self.front_winding)
+            .field("fill_mode", &self.fill_mode)
+            .field("depth_clip", &self.depth_clip)
+            .field("depth_bias", &self.depth_bias)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(send_sync)]
 static_assertions::assert_impl_all!(RenderPipeline: Send, Sync);
 
