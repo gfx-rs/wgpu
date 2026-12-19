@@ -730,6 +730,13 @@ pub struct SurfaceTexture {
 
 impl crate::DynSurfaceTexture for SurfaceTexture {}
 
+impl SurfaceTexture {
+    /// The drawable this texture will be presented with.
+    pub fn drawable(&self) -> &ProtocolObject<dyn MTLDrawable> {
+        &self.drawable
+    }
+}
+
 impl core::borrow::Borrow<Texture> for SurfaceTexture {
     fn borrow(&self) -> &Texture {
         &self.texture
