@@ -134,3 +134,40 @@ fn frag() -> @location(0) vec4h {
         })
     });
 }
+
+/// More vertex buffers than `wgpu-core` can ever hold must be reported as a
+/// validation error, not panic in the `wgpu` wrapper.
+#[test]
+fn reject_vertex_buffers_over_max_vertex_buffers() {
+    let (device, _queue) = wgpu::Device::noop(&Default::default());
+
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(
+            "@vertex fn vert() -> @builtin(position) vec4f { return vec4f(); }".into(),
+        ),
+    });
+
+    fail(
+        &device,
+        || {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                layout: None,
+                label: None,
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: None,
+                    compilation_options: Default::default(),
+                    buffers: &[const { None }; 17],
+                },
+                fragment: None,
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        },
+        Some("The number of vertex buffers 17 exceeds the limit 8"),
+    );
+}

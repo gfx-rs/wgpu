@@ -1,7 +1,9 @@
 use wgpu::{DownlevelFlags, Limits};
 
 use crate::shader::{shader_input_output_test, InputStorageType, ShaderTest};
-use wgpu_test::{apply, gpu_test, GpuTestConfiguration, GpuTestInitializer, TestParameters};
+use wgpu_test::{
+    apply, gpu_test, FailureCase, GpuTestConfiguration, GpuTestInitializer, TestParameters,
+};
 
 pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
     vec.extend([
@@ -117,7 +119,8 @@ static INT64_LITERALS: GpuTestConfiguration = GpuTestConfiguration::new()
             "#
             .into(),
         )
-        .output_type("array<vec2<u32>>".into());
+        .output_type("array<vec2<u32>>".into())
+        .enable("wgpu_int64");
         shader_input_output_test(ctx, InputStorageType::Storage, vec![test])
     });
 
@@ -147,6 +150,9 @@ fn create_int64_atomic_min_max_test() -> Vec<ShaderTest> {
     tests.push(test);
 
     tests
+        .into_iter()
+        .map(|test| test.enable("wgpu_int64"))
+        .collect()
 }
 
 #[apply(gpu_test!)]
@@ -202,6 +208,9 @@ fn create_int64_atomic_all_ops_test() -> Vec<ShaderTest> {
     tests.push(test);
 
     tests
+        .into_iter()
+        .map(|test| test.enable("wgpu_int64"))
+        .collect()
 }
 
 #[apply(gpu_test!)]
@@ -254,7 +263,13 @@ static FLOAT32_ATOMIC: GpuTestConfiguration = GpuTestConfiguration::new()
         TestParameters::default()
             .features(wgpu::Features::SHADER_FLOAT32_ATOMIC)
             .downlevel_flags(DownlevelFlags::COMPUTE_SHADERS)
-            .limits(Limits::downlevel_defaults()),
+            .limits(Limits::downlevel_defaults())
+            // The paravirtualized device's compiler only builds pipelines with
+            // `atomic<float>` operations when fast math is enabled.
+            .expect_fail(FailureCase::backend_adapter(
+                wgpu::Backends::METAL,
+                "Apple Paravirtual device", // CI on M1
+            )),
     )
     .run_async(|ctx| {
         shader_input_output_test(ctx, InputStorageType::Storage, create_float32_atomic_test())

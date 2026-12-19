@@ -716,7 +716,7 @@ impl Limits {
         }
     }
 
-    /// Sets each limit to `i32::MAX` (or 1, in the case of lower-is-better limits).
+    /// Sets each maximum limit to `i32::MAX`, and each minimum limit to 32.
     ///
     /// These values do not reflect the capabilities of any actual device. They are
     /// used by the noop backend, and by the test that makes sure `with_limits!` is
@@ -759,8 +759,8 @@ impl Limits {
             max_vertex_attributes: ALLOC_MAX_U32,
             max_vertex_buffer_array_stride: ALLOC_MAX_U32,
             max_inter_stage_shader_variables: ALLOC_MAX_U32,
-            min_uniform_buffer_offset_alignment: 1,
-            min_storage_buffer_offset_alignment: 1,
+            min_uniform_buffer_offset_alignment: 32,
+            min_storage_buffer_offset_alignment: 32,
             max_color_attachments: ALLOC_MAX_U32,
             max_color_attachment_bytes_per_sample: ALLOC_MAX_U32,
             max_compute_workgroup_storage_size: ALLOC_MAX_U32,
@@ -1299,6 +1299,22 @@ bitflags::bitflags! {
         ///
         /// See <https://gpuweb.github.io/gpuweb/#dom-gpudevice-createtexture>
         const ARBITRARY_BINDING_VIEW_DIMENSIONS = 1 << 27;
+
+        /// Supports function arguments that are pointers to a struct member or
+        /// matrix/vector/array element rather than the entire value.
+        ///
+        /// Note that this only relaxes the memory view restriction and does not
+        /// allow pointer parameters in the `storage`, `uniform`, or `workgroup`
+        /// address spaces.
+        ///
+        /// Supported by:
+        /// - DX12
+        /// - Metal
+        /// - GLES / WebGL
+        ///
+        /// Not supported by:
+        /// - Vulkan
+        const UNRESTRICTED_POINTER_PARAMETERS = 1 << 28;
         // Free flag slot at 1 << 23
     }
 }
@@ -1313,17 +1329,22 @@ impl DownlevelFlags {
     ///   correspond to a WebGPU canvas, and most users of `wgpu` desiring
     ///   strict WebGPU compliance implement canvas view formats by means
     ///   other than [`Surface`].
+    /// - [`Self::UNRESTRICTED_POINTER_PARAMETERS`], because the WGSL
+    ///   `unrestricted_pointer_parameters` language extension is optional and
+    ///   not required for WebGPU compliance.
     ///
     #[doc = link_to_wgpu_item!(struct Surface)]
     #[must_use]
     pub const fn compliant() -> Self {
         // We use manual bit twiddling to make this a const fn as `Sub` and `.remove` aren't const
 
-        // WebGPU doesn't actually require aniso
-        // or surface view formats, which only apply to `wgpu::Surface`
+        // WebGPU doesn't actually require aniso, surface view formats (which only apply to
+        // `wgpu::Surface`), or unrestricted pointer parameters.
         Self::from_bits_truncate(
             Self::all().bits()
-                & !(Self::ANISOTROPIC_FILTERING.bits() | Self::SURFACE_VIEW_FORMATS.bits()),
+                & !(Self::ANISOTROPIC_FILTERING.bits()
+                    | Self::SURFACE_VIEW_FORMATS.bits()
+                    | Self::UNRESTRICTED_POINTER_PARAMETERS.bits()),
         )
     }
 }
@@ -1377,7 +1398,7 @@ mod tests {
                 if $ordering == Ordering::Less {
                     limits.$name = i32::MAX as _;
                 } else {
-                    limits.$name = 1;
+                    limits.$name = 32;
                 }
             };
         }
@@ -1396,5 +1417,14 @@ mod tests {
                 ),
             )
         );
+    }
+
+    #[test]
+    fn unlimited_alignments_meet_spec_minimum() {
+        let limits = Limits::unlimited();
+        assert!(limits.min_uniform_buffer_offset_alignment >= 32);
+        assert!(limits.min_uniform_buffer_offset_alignment.is_power_of_two());
+        assert!(limits.min_storage_buffer_offset_alignment >= 32);
+        assert!(limits.min_storage_buffer_offset_alignment.is_power_of_two());
     }
 }
