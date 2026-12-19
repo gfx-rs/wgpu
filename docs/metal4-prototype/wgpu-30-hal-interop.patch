@@ -1,0 +1,1383 @@
+diff --git a/third_party/wgpu-hal/src/metal/adapter.rs b/third_party/wgpu-hal/src/metal/adapter.rs
+index 6087329a2e9..4a88379e618 100644
+--- a/third_party/wgpu-hal/src/metal/adapter.rs
++++ b/third_party/wgpu-hal/src/metal/adapter.rs
+@@ -60,6 +60,14 @@ impl super::Adapter {
+     pub fn raw_device(&self) -> &ProtocolObject<dyn MTLDevice> {
+         &self.shared.device
+     }
++
++    /// Retains this adapter's native device in the audited Metal-Rust FFI wrapper.
++    /// This preserves object identity; the adapter queue still uses the legacy API.
++    pub fn metal_rust_device(&self) -> metal_rust_ffi::Device {
++        // SAFETY: `shared.device` is a live retained MTLDevice. The wrapper retains
++        // the same object and remains thread-bound; no Send/Sync contract is added.
++        unsafe { metal_rust_ffi::Device::from_mtl_device(&self.shared.device) }
++    }
+ }
+ 
+ impl crate::Adapter for super::Adapter {
+@@ -114,6 +122,7 @@ impl crate::Adapter for super::Adapter {
+                 queue: super::Queue {
+                     shared: Arc::new(QueueShared {
+                         raw: queue,
++                        metal4: super::Metal4Interop::new(&self.shared.device),
+                         command_buffer_created_not_submitted: atomic::AtomicUsize::new(0),
+                         pending_waits: Mutex::new(Vec::new()),
+                         pending_signals: Mutex::new(Vec::new()),
+diff --git a/third_party/wgpu-hal/src/metal/command.rs b/third_party/wgpu-hal/src/metal/command.rs
+index ba41a631299..c4ada8faade 100644
+--- a/third_party/wgpu-hal/src/metal/command.rs
++++ b/third_party/wgpu-hal/src/metal/command.rs
+@@ -157,6 +157,33 @@ impl super::CommandEncoder {
+         self.raw_cmd_buf.as_deref()
+     }
+ 
++    /// Encodes MetalFX spatial scaling into this wgpu command buffer.
++    ///
++    /// The scaler must use this device's resources. No render, compute, blit, or
++    /// acceleration-structure encoder may be active when this is called. The effect
++    /// is appended to the same Metal submission, preserving its order with adjacent
++    /// wgpu passes.
++    pub fn encode_metal_fx_spatial_scaler(
++        &mut self,
++        scaler: &metal_rust_ffi::SpatialScaler,
++    ) -> bool {
++        if self.raw_cmd_buf.is_none()
++            || self.state.render.is_some()
++            || self.state.compute.is_some()
++            || self.state.blit.is_some()
++            || self.state.acceleration_structure_builder.is_some()
++        {
++            return false;
++        }
++        let command_buffer = self.raw_cmd_buf.as_ref().unwrap();
++        // SAFETY: this encoder owns a live, uncommitted MTLCommandBuffer on the
++        // device that created the HAL. The state checks above guarantee no active
++        // native encoder. The scaler and texture device identities are established
++        // by the caller when the scaler is created from this HAL device.
++        unsafe { scaler.encode_into_mtl_command_buffer(command_buffer) };
++        true
++    }
++
+     fn enter_blit(&mut self) -> Retained<ProtocolObject<dyn MTLBlitCommandEncoder>> {
+         if self.state.blit.is_none() {
+             self.leave_acceleration_structure_builder();
+@@ -480,6 +507,11 @@ impl crate::CommandEncoder for super::CommandEncoder {
+         let queue = &self.queue_shared.raw;
+         let retain_references = self.shared.settings.retain_command_buffer_references;
+         let relay = self.queue_shared.relay.get();
++        let submission_gate = if relay.is_some() {
++            Some(queue.device().newSharedEvent().ok_or(crate::DeviceError::OutOfMemory)?)
++        } else {
++            None
++        };
+ 
+         // Guard against exhausting Metal's command buffer budget. Use the hard
+         // limit (`MAX_COMMAND_BUFFERS`) so we fail before Metal can hang inside
+@@ -500,6 +532,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
+             return Err(crate::DeviceError::Lost);
+         }
+ 
++        let gate_for_encoding = submission_gate.clone();
+         let raw = autoreleasepool(move |_| {
+             let cmd_buf_ref = if retain_references {
+                 queue.commandBuffer()
+@@ -510,12 +543,11 @@ impl crate::CommandEncoder for super::CommandEncoder {
+             if let Some(label) = label {
+                 cmd_buf_ref.setLabel(Some(&NSString::from_str(label)));
+             }
+-            // If strict event sync is enabled on this queue, gate the
+-            // CB on the relay event at the value the next submit will
+-            // signal. The CB pauses at the start until the relay fires.
+-            if let Some(relay) = relay {
+-                let expected = relay.next_release_value.load(atomic::Ordering::Acquire);
+-                cmd_buf_ref.encodeWaitForEvent_value(relay.event.as_ref(), expected);
++            // Strict mode gives each command buffer its own gate. The submit
++            // carrying this buffer releases it after its external waits, so an
++            // unrelated concurrent submission cannot release it early.
++            if let Some(gate) = &gate_for_encoding {
++                cmd_buf_ref.encodeWaitForEvent_value(gate.as_ref(), 1);
+             }
+             cmd_buf_ref.to_owned()
+         });
+@@ -526,6 +558,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
+         debug_assert!(self.state.pending_timer_queries.is_empty());
+ 
+         self.raw_cmd_buf = Some(raw);
++        self.submission_gate = submission_gate;
+ 
+         Ok(())
+     }
+@@ -546,6 +579,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
+         // Clear the Option first so the underlying `metal::CommandBuffer` is
+         // dropped before we update the counter.
+         self.raw_cmd_buf = None;
++        self.submission_gate = None;
+         if had_command_buffer {
+             self.queue_shared
+                 .command_buffer_created_not_submitted
+@@ -568,6 +602,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
+ 
+         Ok(super::CommandBuffer {
+             raw: self.raw_cmd_buf.take().unwrap(),
++            submission_gate: self.submission_gate.take(),
+             queue_shared: Arc::clone(&self.queue_shared),
+         })
+     }
+diff --git a/third_party/wgpu-hal/src/metal/device.rs b/third_party/wgpu-hal/src/metal/device.rs
+index bfa9fae99f4..e54ba31dc37 100644
+--- a/third_party/wgpu-hal/src/metal/device.rs
++++ b/third_party/wgpu-hal/src/metal/device.rs
+@@ -16,7 +16,7 @@ use objc2_metal::{
+     MTLIndirectAccelerationStructureInstanceDescriptor, MTLLanguageVersion, MTLLibrary,
+     MTLMeshRenderPipelineDescriptor, MTLMutability, MTLPackedFloat3, MTLPackedFloat4x3,
+     MTLPipelineBufferDescriptorArray, MTLPipelineOption, MTLPixelFormat, MTLPrimitiveTopologyClass,
+-    MTLRenderPipelineColorAttachmentDescriptorArray, MTLRenderPipelineDescriptor, MTLResource,
++    MTLRenderPipelineColorAttachmentDescriptorArray, MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResource,
+     MTLResourceID, MTLResourceOptions, MTLSamplerAddressMode, MTLSamplerDescriptor,
+     MTLSamplerMipFilter, MTLSamplerState, MTLSize, MTLStencilDescriptor, MTLStorageMode,
+     MTLTexture, MTLTextureDescriptor, MTLTextureType, MTLTriangleFillMode, MTLVertexDescriptor,
+@@ -29,6 +29,29 @@ use crate::{auxil::map_naga_stage, DropCallback, DropGuard, TlasInstance};
+ 
+ type DeviceResult<T> = Result<T, crate::DeviceError>;
+ 
++fn experimental_resource_slot(
++    layout: &super::PipelineLayout,
++    stage: naga::ShaderStage,
++    vertices: &[naga::back::msl::VertexBufferMapping],
++    enabled: bool,
++) -> Option<u32> {
++    if !enabled {
++        return None;
++    }
++    let resources = &layout.per_stage_map[stage];
++    if !resources.resources.values().any(|target| target.texture.is_some() || target.sampler.is_some()) {
++        return None;
++    }
++    (0..MAX_BUFFERS).rev().find(|slot| {
++        let slot = *slot as u8;
++        resources.sizes_buffer != Some(slot)
++            && resources.immediates_buffer != Some(slot)
++            && !vertices.iter().any(|vertex| vertex.id == u32::from(slot))
++            && !resources.resources.values().any(|target| target.buffer == Some(slot)
++                || target.external_texture.as_ref().is_some_and(|external| external.params == slot))
++    })
++}
++
+ /// True on arm64_32 (watchOS ILP32) targets.
+ ///
+ /// There are no Apple OSes that support both 32-bit applications and Metal,
+@@ -55,6 +78,17 @@ struct CompiledShader {
+     sized_bindings: Vec<(naga::ResourceBinding, u32)>,
+ 
+     immutable_buffer_mask: usize,
++    used_bindings: Option<Vec<naga::ResourceBinding>>,
++}
++
++// Argument-buffer layout must contain exactly the texture and sampler members
++// emitted for this entry point, not every binding in the pipeline layout.
++fn retain_used_interop_resources(bindings: &mut naga::back::msl::BindingMap, shader: &CompiledShader, packed: bool) {
++    if packed {
++        if let Some(used) = &shader.used_bindings {
++            bindings.retain(|binding, target| target.buffer.is_some() || used.contains(binding));
++        }
++    }
+ }
+ 
+ fn create_stencil_desc(
+@@ -229,6 +263,7 @@ impl super::Device {
+         layout: &super::PipelineLayout,
+         primitive_class: MTLPrimitiveTopologyClass,
+         naga_stage: naga::ShaderStage,
++        pack_render_resources: bool,
+     ) -> Result<CompiledShader, crate::PipelineError> {
+         match stage.module.source {
+             ShaderModuleSource::Naga(ref naga_shader) => {
+@@ -307,6 +342,9 @@ impl super::Device {
+                 };
+ 
+                 let pipeline_options = naga::back::msl::PipelineOptions {
++                    resource_buffer_slot: if matches!(naga_stage, naga::ShaderStage::Vertex | naga::ShaderStage::Fragment) {
++                        experimental_resource_slot(layout, naga_stage, vertex_buffer_mappings, pack_render_resources)
++                    } else { None },
+                     entry_point: Some((naga_stage, stage.entry_point.to_owned())),
+                     allow_and_force_point_size: match primitive_class {
+                         MTLPrimitiveTopologyClass::Point => true,
+@@ -386,6 +424,9 @@ impl super::Device {
+ 
+                 // collect sizes indices, immutable buffers, and work group memory sizes
+                 let ep_info = &module_info.get_entry_point(ep_index);
++                let used_bindings = module.global_variables.iter().filter_map(|(handle, global)| {
++                    (!ep_info[handle].is_empty()).then_some(global.binding).flatten()
++                }).collect();
+                 let mut wg_memory_sizes = Vec::new();
+                 let mut sized_bindings = Vec::new();
+                 let mut immutable_buffer_mask = 0;
+@@ -449,6 +490,7 @@ impl super::Device {
+                     wg_memory_sizes,
+                     sized_bindings,
+                     immutable_buffer_mask,
++                    used_bindings: Some(used_bindings),
+                 })
+             }
+             ShaderModuleSource::Passthrough(ref shader) => {
+@@ -467,6 +509,7 @@ impl super::Device {
+                     wg_memory_sizes: vec![],
+                     sized_bindings: vec![],
+                     immutable_buffer_mask: 0,
++                    used_bindings: None,
+                 })
+             }
+         }
+@@ -529,6 +572,174 @@ impl super::Device {
+     pub fn raw_device(&self) -> &Retained<ProtocolObject<dyn MTLDevice>> {
+         &self.shared.device
+     }
++
++    /// Returns a Metal-Rust owner for this HAL device's exact native MTLDevice.
++    /// This is an interop entry point, not a switch of the HAL command path.
++    pub fn metal_rust_device(&self) -> metal_rust_ffi::Device {
++        // SAFETY: the retained device is live; the wrapper adds an independent
++        // retain and callers must honor the native device's thread contract.
++        unsafe { metal_rust_ffi::Device::from_mtl_device(&self.shared.device) }
++    }
++
++    /// Returns the safe Metal-Rust facade for this HAL device's exact native MTLDevice.
++    ///
++    /// This permits independent Metal 4 work on the same device. It does not route wgpu's
++    /// command buffers through Metal-Rust or synchronize external work with wgpu submissions.
++    pub fn metal_rust_facade_device(&self) -> metal_rust::Device {
++        metal_rust::Device::from_ffi_device(self.metal_rust_device())
++    }
++
++    /// Whether a HAL buffer belongs to this exact native Metal device.
++    pub fn interop_owns_buffer(&self, buffer: &super::Buffer) -> bool {
++        std::ptr::eq(&*buffer.raw.device(), &*self.shared.device)
++    }
++
++    /// Whether a HAL compute pipeline belongs to this exact native Metal device.
++    pub fn interop_owns_compute_pipeline(&self, pipeline: &super::ComputePipeline) -> bool {
++        std::ptr::eq(&*pipeline.raw.device(), &*self.shared.device)
++    }
++
++    /// Wraps a resource from this HAL device for the audited Metal-Rust bridge.
++    ///
++    /// The returned wrapper retains the same native buffer. It does not add a
++    /// GPU dependency; callers must order Metal 4 work after the wgpu producer
++    /// and before any later wgpu use.
++    ///
++    /// # Safety
++    ///
++    /// `buffer` must have been created by this device's native `MTLDevice`.
++    /// Keep its owning wgpu buffer alive until all Metal 4 work using the
++    /// imported allocation has completed; retaining the Objective-C object
++    /// does not preserve wgpu's resource lifetime contract.
++    /// The caller must order Metal 4 work after wgpu producers and before every
++    /// later wgpu read or write of the same allocation.
++    pub unsafe fn metal_rust_buffer(
++        &self,
++        buffer: &super::Buffer,
++    ) -> Result<metal_rust::Buffer, metal_rust_ffi::Error> {
++        // SAFETY: `buffer` is owned by this HAL and uses its adapter's native
++        // device. The returned wrapper retains the exact MTLBuffer; callers
++        // keep this local wrapper on the recording thread and synchronize GPU
++        // access through the shared event before use.
++        let imported = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(&buffer.raw) }?;
++        Ok(metal_rust::Buffer::from_ffi_buffer(imported))
++    }
++
++    /// Retains render bindings from this device for Metal-Rust argument tables.
++    /// Returns `None` for an unsupported group or an object from a different device.
++    ///
++    /// # Safety
++    /// Keep the owning wgpu group and its resources alive through GPU completion;
++    /// initialize and synchronize every resource around external Metal 4 work.
++    /// The caller must apply dynamic offsets and bind the matching pipeline slots.
++    pub unsafe fn metal_rust_render_bindings(
++        &self,
++        group: &super::BindGroup,
++        stage: naga::ShaderStage,
++    ) -> Option<Vec<super::MetalRustBindGroupResource>> {
++        use super::{InteropBindGroupResource as Input, MetalRustBindGroupResource as Output};
++        let bindings = unsafe { group.interop_render_resources(stage) }?;
++        let mut result = Vec::with_capacity(bindings.len());
++        for binding in bindings {
++            let imported = match binding {
++                Input::Buffer { binding, buffer, offset, dynamic_index, size } => {
++                    if !std::ptr::eq(&*buffer.device(), &*self.shared.device) { return None; }
++                    let buffer = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(buffer) }.ok()?;
++                    Output::Buffer { binding, buffer: metal_rust::Buffer::from_ffi_buffer(buffer), offset, dynamic_index, size }
++                }
++                Input::Texture { binding, texture } => {
++                    if !std::ptr::eq(&*texture.device(), &*self.shared.device) { return None; }
++                    let texture = unsafe { metal_rust_ffi::Texture::from_mtl_texture(texture) };
++                    Output::Texture { binding, texture: metal_rust::Texture::from_ffi_texture(texture) }
++                }
++                Input::Sampler { binding, sampler } => {
++                    if !std::ptr::eq(&*sampler.device(), &*self.shared.device) { return None; }
++                    let sampler = unsafe { metal_rust_ffi::__private::objects::metal::SamplerState::from_mtl_sampler_state(sampler) };
++                    Output::Sampler { binding, sampler: metal_rust::metal::SamplerState::from_ffi_sampler_state(sampler) }
++                }
++            };
++            result.push(imported);
++        }
++        Some(result)
++    }
++
++    /// Wraps a pipeline from this HAL device for Metal 4 render encoding.
++    ///
++    /// # Safety
++    ///
++    /// `pipeline` must have been created by this device's native `MTLDevice`.
++    /// The caller must preserve render-pass compatibility and synchronize all
++    /// GPU use of the pipeline's resources.
++    pub unsafe fn metal_rust_render_pipeline(
++        &self,
++        pipeline: &super::RenderPipeline,
++    ) -> metal_rust::RenderPipelineState {
++        // SAFETY: HAL created this pipeline from this adapter's native device.
++        // The Metal-Rust wrapper retains the exact MTLRenderPipelineState; the
++        // command path must still preserve attachment compatibility and GPU
++        // ordering.
++        let imported = unsafe {
++            metal_rust_ffi::RenderPipelineState::from_mtl_render_pipeline_state(&pipeline.raw)
++        };
++        metal_rust::RenderPipelineState::from_ffi_render_pipeline_state(imported)
++    }
++
++    /// Retains the dynamic raster and depth state associated with a wgpu render pipeline.
++    ///
++    /// # Safety
++    /// The pipeline must belong to this device; its native state and attachment formats must
++    /// be used only with compatible rendering commands on the same native device.
++    pub unsafe fn metal_rust_render_state(
++        &self,
++        pipeline: &super::RenderPipeline,
++    ) -> Option<super::MetalRustRenderState> {
++        if !std::ptr::eq(&*pipeline.raw.device(), &*self.shared.device) { return None; }
++        let (depth_stencil, depth_bias) = if let Some((state, bias)) = &pipeline.depth_stencil {
++            let imported = unsafe { metal_rust_ffi::__private::objects::metal::DepthStencilState::from_mtl_depth_stencil_state(state) };
++            (Some(metal_rust::metal::DepthStencilState::from_ffi_depth_stencil_state(imported)),
++                Some((bias.constant as f32, bias.slope_scale, bias.clamp)))
++        } else { (None, None) };
++        Some(super::MetalRustRenderState {
++            cull_mode: pipeline.raw_cull_mode.0.try_into().ok()?,
++            front_winding: pipeline.raw_front_winding.0.try_into().ok()?,
++            fill_mode: pipeline.raw_triangle_fill_mode.0.try_into().ok()?,
++            depth_clip: pipeline.raw_depth_clip_mode.map(|value| value.0.try_into()).transpose().ok()?,
++            depth_stencil,
++            depth_bias,
++        })
++    }
++
++    /// Retains the exact native texture view used by wgpu as a Metal-Rust texture.
++    ///
++    /// # Safety
++    /// Keep the wgpu view and backing texture alive through GPU completion. The caller must
++    /// synchronize accesses and preserve view format, subresource and attachment semantics.
++    pub unsafe fn metal_rust_texture_view(
++        &self,
++        view: &super::TextureView,
++    ) -> Option<metal_rust::Texture> {
++        if !std::ptr::eq(&*view.raw.device(), &*self.shared.device) { return None; }
++        let texture = unsafe { metal_rust_ffi::Texture::from_mtl_texture(&view.raw) };
++        Some(metal_rust::Texture::from_ffi_texture(texture))
++    }
++
++    /// Retains a wgpu compute pipeline for Metal-Rust command encoding.
++    ///
++    /// # Safety
++    ///
++    /// The pipeline must belong to this device. The caller must provide bindings
++    /// compatible with its shader and synchronize all GPU resource accesses.
++    pub unsafe fn metal_rust_compute_pipeline(
++        &self,
++        pipeline: &super::ComputePipeline,
++    ) -> metal_rust::ComputePipelineState {
++        // SAFETY: the caller guarantees the pipeline belongs to this device;
++        // the FFI wrapper retains the live pipeline without changing identity.
++        let imported = unsafe {
++            metal_rust_ffi::ComputePipelineState::from_mtl_compute_pipeline_state(&pipeline.raw)
++        };
++        metal_rust::ComputePipelineState::from_ffi_compute_pipeline_state(imported)
++    }
+ }
+ 
+ impl crate::Device for super::Device {
+@@ -818,7 +1029,13 @@ impl crate::Device for super::Device {
+             if let Some(label) = desc.label {
+                 descriptor.setLabel(Some(&NSString::from_str(label)));
+             }
+-            if self.features.contains(wgt::Features::TEXTURE_BINDING_ARRAY) {
++            if self.features.contains(wgt::Features::TEXTURE_BINDING_ARRAY)
++                || std::env::var_os("SUNRISE_EXPERIMENTAL_METAL4_ICB_TEST").is_some_and(|v| v == "1")
++                || (cfg!(target_os = "macos")
++                    && available!(macos = 26.0, ios = 26.0, tvos = 26.0, visionos = 26.0)
++                    && std::env::var_os("SUNRISE_EXPERIMENTAL_METAL4_ICB").is_none_or(|v| v == "1")
++                    && std::env::var_os("SUNRISE_EXPERIMENTAL_METAL4_CULLING").is_none_or(|v| v == "1"))
++            {
+                 descriptor.setSupportArgumentBuffers(true);
+             }
+             let raw = self
+@@ -842,6 +1059,7 @@ impl crate::Device for super::Device {
+     ) -> Result<super::CommandEncoder, crate::DeviceError> {
+         self.counters.command_encoders.add(1);
+         Ok(super::CommandEncoder {
++            submission_gate: None,
+             shared: Arc::clone(&self.shared),
+             queue_shared: Arc::clone(&desc.queue.shared),
+             raw_cmd_buf: None,
+@@ -1065,6 +1283,9 @@ impl crate::Device for super::Device {
+     ) -> DeviceResult<super::BindGroup> {
+         autoreleasepool(|_| {
+             let mut bg = super::BindGroup::default();
++            bg.interop_unsupported = desc.layout.entries.iter().any(|entry| {
++                entry.count.is_some() || matches!(entry.ty, wgt::BindingType::ExternalTexture)
++            });
+             for (&stage, counter) in super::NAGA_STAGES.iter().zip(bg.counters.iter_mut()) {
+                 let stage_bit = map_naga_stage(stage);
+                 let mut dynamic_offsets_count = 0u32;
+@@ -1273,6 +1494,7 @@ impl crate::Device for super::Device {
+                                 bg.samplers.extend(
+                                     desc.samplers[start..end].iter().map(|samp| samp.as_raw()),
+                                 );
++                                bg.interop_sampler_bindings.push(layout.binding);
+                                 counter.samplers += 1;
+                             }
+                             wgt::BindingType::Texture { .. }
+@@ -1284,6 +1506,7 @@ impl crate::Device for super::Device {
+                                         .iter()
+                                         .map(|tex| tex.view.as_raw()),
+                                 );
++                                bg.interop_texture_bindings.push(layout.binding);
+                                 counter.textures += 1;
+                             }
+                             wgt::BindingType::AccelerationStructure { .. } => {
+@@ -1312,6 +1535,7 @@ impl crate::Device for super::Device {
+                                         .iter()
+                                         .map(|plane| plane.view.as_raw()),
+                                 );
++                                bg.interop_texture_bindings.extend([layout.binding; 3]);
+                                 bg.buffers.push(super::BufferLikeResource::Buffer {
+                                     ptr: external_texture.params.buffer.as_raw(),
+                                     offset: external_texture.params.offset,
+@@ -1407,6 +1631,10 @@ impl crate::Device for super::Device {
+         >,
+     ) -> Result<super::RenderPipeline, crate::PipelineError> {
+         autoreleasepool(|_| {
++            let test_pipeline = desc.label == Some("wgpu render pipeline for Metal 4 interop");
++            let icb_terrain_pipeline = desc.label.is_some_and(|label| label.starts_with("Sunrise Metal4 ICB terrain "));
++            let pack_render_resources = icb_terrain_pipeline || (test_pipeline
++                && std::env::var_os("SUNRISE_EXPERIMENTAL_METAL4_ARGUMENT_BUFFER_TEST").is_some_and(|v| v == "1"));
+             enum MetalGenericRenderPipelineDescriptor {
+                 Standard(Retained<MTLRenderPipelineDescriptor>),
+                 Mesh(Retained<MTLMeshRenderPipelineDescriptor>),
+@@ -1465,6 +1693,8 @@ impl crate::Device for super::Device {
+             let vs_info;
+             let ts_info;
+             let ms_info;
++            let mut interop_vertex_bindings = desc.layout.per_stage_map.vs.resources.clone();
++            let mut interop_fragment_bindings = desc.layout.per_stage_map.fs.resources.clone();
+ 
+             // Create the pipeline descriptor and do vertex/mesh pipeline specific setup
+             let descriptor = match desc.vertex_processor {
+@@ -1475,6 +1705,14 @@ impl crate::Device for super::Device {
+                     // Vertex pipeline specific setup
+ 
+                     let descriptor = MTLRenderPipelineDescriptor::new();
++                    // Opt in explicitly while validating GPU-generated ICBs. Metal requires
++                    // this pipeline property before an ICB may use the state.
++                    if (icb_terrain_pipeline || (test_pipeline
++                        && std::env::var_os("SUNRISE_EXPERIMENTAL_METAL4_ICB_TEST").is_some_and(|v| v == "1")))
++                        && available!(macos = 10.14, ios = 12.0, tvos = 12.0, visionos = 1.0)
++                    {
++                        descriptor.setSupportIndirectCommandBuffers(true);
++                    }
+                     ts_info = None;
+                     ms_info = None;
+ 
+@@ -1529,7 +1767,9 @@ impl crate::Device for super::Device {
+                             desc.layout,
+                             primitive_class,
+                             naga::ShaderStage::Vertex,
++                            pack_render_resources,
+                         )?;
++                        retain_used_interop_resources(&mut interop_vertex_bindings, &vs, pack_render_resources);
+ 
+                         descriptor.setVertexFunction(Some(&vs.function));
+ 
+@@ -1626,6 +1866,7 @@ impl crate::Device for super::Device {
+                             desc.layout,
+                             primitive_class,
+                             naga::ShaderStage::Task,
++                            false,
+                         )?;
+                         unsafe { descriptor.setObjectFunction(Some(&ts.function)) };
+                         if supports_mutability {
+@@ -1655,6 +1896,7 @@ impl crate::Device for super::Device {
+                             desc.layout,
+                             primitive_class,
+                             naga::ShaderStage::Mesh,
++                            false,
+                         )?;
+                         unsafe { descriptor.setMeshFunction(Some(&ms.function)) };
+                         if supports_mutability {
+@@ -1696,7 +1938,9 @@ impl crate::Device for super::Device {
+                         desc.layout,
+                         primitive_class,
+                         naga::ShaderStage::Fragment,
++                        pack_render_resources,
+                     )?;
++                    retain_used_interop_resources(&mut interop_fragment_bindings, &fs, pack_render_resources);
+ 
+                     unsafe { descriptor.setFragmentFunction(Some(&fs.function)) };
+                     if supports_mutability {
+@@ -1841,6 +2085,11 @@ impl crate::Device for super::Device {
+ 
+             Ok(super::RenderPipeline {
+                 raw,
++                interop_vertex_bindings,
++                interop_fragment_bindings,
++                interop_vertex_resource_buffer_slot: vs_info.as_ref().and_then(|info|
++                    experimental_resource_slot(desc.layout, naga::ShaderStage::Vertex, &info.vertex_buffer_mappings, pack_render_resources)),
++                interop_fragment_resource_buffer_slot: experimental_resource_slot(desc.layout, naga::ShaderStage::Fragment, &[], pack_render_resources),
+                 vs_info,
+                 fs_info,
+                 ts_info,
+@@ -1895,6 +2144,7 @@ impl crate::Device for super::Device {
+                     wg_memory_sizes: vec![],
+                     sized_bindings: vec![],
+                     immutable_buffer_mask: 0,
++                    used_bindings: None,
+                 }
+             } else {
+                 self.load_shader(
+@@ -1903,6 +2153,7 @@ impl crate::Device for super::Device {
+                     desc.layout,
+                     MTLPrimitiveTopologyClass::Unspecified,
+                     naga::ShaderStage::Compute,
++                    false,
+                 )?
+             };
+ 
+@@ -1946,7 +2197,11 @@ impl crate::Device for super::Device {
+ 
+             self.counters.compute_pipelines.add(1);
+ 
+-            Ok(super::ComputePipeline { raw, cs_info })
++            Ok(super::ComputePipeline {
++                raw,
++                cs_info,
++                interop_bindings: desc.layout.per_stage_map.cs.resources.clone(),
++            })
+         })
+     }
+ 
+diff --git a/third_party/wgpu-hal/src/metal/mod.rs b/third_party/wgpu-hal/src/metal/mod.rs
+index 54402fa889b..f22ab40d496 100644
+--- a/third_party/wgpu-hal/src/metal/mod.rs
++++ b/third_party/wgpu-hal/src/metal/mod.rs
+@@ -43,6 +43,7 @@ use objc2::{
+     available,
+     rc::{autoreleasepool, Retained},
+     runtime::ProtocolObject,
++    Message,
+ };
+ use objc2_foundation::ns_string;
+ use objc2_metal::{
+@@ -51,13 +52,56 @@ use objc2_metal::{
+     MTLComputeCommandEncoder, MTLComputePipelineState, MTLCounterSampleBuffer, MTLCullMode,
+     MTLDepthClipMode, MTLDepthStencilState, MTLDevice, MTLDrawable, MTLIndexType,
+     MTLLanguageVersion, MTLLibrary, MTLPrimitiveType, MTLReadWriteTextureTier,
+-    MTLRenderCommandEncoder, MTLRenderPipelineState, MTLRenderStages, MTLResource,
+-    MTLResourceUsage, MTLSamplerState, MTLSharedEvent, MTLSize, MTLTexture, MTLTextureType,
+-    MTLTriangleFillMode, MTLWinding,
++    MTL4CommandQueue, MTLRenderCommandEncoder, MTLRenderPipelineState, MTLRenderStages,
++    MTLResource, MTLResourceUsage, MTLSamplerState, MTLSharedEvent, MTLSize, MTLTexture,
++    MTLTextureType, MTLTriangleFillMode, MTLWinding,
+ };
+-use objc2_quartz_core::CAMetalLayer;
++use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
+ use parking_lot::{Condvar, Mutex, RwLock};
+ 
++std::thread_local! {
++    static TRACE_NEXT_PRESENT: core::cell::Cell<u8> = const { core::cell::Cell::new(0) };
++}
++static TRACE_PRESENT_COUNT: atomic::AtomicUsize = atomic::AtomicUsize::new(0);
++static TRACE_PRESENT_SEEN: atomic::AtomicUsize = atomic::AtomicUsize::new(0);
++static TRACE_PRESENT_LIMIT: OnceLock<usize> = OnceLock::new();
++static TRACE_PRESENT_SKIP: OnceLock<usize> = OnceLock::new();
++
++fn trace_present_limit() -> usize {
++    *TRACE_PRESENT_LIMIT.get_or_init(|| {
++        std::env::var("SUNRISE_METALFX_PRESENT_TRACE").ok()
++            .and_then(|value| value.parse::<usize>().ok())
++            .map(|count| if count == 1 { 24 } else { count.min(600) })
++            .unwrap_or(0)
++    })
++}
++
++/// Mark the next presentation on this thread for a bounded Metal drawable callback trace.
++/// The caller should only use this for explicitly enabled diagnostics.
++pub fn trace_next_metalfx_present(generated: bool) {
++    let enabled = TRACE_PRESENT_COUNT.load(atomic::Ordering::Relaxed) < trace_present_limit();
++    TRACE_NEXT_PRESENT.with(|value| value.set(if !enabled { 0 } else if generated { 1 } else { 2 }));
++}
++
++fn trace_metalfx_drawable(drawable: &ProtocolObject<dyn CAMetalDrawable>) {
++    let tag = TRACE_NEXT_PRESENT.with(|value| value.replace(0));
++    if tag == 0 { return; }
++    let skip = *TRACE_PRESENT_SKIP.get_or_init(|| std::env::var("SUNRISE_METALFX_PRESENT_SKIP")
++        .ok().and_then(|value| value.parse::<usize>().ok()).unwrap_or(0).min(3600));
++    if TRACE_PRESENT_SEEN.fetch_add(1, atomic::Ordering::Relaxed) < skip { return; }
++    let index = TRACE_PRESENT_COUNT.fetch_add(1, atomic::Ordering::Relaxed);
++    if index >= trace_present_limit() { return; }
++    let block = block2::RcBlock::new(move |ptr: NonNull<ProtocolObject<dyn MTLDrawable>>| {
++        // SAFETY: Metal passes the live drawable to the callback for its duration.
++        let time = unsafe { ptr.as_ref() }.presentedTime();
++        let kind = if tag == 1 { "generated" } else { "real" };
++        eprintln!("Sunrise MetalFX drawable: sequence={index} kind={kind} presented_time={time:.9}");
++    });
++    let drawable = ProtocolObject::<dyn MTLDrawable>::from_ref(drawable);
++    // SAFETY: the block is valid; Metal copies it until the drawable callback runs.
++    unsafe { drawable.addPresentedHandler(block2::RcBlock::as_ptr(&block)); }
++}
++
+ #[derive(Clone, Debug)]
+ pub struct Api;
+ 
+@@ -480,9 +524,11 @@ impl Queue {
+         raw: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+         timestamp_period: f32,
+     ) -> Self {
++        let metal4 = Metal4Interop::new(&raw.device());
+         Self {
+             shared: Arc::new(QueueShared {
+                 raw,
++                metal4,
+                 command_buffer_created_not_submitted: atomic::AtomicUsize::new(0),
+                 pending_waits: Mutex::new(Vec::new()),
+                 pending_signals: Mutex::new(Vec::new()),
+@@ -508,14 +554,12 @@ impl Queue {
+     /// + compute + render) can race.
+     ///
+     /// When enabled, every [`crate::CommandEncoder::begin_encoding`]
+-    /// pre-encodes a wait on an internal `MTLSharedEvent` at the start
+-    /// of the new command buffer; every [`crate::Queue::submit`] then
+-    /// signals that event after draining the staged external waits.
+-    /// All command buffers since the previous submit are released in
+-    /// lockstep once the foreign signals arrive, regardless of GPU
+-    /// concurrency.
++    /// pre-encodes a wait on a private `MTLSharedEvent` at the start
++    /// of the new command buffer; [`crate::Queue::submit`] signals that
++    /// command buffer's event after its staged external waits. Other
++    /// submissions cannot release it prematurely.
+     ///
+-    /// Costs one extra `encodeWaitForEvent` per command buffer plus
++    /// Costs one shared event and one extra wait per command buffer plus
+     /// one extra internal command buffer per submit on this queue.
+     /// Other queues are unaffected.
+     ///
+@@ -549,7 +593,7 @@ impl Queue {
+     /// cross-CB GPU concurrency, see [`Self::enable_strict_event_sync`]
+     /// for strict gating. With strict mode enabled, the wait is chained
+     /// through an internal relay event that gates every user command
+-    /// buffer encoded since the previous submit.
++    /// buffer in the corresponding submit.
+     ///
+     /// Staging is queue-wide, not per-thread or per-submit: any
+     /// `add_wait_event` call is consumed by whichever
+@@ -561,6 +605,31 @@ impl Queue {
+         self.shared.pending_waits.lock().push((event, value));
+     }
+ 
++    /// Stage a wait using a Metal-Rust shared event.
++    ///
++    /// # Safety
++    /// The event must belong to this queue's Metal device. The caller must
++    /// serialize event staging and submission on the queue, and enable strict
++    /// event synchronization before encoding command buffers that depend on it.
++    pub unsafe fn add_wait_metal_rust_event(&self, event: &metal_rust::metal::SharedEvent, value: u64) {
++        let event = event.clone().into_ffi();
++        // SAFETY: the Metal-Rust wrapper retains a live MTLSharedEvent.
++        let raw = unsafe { event.as_mtl_shared_event() }.retain();
++        self.add_wait_event(raw, value);
++    }
++
++    /// Remove a previously staged Metal-Rust event if it has not been consumed.
++    ///
++    /// # Safety
++    /// The event must belong to this queue's Metal device and staging must be
++    /// serialized with submissions.
++    pub unsafe fn remove_wait_metal_rust_event(&self, event: &metal_rust::metal::SharedEvent) -> bool {
++        let event = event.clone().into_ffi();
++        // SAFETY: the wrapper retains a live shared event for this call.
++        let raw = unsafe { event.as_mtl_shared_event() };
++        self.remove_wait_event(raw)
++    }
++
+     /// Remove `event` from the pending wait list if it is still present.
+     /// Returns `true` if it was found and removed.
+     pub fn remove_wait_event(&self, event: &ProtocolObject<dyn MTLSharedEvent>) -> bool {
+@@ -586,6 +655,18 @@ impl Queue {
+         self.shared.pending_signals.lock().push((event, value));
+     }
+ 
++    /// Stage a signal using a Metal-Rust shared event.
++    ///
++    /// # Safety
++    /// The event must belong to this queue's Metal device. The caller must
++    /// serialize event staging and submission on the queue.
++    pub unsafe fn add_signal_metal_rust_event(&self, event: &metal_rust::metal::SharedEvent, value: u64) {
++        let event = event.clone().into_ffi();
++        // SAFETY: the Metal-Rust wrapper retains a live MTLSharedEvent.
++        let raw = unsafe { event.as_mtl_shared_event() }.retain();
++        self.add_signal_event(raw, value);
++    }
++
+     /// Remove `event` from the pending signal list if it is still present.
+     /// Returns `true` if it was found and removed.
+     pub fn remove_signal_event(&self, event: &ProtocolObject<dyn MTLSharedEvent>) -> bool {
+@@ -597,20 +678,55 @@ impl Queue {
+     }
+ }
+ 
++/// An independently retained Metal shared event used for an external GPU wait.
++/// Its native object stays within the Metal HAL; no Metal-Rust thread-bound
++/// wrapper is transferred to another thread.
++#[derive(Debug)]
++pub struct ExternalSharedEvent {
++    raw: Retained<ProtocolObject<dyn MTLSharedEvent>>,
++}
++
++impl ExternalSharedEvent {
++    /// Retain a shared event obtained from Metal-Rust.
++    ///
++    /// # Safety
++    /// The caller must ensure every queue that uses this event belongs to the
++    /// originating Metal device and must obey the queue's submission ordering.
++    pub unsafe fn from_metal_rust(event: &metal_rust::metal::SharedEvent) -> Self {
++        let event = event.clone().into_ffi();
++        // SAFETY: the FFI wrapper retains a live MTLSharedEvent.
++        let raw = unsafe { event.as_mtl_shared_event() }.retain();
++        Self { raw }
++    }
++
++    /// Stage this event for a queue submission.
++    ///
++    /// # Safety
++    /// The event must belong to this queue's device, and staging and submit
++    /// must be serialized under the wgpu submission lock.
++    pub unsafe fn stage_wait(&self, queue: &Queue, value: u64) {
++        queue.add_wait_event(self.raw.clone(), value);
++    }
++
++    /// Undo an unconsumed staged wait after a failed submission.
++    ///
++    /// # Safety
++    /// The caller must hold the same submission lock used for staging.
++    pub unsafe fn remove_wait(&self, queue: &Queue) -> bool {
++        queue.remove_wait_event(&self.raw)
++    }
++}
++
+ type PendingEvents = Mutex<Vec<(Retained<ProtocolObject<dyn MTLSharedEvent>>, u64)>>;
+ 
+ /// Internal relay used by [`Queue::enable_strict_event_sync`] to chain
+ /// staged waits across all CBs in a submit.
+ ///
+-/// `begin_encoding` reads `next_release_value` and pre-encodes
+-/// `encodeWaitForEvent(event, expected)` at the start of each CB.
+-/// `submit` claims the value via `fetch_add`, encodes the foreign
+-/// waits + `encodeSignalEvent(event, claimed)` on a wait CB, and
+-/// commits it. `commit_lock` serializes the claim+commit pair so
+-/// concurrent submits land their signals in monotonic *commit* order
+-/// on the CPU. GPU-side execution of the resulting wait CBs may still
+-/// reorder under concurrency; see the comment in `submit` for why
+-/// that's harmless.
++/// Each encoded command buffer instead receives its own private gate. A
++/// submit's wait buffer waits for the previous relay value and any staged
++/// external events, then signals its command buffers' gates and the next
++/// relay value. `commit_lock` serializes relay value assignment and commit;
++/// the GPU-side relay wait also preserves the order of those wait buffers.
+ #[derive(Debug)]
+ struct Relay {
+     event: Retained<ProtocolObject<dyn MTLSharedEvent>>,
+@@ -621,6 +737,10 @@ struct Relay {
+ #[derive(Debug)]
+ pub struct QueueShared {
+     raw: Retained<ProtocolObject<dyn MTLCommandQueue>>,
++    // MTL4 queue presentation can wait for the final legacy wgpu render
++    // submission through this shared event. The actual draw commands remain
++    // encoded by the existing MTL3 backend until those encoders are migrated.
++    metal4: Option<Metal4Interop>,
+     // Tracks command buffers created via `CommandEncoder::begin_encoding` that
+     // have not yet been submitted or discarded. Used to proactively fail
+     // before hitting Metal's `maxCommandBufferCount`.
+@@ -634,6 +754,79 @@ pub struct QueueShared {
+     relay: OnceLock<Relay>,
+ }
+ 
++struct Metal4Interop {
++    raw_queue: Retained<ProtocolObject<dyn MTL4CommandQueue>>,
++    raw_event: Retained<ProtocolObject<dyn MTLSharedEvent>>,
++    next_value: atomic::AtomicU64,
++}
++
++impl fmt::Debug for Metal4Interop {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("Metal4Interop")
++            .field("next_value", &self.next_value.load(atomic::Ordering::Relaxed))
++            .finish_non_exhaustive()
++    }
++}
++
++impl Metal4Interop {
++    fn new(device: &ProtocolObject<dyn MTLDevice>) -> Option<Self> {
++        // SAFETY: `device` is the live retained device owned by this HAL adapter;
++        // Metal-Rust retains that exact object and keeps its thread-bound wrapper local.
++        let ffi_device = unsafe { metal_rust_ffi::Device::from_mtl_device(device) };
++        let metal_device = metal_rust::Device::from_ffi_device(ffi_device);
++        let queue = match metal_device.new_mtl4_command_queue() {
++            Ok(queue) => queue,
++            Err(error) => {
++                log::debug!("Metal 4 presentation unavailable: {error}");
++                return None;
++            }
++        };
++        // SAFETY: the safe Metal-Rust queue facade owns a typed MTL4 queue;
++        // retain that same object for QueueShared's Send + Sync contract.
++        let raw_queue = unsafe {
++            queue
++                .into_ffi()
++                .as_mtl4_command_queue()
++        }
++        .retain();
++        let shared_event = match metal_device.new_shared_event() {
++            Ok(event) => event,
++            Err(error) => {
++                log::debug!("Metal 4 presentation event unavailable: {error}");
++                return None;
++            }
++        };
++        let shared_event = shared_event.into_ffi();
++        // SAFETY: the FFI wrapper owns this MTLSharedEvent and the retained
++        // reference stored here is used only for legacy-queue signal encoding.
++        let raw_event = unsafe { shared_event.as_mtl_shared_event() }.retain();
++        Some(Self {
++            raw_queue,
++            raw_event,
++            next_value: atomic::AtomicU64::new(1),
++        })
++    }
++
++    fn next_event_value(&self) -> Option<u64> {
++        loop {
++            let value = self.next_value.load(atomic::Ordering::Relaxed);
++            let next = value.checked_add(1)?;
++            if self
++                .next_value
++                .compare_exchange_weak(
++                    value,
++                    next,
++                    atomic::Ordering::AcqRel,
++                    atomic::Ordering::Relaxed,
++                )
++                .is_ok()
++            {
++                return Some(value);
++            }
++        }
++    }
++}
++
+ #[derive(Debug)]
+ pub struct Device {
+     shared: Arc<AdapterShared>,
+@@ -657,8 +850,9 @@ pub struct SurfaceTexture {
+     texture: Texture,
+     // Useful for UI-intensive applications that are sensitive to
+     // window resizing.
+-    drawable: Retained<ProtocolObject<dyn MTLDrawable>>,
++    drawable: Retained<ProtocolObject<dyn CAMetalDrawable>>,
+     present_with_transaction: bool,
++    present_after_value: atomic::AtomicU64,
+ }
+ 
+ impl crate::DynSurfaceTexture for SurfaceTexture {}
+@@ -684,7 +878,7 @@ impl crate::Queue for Queue {
+     unsafe fn submit(
+         &self,
+         command_buffers: &[&CommandBuffer],
+-        _surface_textures: &[&SurfaceTexture],
++        surface_textures: &[&SurfaceTexture],
+         (signal_fence, signal_value): (&Fence, crate::FenceValue),
+     ) -> Result<(), crate::DeviceError> {
+         autoreleasepool(|_| {
+@@ -692,22 +886,16 @@ impl crate::Queue for Queue {
+             // committed before the user CBs.
+             //
+             // When strict event sync is enabled, this CB also signals
+-            // the relay event to release every user CB encoded since
+-            // the previous submit (see `Queue::enable_strict_event_sync`).
++            // each submitted command buffer's private gate after the foreign
++            // waits (see `Queue::enable_strict_event_sync`).
+             // The `commit_lock` is held across `fetch_add` + `commit` so
+             // concurrent submits land their relay signals in monotonic
+             // *commit* order on the CPU side; otherwise a later-claimed
+             // signal could commit first and the subsequent backward
+             // signal would temporarily regress the relay's signaledValue.
+             //
+-            // GPU-side ordering across independent wait CBs remains
+-            // best-effort: Metal may run them in parallel, so a wait CB
+-            // with foreign waits can fire its signal after a later
+-            // submit's wait-free signal. CBs already released stay
+-            // released (`MTLSharedEvent` waits are `>=`), and future
+-            // submits' signals catch the value back up, so the regression
+-            // is harmless - but users wanting strict GPU-side ordering
+-            // across concurrent submits must serialize submits themselves.
++            // Chain relay values on the GPU too: a later wait-free submit
++            // must not signal past an earlier submit's foreign wait.
+             //
+             // Without strict mode, we only emit a wait CB when there are
+             // pending waits - keeps the common-case submit overhead-free.
+@@ -721,18 +909,29 @@ impl crate::Queue for Queue {
+                     let wait_cb = self
+                         .shared
+                         .raw
+-                        .commandBufferWithUnretainedReferences()
++                        // This command buffer outlives the staging list and must
++                        // retain every foreign and per-command-buffer event.
++                        .commandBuffer()
+                         .ok_or(crate::DeviceError::Lost)?;
+                     wait_cb.setLabel(Some(ns_string!("(wgpu internal) Wait")));
++                    let release = relay.map(|relay| {
++                        let value = relay
++                            .next_release_value
++                            .fetch_add(1, atomic::Ordering::AcqRel);
++                        wait_cb.encodeWaitForEvent_value(relay.event.as_ref(), value - 1);
++                        value
++                    });
+                     for (event, value) in waits.drain(..) {
+                         wait_cb.encodeWaitForEvent_value(event.as_ref(), value);
+                     }
+-                    if let Some(relay) = relay {
+-                        let release = relay
+-                            .next_release_value
+-                            .fetch_add(1, atomic::Ordering::AcqRel);
++                    if let (Some(relay), Some(release)) = (relay, release) {
+                         wait_cb.encodeSignalEvent_value(relay.event.as_ref(), release);
+                     }
++                    for command_buffer in command_buffers {
++                        if let Some(gate) = &command_buffer.submission_gate {
++                            wait_cb.encodeSignalEvent_value(gate.as_ref(), 1);
++                        }
++                    }
+                     wait_cb.commit();
+                 }
+             }
+@@ -772,8 +971,36 @@ impl crate::Queue for Queue {
+                 // additional event value publishes once the submit completes.
+                 {
+                     let mut signals = self.shared.pending_signals.lock();
++                    let mut retained = Vec::with_capacity(signals.len());
+                     for (event, value) in signals.drain(..) {
+                         raw.encodeSignalEvent_value(event.as_ref(), value);
++                        retained.push(event);
++                    }
++                    if !retained.is_empty() {
++                        // `raw` may have unretained references, while draining
++                        // the staging list removes its ownership of these events.
++                        let keep_signals = block2::RcBlock::new(move |_cmd_buf| {
++                            let _ = &retained;
++                        });
++                        unsafe { raw.addCompletedHandler(block2::RcBlock::as_ptr(&keep_signals)) };
++                    }
++                }
++
++                // Publish the completed legacy render work to the Metal 4
++                // presentation queue. HAL requires submissions and present
++                // calls on this queue to be externally synchronized, so the
++                // event value follows the same submission order.
++                if !surface_textures.is_empty() {
++                    if let Some(metal4) = &self.shared.metal4 {
++                        let value = metal4
++                            .next_event_value()
++                            .ok_or(crate::DeviceError::Lost)?;
++                        raw.encodeSignalEvent_value(metal4.raw_event.as_ref(), value);
++                        for surface_texture in surface_textures {
++                            surface_texture
++                                .present_after_value
++                                .store(value, atomic::Ordering::Release);
++                        }
+                     }
+                 }
+ 
+@@ -785,6 +1012,16 @@ impl crate::Queue for Queue {
+             };
+ 
+             for cmd_buffer in command_buffers {
++                if let Some(gate) = &cmd_buffer.submission_gate {
++                    // A user command buffer may use unretained references. Keep
++                    // its gate alive until that buffer completes, including the
++                    // interval after the internal wait buffer has signaled it.
++                    let gate = gate.clone();
++                    let keep_gate = block2::RcBlock::new(move |_cmd_buf| {
++                        let _ = &gate;
++                    });
++                    unsafe { cmd_buffer.raw.addCompletedHandler(block2::RcBlock::as_ptr(&keep_gate)) };
++                }
+                 cmd_buffer.raw.commit();
+                 // One command buffer per `end_encoding` call moves from the
+                 // "created but not yet submitted" bucket into the submitted
+@@ -808,6 +1045,52 @@ impl crate::Queue for Queue {
+         texture: SurfaceTexture,
+     ) -> Result<(), crate::SurfaceError> {
+         autoreleasepool(|_| {
++            trace_metalfx_drawable(&texture.drawable);
++            if !texture.present_with_transaction {
++                if let Some(metal4) = &self.shared.metal4 {
++                    // SAFETY: `SurfaceTexture` owns the live drawable acquired
++                    // from this CAMetalLayer and presentation is coordinated here.
++                    let raw_drawable = unsafe {
++                        metal_rust_ffi::Drawable::from_retained_cametal_drawable(
++                            texture.drawable.clone(),
++                        )
++                    };
++                    let drawable = metal_rust::Drawable::from_ffi_drawable(raw_drawable);
++                    // SAFETY: the retained queue/event were created for this
++                    // HAL device and imported through the audited FFI boundary.
++                    let raw_queue = unsafe {
++                        metal_rust_ffi::Metal4CommandQueue::from_retained_mtl4_command_queue(
++                            metal4.raw_queue.clone(),
++                        )
++                    };
++                    let queue = metal_rust::metal4::CommandQueue::from_ffi_queue(raw_queue);
++                    // SAFETY: this retained event is the same MTLSharedEvent
++                    // signaled by the legacy wgpu command buffer above.
++                    let raw_event = unsafe {
++                        metal_rust_ffi::__private::objects::metal::SharedEvent::from_retained_mtl_shared_event(
++                            metal4.raw_event.clone(),
++                        )
++                    };
++                    let event = metal_rust::metal::Event::from_ffi_event(raw_event.as_event());
++                    let value = texture.present_after_value.load(atomic::Ordering::Acquire);
++                    if value != 0 {
++                        queue
++                            .wait_for_event(&event, value)
++                            .map_err(|_| crate::SurfaceError::Other("Metal 4 event wait failed"))?;
++                    }
++                    queue
++                        .wait_for_drawable(&drawable)
++                        .map_err(|_| crate::SurfaceError::Other("Metal 4 drawable wait failed"))?;
++                    queue
++                        .signal_drawable(&drawable)
++                        .map_err(|_| crate::SurfaceError::Other("Metal 4 drawable signal failed"))?;
++                    drawable
++                        .present()
++                        .map_err(|_| crate::SurfaceError::Other("Metal 4 drawable presentation failed"))?;
++                    return Ok::<(), crate::SurfaceError>(());
++                }
++            }
++
+             // We do not bother adjusting `command_buffer_created_not_submitted`
+             // because we immediately commit this buffer.
+             let command_buffer = self.shared.raw.commandBuffer().unwrap();
+@@ -815,7 +1098,9 @@ impl crate::Queue for Queue {
+ 
+             // https://developer.apple.com/documentation/quartzcore/cametallayer/1478157-presentswithtransaction?language=objc
+             if !texture.present_with_transaction {
+-                command_buffer.presentDrawable(&texture.drawable);
++                command_buffer.presentDrawable(&ProtocolObject::<dyn MTLDrawable>::from_ref(
++                    &*texture.drawable,
++                ));
+             }
+ 
+             command_buffer.commit();
+@@ -824,7 +1109,8 @@ impl crate::Queue for Queue {
+                 command_buffer.waitUntilScheduled();
+                 texture.drawable.present();
+             }
+-        });
++            Ok::<(), crate::SurfaceError>(())
++        })?;
+         Ok(())
+     }
+ 
+@@ -1091,11 +1377,84 @@ pub struct BindGroup {
+     buffers: Vec<BufferLikeResource>,
+     samplers: Vec<NonNull<ProtocolObject<dyn MTLSamplerState>>>,
+     textures: Vec<NonNull<ProtocolObject<dyn MTLTexture>>>,
++    interop_sampler_bindings: Vec<u32>,
++    interop_texture_bindings: Vec<u32>,
++    interop_unsupported: bool,
+ 
+     argument_buffers: Vec<Retained<ProtocolObject<dyn MTLBuffer>>>,
+     resources_to_use: HashMap<NonNull<ProtocolObject<dyn MTLResource>>, UseResourceInfo>,
+ }
+ 
++/// A native binding borrowed from a live wgpu Metal bind group.
++#[derive(Debug)]
++pub enum InteropBindGroupResource<'a> {
++    Buffer { binding: u32, buffer: &'a ProtocolObject<dyn MTLBuffer>, offset: u64,
++        dynamic_index: Option<u32>, size: Option<u64> },
++    Texture { binding: u32, texture: &'a ProtocolObject<dyn MTLTexture> },
++    Sampler { binding: u32, sampler: &'a ProtocolObject<dyn MTLSamplerState> },
++}
++
++/// Retained Metal-Rust resources imported from a wgpu bind group.
++pub enum MetalRustBindGroupResource {
++    Buffer { binding: u32, buffer: metal_rust::Buffer, offset: u64,
++        dynamic_index: Option<u32>, size: Option<u64> },
++    Texture { binding: u32, texture: metal_rust::Texture },
++    Sampler { binding: u32, sampler: metal_rust::metal::SamplerState },
++}
++
++impl std::fmt::Debug for MetalRustBindGroupResource {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        match self {
++            Self::Buffer { binding, offset, dynamic_index, size, .. } => f.debug_struct("Buffer")
++                .field("binding", binding).field("offset", offset)
++                .field("dynamic_index", dynamic_index).field("size", size).finish_non_exhaustive(),
++            Self::Texture { binding, .. } => f.debug_struct("Texture").field("binding", binding).finish_non_exhaustive(),
++            Self::Sampler { binding, .. } => f.debug_struct("Sampler").field("binding", binding).finish_non_exhaustive(),
++        }
++    }
++}
++
++impl BindGroup {
++    /// Enumerates the bindings for a render stage, rejecting unsupported binding arrays.
++    ///
++    /// # Safety
++    /// The group and every referenced resource must remain alive and unmodified while using the
++    /// returned objects, including until any GPU work completes. The caller must synchronize
++    /// external GPU work with wgpu, honor dynamic offsets and initialize resources before use.
++    pub unsafe fn interop_render_resources(
++        &self,
++        stage: naga::ShaderStage,
++    ) -> Option<Vec<InteropBindGroupResource<'_>>> {
++        if self.interop_unsupported {
++            return None;
++        }
++        let (start, counts) = match stage {
++            naga::ShaderStage::Vertex => (ResourceData::default(), &self.counters.vs),
++            // create_bind_group stores stages in MultiStageData::iter order: vertex,
++            // fragment, compute, task, mesh. The fragment entries follow vertex.
++            naga::ShaderStage::Fragment => (self.counters.vs.clone(), &self.counters.fs),
++            _ => return None,
++        };
++        let mut result = Vec::new();
++        for resource in self.buffers.get(start.buffers as usize..(start.buffers + counts.buffers) as usize)? {
++            let BufferLikeResource::Buffer { ptr, offset, dynamic_index, binding_size, binding_location } = resource else { return None; };
++            // SAFETY: guaranteed by this method's caller and the borrowing guard.
++            let buffer = unsafe { ptr.as_ref() };
++            result.push(InteropBindGroupResource::Buffer { binding: *binding_location, buffer,
++                offset: *offset, dynamic_index: *dynamic_index, size: binding_size.map(|size| size.get()) });
++        }
++        for i in start.textures..start.textures + counts.textures {
++            let texture = unsafe { self.textures.get(i as usize)?.as_ref() };
++            result.push(InteropBindGroupResource::Texture { binding: *self.interop_texture_bindings.get(i as usize)?, texture });
++        }
++        for i in start.samplers..start.samplers + counts.samplers {
++            let sampler = unsafe { self.samplers.get(i as usize)?.as_ref() };
++            result.push(InteropBindGroupResource::Sampler { binding: *self.interop_sampler_bindings.get(i as usize)?, sampler });
++        }
++        Some(result)
++    }
++}
++
+ impl crate::DynBindGroup for BindGroup {}
+ 
+ unsafe impl Send for BindGroup {}
+@@ -1204,6 +1563,10 @@ impl PipelineStageInfo {
+ #[derive(Debug)]
+ pub struct RenderPipeline {
+     raw: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    interop_vertex_bindings: naga::back::msl::BindingMap,
++    interop_fragment_bindings: naga::back::msl::BindingMap,
++    interop_vertex_resource_buffer_slot: Option<u32>,
++    interop_fragment_resource_buffer_slot: Option<u32>,
+     vs_info: Option<PipelineStageInfo>,
+     fs_info: Option<PipelineStageInfo>,
+     ts_info: Option<PipelineStageInfo>,
+@@ -1219,15 +1582,120 @@ pub struct RenderPipeline {
+     )>,
+ }
+ 
++/// Dynamic Metal state paired with a wgpu render pipeline.
++pub struct MetalRustRenderState {
++    pub cull_mode: metal_rust::metal::CullMode,
++    pub front_winding: metal_rust::metal::Winding,
++    pub fill_mode: metal_rust::metal::TriangleFillMode,
++    pub depth_clip: Option<metal_rust::metal::DepthClipMode>,
++    pub depth_stencil: Option<metal_rust::metal::DepthStencilState>,
++    pub depth_bias: Option<(f32, f32, f32)>,
++}
++
++impl std::fmt::Debug for MetalRustRenderState {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("MetalRustRenderState").field("cull_mode", &self.cull_mode)
++            .field("front_winding", &self.front_winding).field("fill_mode", &self.fill_mode)
++            .field("depth_clip", &self.depth_clip).field("depth_bias", &self.depth_bias)
++            .finish_non_exhaustive()
++    }
++}
++
+ #[cfg(send_sync)]
+ static_assertions::assert_impl_all!(RenderPipeline: Send, Sync);
+ 
+ impl crate::DynRenderPipeline for RenderPipeline {}
+ 
++impl RenderPipeline {
++    /// Metal buffer slot holding packed fragment textures and samplers, if enabled.
++    pub fn interop_fragment_resource_buffer_slot(&self) -> Option<u32> {
++        self.interop_fragment_resource_buffer_slot
++    }
++    /// Metal buffer slot holding packed texture and sampler resources for this stage.
++    pub fn interop_resource_buffer_slot(&self, stage: naga::ShaderStage) -> Option<u32> {
++        match stage {
++            naga::ShaderStage::Vertex => self.interop_vertex_resource_buffer_slot,
++            naga::ShaderStage::Fragment => self.interop_fragment_resource_buffer_slot,
++            _ => None,
++        }
++    }
++    /// Native shader binding assigned by the pipeline layout for a render stage.
++    pub fn interop_binding(
++        &self,
++        stage: naga::ShaderStage,
++        group: u32,
++        binding: u32,
++    ) -> Option<&naga::back::msl::BindTarget> {
++        let bindings = match stage {
++            naga::ShaderStage::Vertex => &self.interop_vertex_bindings,
++            naga::ShaderStage::Fragment => &self.interop_fragment_bindings,
++            _ => return None,
++        };
++        bindings.get(&naga::ResourceBinding { group, binding })
++    }
++
++    /// Metal vertex-buffer slot corresponding to a wgpu vertex-buffer slot.
++    pub fn interop_vertex_buffer_slot(&self, slot: u32) -> Option<u32> {
++        let metal_slot = adapter::MAX_BUFFERS.checked_sub(1)?.checked_sub(slot)?;
++        self.vs_info.as_ref()?.vertex_buffer_mappings.iter()
++            .any(|mapping| mapping.id == metal_slot)
++            .then_some(metal_slot)
++    }
++
++    /// Size-table slot and entries in the exact order consumed by the compiled shader.
++    /// Storage bindings precede the Metal vertex-buffer slots.
++    pub fn interop_sizes(
++        &self,
++        stage: naga::ShaderStage,
++    ) -> Option<(u32, Vec<(u32, u32, u32)>, Vec<u32>)> {
++        let info = match stage {
++            naga::ShaderStage::Vertex => self.vs_info.as_ref()?,
++            naga::ShaderStage::Fragment => self.fs_info.as_ref()?,
++            _ => return None,
++        };
++        Some((
++            u32::from(info.sizes_slot?),
++            info.sized_bindings.iter().map(|(b, i)| (b.group, b.binding, *i)).collect(),
++            info.vertex_buffer_mappings.iter().map(|mapping| mapping.id).collect(),
++        ))
++    }
++}
++
+ #[derive(Debug)]
+ pub struct ComputePipeline {
+     raw: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
+     cs_info: PipelineStageInfo,
++    interop_bindings: naga::back::msl::BindingMap,
++}
++
++impl ComputePipeline {
++    /// Metal buffer slot assigned to a WGSL binding by this pipeline's layout.
++    pub fn interop_buffer_slot(&self, group: u32, binding: u32) -> Option<u32> {
++        self.interop_bindings
++            .get(&naga::ResourceBinding { group, binding })?
++            .buffer
++            .map(u32::from)
++    }
++
++    /// Metal slot and WGSL bindings whose buffer sizes the shader reads, in order.
++    pub fn interop_buffer_sizes(&self) -> Option<(u32, Vec<(u32, u32, u32)>)> {
++        let slot = u32::from(self.cs_info.sizes_slot?);
++        let bindings = self.cs_info.sized_bindings.iter()
++            .map(|(binding, element)| (binding.group, binding.binding, *element))
++            .collect();
++        Some((slot, bindings))
++    }
++
++    /// Shader workgroup dimensions needed by native command encoding.
++    pub fn interop_workgroup_size(&self) -> [usize; 3] {
++        let size = self.cs_info.raw_wg_size;
++        [size.width, size.height, size.depth]
++    }
++
++    /// Dynamic threadgroup allocations required by the compiled shader.
++    pub fn interop_threadgroup_memory_sizes(&self) -> &[u32] {
++        &self.cs_info.work_group_memory_sizes
++    }
+ }
+ 
+ #[cfg(send_sync)]
+@@ -1296,6 +1764,14 @@ impl Fence {
+     pub fn raw_shared_event(&self) -> Option<&ProtocolObject<dyn MTLSharedEvent>> {
+         self.shared_event.as_deref()
+     }
++
++    /// Retain the submission event as a Metal-Rust shared event for GPU waits.
++    pub fn metal_rust_submission_event(&self) -> Option<metal_rust::metal::Event> {
++        let event = self.shared_event.as_ref()?.clone();
++        // SAFETY: this is the live shared event owned by the HAL fence.
++        let event = unsafe { metal_rust_ffi::__private::objects::metal::SharedEvent::from_retained_mtl_shared_event(event) };
++        Some(metal_rust::metal::Event::from_ffi_event(event.as_event()))
++    }
+ }
+ 
+ struct IndexState {
+@@ -1357,6 +1833,7 @@ pub struct CommandEncoder {
+     shared: Arc<AdapterShared>,
+     queue_shared: Arc<QueueShared>,
+     raw_cmd_buf: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
++    submission_gate: Option<Retained<ProtocolObject<dyn MTLSharedEvent>>>,
+     state: CommandState,
+     temp: Temp,
+     counters: Arc<wgt::HalCounters>,
+@@ -1376,6 +1853,7 @@ unsafe impl Sync for CommandEncoder {}
+ #[derive(Debug)]
+ pub struct CommandBuffer {
+     raw: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
++    submission_gate: Option<Retained<ProtocolObject<dyn MTLSharedEvent>>>,
+     queue_shared: Arc<QueueShared>,
+ }
+ 
+diff --git a/third_party/wgpu-hal/src/metal/surface.rs b/third_party/wgpu-hal/src/metal/surface.rs
+index 5dc81e1c505..dde5ad01502 100644
+--- a/third_party/wgpu-hal/src/metal/surface.rs
++++ b/third_party/wgpu-hal/src/metal/surface.rs
+@@ -1,11 +1,11 @@
+ use std::sync::LazyLock;
+ 
+ use alloc::borrow::ToOwned as _;
++use core::sync::atomic;
+ 
+ use objc2::{
+     available,
+     rc::{autoreleasepool, Retained},
+-    runtime::ProtocolObject,
+     ClassType, Message,
+ };
+ use objc2_core_foundation::{CFString, CGSize};
+@@ -398,8 +398,9 @@ impl crate::Surface for super::Surface {
+                 },
+                 _drop_guard: None,
+             },
+-            drawable: ProtocolObject::from_retained(drawable),
++            drawable,
+             present_with_transaction: render_layer.presentsWithTransaction(),
++            present_after_value: atomic::AtomicU64::new(0),
+         };
+ 
+         Ok(crate::AcquiredSurfaceTexture {

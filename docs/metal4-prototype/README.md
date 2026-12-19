@@ -2,7 +2,12 @@
 
 This is a source reference extracted from maple-quartz18/sunrise commit
 072639d665f3ddb56753b57f0a2ecfd940291d54, not a compiled wgpu backend module.
-It accompanies #11496 to show the intended execution capability beyond device discovery.
+It follows #11496 to show the intended execution capability beyond device discovery.
+
+`wgpu-30-hal-interop.patch` contains the actual HAL changes against the vendored
+wgpu-hal tree at Sunrise baseline 074eb1d37aa. Strip two path components to apply
+it to a matching upstream layout. It does not apply cleanly to current upstream;
+this draft requests architectural review while the API port remains unfinished.
 
 The original implementation uses vendored wgpu 30.0.1 and Metal-Rust revision
 897b5b3e3244a091653e4f9b4759c08fd0ccf77a. These files require the original
