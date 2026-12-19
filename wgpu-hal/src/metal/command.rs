@@ -1104,7 +1104,6 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) -> Result<(), crate::DeviceError> {
         #[cfg(feature = "metal-rust")]
         let candidate = if self.deferred_transfers.as_ref().is_some_and(Vec::is_empty)
-            && !desc.color_attachments.is_empty()
             && desc.multiview_mask.is_none()
             && desc.timestamp_writes.is_none()
             && desc.occlusion_query_set.is_none()
@@ -1182,9 +1181,6 @@ impl crate::CommandEncoder for super::CommandEncoder {
                         })
                     })
                     .collect::<Option<Vec<_>>>()?;
-                if colors.is_empty() {
-                    return None;
-                }
                 let depth = if let Some(at) = &desc.depth_stencil_attachment {
                     let view = at.target.view;
                     let raw = &view.attachment.texture;
@@ -1217,6 +1213,9 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 } else {
                     None
                 };
+                if colors.is_empty() && depth.is_none() {
+                    return None;
+                }
                 Some(super::RenderCandidate {
                     active: true,
                     colors,
