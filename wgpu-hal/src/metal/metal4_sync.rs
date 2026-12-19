@@ -5,6 +5,7 @@
 //! stages before emitting a consumer barrier.
 
 use metal_rust::metal::Stages;
+use metal_rust::metal4::VisibilityOptions;
 
 /// A same-queue dependency and whether an external handoff is also required.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +18,49 @@ pub struct Transition {
     pub device_visibility: bool,
     /// The transition involves CPU, presentation, or an unknown external state.
     pub external: bool,
+}
+
+/// A checked consumer barrier scoped to the destination encoder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConsumerBarrier {
+    /// Earlier queue stages that must complete.
+    pub after: Stages,
+    /// Destination stages supported by the consuming encoder.
+    pub before: Stages,
+    /// Visibility requested when encoding the barrier.
+    pub visibility: VisibilityOptions,
+}
+
+/// This transition needs a CPU, presentation, or external-queue handoff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExternalSynchronizationRequired;
+
+impl Transition {
+    /// Restricts the consumer to the stages supported by its encoder.
+    ///
+    /// An external transition must be resolved separately before emitting a
+    /// same-queue barrier. Empty source or destination stages need no barrier.
+    pub fn consumer_barrier(
+        self,
+        encoder_stages: Stages,
+    ) -> Result<Option<ConsumerBarrier>, ExternalSynchronizationRequired> {
+        if self.external {
+            return Err(ExternalSynchronizationRequired);
+        }
+        let before = self.before & encoder_stages;
+        if self.after == Stages::default() || before == Stages::default() {
+            return Ok(None);
+        }
+        Ok(Some(ConsumerBarrier {
+            after: self.after,
+            before,
+            visibility: if self.device_visibility {
+                VisibilityOptions::VisibilityOptionDevice
+            } else {
+                VisibilityOptions::VisibilityOptionNone
+            },
+        }))
+    }
 }
 
 const SHADER: Stages = Stages::from_bits(
@@ -157,5 +201,31 @@ mod tests {
         assert!(!barrier.external);
         assert!(texture_transition(wgt::TextureUses::UNKNOWN, wgt::TextureUses::PRESENT).external);
         assert!(buffer_transition(wgt::BufferUses::MAP_WRITE, wgt::BufferUses::COPY_SRC).external);
+    }
+
+    #[test]
+    fn consumer_scope_and_external_handoff_are_checked() {
+        let transition = buffer_transition(
+            wgt::BufferUses::COPY_DST,
+            wgt::BufferUses::STORAGE_READ_ONLY,
+        );
+        let barrier = transition
+            .consumer_barrier(Stages::StageDispatch)
+            .unwrap()
+            .unwrap();
+        assert_eq!(barrier.before, Stages::StageDispatch);
+        assert_eq!(
+            barrier.visibility,
+            VisibilityOptions::VisibilityOptionDevice
+        );
+        assert!(transition
+            .consumer_barrier(Stages::StageBlit)
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            buffer_transition(wgt::BufferUses::MAP_WRITE, wgt::BufferUses::COPY_SRC)
+                .consumer_barrier(Stages::StageBlit),
+            Err(ExternalSynchronizationRequired)
+        );
     }
 }

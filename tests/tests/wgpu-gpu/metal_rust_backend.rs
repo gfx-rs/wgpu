@@ -598,10 +598,9 @@ static METAL_RUST_WGPU_COMPUTE: GpuTestConfiguration = GpuTestConfiguration::new
             native_queue.wait_for_event(&producer_event.as_event(), producer_index.hal_fence_value()).unwrap();
             let mut command = native.new_mtl4_command_buffer().unwrap().begin(&allocator, None).unwrap();
             let copy = command.compute_encoder().unwrap(); copy.copy_buffer(&source, 0..4, &temporary, 0).unwrap(); copy.end().unwrap();
-            let barrier = wgpu::hal::metal::metal4_sync::buffer_transition(wgpu::BufferUses::COPY_DST, wgpu::BufferUses::STORAGE_READ_ONLY);
-            assert!(barrier.device_visibility && !barrier.external);
+            let barrier = wgpu::hal::metal::metal4_sync::buffer_transition(wgpu::BufferUses::COPY_DST, wgpu::BufferUses::STORAGE_READ_ONLY).consumer_barrier(metal_rust::metal::Stages::StageDispatch).unwrap().unwrap();
             let compute = command.compute_encoder().unwrap();
-            compute.barrier_after_queue_stages(barrier.after, barrier.before & metal_rust::metal::Stages::StageDispatch, metal_rust::metal4::VisibilityOptions::VisibilityOptionDevice).unwrap();
+            compute.barrier_after_queue_stages(barrier.after, barrier.before, barrier.visibility).unwrap();
             compute.set_compute_pipeline_state(&native_pipeline).unwrap(); compute.set_argument_table(Some(&table)).unwrap();
             compute.dispatch_threadgroups(Size::new(1, 1, 1), Size::new(wg[0], wg[1], wg[2])).unwrap(); compute.end().unwrap();
             let submitted = native_queue.submit(vec![command.end().unwrap()], None).unwrap(); native_queue.signal_event(&consumer_native, 1).unwrap();
