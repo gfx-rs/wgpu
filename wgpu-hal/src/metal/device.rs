@@ -8,6 +8,8 @@ use objc2::{
     runtime::ProtocolObject,
 };
 use objc2_foundation::{ns_string, NSError, NSRange, NSString, NSUInteger};
+#[cfg(feature = "metal-rust")]
+use objc2_metal::MTLRenderPipelineState;
 use objc2_metal::{
     MTLAccelerationStructure, MTLBuffer, MTLCaptureManager, MTLCaptureScope, MTLCompileOptions,
     MTLComputePipelineDescriptor, MTLComputePipelineState, MTLCounterSampleBufferDescriptor,
@@ -16,11 +18,10 @@ use objc2_metal::{
     MTLMathMode, MTLMeshRenderPipelineDescriptor, MTLMutability, MTLPackedFloat3,
     MTLPackedFloat4x3, MTLPipelineBufferDescriptorArray, MTLPipelineOption, MTLPixelFormat,
     MTLPrimitiveTopologyClass, MTLRenderPipelineColorAttachmentDescriptorArray,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResource, MTLResourceID,
-    MTLResourceOptions, MTLSamplerAddressMode, MTLSamplerDescriptor, MTLSamplerMipFilter,
-    MTLSamplerState, MTLSize, MTLStencilDescriptor, MTLStorageMode, MTLTexture,
-    MTLTextureDescriptor, MTLTextureType, MTLTextureUsage, MTLTriangleFillMode,
-    MTLVertexDescriptor, MTLVertexStepFunction,
+    MTLRenderPipelineDescriptor, MTLResource, MTLResourceID, MTLResourceOptions,
+    MTLSamplerAddressMode, MTLSamplerDescriptor, MTLSamplerMipFilter, MTLSamplerState, MTLSize,
+    MTLStencilDescriptor, MTLStorageMode, MTLTexture, MTLTextureDescriptor, MTLTextureType,
+    MTLTextureUsage, MTLTriangleFillMode, MTLVertexDescriptor, MTLVertexStepFunction,
 };
 use wgpu_sync::{Condvar, CondvarMutex};
 
@@ -1125,6 +1126,8 @@ impl crate::Device for super::Device {
             deferred_multi_draws: Vec::new(),
             deferred_multi_draw_resources: Vec::new(),
             icb: self.icb.clone(),
+            #[cfg(feature = "metal-rust")]
+            deferred_transfers: None,
         })
     }
 

@@ -50,6 +50,8 @@ use objc2::{
     runtime::ProtocolObject,
 };
 use objc2_foundation::{ns_string, NSString};
+#[cfg(feature = "metal-rust")]
+use objc2_metal::MTLCommandEncoder;
 use objc2_metal::{
     MTLAccelerationStructure, MTLAccelerationStructureCommandEncoder, MTLArgumentBuffersTier,
     MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandQueue, MTLComputeCommandEncoder,
@@ -777,6 +779,19 @@ impl crate::Queue for Queue {
             icb.release_idle();
         }
         autoreleasepool(|_| {
+            #[cfg(feature = "metal-rust")]
+            for command in command_buffers {
+                if !command.deferred_transfers.is_empty() {
+                    let encoder = command
+                        .raw
+                        .blitCommandEncoder()
+                        .ok_or(crate::DeviceError::Lost)?;
+                    for transfer in &command.deferred_transfers {
+                        transfer.encode_legacy(&encoder);
+                    }
+                    encoder.endEncoding();
+                }
+            }
             {
                 let mut waits = self.shared.pending_waits.lock();
                 let has_gates = command_buffers
@@ -907,6 +922,48 @@ impl crate::Queue for Queue {
 #[derive(Debug)]
 pub struct Buffer {
     raw: Retained<ProtocolObject<dyn MTLBuffer>>,
+}
+
+/// Owned transfers awaiting selection of a queue execution path.
+#[cfg(feature = "metal-rust")]
+#[derive(Debug)]
+enum DeferredTransfer {
+    Clear {
+        buffer: Buffer,
+        range: crate::MemoryRange,
+    },
+    Copy {
+        source: Buffer,
+        destination: Buffer,
+        region: crate::BufferCopy,
+    },
+}
+
+#[cfg(feature = "metal-rust")]
+impl DeferredTransfer {
+    fn encode_legacy(&self, encoder: &ProtocolObject<dyn MTLBlitCommandEncoder>) {
+        match self {
+            Self::Clear { buffer, range } => {
+                encoder.fillBuffer_range_value(&buffer.raw, conv::map_range(range), 0);
+            }
+            Self::Copy {
+                source,
+                destination,
+                region,
+            } => {
+                // SAFETY: the HAL caller validated both buffer ranges.
+                unsafe {
+                    encoder.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
+                        &source.raw,
+                        region.src_offset as usize,
+                        &destination.raw,
+                        region.dst_offset as usize,
+                        region.size.get() as usize,
+                    );
+                }
+            }
+        }
+    }
 }
 
 unsafe impl Send for Buffer {}
@@ -1602,6 +1659,8 @@ pub struct CommandEncoder {
     deferred_multi_draw_resources: Vec<icb::IcbExecutionResources>,
     /// The device's ICB lowering state; see [`Device::icb`].
     icb: Option<Arc<icb::IcbContext>>,
+    #[cfg(feature = "metal-rust")]
+    deferred_transfers: Option<Vec<DeferredTransfer>>,
 }
 
 impl fmt::Debug for CommandEncoder {
@@ -1623,6 +1682,8 @@ pub struct CommandBuffer {
     /// Keeps ICBs and their argument buffers alive for the lifetime of this
     /// command buffer even when Metal is not retaining encoded references.
     _icb_resources: Vec<icb::IcbExecutionResources>,
+    #[cfg(feature = "metal-rust")]
+    deferred_transfers: Vec<DeferredTransfer>,
 }
 
 impl crate::DynCommandBuffer for CommandBuffer {}

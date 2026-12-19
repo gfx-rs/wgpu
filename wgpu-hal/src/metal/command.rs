@@ -155,7 +155,39 @@ impl Encoder<'_> {
 }
 
 impl super::CommandEncoder {
+    #[cfg(feature = "metal-rust")]
+    fn flush_deferred_transfers(&mut self) {
+        let Some(transfers) = self.deferred_transfers.take() else {
+            return;
+        };
+        if transfers.is_empty() {
+            return;
+        }
+        let encoder = self.enter_blit();
+        for transfer in &transfers {
+            transfer.encode_legacy(&encoder);
+        }
+    }
+
+    /// Returns the open native command buffer, unless deferred transfers need flushing.
+    /// With `metal-rust`, use [`Self::prepare_raw_command_buffer`] to flush first.
     pub fn raw_command_buffer(&self) -> Option<&ProtocolObject<dyn MTLCommandBuffer>> {
+        // A raw caller could otherwise insert commands before deferred transfers.
+        #[cfg(feature = "metal-rust")]
+        if self
+            .deferred_transfers
+            .as_ref()
+            .is_some_and(|transfers| !transfers.is_empty())
+        {
+            return None;
+        }
+        self.raw_cmd_buf.as_deref()
+    }
+
+    /// Flushes pending transfers before exposing the raw Metal command buffer.
+    #[cfg(feature = "metal-rust")]
+    pub fn prepare_raw_command_buffer(&mut self) -> Option<&ProtocolObject<dyn MTLCommandBuffer>> {
+        self.flush_deferred_transfers();
         self.raw_cmd_buf.as_deref()
     }
 
@@ -543,11 +575,19 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
         self.raw_cmd_buf = Some(raw);
         self.submission_gate = gate;
+        #[cfg(feature = "metal-rust")]
+        {
+            self.deferred_transfers = Some(Vec::new());
+        }
 
         Ok(())
     }
 
     unsafe fn discard_encoding(&mut self) {
+        #[cfg(feature = "metal-rust")]
+        {
+            self.deferred_transfers = None;
+        }
         self.leave_blit();
         self.leave_acceleration_structure_builder();
         // when discarding, we don't have a guarantee that
@@ -576,6 +616,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
     unsafe fn end_encoding(&mut self) -> Result<super::CommandBuffer, crate::DeviceError> {
         // Handle pending timer query if any.
         if !self.state.pending_timer_queries.is_empty() {
+            #[cfg(feature = "metal-rust")]
+            self.flush_deferred_transfers();
             self.leave_blit();
             self.enter_blit();
         }
@@ -591,6 +633,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
             submission_gate: self.submission_gate.take(),
             queue_shared: Arc::clone(&self.queue_shared),
             _icb_resources: core::mem::take(&mut self.deferred_multi_draw_resources),
+            #[cfg(feature = "metal-rust")]
+            deferred_transfers: self.deferred_transfers.take().unwrap_or_default(),
         })
     }
 
@@ -619,6 +663,16 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn clear_buffer(&mut self, buffer: &super::Buffer, range: crate::MemoryRange) {
+        #[cfg(feature = "metal-rust")]
+        if let Some(transfers) = &mut self.deferred_transfers {
+            transfers.push(super::DeferredTransfer::Clear {
+                buffer: super::Buffer {
+                    raw: buffer.raw.clone(),
+                },
+                range,
+            });
+            return;
+        }
         let encoder = self.enter_blit();
         encoder.fillBuffer_range_value(&buffer.raw, conv::map_range(&range), 0);
     }
@@ -631,6 +685,19 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) where
         T: Iterator<Item = crate::BufferCopy>,
     {
+        #[cfg(feature = "metal-rust")]
+        if let Some(transfers) = &mut self.deferred_transfers {
+            transfers.extend(regions.map(|region| super::DeferredTransfer::Copy {
+                source: super::Buffer {
+                    raw: src.raw.clone(),
+                },
+                destination: super::Buffer {
+                    raw: dst.raw.clone(),
+                },
+                region,
+            }));
+            return;
+        }
         let encoder = self.enter_blit();
         for copy in regions {
             unsafe {
@@ -654,6 +721,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) where
         T: Iterator<Item = crate::TextureCopy>,
     {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let mut reinterpreted_dst = None;
         let encoder = self.enter_blit();
         for copy in regions {
@@ -714,6 +783,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) where
         T: Iterator<Item = crate::BufferTextureCopy>,
     {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.enter_blit();
         for copy in regions {
             let dst_origin = conv::map_origin(&copy.texture_base.origin);
@@ -759,6 +830,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) where
         T: Iterator<Item = crate::BufferTextureCopy>,
     {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.enter_blit();
         for copy in regions {
             let src_origin = conv::map_origin(&copy.texture_base.origin);
@@ -795,6 +868,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         dst: &super::AccelerationStructure,
         copy: wgt::AccelerationStructureCopy,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let command_encoder = self.enter_acceleration_structure_builder();
         match copy {
             wgt::AccelerationStructureCopy::Clone => unsafe {
@@ -810,6 +885,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn begin_query(&mut self, set: &super::QuerySet, index: u32) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         match set.ty {
             wgt::QueryType::Occlusion => {
                 self.state
@@ -825,6 +902,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }
     }
     unsafe fn end_query(&mut self, set: &super::QuerySet, index: u32) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         match set.ty {
             wgt::QueryType::Occlusion => {
                 self.state
@@ -840,6 +919,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }
     }
     unsafe fn write_timestamp(&mut self, set: &super::QuerySet, index: u32) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let support = self.shared.private_caps.timestamp_query_support;
         debug_assert!(
             support.contains(TimestampQuerySupport::STAGE_BOUNDARIES),
@@ -896,7 +977,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
         };
     }
 
-    unsafe fn reset_queries(&mut self, _set: &super::QuerySet, _range: Range<u32>) {}
+    unsafe fn reset_queries(&mut self, _set: &super::QuerySet, _range: Range<u32>) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
+    }
 
     unsafe fn copy_query_results(
         &mut self,
@@ -906,6 +990,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         offset: wgt::BufferAddress,
         _: wgt::BufferSize, // Metal doesn't support queries that are bigger than a single element are not supported
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.enter_blit();
         match set.ty {
             wgt::QueryType::Occlusion => {
@@ -940,6 +1026,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         &mut self,
         desc: &crate::RenderPassDescriptor<super::QuerySet, super::TextureView>,
     ) -> Result<(), crate::DeviceError> {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         self.begin_pass();
         self.state.index = None;
 
@@ -1137,6 +1225,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn end_render_pass(&mut self) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         self.state.render.take().unwrap().endEncoding();
     }
 
@@ -1147,6 +1237,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         group: &super::BindGroup,
         dynamic_offsets: &[wgt::DynamicOffset],
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let bg_info = layout.bind_group_infos[group_index as usize]
             .as_ref()
             .unwrap();
@@ -1248,6 +1340,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         offset_bytes: u32,
         data: &[u32],
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let state_pc = &mut self.state.immediates;
         if state_pc.len() < layout.total_immediates as usize {
             state_pc.resize(layout.total_immediates as usize, 0);
@@ -1312,11 +1406,15 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn insert_debug_marker(&mut self, label: &str) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         if let Some(encoder) = self.active_encoder() {
             encoder.insertDebugSignpost(&NSString::from_str(label));
         }
     }
     unsafe fn begin_debug_marker(&mut self, group_label: &str) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         if let Some(encoder) = self.active_encoder() {
             encoder.pushDebugGroup(&NSString::from_str(group_label));
         } else if let Some(ref buf) = self.raw_cmd_buf {
@@ -1324,6 +1422,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }
     }
     unsafe fn end_debug_marker(&mut self) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         if let Some(encoder) = self.active_encoder() {
             encoder.popDebugGroup();
         } else if let Some(ref buf) = self.raw_cmd_buf {
@@ -1332,6 +1432,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn set_render_pipeline(&mut self, pipeline: &super::RenderPipeline) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         self.state.raw_primitive_type = pipeline.raw_primitive_type;
         self.state.render_pipeline = Some(pipeline.raw.clone());
         self.state.render_pipeline_icb = pipeline.icb_raw.clone();
@@ -1458,6 +1560,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         binding: crate::BufferBinding<'a, super::Buffer, wgt::BufferAddress>,
         format: wgt::IndexFormat,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let (stride, raw_type) = conv::map_index_format(format);
         self.state.index = Some(super::IndexState {
             buffer_ptr: NonNull::from(&*binding.buffer.raw),
@@ -1472,6 +1576,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         index: u32,
         binding: crate::BufferBinding<'a, super::Buffer, wgt::BufferAddress>,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let buffer_index = MAX_BUFFERS - 1 - index;
         let encoder = self.state.render.as_ref().unwrap();
         unsafe {
@@ -1501,6 +1607,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn set_viewport(&mut self, rect: &crate::Rect<f32>, depth_range: Range<f32>) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let zfar = if self.shared.disabilities.broken_viewport_near_depth {
             depth_range.end - depth_range.start
         } else {
@@ -1517,6 +1625,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         });
     }
     unsafe fn set_scissor_rect(&mut self, rect: &crate::Rect<u32>) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         //TODO: support empty scissors by modifying the viewport
         let scissor = MTLScissorRect {
             x: rect.x as _,
@@ -1528,10 +1638,14 @@ impl crate::CommandEncoder for super::CommandEncoder {
         encoder.setScissorRect(scissor);
     }
     unsafe fn set_stencil_reference(&mut self, value: u32) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.state.render.as_ref().unwrap();
         encoder.setStencilFrontReferenceValue_backReferenceValue(value, value);
     }
     unsafe fn set_blend_constants(&mut self, color: &[f32; 4]) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.state.render.as_ref().unwrap();
         encoder.setBlendColorRed_green_blue_alpha(color[0], color[1], color[2], color[3]);
     }
@@ -1543,6 +1657,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         first_instance: u32,
         instance_count: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.state.render.as_ref().unwrap();
         if first_instance != 0 {
             unsafe {
@@ -1582,6 +1698,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         first_instance: u32,
         instance_count: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.state.render.as_ref().unwrap();
         let index = self.state.index.as_ref().unwrap();
         let offset = (index.offset + index.stride * first_index as wgt::BufferAddress) as usize;
@@ -1628,6 +1746,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         group_count_y: u32,
         group_count_z: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.state.render.as_ref().unwrap();
         let size = MTLSize {
             width: group_count_x as usize,
@@ -1647,6 +1767,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         mut offset: wgt::BufferAddress,
         draw_count: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         if unsafe { self.defer_multi_draw_via_icb(IcbDrawKind::Draw, buffer, offset, draw_count) } {
             return;
         }
@@ -1669,6 +1791,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         mut offset: wgt::BufferAddress,
         draw_count: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let kind = {
             let index = self.state.index.as_ref().unwrap();
             IcbDrawKind::DrawIndexed {
@@ -1703,6 +1827,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         mut offset: wgt::BufferAddress,
         draw_count: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let kind = {
             let ts = self.state.stage_infos.ts.raw_wg_size;
             let ms = self.state.stage_infos.ms.raw_wg_size;
@@ -1742,6 +1868,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         _count_offset: wgt::BufferAddress,
         _max_count: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         //TODO
     }
     unsafe fn draw_indexed_indirect_count(
@@ -1752,6 +1880,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         _count_offset: wgt::BufferAddress,
         _max_count: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         //TODO
     }
 
@@ -1763,16 +1893,22 @@ impl crate::CommandEncoder for super::CommandEncoder {
         _count_offset: wgt::BufferAddress,
         _max_count: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         unreachable!()
     }
 
     unsafe fn encode_deferred_multi_draws(&mut self) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         unsafe { self.encode_deferred_icb_generation() }
     }
 
     // compute
 
     unsafe fn begin_compute_pass(&mut self, desc: &crate::ComputePassDescriptor<super::QuerySet>) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         self.begin_pass();
 
         debug_assert!(self.state.blit.is_none());
@@ -1846,10 +1982,14 @@ impl crate::CommandEncoder for super::CommandEncoder {
         });
     }
     unsafe fn end_compute_pass(&mut self) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         self.state.compute.take().unwrap().endEncoding();
     }
 
     unsafe fn set_compute_pipeline(&mut self, pipeline: &super::ComputePipeline) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let previous_sizes =
             core::mem::take(&mut self.state.stage_infos.cs.work_group_memory_sizes);
         self.state.stage_infos.cs.assign_from(&pipeline.cs_info);
@@ -1893,6 +2033,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn dispatch_workgroups(&mut self, count: [u32; 3]) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         if count[0] > 0 && count[1] > 0 && count[2] > 0 {
             let encoder = self.state.compute.as_ref().unwrap();
             let raw_count = MTLSize {
@@ -1912,6 +2054,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         buffer: &super::Buffer,
         offset: wgt::BufferAddress,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.state.compute.as_ref().unwrap();
         unsafe {
             encoder
@@ -1937,6 +2081,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
             >,
         >,
     {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let command_encoder = self.enter_acceleration_structure_builder();
         for descriptor in descriptors {
             let acceleration_structure_descriptor =
@@ -1968,6 +2114,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         &mut self,
         _barriers: crate::AccelerationStructureBarrier,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
     }
 
     unsafe fn read_acceleration_structure_compact_size(
@@ -1975,6 +2123,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         acceleration_structure: &super::AccelerationStructure,
         buffer: &super::Buffer,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let command_encoder = self.enter_acceleration_structure_builder();
         command_encoder.writeCompactedAccelerationStructureSize_toBuffer_offset(
             &acceleration_structure.raw,
@@ -2007,10 +2157,14 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn begin_ray_tracing_pass(&mut self, _desc: &crate::RayTracingPassDescriptor) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         unreachable!("Ray tracing pipelines not supported")
     }
 
     unsafe fn end_ray_tracing_pass(&mut self) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         unreachable!("Ray tracing pipelines not supported")
     }
 
@@ -2018,6 +2172,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         &mut self,
         _pipeline: &<Self::A as crate::Api>::RayTracingPipeline,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         unreachable!("Ray tracing pipelines not supported")
     }
 
@@ -2028,6 +2184,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         _miss_group_data: crate::PipelineGroupData<super::Buffer>,
         _intersection_group_data: crate::PipelineGroupData<super::Buffer>,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         unreachable!("Ray tracing pipelines not supported")
     }
 
@@ -2039,6 +2197,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         _miss_group_data: crate::PipelineGroupData<super::Buffer>,
         _intersection_group_data: crate::PipelineGroupData<super::Buffer>,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         unreachable!("Ray tracing pipelines not supported")
     }
 }

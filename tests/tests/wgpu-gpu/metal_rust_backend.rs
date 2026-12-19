@@ -13,6 +13,8 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(METAL_RUST_WGPU_COMPUTE);
     tests.push(METAL_RUST_WGPU_SAMPLED_TEXTURE);
     tests.push(METAL_RUST_WGPU_RENDER);
+    tests.push(METAL_RUST_MIXED_TRANSFER_ORDER);
+    tests.push(METAL_RUST_RAW_TRANSFER_FLUSH);
 }
 
 #[apply(gpu_test!)]
@@ -743,4 +745,75 @@ static METAL_RUST_WGPU_RENDER: GpuTestConfiguration = GpuTestConfiguration::new(
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
         let pixels = readback.slice(..).get_mapped_range().unwrap(); for y in 0..4 { for x in 0..4 { assert_eq!(&pixels[y*256+x*4..y*256+x*4+4], &expected); } } drop(pixels); readback.unmap();
         }
+    });
+
+#[apply(gpu_test!)]
+static METAL_RUST_MIXED_TRANSFER_ORDER: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .test_features_limits()
+            .skip(FailureCase::backend(Backends::all() - Backends::METAL)),
+    )
+    .run_async(|ctx| async move {
+        let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 4,
+            usage: BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 4,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        ctx.queue.write_buffer(&buffer, 0, &[42, 42, 42, 42]);
+        let mut encoder = ctx.device.create_command_encoder(&Default::default());
+        encoder.clear_buffer(&buffer, 0, None);
+        encoder.insert_debug_marker("transfer boundary");
+        encoder.copy_buffer_to_buffer(&buffer, 0, &readback, 0, 4);
+        ctx.queue.submit([encoder.finish()]).unwrap();
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, |result| result.unwrap());
+        ctx.async_poll(wgpu::PollType::wait_indefinitely())
+            .await
+            .unwrap();
+        assert_eq!(
+            &*readback.slice(..).get_mapped_range().unwrap(),
+            &[0, 0, 0, 0]
+        );
+        readback.unmap();
+    });
+
+#[apply(gpu_test!)]
+static METAL_RUST_RAW_TRANSFER_FLUSH: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .test_features_limits()
+            .skip(FailureCase::backend(Backends::all() - Backends::METAL)),
+    )
+    .run_async(|ctx| async move {
+        let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 4,
+            usage: BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let raw_buffer = unsafe { buffer.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
+        let mut encoder = ctx.device.create_command_encoder(&Default::default());
+        // SAFETY: the raw buffer belongs to this encoder's device, and the range is valid.
+        unsafe {
+            encoder.as_hal_mut::<wgpu::hal::api::Metal, _, _>(|raw| {
+                let raw = raw.unwrap();
+                wgpu::hal::CommandEncoder::clear_buffer(raw, &raw_buffer, 0..4);
+                assert!(raw.raw_command_buffer().is_none());
+                assert!(raw.prepare_raw_command_buffer().is_some());
+            })
+        };
+        drop(raw_buffer);
+        ctx.queue.submit([encoder.finish()]).unwrap();
+        ctx.async_poll(wgpu::PollType::wait_indefinitely())
+            .await
+            .unwrap();
     });
