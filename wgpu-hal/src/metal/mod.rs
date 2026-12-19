@@ -1637,6 +1637,133 @@ impl Metal4ComputeBindings {
     }
 }
 
+/// Encodes one compute dispatch using captured wgpu binding groups.
+///
+/// The caller must add queue ordering around the returned command buffer.
+/// # Safety
+/// Pipeline and bindings must belong to `device`, match the shader's layout,
+/// and remain correctly synchronized with all other GPU users.
+#[cfg(feature = "metal-rust")]
+pub unsafe fn encode_metal4_compute_dispatch(
+    device: &metal_rust::Device,
+    pipeline: &metal_rust::ComputePipelineState,
+    groups: &[&Metal4ComputeBindings],
+    sizes: Option<(u32, &[u32])>,
+    workgroups: [u32; 3],
+    workgroup_size: [usize; 3],
+    threadgroup_memory: &[u32],
+) -> Result<metal_rust::metal4::EndedCommandBuffer, String> {
+    use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, Size};
+    let mut descriptor = metal_rust::metal4::ArgumentTableDescriptor::new();
+    let max_slot = |slots: &mut dyn Iterator<Item = u32>| slots.max().map_or(0, |v| v as usize + 1);
+    let mut buffer_slots = groups
+        .iter()
+        .flat_map(|group| group.buffers.iter().map(|v| v.0))
+        .chain(sizes.map(|v| v.0));
+    let mut texture_slots = groups
+        .iter()
+        .flat_map(|group| group.textures.iter().map(|v| v.0));
+    let mut sampler_slots = groups
+        .iter()
+        .flat_map(|group| group.samplers.iter().map(|v| v.0));
+    descriptor
+        .set_max_buffer_bind_count(max_slot(&mut buffer_slots))
+        .map_err(|e| alloc::format!("{e:?}"))?;
+    descriptor
+        .set_max_texture_bind_count(max_slot(&mut texture_slots))
+        .map_err(|e| alloc::format!("{e:?}"))?;
+    descriptor
+        .set_max_sampler_state_bind_count(max_slot(&mut sampler_slots))
+        .map_err(|e| alloc::format!("{e:?}"))?;
+    let table = device
+        .new_mtl4_argument_table(&descriptor)
+        .map_err(|e| alloc::format!("{e:?}"))?;
+    let residency = device
+        .new_residency_set(&ResidencySetDescriptor::new().map_err(|e| alloc::format!("{e:?}"))?)
+        .map_err(|e| alloc::format!("{e:?}"))?;
+    for group in groups {
+        group.apply(&table)?;
+        for (_, raw, _) in &group.buffers {
+            // SAFETY: the capture owns this buffer; caller supplies synchronization.
+            let buffer = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(raw) }
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            let buffer = metal_rust::Buffer::from_ffi_buffer(buffer);
+            residency
+                .add_allocation(ResidencyAllocation::Buffer(&buffer))
+                .map_err(|e| alloc::format!("{e:?}"))?;
+        }
+        for (_, raw) in &group.textures {
+            // SAFETY: the capture owns this texture; caller supplies synchronization.
+            let texture = metal_rust::Texture::from_ffi_texture(unsafe {
+                metal_rust_ffi::Texture::from_mtl_texture(raw)
+            });
+            residency
+                .add_allocation(ResidencyAllocation::Texture(&texture))
+                .map_err(|e| alloc::format!("{e:?}"))?;
+        }
+    }
+    if let Some((slot, words)) = sizes {
+        if words.is_empty() {
+            return Err("empty Metal buffer-size table".into());
+        }
+        let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_ne_bytes()).collect();
+        let buffer = device
+            .new_buffer(bytes.len(), metal_rust::ResourceOptions::SHARED)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        buffer
+            .write(0, &bytes)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        table
+            .set_buffer(&buffer, 0, slot as usize)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        residency
+            .add_allocation(ResidencyAllocation::Buffer(&buffer))
+            .map_err(|e| alloc::format!("{e:?}"))?;
+    }
+    residency.commit().map_err(|e| alloc::format!("{e:?}"))?;
+    let allocator = device
+        .new_mtl4_command_allocator()
+        .map_err(|e| alloc::format!("{e:?}"))?;
+    let mut command = device
+        .new_mtl4_command_buffer()
+        .map_err(|e| alloc::format!("{e:?}"))?
+        .begin(&allocator, None)
+        .map_err(|e| alloc::format!("{e:?}"))?;
+    command
+        .use_residency_set(&residency)
+        .map_err(|e| alloc::format!("{e:?}"))?;
+    let encoder = command
+        .compute_encoder()
+        .map_err(|e| alloc::format!("{e:?}"))?;
+    encoder
+        .set_compute_pipeline_state(pipeline)
+        .map_err(|e| alloc::format!("{e:?}"))?;
+    encoder
+        .set_argument_table(Some(&table))
+        .map_err(|e| alloc::format!("{e:?}"))?;
+    for (index, length) in threadgroup_memory.iter().enumerate() {
+        let aligned = length
+            .checked_add(15)
+            .ok_or("threadgroup memory size overflow")?
+            & !15;
+        encoder
+            .set_threadgroup_memory_length(aligned as usize, index)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+    }
+    encoder
+        .dispatch_threadgroups(
+            Size::new(
+                workgroups[0] as usize,
+                workgroups[1] as usize,
+                workgroups[2] as usize,
+            ),
+            Size::new(workgroup_size[0], workgroup_size[1], workgroup_size[2]),
+        )
+        .map_err(|e| alloc::format!("{e:?}"))?;
+    encoder.end().map_err(|e| alloc::format!("{e:?}"))?;
+    command.end().map_err(|e| alloc::format!("{e:?}"))
+}
+
 impl BindGroup {
     /// Captures compute-stage slots, dynamic offsets and resource owners.
     ///

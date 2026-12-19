@@ -93,15 +93,11 @@ fn compute_binding_snapshot_applies_dynamic_offset_and_executes() {
     assert_eq!(snapshot.sizes, [((0, 7, 0), 4)]);
     // SAFETY: identical owners; missing dynamic offset must be rejected.
     assert!(unsafe { group.capture_metal4_compute_bindings(&layout, 0, &[]) }.is_none());
-    let mut desc = metal_rust::metal4::ArgumentTableDescriptor::new();
-    desc.set_max_buffer_bind_count(3).unwrap();
-    let table = device.new_mtl4_argument_table(&desc).unwrap();
-    snapshot.apply(&table).unwrap();
     let compiler = device
         .new_mtl4_compiler(&metal_rust::metal4::CompilerDescriptor::new().unwrap())
         .unwrap();
     let library_desc = metal_rust::metal4::LibraryDescriptor::new().unwrap();
-    library_desc.set_source("#include <metal_stdlib>\nusing namespace metal; kernel void add(device uint *v [[buffer(2)]]) { v[0] += 1; }").unwrap();
+    library_desc.set_source("#include <metal_stdlib>\nusing namespace metal; kernel void add(device uint *v [[buffer(2)]], constant uint *sizes [[buffer(1)]]) { v[0] += sizes[0] / 4; }").unwrap();
     let library = compiler.new_library(&library_desc).unwrap();
     let function = metal_rust::metal4::LibraryFunctionDescriptor::new().unwrap();
     function.set_library(Some(&library)).unwrap();
@@ -113,35 +109,21 @@ fn compute_binding_snapshot_applies_dynamic_offset_and_executes() {
     let pipeline = compiler
         .new_compute_pipeline(&pipeline_desc, None, None)
         .unwrap();
-    let residency = device
-        .new_residency_set(&ResidencySetDescriptor::new().unwrap())
-        .unwrap();
-    residency
-        .add_allocation(ResidencyAllocation::Buffer(&buffer))
-        .unwrap();
-    residency.commit().unwrap();
-    let queue = device.new_mtl4_command_queue().unwrap();
-    queue.add_residency_set(&residency).unwrap();
-    let allocator = device.new_mtl4_command_allocator().unwrap();
-    let mut command = device
-        .new_mtl4_command_buffer()
-        .unwrap()
-        .begin(&allocator, None)
-        .unwrap();
-    let encoder = command.compute_encoder().unwrap();
-    encoder.set_compute_pipeline_state(&pipeline).unwrap();
-    encoder.set_argument_table(Some(&table)).unwrap();
-    encoder
-        .dispatch_threadgroups(
-            metal_rust::metal::Size::new(1, 1, 1),
-            metal_rust::metal::Size::new(1, 1, 1),
+    // SAFETY: pipeline and captured binding belong to the same device; no other
+    // queue accesses this resource while the dispatch is pending.
+    let command = unsafe {
+        super::encode_metal4_compute_dispatch(
+            &device,
+            &pipeline,
+            &[&snapshot],
+            Some((1, &[4])),
+            [1, 1, 1],
+            [1, 1, 1],
+            &[],
         )
-        .unwrap();
-    encoder.end().unwrap();
-    queue
-        .submit(vec![command.end().unwrap()], None)
-        .unwrap()
-        .wait()
-        .unwrap();
+    }
+    .unwrap();
+    let queue = device.new_mtl4_command_queue().unwrap();
+    queue.submit(vec![command], None).unwrap().wait().unwrap();
     assert_eq!(buffer.read(256, 4).unwrap(), 42u32.to_ne_bytes());
 }
