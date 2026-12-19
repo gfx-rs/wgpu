@@ -2455,23 +2455,27 @@ static METAL_RUST_QUEUE_RENDER_MULTI_INDIRECT: GpuTestConfiguration = GpuTestCon
         let size = wgpu::Extent3d { width: 4, height: 4, depth_or_array_layers: 1 };
         let target = ctx.device.create_texture(&wgpu::TextureDescriptor { label: None, size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[], texture_binding_view_dimension: None });
         let view = target.create_view(&Default::default());
-        let shader = ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl("struct Out { @builtin(position) pos: vec4<f32>, @location(0) color: vec4<f32> }; @vertex fn vs(@builtin(vertex_index) i: u32) -> Out { let p = array<vec2<f32>,3>(vec2(-1.0,-1.0),vec2(3.0,-1.0),vec2(-1.0,3.0)); var o: Out; o.pos=vec4(p[i % 3u],0.0,1.0); o.color=select(vec4(1.0,0.0,0.0,0.5),vec4(0.0,1.0,0.0,0.5),i >= 3u); return o; } @fragment fn fs(i: Out) -> @location(0) vec4<f32> { return i.color; }".into()) });
+        let shader = ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl("struct Out { @builtin(position) pos: vec4<f32>, @location(0) color: vec4<f32> }; @vertex fn vs(@builtin(vertex_index) i: u32) -> Out { let p = array<vec2<f32>,3>(vec2(-1.0,-1.0),vec2(3.0,-1.0),vec2(-1.0,3.0)); var o: Out; o.pos=vec4(p[i % 3u],0.0,1.0); o.color=select(vec4(1.0,0.0,0.0,0.5),vec4(0.0,1.0,0.0,0.5),i >= 3u); return o; } @group(0) @binding(0) var<uniform> tint: vec4<f32>; @fragment fn fs(i: Out) -> @location(0) vec4<f32> { return i.color * tint; }".into()) });
         let blend = wgpu::BlendState { color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add }, alpha: wgpu::BlendComponent::REPLACE };
         let pipeline = ctx.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: None, layout: None, vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] }, primitive: Default::default(), depth_stencil: None, multisample: Default::default(), fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba8Unorm, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL })] }), multiview_mask: None, cache: None });
-        let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 3072, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
-        for (case, indexed, boundary) in [(0, false, false), (1, true, false), (2, false, true)] {
+        let tint = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 16, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let tint_values: [f32; 4] = [0.5, 1.0, 1.0, 1.0];
+        ctx.queue.write_buffer(&tint, 0, bytemuck::cast_slice(&tint_values));
+        let tint_group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipeline.get_bind_group_layout(0), entries: &[wgpu::BindGroupEntry { binding: 0, resource: tint.as_entire_binding() }] });
+        let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4096, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
+        for (case, indexed, count) in [(0, false, 3), (1, true, 3), (2, false, 511), (3, false, 512)] {
             let before = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions();
             let mut encoder = ctx.device.create_command_encoder(&Default::default());
-            { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); if indexed { pass.set_index_buffer(index.slice(2..14), wgpu::IndexFormat::Uint16); pass.multi_draw_indexed_indirect(&arguments, 64, 3); } else if boundary { pass.multi_draw_indirect(&arguments, 8192, 511); } else { pass.multi_draw_indirect(&arguments, 16, 3); } }
+            { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &tint_group, &[]); if indexed { pass.set_index_buffer(index.slice(2..14), wgpu::IndexFormat::Uint16); pass.multi_draw_indexed_indirect(&arguments, 64, 3); } else if count > 3 { pass.multi_draw_indirect(&arguments, 8192, count); } else { pass.multi_draw_indirect(&arguments, 16, 3); } }
             ctx.queue.submit([encoder.finish()]).unwrap();
             let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions();
-            assert!(after > before, "multi indirect render did not use Metal 4 (indexed={indexed})");
+            if count < 512 { assert!(after > before, "multi indirect render did not use Metal 4 (indexed={indexed})"); } else { assert_eq!(after, before, "ICB threshold unexpectedly used the Metal 4 candidate"); }
             let mut copy = ctx.device.create_command_encoder(&Default::default());
             copy.copy_texture_to_buffer(target.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: case * 1024, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size);
             ctx.queue.submit([copy.finish()]).unwrap();
         }
-        drop(group); drop(arguments); drop(index);
+        drop(group); drop(arguments); drop(index); drop(tint_group); drop(tint);
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
         let bytes = readback.slice(..).get_mapped_range().unwrap();
-        for base in [0, 1024, 2048] { for row in 0..4 { for col in 0..4 { let offset = base + row * 256 + col * 4; assert_eq!(&bytes[offset..offset+4], &[64, 128, 0, 128]); } } }
+        for base in [0, 1024, 2048, 3072] { for row in 0..4 { for col in 0..4 { let offset = base + row * 256 + col * 4; assert_eq!(&bytes[offset..offset+4], &[32, 128, 0, 128]); } } }
     });
