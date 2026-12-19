@@ -1357,6 +1357,26 @@ impl crate::Device for super::Device {
     ) -> DeviceResult<super::BindGroup> {
         autoreleasepool(|_| {
             let mut bg = super::BindGroup::default();
+            #[cfg(feature = "metal-rust")]
+            {
+                bg.metal4_render_writable = desc.layout.entries.iter().any(|entry| {
+                    entry
+                        .visibility
+                        .intersects(wgt::ShaderStages::VERTEX | wgt::ShaderStages::FRAGMENT)
+                        && matches!(
+                            entry.ty,
+                            wgt::BindingType::Buffer {
+                                ty: wgt::BufferBindingType::Storage { read_only: false },
+                                ..
+                            } | wgt::BindingType::StorageTexture {
+                                access: wgt::StorageTextureAccess::WriteOnly
+                                    | wgt::StorageTextureAccess::ReadWrite
+                                    | wgt::StorageTextureAccess::Atomic,
+                                ..
+                            }
+                        )
+                });
+            }
             for (&stage, counter) in super::NAGA_STAGES.iter().zip(bg.counters.iter_mut()) {
                 let stage_bit = map_naga_stage(stage);
                 let mut dynamic_offsets_count = 0u32;

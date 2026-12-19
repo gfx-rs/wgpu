@@ -1168,6 +1168,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     sizes_slot: None,
                     vertex_buffers: Default::default(),
                     index_buffer: None,
+                    groups: core::iter::repeat_with(|| None)
+                        .take(crate::MAX_BIND_GROUPS)
+                        .collect(),
+                    group_order: Vec::new(),
                     viewport: None,
                     scissor: None,
                     draws: Vec::new(),
@@ -1405,8 +1409,47 @@ impl crate::CommandEncoder for super::CommandEncoder {
             .compute_candidate
             .as_ref()
             .is_some_and(|candidate| candidate.active)
+            && !self
+                .render_candidate
+                .as_ref()
+                .is_some_and(|candidate| candidate.active)
         {
             self.flush_deferred_transfers();
+        }
+        #[cfg(feature = "metal-rust")]
+        if self.render_candidate.as_ref().is_some_and(|c| c.active) {
+            // SAFETY: the HAL caller supplies matching live layout, group, offsets and GPU ordering.
+            let vertex = unsafe {
+                group.capture_metal4_render_bindings(
+                    layout,
+                    group_index,
+                    dynamic_offsets,
+                    naga::ShaderStage::Vertex,
+                )
+            };
+            // SAFETY: same caller contract as the vertex capture.
+            let fragment = unsafe {
+                group.capture_metal4_render_bindings(
+                    layout,
+                    group_index,
+                    dynamic_offsets,
+                    naga::ShaderStage::Fragment,
+                )
+            };
+            if let Some(candidate) = &mut self.render_candidate {
+                if let (Some(vertex), Some(fragment), Some(slot)) = (
+                    vertex,
+                    fragment,
+                    candidate.groups.get_mut(group_index as usize),
+                ) {
+                    *slot = Some((vertex, fragment));
+                    let index = group_index as usize;
+                    candidate.group_order.retain(|&old| old != index);
+                    candidate.group_order.push(index);
+                } else {
+                    self.render_candidate = None;
+                }
+            }
         }
         #[cfg(feature = "metal-rust")]
         if self.compute_candidate.as_ref().is_some_and(|c| c.active) {

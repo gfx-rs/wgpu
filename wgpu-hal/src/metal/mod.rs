@@ -1648,6 +1648,8 @@ impl Default for UseResourceInfo {
 
 #[derive(Debug, Default)]
 pub struct BindGroup {
+    #[cfg(feature = "metal-rust")]
+    metal4_render_writable: bool,
     counters: MultiStageResourceCounters,
     buffers: Vec<BufferLikeResource>,
     samplers: Vec<NonNull<ProtocolObject<dyn MTLSamplerState>>>,
@@ -2078,6 +2080,113 @@ impl BindGroup {
                     .checked_add(i as u32)?,
                 raw,
             ));
+        }
+        Some(result)
+    }
+    #[cfg(feature = "metal-rust")]
+    unsafe fn capture_metal4_render_bindings(
+        &self,
+        layout: &PipelineLayout,
+        group_index: u32,
+        dynamic_offsets: &[wgt::DynamicOffset],
+        stage: naga::ShaderStage,
+    ) -> Option<Metal4ComputeBindings> {
+        let info = layout
+            .bind_group_infos
+            .get(group_index as usize)?
+            .as_ref()?;
+        if self.metal4_render_writable || !self.resources_to_use.is_empty() {
+            return None;
+        }
+        let (base_stage, counts, indices) = match stage {
+            naga::ShaderStage::Vertex => (
+                ResourceData::default(),
+                &self.counters.vs,
+                &info.base_resource_indices.vs,
+            ),
+            naga::ShaderStage::Fragment => (
+                ResourceData {
+                    buffers: self.counters.vs.buffers
+                        + self.counters.ts.buffers
+                        + self.counters.ms.buffers,
+                    textures: self.counters.vs.textures
+                        + self.counters.ts.textures
+                        + self.counters.ms.textures,
+                    samplers: self.counters.vs.samplers
+                        + self.counters.ts.samplers
+                        + self.counters.ms.samplers,
+                },
+                &self.counters.fs,
+                &info.base_resource_indices.fs,
+            ),
+            _ => return None,
+        };
+        let mut result = Metal4ComputeBindings {
+            buffers: Vec::new(),
+            textures: Vec::new(),
+            samplers: Vec::new(),
+            sizes: Vec::new(),
+        };
+        let start = base_stage.buffers as usize;
+        for i in 0..counts.buffers as usize {
+            let (ptr, offset) = match self.buffers.get(start + i)? {
+                BufferLikeResource::Buffer {
+                    ptr,
+                    offset,
+                    dynamic_index,
+                    binding_size,
+                    binding_location,
+                } => {
+                    let dynamic = match dynamic_index {
+                        Some(index) => *dynamic_offsets.get(*index as usize)? as u64,
+                        None => 0,
+                    };
+                    let offset = offset.checked_add(dynamic)?;
+                    if let Some(size) = binding_size {
+                        result
+                            .sizes
+                            .push(((group_index, *binding_location, 0), size.get()));
+                    }
+                    (*ptr, usize::try_from(offset).ok()?)
+                }
+                BufferLikeResource::StorageBindingArray {
+                    ptr,
+                    array_element_sizes,
+                    binding_location,
+                } => {
+                    for &(element, size) in array_element_sizes {
+                        result
+                            .sizes
+                            .push(((group_index, *binding_location, element), size.get()));
+                    }
+                    (*ptr, 0)
+                }
+                BufferLikeResource::AccelerationStructure(_) => return None,
+            };
+            // SAFETY: caller keeps the originating bind-group resources alive during capture.
+            let raw = unsafe { ptr.as_ref() }.retain();
+            if offset > raw.length() {
+                return None;
+            }
+            result
+                .buffers
+                .push((indices.buffers.checked_add(i as u32)?, raw, offset));
+        }
+        let start = base_stage.textures as usize;
+        for i in 0..counts.textures as usize {
+            // SAFETY: caller keeps the originating bind-group resources alive during capture.
+            let raw = unsafe { self.textures.get(start + i)?.as_ref() }.retain();
+            result
+                .textures
+                .push((indices.textures.checked_add(i as u32)?, raw));
+        }
+        let start = base_stage.samplers as usize;
+        for i in 0..counts.samplers as usize {
+            // SAFETY: caller keeps the originating bind-group resources alive during capture.
+            let raw = unsafe { self.samplers.get(start + i)?.as_ref() }.retain();
+            result
+                .samplers
+                .push((indices.samplers.checked_add(i as u32)?, raw));
         }
         Some(result)
     }
@@ -2554,6 +2663,7 @@ struct RenderDraw {
     instance_count: u32,
     vertex_buffers: Vec<RenderVertexBinding>,
     sizes_slot: Option<u32>,
+    groups: Vec<(Metal4ComputeBindings, Metal4ComputeBindings)>,
 }
 
 #[cfg(feature = "metal-rust")]
@@ -2581,6 +2691,8 @@ struct RenderCandidate {
     sizes_slot: Option<u32>,
     vertex_buffers: FastHashMap<u32, RenderVertexBuffer>,
     index_buffer: Option<RenderIndexBuffer>,
+    groups: Vec<Option<(Metal4ComputeBindings, Metal4ComputeBindings)>>,
+    group_order: Vec<usize>,
     viewport: Option<objc2_metal::MTLViewport>,
     scissor: Option<objc2_metal::MTLScissorRect>,
     draws: Vec<RenderDraw>,
@@ -2619,6 +2731,11 @@ impl RenderCandidate {
             instance_count,
             vertex_buffers,
             sizes_slot: self.sizes_slot,
+            groups: self
+                .group_order
+                .iter()
+                .filter_map(|&i| self.groups[i].clone())
+                .collect(),
         });
         Some(())
     }
@@ -2658,65 +2775,27 @@ impl RenderCandidate {
         } else {
             None
         };
-        let mut descriptor = metal_rust::metal4::ArgumentTableDescriptor::new();
-        let max_slot = self
-            .draws
-            .iter()
-            .flat_map(|draw| {
-                draw.vertex_buffers
-                    .iter()
-                    .map(|binding| binding.0)
-                    .chain(draw.sizes_slot)
-            })
-            .max()
-            .map_or(0, |slot| slot as usize + 1);
-        descriptor
-            .set_max_buffer_bind_count(max_slot)
-            .map_err(|e| alloc::format!("{e:?}"))?;
         let mut tables = Vec::with_capacity(self.draws.len());
         for draw in &self.draws {
-            if draw.vertex_buffers.is_empty() {
-                tables.push(None);
-                continue;
-            }
-            let table = device
-                .new_mtl4_argument_table(&descriptor)
-                .map_err(|e| alloc::format!("{e:?}"))?;
-            for (slot, raw, offset, _) in &draw.vertex_buffers {
-                if !core::ptr::eq(&*raw.device(), raw_device) {
-                    return Err("vertex buffer belongs to another device".into());
-                }
-                // SAFETY: captured bindings retain the native buffer and queue orders its use.
-                let buffer = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(raw) }
-                    .map_err(|e| alloc::format!("{e:?}"))?;
-                let buffer = metal_rust::Buffer::from_ffi_buffer(buffer);
-                table
-                    .set_buffer(&buffer, *offset, *slot as usize)
-                    .map_err(|e| alloc::format!("{e:?}"))?;
-                residency
-                    .add_allocation(ResidencyAllocation::Buffer(&buffer))
-                    .map_err(|e| alloc::format!("{e:?}"))?;
-            }
-            if let Some(slot) = draw.sizes_slot {
-                let bytes: Vec<u8> = draw
-                    .vertex_buffers
-                    .iter()
-                    .flat_map(|binding| u32::try_from(binding.3).unwrap_or(u32::MAX).to_ne_bytes())
-                    .collect();
-                let buffer = device
-                    .new_buffer(bytes.len(), metal_rust::ResourceOptions::SHARED)
-                    .map_err(|e| alloc::format!("{e:?}"))?;
-                buffer
-                    .write(0, &bytes)
-                    .map_err(|e| alloc::format!("{e:?}"))?;
-                table
-                    .set_buffer(&buffer, 0, slot as usize)
-                    .map_err(|e| alloc::format!("{e:?}"))?;
-                residency
-                    .add_allocation(ResidencyAllocation::Buffer(&buffer))
-                    .map_err(|e| alloc::format!("{e:?}"))?;
-            }
-            tables.push(Some(table));
+            let vertex_groups: Vec<_> = draw.groups.iter().map(|(vs, _)| vs).collect();
+            let fragment_groups: Vec<_> = draw.groups.iter().map(|(_, fs)| fs).collect();
+            let vertex = encode_metal4_render_table(
+                &device,
+                &residency,
+                &vertex_groups,
+                &draw.vertex_buffers,
+                draw.sizes_slot,
+                raw_device,
+            )?;
+            let fragment = encode_metal4_render_table(
+                &device,
+                &residency,
+                &fragment_groups,
+                &[],
+                None,
+                raw_device,
+            )?;
+            tables.push((vertex, fragment));
         }
         let mut index_buffers = Vec::with_capacity(self.draws.len());
         for draw in &self.draws {
@@ -2769,12 +2848,22 @@ impl RenderCandidate {
         let encoder = command
             .render_encoder(&pass, None)
             .map_err(|e| alloc::format!("{e:?}"))?;
-        for ((draw, table), index_buffer) in self.draws.iter().zip(&tables).zip(&index_buffers) {
-            if let Some(table) = table {
+        for ((draw, (vertex_table, fragment_table)), index_buffer) in
+            self.draws.iter().zip(&tables).zip(&index_buffers)
+        {
+            if let Some(table) = vertex_table {
                 encoder
                     .set_argument_table(
                         Some(table),
                         metal_rust::metal::RenderStages::RenderStageVertex,
+                    )
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+            }
+            if let Some(table) = fragment_table {
+                encoder
+                    .set_argument_table(
+                        Some(table),
+                        metal_rust::metal::RenderStages::RenderStageFragment,
                     )
                     .map_err(|e| alloc::format!("{e:?}"))?;
             }
@@ -2917,6 +3006,112 @@ impl RenderCandidate {
         encoder.end().map_err(|e| alloc::format!("{e:?}"))?;
         command.end().map_err(|e| alloc::format!("{e:?}"))
     }
+}
+
+#[cfg(feature = "metal-rust")]
+fn encode_metal4_render_table(
+    device: &metal_rust::Device,
+    residency: &metal_rust::metal::ResidencySet,
+    groups: &[&Metal4ComputeBindings],
+    vertices: &[RenderVertexBinding],
+    sizes_slot: Option<u32>,
+    raw_device: &ProtocolObject<dyn MTLDevice>,
+) -> Result<Option<metal_rust::metal4::ArgumentTable>, String> {
+    use metal_rust::metal::ResidencyAllocation;
+    let max = |v: Option<u32>| v.map_or(0, |slot| slot as usize + 1);
+    let buffer_max = vertices
+        .iter()
+        .map(|v| v.0)
+        .chain(groups.iter().flat_map(|g| g.buffers.iter().map(|v| v.0)))
+        .chain(sizes_slot.filter(|_| !vertices.is_empty()))
+        .max();
+    let texture_max = groups
+        .iter()
+        .flat_map(|g| g.textures.iter().map(|v| v.0))
+        .max();
+    let sampler_max = groups
+        .iter()
+        .flat_map(|g| g.samplers.iter().map(|v| v.0))
+        .max();
+    if buffer_max.is_none() && texture_max.is_none() && sampler_max.is_none() {
+        return Ok(None);
+    }
+    let mut descriptor = metal_rust::metal4::ArgumentTableDescriptor::new();
+    descriptor
+        .set_max_buffer_bind_count(max(buffer_max))
+        .map_err(|e| alloc::format!("{e:?}"))?;
+    descriptor
+        .set_max_texture_bind_count(max(texture_max))
+        .map_err(|e| alloc::format!("{e:?}"))?;
+    descriptor
+        .set_max_sampler_state_bind_count(max(sampler_max))
+        .map_err(|e| alloc::format!("{e:?}"))?;
+    let table = device
+        .new_mtl4_argument_table(&descriptor)
+        .map_err(|e| alloc::format!("{e:?}"))?;
+    for group in groups {
+        group.apply(&table)?;
+        for (_, raw, _) in &group.buffers {
+            if !core::ptr::eq(&*raw.device(), raw_device) {
+                return Err("buffer belongs to another device".into());
+            }
+            // SAFETY: the group retains this native buffer and the queue orders access.
+            let buffer = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(raw) }
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            residency
+                .add_allocation(ResidencyAllocation::Buffer(
+                    &metal_rust::Buffer::from_ffi_buffer(buffer),
+                ))
+                .map_err(|e| alloc::format!("{e:?}"))?;
+        }
+        for (_, raw) in &group.textures {
+            if !core::ptr::eq(&*raw.device(), raw_device) {
+                return Err("texture belongs to another device".into());
+            }
+            // SAFETY: the group retains this native texture and the queue orders access.
+            let texture = metal_rust::Texture::from_ffi_texture(unsafe {
+                metal_rust_ffi::Texture::from_mtl_texture(raw)
+            });
+            residency
+                .add_allocation(ResidencyAllocation::Texture(&texture))
+                .map_err(|e| alloc::format!("{e:?}"))?;
+        }
+    }
+    for (slot, raw, offset, _) in vertices {
+        if !core::ptr::eq(&*raw.device(), raw_device) {
+            return Err("vertex buffer belongs to another device".into());
+        }
+        // SAFETY: the draw retains this native buffer and the queue orders access.
+        let buffer = metal_rust::Buffer::from_ffi_buffer(
+            unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(raw) }
+                .map_err(|e| alloc::format!("{e:?}"))?,
+        );
+        table
+            .set_buffer(&buffer, *offset, *slot as usize)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        residency
+            .add_allocation(ResidencyAllocation::Buffer(&buffer))
+            .map_err(|e| alloc::format!("{e:?}"))?;
+    }
+    if let Some(slot) = sizes_slot.filter(|_| !vertices.is_empty()) {
+        let bytes: Vec<u8> = vertices
+            .iter()
+            .flat_map(|v| u32::try_from(v.3).unwrap_or(u32::MAX).to_ne_bytes())
+            .collect();
+        let buffer = device
+            .new_buffer(bytes.len(), metal_rust::ResourceOptions::SHARED)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        buffer
+            .write(0, &bytes)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        table
+            .set_buffer(&buffer, 0, slot as usize)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        residency
+            .add_allocation(ResidencyAllocation::Buffer(&buffer))
+            .map_err(|e| alloc::format!("{e:?}"))?;
+    }
+    Ok(Some(table))
 }
 
 #[cfg(feature = "metal-rust")]
