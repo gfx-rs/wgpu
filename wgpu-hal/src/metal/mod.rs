@@ -1831,6 +1831,30 @@ impl ComputePipeline {
                 .collect(),
         ))
     }
+    /// Builds the Metal buffer-size table in the order expected by Naga's
+    /// compiled shader. Missing bindings use zero; sizes larger than `u32`
+    /// saturate, matching the regular Metal encoder's bounds-check table.
+    pub fn interop_build_buffer_sizes(
+        &self,
+        sizes: &[((u32, u32, u32), u64)],
+    ) -> Option<(u32, Vec<u32>)> {
+        let (slot, bindings) = self.interop_buffer_sizes()?;
+        if bindings.is_empty() {
+            return None;
+        }
+        let words = bindings
+            .iter()
+            .map(|binding| {
+                sizes
+                    .iter()
+                    .find(|(key, _)| key == binding)
+                    .map(|(_, size)| u32::try_from(*size).unwrap_or(u32::MAX))
+                    .unwrap_or_default()
+            })
+            .collect();
+        Some((slot, words))
+    }
+
     /// Returns the compiled workgroup dimensions.
     pub fn interop_workgroup_size(&self) -> [usize; 3] {
         let size = self.cs_info.raw_wg_size;
