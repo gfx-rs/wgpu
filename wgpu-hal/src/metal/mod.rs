@@ -2499,6 +2499,12 @@ struct CommandState {
 }
 
 #[cfg(feature = "metal-rust")]
+type RenderVertexBuffer = (Retained<ProtocolObject<dyn MTLBuffer>>, usize, u64);
+
+#[cfg(feature = "metal-rust")]
+type RenderVertexBinding = (u32, Retained<ProtocolObject<dyn MTLBuffer>>, usize, u64);
+
+#[cfg(feature = "metal-rust")]
 #[derive(Debug)]
 struct RenderDraw {
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
@@ -2509,6 +2515,8 @@ struct RenderDraw {
     viewport: Option<objc2_metal::MTLViewport>,
     scissor: Option<objc2_metal::MTLScissorRect>,
     vertices: (u32, u32, u32, u32),
+    vertex_buffers: Vec<RenderVertexBinding>,
+    sizes_slot: Option<u32>,
 }
 
 #[cfg(feature = "metal-rust")]
@@ -2527,6 +2535,9 @@ struct RenderCandidate {
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
     clear: wgt::Color,
     current_pipeline: Option<RenderPipelineSnapshot>,
+    vertex_mappings: Vec<u32>,
+    sizes_slot: Option<u32>,
+    vertex_buffers: FastHashMap<u32, RenderVertexBuffer>,
     viewport: Option<objc2_metal::MTLViewport>,
     scissor: Option<objc2_metal::MTLScissorRect>,
     draws: Vec<RenderDraw>,
@@ -2555,6 +2566,66 @@ impl RenderCandidate {
         residency
             .add_allocation(ResidencyAllocation::Texture(&texture))
             .map_err(|e| alloc::format!("{e:?}"))?;
+        let mut descriptor = metal_rust::metal4::ArgumentTableDescriptor::new();
+        let max_slot = self
+            .draws
+            .iter()
+            .flat_map(|draw| {
+                draw.vertex_buffers
+                    .iter()
+                    .map(|binding| binding.0)
+                    .chain(draw.sizes_slot)
+            })
+            .max()
+            .map_or(0, |slot| slot as usize + 1);
+        descriptor
+            .set_max_buffer_bind_count(max_slot)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        let mut tables = Vec::with_capacity(self.draws.len());
+        for draw in &self.draws {
+            if draw.vertex_buffers.is_empty() {
+                tables.push(None);
+                continue;
+            }
+            let table = device
+                .new_mtl4_argument_table(&descriptor)
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            for (slot, raw, offset, _) in &draw.vertex_buffers {
+                if !core::ptr::eq(&*raw.device(), raw_device) {
+                    return Err("vertex buffer belongs to another device".into());
+                }
+                // SAFETY: captured bindings retain the native buffer and queue orders its use.
+                let buffer = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(raw) }
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+                let buffer = metal_rust::Buffer::from_ffi_buffer(buffer);
+                table
+                    .set_buffer(&buffer, *offset, *slot as usize)
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+                residency
+                    .add_allocation(ResidencyAllocation::Buffer(&buffer))
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+            }
+            if let Some(slot) = draw.sizes_slot {
+                let bytes: Vec<u8> = draw
+                    .vertex_buffers
+                    .iter()
+                    .flat_map(|binding| u32::try_from(binding.3).unwrap_or(u32::MAX).to_ne_bytes())
+                    .collect();
+                let buffer = device
+                    .new_buffer(bytes.len(), metal_rust::ResourceOptions::SHARED)
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+                buffer
+                    .write(0, &bytes)
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+                table
+                    .set_buffer(&buffer, 0, slot as usize)
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+                residency
+                    .add_allocation(ResidencyAllocation::Buffer(&buffer))
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+            }
+            tables.push(Some(table));
+        }
         residency.commit().map_err(|e| alloc::format!("{e:?}"))?;
         let pass =
             metal_rust::metal4::RenderPassDescriptor::new().map_err(|e| alloc::format!("{e:?}"))?;
@@ -2578,7 +2649,15 @@ impl RenderCandidate {
         let encoder = command
             .render_encoder(&pass, None)
             .map_err(|e| alloc::format!("{e:?}"))?;
-        for draw in &self.draws {
+        for (draw, table) in self.draws.iter().zip(&tables) {
+            if let Some(table) = table {
+                encoder
+                    .set_argument_table(
+                        Some(table),
+                        metal_rust::metal::RenderStages::RenderStageVertex,
+                    )
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+            }
             if !core::ptr::eq(&*draw.pipeline.device(), raw_device) {
                 return Err("render pipeline belongs to another device".into());
             }

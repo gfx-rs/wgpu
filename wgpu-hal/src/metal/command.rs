@@ -1132,6 +1132,9 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     texture: raw.clone(),
                     clear: at.clear_value,
                     current_pipeline: None,
+                    vertex_mappings: Vec::new(),
+                    sizes_slot: None,
+                    vertex_buffers: Default::default(),
                     viewport: None,
                     scissor: None,
                     draws: Vec::new(),
@@ -1604,11 +1607,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 || pipeline.raw_depth_clip_mode.is_some()
                 || pipeline.ts_info.is_some()
                 || pipeline.ms_info.is_some()
-                || pipeline.vs_info.as_ref().is_some_and(|v| {
-                    v.immediates.is_some()
-                        || !v.sized_bindings.is_empty()
-                        || !v.vertex_buffer_mappings.is_empty()
-                })
+                || pipeline
+                    .vs_info
+                    .as_ref()
+                    .is_some_and(|v| v.immediates.is_some() || !v.sized_bindings.is_empty())
                 || pipeline.fs_info.as_ref().is_some_and(|v| {
                     v.immediates.is_some()
                         || !v.sized_bindings.is_empty()
@@ -1617,6 +1619,14 @@ impl crate::CommandEncoder for super::CommandEncoder {
             {
                 self.render_candidate = None;
             } else {
+                candidate.vertex_mappings = pipeline.vs_info.as_ref().map_or_else(Vec::new, |v| {
+                    v.vertex_buffer_mappings.iter().map(|m| m.id).collect()
+                });
+                candidate.sizes_slot = pipeline
+                    .vs_info
+                    .as_ref()
+                    .and_then(|v| v.sizes_slot)
+                    .map(u32::from);
                 candidate.current_pipeline = Some((
                     pipeline.raw.clone(),
                     pipeline.raw_primitive_type,
@@ -1769,8 +1779,25 @@ impl crate::CommandEncoder for super::CommandEncoder {
         binding: crate::BufferBinding<'a, super::Buffer, wgt::BufferAddress>,
     ) {
         #[cfg(feature = "metal-rust")]
-        self.flush_deferred_transfers();
+        if !self
+            .render_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
         let buffer_index = MAX_BUFFERS - 1 - index;
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.render_candidate {
+            candidate.vertex_buffers.insert(
+                buffer_index,
+                (
+                    binding.buffer.raw.clone(),
+                    binding.offset as usize,
+                    binding.size,
+                ),
+            );
+        }
         let encoder = self.state.render.as_ref().unwrap();
         unsafe {
             encoder.setVertexBuffer_offset_atIndex(
@@ -1887,16 +1914,32 @@ impl crate::CommandEncoder for super::CommandEncoder {
         #[cfg(feature = "metal-rust")]
         if let Some(candidate) = &mut self.render_candidate {
             if let Some((pipeline, primitive, cull, winding, fill)) = &candidate.current_pipeline {
-                candidate.draws.push(super::RenderDraw {
-                    pipeline: pipeline.clone(),
-                    primitive: *primitive,
-                    cull: *cull,
-                    winding: *winding,
-                    fill: *fill,
-                    viewport: candidate.viewport,
-                    scissor: candidate.scissor,
-                    vertices: (first_vertex, vertex_count, first_instance, instance_count),
-                });
+                let buffers: Option<Vec<_>> = candidate
+                    .vertex_mappings
+                    .iter()
+                    .map(|slot| {
+                        candidate
+                            .vertex_buffers
+                            .get(slot)
+                            .map(|(buffer, offset, size)| (*slot, buffer.clone(), *offset, *size))
+                    })
+                    .collect();
+                if let Some(vertex_buffers) = buffers {
+                    candidate.draws.push(super::RenderDraw {
+                        vertex_buffers,
+                        sizes_slot: candidate.sizes_slot,
+                        pipeline: pipeline.clone(),
+                        primitive: *primitive,
+                        cull: *cull,
+                        winding: *winding,
+                        fill: *fill,
+                        viewport: candidate.viewport,
+                        scissor: candidate.scissor,
+                        vertices: (first_vertex, vertex_count, first_instance, instance_count),
+                    });
+                } else {
+                    self.render_candidate = None;
+                }
             } else {
                 self.render_candidate = None;
             }
