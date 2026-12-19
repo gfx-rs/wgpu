@@ -50,6 +50,8 @@ use objc2::{
     runtime::ProtocolObject,
 };
 use objc2_foundation::{ns_string, NSString};
+#[cfg(feature = "metal-rust")]
+use objc2_metal::{MTL4CommandQueue, MTLCommandEncoder, MTLGPUFamily};
 use objc2_metal::{
     MTLAccelerationStructure, MTLAccelerationStructureCommandEncoder, MTLArgumentBuffersTier,
     MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandQueue, MTLComputeCommandEncoder,
@@ -59,8 +61,6 @@ use objc2_metal::{
     MTLRenderStages, MTLResource, MTLResourceUsage, MTLSamplerState, MTLSharedEvent, MTLSize,
     MTLTexture, MTLTextureType, MTLTriangleFillMode, MTLWinding,
 };
-#[cfg(feature = "metal-rust")]
-use objc2_metal::{MTLCommandEncoder, MTLGPUFamily};
 use objc2_quartz_core::CAMetalLayer;
 use wgpu_sync::{atomic, Condvar, Mutex, OnceCell, RwLock};
 
@@ -665,8 +665,7 @@ impl Queue {
             let native = metal_rust::Device::from_ffi_device(unsafe {
                 metal_rust_ffi::Device::from_mtl_device(&raw_device)
             });
-            let (Ok(native_queue), Ok(done)) =
-                (native.new_mtl4_command_queue(), native.new_shared_event())
+            let (Ok(done), Ok(progress)) = (native.new_shared_event(), native.new_shared_event())
             else {
                 plans.push(None);
                 continue;
@@ -681,10 +680,6 @@ impl Queue {
                 metal_rust_ffi::__private::objects::metal::SharedEvent::from_retained_mtl_shared_event(gate)
             };
             let gate = metal_rust::metal::SharedEvent::from_ffi_shared_event(gate);
-            if native_queue.wait_for_event(&gate.as_event(), 1).is_err() {
-                plans.push(None);
-                continue;
-            }
             let done_ffi = done.into_ffi();
             // SAFETY: the wrapper owns the same retained native shared event.
             let done_raw = unsafe { done_ffi.as_mtl_shared_event() }.retain();
@@ -693,15 +688,32 @@ impl Queue {
                 is_render,
                 encoded,
                 placeholder,
-                native_queue,
+                gate,
                 done_raw,
+                progress,
             )));
         }
+        let mut feedback_events = Vec::new();
+        let mut queue_usable = true;
         for (index, plan) in plans.into_iter().enumerate() {
-            let Some((is_compute, is_render, encoded, placeholder, native_queue, done_raw)) = plan
+            let Some((is_compute, is_render, encoded, placeholder, gate, done_raw, progress)) =
+                plan
             else {
                 continue;
             };
+            if !queue_usable {
+                continue;
+            }
+            // SAFETY: the retained native queue belongs to this device. Its ordering
+            // is serialized by the timeline mutex; this thread-local wrapper never crosses threads.
+            let native_queue = metal_rust::metal4::CommandQueue::from_ffi_command_queue(unsafe {
+                metal_rust_ffi::Metal4CommandQueue::from_mtl4_command_queue(&timeline.native_queue)
+            });
+            // Schedule each wait immediately before its command, not all waits at
+            // once: later gates depend on completion of earlier commands.
+            if native_queue.wait_for_event(&gate.as_event(), 1).is_err() {
+                continue;
+            }
             let callback_event = event_owner(done_raw.clone());
             event_owners.push(Arc::clone(&callback_event));
             let queue_failed = Arc::clone(&timeline.failed);
@@ -718,7 +730,22 @@ impl Queue {
                 })
                 .is_ok()
             {
-                placeholder.encodeWaitForEvent_value(done_raw.as_ref(), 1);
+                // GPU progress must not depend on the CPU feedback callback: a
+                // later queue wait can otherwise prevent that callback firing.
+                // Final fence publication still waits for feedback separately.
+                if native_queue.signal_event(&progress.as_event(), 1).is_ok() {
+                    let progress_ffi = progress.into_ffi();
+                    // SAFETY: this wrapper owns the same retained shared event.
+                    let progress_raw = unsafe { progress_ffi.as_mtl_shared_event() }.retain();
+                    placeholder.encodeWaitForEvent_value(progress_raw.as_ref(), 1);
+                    event_owners.push(event_owner(progress_raw));
+                } else {
+                    // No later native waits may be queued if we need the CPU
+                    // callback for progress; remaining commands use fallbacks.
+                    queue_usable = false;
+                    placeholder.encodeWaitForEvent_value(done_raw.as_ref(), 1);
+                }
+                feedback_events.push(done_raw);
                 if is_render {
                     self.shared
                         .metal4_render_submissions
@@ -765,6 +792,9 @@ impl Queue {
         }
         relay_cb.encodeSignalEvent_value(relay_done.as_ref(), 1);
         finish_cb.encodeWaitForEvent_value(relay_done.as_ref(), 1);
+        for feedback in &feedback_events {
+            finish_cb.encodeWaitForEvent_value(feedback.as_ref(), 1);
+        }
         if let Some(event) = &signal_fence.shared_event {
             finish_cb.encodeSignalEvent_value(event.as_ref(), signal_value);
         }
@@ -994,6 +1024,7 @@ pub struct QueueShared {
 #[cfg(feature = "metal-rust")]
 #[derive(Debug)]
 struct Metal4QueueTimeline {
+    native_queue: Retained<ProtocolObject<dyn MTL4CommandQueue>>,
     fence: Arc<Fence>,
     value: u64,
     failed: Arc<atomic::AtomicBool>,
@@ -1012,9 +1043,22 @@ impl QueueShared {
             } else {
                 None
             };
-            event.map(|event| {
+            let native_queue = if supported {
+                // SAFETY: this live native device owns the legacy queue and its Metal 4 queue.
+                let native = metal_rust::Device::from_ffi_device(unsafe {
+                    metal_rust_ffi::Device::from_mtl_device(&device)
+                });
+                native.new_mtl4_command_queue().ok().map(|queue| {
+                    // SAFETY: the wrapper remains on this thread; retain the thread-safe native queue.
+                    unsafe { queue.as_ffi_command_queue().as_mtl4_command_queue() }.retain()
+                })
+            } else {
+                None
+            };
+            event.zip(native_queue).map(|(event, native_queue)| {
                 let _ = relay.set(Relay);
                 Metal4QueueTimeline {
+                    native_queue,
                     fence: Arc::new(Fence {
                         sync: Arc::new((wgpu_sync::CondvarMutex::new(0), Condvar::new())),
                         shared_event: Some(event),

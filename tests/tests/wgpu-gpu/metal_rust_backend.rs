@@ -22,6 +22,7 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(METAL_RUST_QUEUE_TEXTURE_COPY);
     tests.push(METAL_RUST_QUEUE_BUFFER_TEXTURE_COPY);
     tests.push(METAL_RUST_QUEUE_COMPUTE);
+    tests.push(METAL_RUST_QUEUE_COMPUTE_THREADS);
     tests.push(METAL_RUST_QUEUE_RENDER);
     tests.push(METAL_RUST_QUEUE_RENDER_MRT);
     tests.push(METAL_RUST_QUEUE_RENDER_BINDINGS);
@@ -1856,4 +1857,32 @@ static METAL_RUST_QUEUE_RENDER_MRT: GpuTestConfiguration = GpuTestConfiguration:
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); copy.copy_texture_to_buffer(texture2.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 1024, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
         let bytes = readback.slice(..).get_mapped_range().unwrap(); for row in 0..4 { for col in 0..4 { let expected = if (1..3).contains(&row) && (1..3).contains(&col) { [255,0,0,255] } else { [0,0,0,255] }; assert_eq!(&bytes[row*256+col*4..row*256+col*4+4], &expected); let expected2 = if (1..3).contains(&row) && (1..3).contains(&col) { [0,255,0,255] } else { [0,0,0,255] }; assert_eq!(&bytes[1024+row*256+col*4..1024+row*256+col*4+4], &expected2); } }
+    });
+
+#[apply(gpu_test!)]
+static METAL_RUST_QUEUE_COMPUTE_THREADS: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(TestParameters::default().test_features_limits().skip(FailureCase::backend(Backends::all() - Backends::METAL)))
+    .run_async(|ctx| async move {
+        let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4, usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let shader = ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl("@group(0) @binding(0) var<storage,read_write> data: array<u32, 1>; @compute @workgroup_size(1) fn main() { data[0] += 1u; }".into()) });
+        let pipeline = ctx.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &shader, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
+        let group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipeline.get_bind_group_layout(0), entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }] });
+        ctx.queue.write_buffer(&buffer, 0, &40u32.to_ne_bytes());
+        ctx.queue.submit([]).unwrap();
+        let before = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions();
+        let commands: Vec<_> = (0..2).map(|_| {
+            let mut encoder = ctx.device.create_command_encoder(&Default::default());
+            { let mut pass = encoder.begin_compute_pass(&Default::default()); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &group, &[]); pass.dispatch_workgroups(1,1,1); }
+            encoder.finish()
+        }).collect();
+        std::thread::scope(|scope| {
+            for command in commands { let queue = &ctx.queue; scope.spawn(move || { queue.submit([command]).unwrap(); }); }
+        });
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions();
+        assert!(after >= before + 2, "both thread submissions must enter Metal 4");
+        let mut encoder = ctx.device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(&buffer, 0, &readback, 0, 4); ctx.queue.submit([encoder.finish()]).unwrap();
+        readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
+        assert_eq!(&*readback.slice(..).get_mapped_range().unwrap(), &42u32.to_ne_bytes());
     });
