@@ -2645,6 +2645,13 @@ struct RenderDepthAttachment {
 }
 
 #[cfg(feature = "metal-rust")]
+#[derive(Clone, Debug, Default)]
+struct RenderStageSizes {
+    slot: Option<u32>,
+    bindings: Vec<(naga::ResourceBinding, u32)>,
+}
+
+#[cfg(feature = "metal-rust")]
 #[derive(Debug)]
 struct RenderDraw {
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
@@ -2662,7 +2669,8 @@ struct RenderDraw {
     first_instance: u32,
     instance_count: u32,
     vertex_buffers: Vec<RenderVertexBinding>,
-    sizes_slot: Option<u32>,
+    vertex_sizes: RenderStageSizes,
+    fragment_sizes: RenderStageSizes,
     groups: Vec<(Metal4ComputeBindings, Metal4ComputeBindings)>,
 }
 
@@ -2688,7 +2696,8 @@ struct RenderCandidate {
     depth: Option<RenderDepthAttachment>,
     current_pipeline: Option<RenderPipelineSnapshot>,
     vertex_mappings: Vec<u32>,
-    sizes_slot: Option<u32>,
+    vertex_sizes: RenderStageSizes,
+    fragment_sizes: RenderStageSizes,
     vertex_buffers: FastHashMap<u32, RenderVertexBuffer>,
     index_buffer: Option<RenderIndexBuffer>,
     groups: Vec<Option<(Metal4ComputeBindings, Metal4ComputeBindings)>>,
@@ -2730,7 +2739,8 @@ impl RenderCandidate {
             first_instance,
             instance_count,
             vertex_buffers,
-            sizes_slot: self.sizes_slot,
+            vertex_sizes: self.vertex_sizes.clone(),
+            fragment_sizes: self.fragment_sizes.clone(),
             groups: self
                 .group_order
                 .iter()
@@ -2784,7 +2794,7 @@ impl RenderCandidate {
                 &residency,
                 &vertex_groups,
                 &draw.vertex_buffers,
-                draw.sizes_slot,
+                &draw.vertex_sizes,
                 raw_device,
             )?;
             let fragment = encode_metal4_render_table(
@@ -2792,7 +2802,7 @@ impl RenderCandidate {
                 &residency,
                 &fragment_groups,
                 &[],
-                None,
+                &draw.fragment_sizes,
                 raw_device,
             )?;
             tables.push((vertex, fragment));
@@ -3014,16 +3024,38 @@ fn encode_metal4_render_table(
     residency: &metal_rust::metal::ResidencySet,
     groups: &[&Metal4ComputeBindings],
     vertices: &[RenderVertexBinding],
-    sizes_slot: Option<u32>,
+    sizes: &RenderStageSizes,
     raw_device: &ProtocolObject<dyn MTLDevice>,
 ) -> Result<Option<metal_rust::metal4::ArgumentTable>, String> {
     use metal_rust::metal::ResidencyAllocation;
     let max = |v: Option<u32>| v.map_or(0, |slot| slot as usize + 1);
+    let words: Vec<u32> = sizes
+        .bindings
+        .iter()
+        .map(|(binding, element)| {
+            groups
+                .iter()
+                .flat_map(|group| &group.sizes)
+                .find(|(key, _)| *key == (binding.group, binding.binding, *element))
+                .map(|(_, size)| u32::try_from(*size).unwrap_or(u32::MAX))
+                .unwrap_or_default()
+        })
+        .chain(
+            vertices
+                .iter()
+                .map(|v| u32::try_from(v.3).unwrap_or(u32::MAX)),
+        )
+        .collect();
+    let sizes_slot = if words.is_empty() {
+        None
+    } else {
+        Some(sizes.slot.ok_or("missing render buffer-size slot")?)
+    };
     let buffer_max = vertices
         .iter()
         .map(|v| v.0)
         .chain(groups.iter().flat_map(|g| g.buffers.iter().map(|v| v.0)))
-        .chain(sizes_slot.filter(|_| !vertices.is_empty()))
+        .chain(sizes_slot)
         .max();
     let texture_max = groups
         .iter()
@@ -3093,11 +3125,8 @@ fn encode_metal4_render_table(
             .add_allocation(ResidencyAllocation::Buffer(&buffer))
             .map_err(|e| alloc::format!("{e:?}"))?;
     }
-    if let Some(slot) = sizes_slot.filter(|_| !vertices.is_empty()) {
-        let bytes: Vec<u8> = vertices
-            .iter()
-            .flat_map(|v| u32::try_from(v.3).unwrap_or(u32::MAX).to_ne_bytes())
-            .collect();
+    if let Some(slot) = sizes_slot {
+        let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_ne_bytes()).collect();
         let buffer = device
             .new_buffer(bytes.len(), metal_rust::ResourceOptions::SHARED)
             .map_err(|e| alloc::format!("{e:?}"))?;

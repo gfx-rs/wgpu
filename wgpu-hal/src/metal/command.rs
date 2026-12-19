@@ -1165,7 +1165,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     depth,
                     current_pipeline: None,
                     vertex_mappings: Vec::new(),
-                    sizes_slot: None,
+                    vertex_sizes: Default::default(),
+                    fragment_sizes: Default::default(),
                     vertex_buffers: Default::default(),
                     index_buffer: None,
                     groups: core::iter::repeat_with(|| None)
@@ -1685,23 +1686,27 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 || pipeline
                     .vs_info
                     .as_ref()
-                    .is_some_and(|v| v.immediates.is_some() || !v.sized_bindings.is_empty())
-                || pipeline.fs_info.as_ref().is_some_and(|v| {
-                    v.immediates.is_some()
-                        || !v.sized_bindings.is_empty()
-                        || !v.vertex_buffer_mappings.is_empty()
-                })
+                    .is_some_and(|v| v.immediates.is_some())
+                || pipeline
+                    .fs_info
+                    .as_ref()
+                    .is_some_and(|v| v.immediates.is_some() || !v.vertex_buffer_mappings.is_empty())
             {
                 self.render_candidate = None;
             } else {
                 candidate.vertex_mappings = pipeline.vs_info.as_ref().map_or_else(Vec::new, |v| {
                     v.vertex_buffer_mappings.iter().map(|m| m.id).collect()
                 });
-                candidate.sizes_slot = pipeline
-                    .vs_info
-                    .as_ref()
-                    .and_then(|v| v.sizes_slot)
-                    .map(u32::from);
+                let stage_sizes = |info: Option<&super::PipelineStageInfo>| {
+                    info.map_or_else(super::RenderStageSizes::default, |info| {
+                        super::RenderStageSizes {
+                            slot: info.sizes_slot.map(u32::from),
+                            bindings: info.sized_bindings.clone(),
+                        }
+                    })
+                };
+                candidate.vertex_sizes = stage_sizes(pipeline.vs_info.as_ref());
+                candidate.fragment_sizes = stage_sizes(pipeline.fs_info.as_ref());
                 candidate.current_pipeline = Some((
                     pipeline.raw.clone(),
                     pipeline.raw_primitive_type,
