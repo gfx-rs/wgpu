@@ -1581,6 +1581,174 @@ pub struct BindGroup {
     resources_to_use: HashMap<NonNull<ProtocolObject<dyn MTLResource>>, UseResourceInfo>,
 }
 
+#[cfg(feature = "metal-rust")]
+type Metal4BufferBinding = (u32, Retained<ProtocolObject<dyn MTLBuffer>>, usize);
+
+/// Owned compute bindings captured from a HAL bind group for Metal 4 encoding.
+#[cfg(feature = "metal-rust")]
+#[derive(Debug)]
+pub struct Metal4ComputeBindings {
+    buffers: Vec<Metal4BufferBinding>,
+    textures: Vec<(u32, Retained<ProtocolObject<dyn MTLTexture>>)>,
+    samplers: Vec<(u32, Retained<ProtocolObject<dyn MTLSamplerState>>)>,
+    /// Shader binding sizes as (group, binding, array element, byte size).
+    pub sizes: Vec<((u32, u32, u32), u64)>,
+}
+
+#[cfg(feature = "metal-rust")]
+impl Metal4ComputeBindings {
+    /// Applies the captured resources to a Metal-Rust argument table.
+    pub fn apply(&self, table: &metal_rust::metal4::ArgumentTable) -> Result<(), String> {
+        for (slot, raw, offset) in &self.buffers {
+            // SAFETY: capture retained this buffer; Metal-Rust checks its device.
+            let buffer = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(raw) }
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            table
+                .set_buffer(
+                    &metal_rust::Buffer::from_ffi_buffer(buffer),
+                    *offset,
+                    *slot as usize,
+                )
+                .map_err(|e| alloc::format!("{e:?}"))?;
+        }
+        for (slot, raw) in &self.textures {
+            // SAFETY: capture retained this texture; Metal-Rust checks its device.
+            let texture = unsafe { metal_rust_ffi::Texture::from_mtl_texture(raw) };
+            table
+                .set_texture(
+                    &metal_rust::Texture::from_ffi_texture(texture),
+                    *slot as usize,
+                )
+                .map_err(|e| alloc::format!("{e:?}"))?;
+        }
+        for (slot, raw) in &self.samplers {
+            // SAFETY: capture retained this sampler; Metal-Rust checks its device.
+            let sampler = unsafe {
+                metal_rust_ffi::__private::objects::metal::SamplerState::from_mtl_sampler_state(raw)
+            };
+            table
+                .set_sampler_state(
+                    &metal_rust::metal::SamplerState::from_ffi_sampler_state(sampler),
+                    *slot as usize,
+                )
+                .map_err(|e| alloc::format!("{e:?}"))?;
+        }
+        Ok(())
+    }
+}
+
+impl BindGroup {
+    /// Captures compute-stage slots, dynamic offsets and resource owners.
+    ///
+    /// Returns `None` for unsupported indirect resources or invalid metadata.
+    /// # Safety
+    /// The caller must supply the pipeline layout and dynamic offsets used for
+    /// this bind group, keep the originating HAL owners live during capture,
+    /// and synchronize native GPU use with every other resource owner.
+    #[cfg(feature = "metal-rust")]
+    pub unsafe fn capture_metal4_compute_bindings(
+        &self,
+        layout: &PipelineLayout,
+        group_index: u32,
+        dynamic_offsets: &[wgt::DynamicOffset],
+    ) -> Option<Metal4ComputeBindings> {
+        let info = layout
+            .bind_group_infos
+            .get(group_index as usize)?
+            .as_ref()?;
+        if self.resources_to_use.values().any(|r| r.visible_in_compute) {
+            return None;
+        }
+        let base = |f: fn(&ResourceData<u32>) -> u32| {
+            f(&self.counters.vs)
+                + f(&self.counters.ts)
+                + f(&self.counters.ms)
+                + f(&self.counters.fs)
+        };
+        let mut result = Metal4ComputeBindings {
+            buffers: Vec::new(),
+            textures: Vec::new(),
+            samplers: Vec::new(),
+            sizes: Vec::new(),
+        };
+        let start = base(|r| r.buffers) as usize;
+        for i in 0..self.counters.cs.buffers as usize {
+            let (ptr, offset) = match self.buffers.get(start + i)? {
+                BufferLikeResource::Buffer {
+                    ptr,
+                    offset,
+                    dynamic_index,
+                    binding_size,
+                    binding_location,
+                } => {
+                    let dynamic = match dynamic_index {
+                        Some(index) => *dynamic_offsets.get(*index as usize)? as u64,
+                        None => 0,
+                    };
+                    let offset = offset.checked_add(dynamic)?;
+                    if let Some(size) = binding_size {
+                        result
+                            .sizes
+                            .push(((group_index, *binding_location, 0), size.get()));
+                    }
+                    (*ptr, usize::try_from(offset).ok()?)
+                }
+                BufferLikeResource::StorageBindingArray {
+                    ptr,
+                    array_element_sizes,
+                    binding_location,
+                } => {
+                    for &(element, size) in array_element_sizes {
+                        result
+                            .sizes
+                            .push(((group_index, *binding_location, element), size.get()));
+                    }
+                    (*ptr, 0)
+                }
+                BufferLikeResource::AccelerationStructure(_) => return None,
+            };
+            // SAFETY: caller keeps the originating bind-group resources alive during capture.
+            let raw = unsafe { ptr.as_ref() }.retain();
+            if offset > raw.length() {
+                return None;
+            }
+            result.buffers.push((
+                info.base_resource_indices
+                    .cs
+                    .buffers
+                    .checked_add(i as u32)?,
+                raw,
+                offset,
+            ));
+        }
+        let start = base(|r| r.textures) as usize;
+        for i in 0..self.counters.cs.textures as usize {
+            // SAFETY: caller keeps the originating bind-group resources alive during capture.
+            let raw = unsafe { self.textures.get(start + i)?.as_ref() }.retain();
+            result.textures.push((
+                info.base_resource_indices
+                    .cs
+                    .textures
+                    .checked_add(i as u32)?,
+                raw,
+            ));
+        }
+        let start = base(|r| r.samplers) as usize;
+        for i in 0..self.counters.cs.samplers as usize {
+            // SAFETY: caller keeps the originating bind-group resources alive during capture.
+            let raw = unsafe { self.samplers.get(start + i)?.as_ref() }.retain();
+            result.samplers.push((
+                info.base_resource_indices
+                    .cs
+                    .samplers
+                    .checked_add(i as u32)?,
+                raw,
+            ));
+        }
+        Some(result)
+    }
+}
+
 impl crate::DynBindGroup for BindGroup {}
 
 unsafe impl Send for BindGroup {}

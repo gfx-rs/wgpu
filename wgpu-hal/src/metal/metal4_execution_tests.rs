@@ -50,3 +50,98 @@ fn metal4_submission_retains_resources_until_event_completion() {
     pending.wait().unwrap();
     assert_eq!(target.read(0, 4).unwrap(), 0x12345678_u32.to_ne_bytes());
 }
+
+#[test]
+#[ignore = "requires a Metal 4 capable Apple device"]
+fn compute_binding_snapshot_applies_dynamic_offset_and_executes() {
+    use objc2_metal::{MTLDevice, MTLResourceOptions};
+    let device = metal_rust::Device::system_default().unwrap();
+    // SAFETY: this borrowed native device remains owned by `device`.
+    let raw_device = unsafe { device.__private_ffi_device().as_mtl_device() };
+    let raw = raw_device
+        .newBufferWithLength_options(512, MTLResourceOptions::StorageModeShared)
+        .unwrap();
+    // SAFETY: `raw` is a live retained buffer on the same device.
+    let native = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(&raw) }.unwrap();
+    let buffer = metal_rust::Buffer::from_ffi_buffer(native);
+    buffer.write(256, &41u32.to_ne_bytes()).unwrap();
+    let ptr = core::ptr::NonNull::from(&*raw);
+    let mut group = super::BindGroup::default();
+    group.counters.cs.buffers = 1;
+    group.buffers.push(super::BufferLikeResource::Buffer {
+        ptr,
+        offset: 0,
+        dynamic_index: Some(0),
+        binding_size: wgt::BufferSize::new(4),
+        binding_location: 7,
+    });
+    let mut info = super::BindGroupLayoutInfo {
+        base_resource_indices: Default::default(),
+    };
+    info.base_resource_indices.cs.buffers = 2;
+    let mut infos = core::array::from_fn(|_| None);
+    infos[0] = Some(info);
+    let layout = super::PipelineLayout {
+        bind_group_infos: infos,
+        immediates_infos: Default::default(),
+        total_immediates: 0,
+        per_stage_map: Default::default(),
+        binding_array_length_map: Default::default(),
+    };
+    // SAFETY: the group and its retained buffer remain alive; GPU work is ordered below.
+    let snapshot = unsafe { group.capture_metal4_compute_bindings(&layout, 0, &[256]) }.unwrap();
+    assert_eq!(snapshot.sizes, [((0, 7, 0), 4)]);
+    // SAFETY: identical owners; missing dynamic offset must be rejected.
+    assert!(unsafe { group.capture_metal4_compute_bindings(&layout, 0, &[]) }.is_none());
+    let mut desc = metal_rust::metal4::ArgumentTableDescriptor::new();
+    desc.set_max_buffer_bind_count(3).unwrap();
+    let table = device.new_mtl4_argument_table(&desc).unwrap();
+    snapshot.apply(&table).unwrap();
+    let compiler = device
+        .new_mtl4_compiler(&metal_rust::metal4::CompilerDescriptor::new().unwrap())
+        .unwrap();
+    let library_desc = metal_rust::metal4::LibraryDescriptor::new().unwrap();
+    library_desc.set_source("#include <metal_stdlib>\nusing namespace metal; kernel void add(device uint *v [[buffer(2)]]) { v[0] += 1; }").unwrap();
+    let library = compiler.new_library(&library_desc).unwrap();
+    let function = metal_rust::metal4::LibraryFunctionDescriptor::new().unwrap();
+    function.set_library(Some(&library)).unwrap();
+    function.set_name("add").unwrap();
+    let pipeline_desc = metal_rust::metal4::ComputePipelineDescriptor::new().unwrap();
+    pipeline_desc
+        .set_compute_function_descriptor(Some(&function.as_function_descriptor()))
+        .unwrap();
+    let pipeline = compiler
+        .new_compute_pipeline(&pipeline_desc, None, None)
+        .unwrap();
+    let residency = device
+        .new_residency_set(&ResidencySetDescriptor::new().unwrap())
+        .unwrap();
+    residency
+        .add_allocation(ResidencyAllocation::Buffer(&buffer))
+        .unwrap();
+    residency.commit().unwrap();
+    let queue = device.new_mtl4_command_queue().unwrap();
+    queue.add_residency_set(&residency).unwrap();
+    let allocator = device.new_mtl4_command_allocator().unwrap();
+    let mut command = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&allocator, None)
+        .unwrap();
+    let encoder = command.compute_encoder().unwrap();
+    encoder.set_compute_pipeline_state(&pipeline).unwrap();
+    encoder.set_argument_table(Some(&table)).unwrap();
+    encoder
+        .dispatch_threadgroups(
+            metal_rust::metal::Size::new(1, 1, 1),
+            metal_rust::metal::Size::new(1, 1, 1),
+        )
+        .unwrap();
+    encoder.end().unwrap();
+    queue
+        .submit(vec![command.end().unwrap()], None)
+        .unwrap()
+        .wait()
+        .unwrap();
+    assert_eq!(buffer.read(256, 4).unwrap(), 42u32.to_ne_bytes());
+}
