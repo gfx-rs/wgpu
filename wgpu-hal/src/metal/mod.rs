@@ -873,6 +873,30 @@ impl Queue {
             .load(atomic::Ordering::Acquire)
     }
 
+    /// Enables opt-in counting of drawables actually reported as presented.
+    #[cfg(feature = "metal-rust")]
+    pub fn enable_present_feedback(&self) {
+        self.shared
+            .present_feedback_enabled
+            .store(true, atomic::Ordering::Release);
+    }
+
+    /// Number of drawable presentation callbacks, including skipped frames.
+    #[cfg(feature = "metal-rust")]
+    pub fn present_callbacks(&self) -> u64 {
+        self.shared
+            .present_callbacks
+            .load(atomic::Ordering::Acquire)
+    }
+
+    /// Number of drawables with a nonzero on-screen presentation time.
+    #[cfg(feature = "metal-rust")]
+    pub fn presented_drawables(&self) -> u64 {
+        self.shared
+            .presented_drawables
+            .load(atomic::Ordering::Acquire)
+    }
+
     /// Enable strict GPU-side ordering for [`Self::add_wait_event`].
     ///
     /// By default, `add_wait_event` encodes the wait on a separate
@@ -1019,6 +1043,12 @@ pub struct QueueShared {
     metal4_compute_submissions: atomic::AtomicU64,
     #[cfg(feature = "metal-rust")]
     metal4_render_submissions: atomic::AtomicU64,
+    #[cfg(feature = "metal-rust")]
+    present_feedback_enabled: atomic::AtomicBool,
+    #[cfg(feature = "metal-rust")]
+    presented_drawables: Arc<atomic::AtomicU64>,
+    #[cfg(feature = "metal-rust")]
+    present_callbacks: Arc<atomic::AtomicU64>,
 }
 
 #[cfg(feature = "metal-rust")]
@@ -1083,6 +1113,12 @@ impl QueueShared {
             metal4_compute_submissions: atomic::AtomicU64::new(0),
             #[cfg(feature = "metal-rust")]
             metal4_render_submissions: atomic::AtomicU64::new(0),
+            #[cfg(feature = "metal-rust")]
+            present_feedback_enabled: atomic::AtomicBool::new(false),
+            #[cfg(feature = "metal-rust")]
+            presented_drawables: Arc::new(atomic::AtomicU64::new(0)),
+            #[cfg(feature = "metal-rust")]
+            present_callbacks: Arc::new(atomic::AtomicU64::new(0)),
         }
     }
 }
@@ -1270,6 +1306,31 @@ impl crate::Queue for Queue {
         _damage_rects: &[wgt::Rect<u32>],
     ) -> Result<(), crate::SurfaceError> {
         autoreleasepool(|_| {
+            #[cfg(feature = "metal-rust")]
+            if available!(macos = 10.15.4, ios = 13.0, tvos = 16.0, visionos = 1.0)
+                && self
+                    .shared
+                    .present_feedback_enabled
+                    .load(atomic::Ordering::Acquire)
+            {
+                let count = Arc::clone(&self.shared.presented_drawables);
+                let callbacks = Arc::clone(&self.shared.present_callbacks);
+                let handler = block2::RcBlock::new(
+                    move |drawable: NonNull<ProtocolObject<dyn MTLDrawable>>| {
+                        callbacks.fetch_add(1, atomic::Ordering::AcqRel);
+                        // SAFETY: Metal supplies a live drawable for the duration of the callback.
+                        if unsafe { drawable.as_ref() }.presentedTime() > 0.0 {
+                            count.fetch_add(1, atomic::Ordering::AcqRel);
+                        }
+                    },
+                );
+                // SAFETY: Metal copies the valid block and invokes it with a live drawable.
+                unsafe {
+                    texture
+                        .drawable
+                        .addPresentedHandler(block2::RcBlock::as_ptr(&handler));
+                }
+            }
             // We do not bother adjusting `command_buffer_created_not_submitted`
             // because we immediately commit this buffer.
             let command_buffer = self.shared.raw.commandBuffer().unwrap();
