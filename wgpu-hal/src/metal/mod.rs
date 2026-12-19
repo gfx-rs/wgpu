@@ -2505,6 +2505,30 @@ type RenderVertexBuffer = (Retained<ProtocolObject<dyn MTLBuffer>>, usize, u64);
 type RenderVertexBinding = (u32, Retained<ProtocolObject<dyn MTLBuffer>>, usize, u64);
 
 #[cfg(feature = "metal-rust")]
+#[derive(Clone, Debug)]
+struct RenderIndexBuffer {
+    raw: Retained<ProtocolObject<dyn MTLBuffer>>,
+    offset: u64,
+    size: u64,
+    format: wgt::IndexFormat,
+}
+
+#[cfg(feature = "metal-rust")]
+#[derive(Debug)]
+enum RenderDrawCall {
+    Direct {
+        first: u32,
+        count: u32,
+    },
+    Indexed {
+        binding: RenderIndexBuffer,
+        first: u32,
+        count: u32,
+        base_vertex: i32,
+    },
+}
+
+#[cfg(feature = "metal-rust")]
 #[derive(Debug)]
 struct RenderDraw {
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
@@ -2514,7 +2538,9 @@ struct RenderDraw {
     fill: MTLTriangleFillMode,
     viewport: Option<objc2_metal::MTLViewport>,
     scissor: Option<objc2_metal::MTLScissorRect>,
-    vertices: (u32, u32, u32, u32),
+    call: RenderDrawCall,
+    first_instance: u32,
+    instance_count: u32,
     vertex_buffers: Vec<RenderVertexBinding>,
     sizes_slot: Option<u32>,
 }
@@ -2538,6 +2564,7 @@ struct RenderCandidate {
     vertex_mappings: Vec<u32>,
     sizes_slot: Option<u32>,
     vertex_buffers: FastHashMap<u32, RenderVertexBuffer>,
+    index_buffer: Option<RenderIndexBuffer>,
     viewport: Option<objc2_metal::MTLViewport>,
     scissor: Option<objc2_metal::MTLScissorRect>,
     draws: Vec<RenderDraw>,
@@ -2545,6 +2572,38 @@ struct RenderCandidate {
 
 #[cfg(feature = "metal-rust")]
 impl RenderCandidate {
+    fn record_draw(
+        &mut self,
+        call: RenderDrawCall,
+        first_instance: u32,
+        instance_count: u32,
+    ) -> Option<()> {
+        let (pipeline, primitive, cull, winding, fill) = self.current_pipeline.as_ref()?;
+        let vertex_buffers = self
+            .vertex_mappings
+            .iter()
+            .map(|slot| {
+                self.vertex_buffers
+                    .get(slot)
+                    .map(|(buffer, offset, size)| (*slot, buffer.clone(), *offset, *size))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        self.draws.push(RenderDraw {
+            pipeline: pipeline.clone(),
+            primitive: *primitive,
+            cull: *cull,
+            winding: *winding,
+            fill: *fill,
+            viewport: self.viewport,
+            scissor: self.scissor,
+            call,
+            first_instance,
+            instance_count,
+            vertex_buffers,
+            sizes_slot: self.sizes_slot,
+        });
+        Some(())
+    }
     unsafe fn encode(
         &self,
         raw_device: &ProtocolObject<dyn MTLDevice>,
@@ -2626,6 +2685,24 @@ impl RenderCandidate {
             }
             tables.push(Some(table));
         }
+        let mut index_buffers = Vec::with_capacity(self.draws.len());
+        for draw in &self.draws {
+            if let RenderDrawCall::Indexed { binding, .. } = &draw.call {
+                if !core::ptr::eq(&*binding.raw.device(), raw_device) {
+                    return Err("index buffer belongs to another device".into());
+                }
+                // SAFETY: the draw retains its native buffer and the queue orders its use.
+                let raw = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(&binding.raw) }
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+                let buffer = metal_rust::Buffer::from_ffi_buffer(raw);
+                residency
+                    .add_allocation(ResidencyAllocation::Buffer(&buffer))
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+                index_buffers.push(Some(buffer));
+            } else {
+                index_buffers.push(None);
+            }
+        }
         residency.commit().map_err(|e| alloc::format!("{e:?}"))?;
         let pass =
             metal_rust::metal4::RenderPassDescriptor::new().map_err(|e| alloc::format!("{e:?}"))?;
@@ -2646,10 +2723,13 @@ impl RenderCandidate {
         command
             .use_residency_set(&residency)
             .map_err(|e| alloc::format!("{e:?}"))?;
+        for buffer in index_buffers.iter().flatten() {
+            command.retain_buffer(buffer);
+        }
         let encoder = command
             .render_encoder(&pass, None)
             .map_err(|e| alloc::format!("{e:?}"))?;
-        for (draw, table) in self.draws.iter().zip(&tables) {
+        for ((draw, table), index_buffer) in self.draws.iter().zip(&tables).zip(&index_buffers) {
             if let Some(table) = table {
                 encoder
                     .set_argument_table(
@@ -2724,16 +2804,62 @@ impl RenderCandidate {
                 MTLPrimitiveType::TriangleStrip => metal_rust::PrimitiveType::TriangleStrip,
                 _ => return Err("unsupported primitive".into()),
             };
-            let (first, count, first_instance, instances) = draw.vertices;
-            encoder
-                .draw_primitives_instanced_base_instance(
-                    primitive,
-                    first as usize,
-                    count as usize,
-                    instances as usize,
-                    first_instance as usize,
-                )
-                .map_err(|e| alloc::format!("{e:?}"))?;
+            match &draw.call {
+                RenderDrawCall::Direct { first, count } => encoder
+                    .draw_primitives_instanced_base_instance(
+                        primitive,
+                        *first as usize,
+                        *count as usize,
+                        draw.instance_count as usize,
+                        draw.first_instance as usize,
+                    )
+                    .map_err(|e| alloc::format!("{e:?}"))?,
+                RenderDrawCall::Indexed {
+                    binding,
+                    first,
+                    count,
+                    base_vertex,
+                } => {
+                    let (index_type, stride) = match binding.format {
+                        wgt::IndexFormat::Uint16 => {
+                            (metal_rust::metal::IndexType::IndexTypeUInt16, 2u64)
+                        }
+                        wgt::IndexFormat::Uint32 => {
+                            (metal_rust::metal::IndexType::IndexTypeUInt32, 4u64)
+                        }
+                    };
+                    let skip = u64::from(*first)
+                        .checked_mul(stride)
+                        .ok_or("index offset overflow")?;
+                    let start = binding
+                        .offset
+                        .checked_add(skip)
+                        .ok_or("index offset overflow")?;
+                    let end = binding
+                        .offset
+                        .checked_add(binding.size)
+                        .ok_or("index range overflow")?;
+                    if start > end {
+                        return Err("index start exceeds binding".into());
+                    }
+                    encoder
+                        .draw_indexed_primitives_base(
+                            primitive,
+                            index_buffer.as_ref().ok_or("missing index buffer")?,
+                            metal_rust::metal4::IndexedDraw {
+                                index_count: *count as usize,
+                                index_type,
+                                index_range: usize::try_from(start)
+                                    .map_err(|_| "index offset overflow")?
+                                    ..usize::try_from(end).map_err(|_| "index end overflow")?,
+                                instance_count: draw.instance_count as usize,
+                                base_vertex: *base_vertex as isize,
+                                base_instance: draw.first_instance as usize,
+                            },
+                        )
+                        .map_err(|e| alloc::format!("{e:?}"))?;
+                }
+            }
         }
         encoder.end().map_err(|e| alloc::format!("{e:?}"))?;
         command.end().map_err(|e| alloc::format!("{e:?}"))

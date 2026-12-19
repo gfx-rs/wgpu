@@ -1135,6 +1135,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     vertex_mappings: Vec::new(),
                     sizes_slot: None,
                     vertex_buffers: Default::default(),
+                    index_buffer: None,
                     viewport: None,
                     scissor: None,
                     draws: Vec::new(),
@@ -1763,7 +1764,22 @@ impl crate::CommandEncoder for super::CommandEncoder {
         format: wgt::IndexFormat,
     ) {
         #[cfg(feature = "metal-rust")]
-        self.flush_deferred_transfers();
+        if !self
+            .render_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.render_candidate {
+            candidate.index_buffer = Some(super::RenderIndexBuffer {
+                raw: binding.buffer.raw.clone(),
+                offset: binding.offset,
+                size: binding.size,
+                format,
+            });
+        }
         let (stride, raw_type) = conv::map_index_format(format);
         self.state.index = Some(super::IndexState {
             buffer_ptr: NonNull::from(&*binding.buffer.raw),
@@ -1913,34 +1929,17 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }
         #[cfg(feature = "metal-rust")]
         if let Some(candidate) = &mut self.render_candidate {
-            if let Some((pipeline, primitive, cull, winding, fill)) = &candidate.current_pipeline {
-                let buffers: Option<Vec<_>> = candidate
-                    .vertex_mappings
-                    .iter()
-                    .map(|slot| {
-                        candidate
-                            .vertex_buffers
-                            .get(slot)
-                            .map(|(buffer, offset, size)| (*slot, buffer.clone(), *offset, *size))
-                    })
-                    .collect();
-                if let Some(vertex_buffers) = buffers {
-                    candidate.draws.push(super::RenderDraw {
-                        vertex_buffers,
-                        sizes_slot: candidate.sizes_slot,
-                        pipeline: pipeline.clone(),
-                        primitive: *primitive,
-                        cull: *cull,
-                        winding: *winding,
-                        fill: *fill,
-                        viewport: candidate.viewport,
-                        scissor: candidate.scissor,
-                        vertices: (first_vertex, vertex_count, first_instance, instance_count),
-                    });
-                } else {
-                    self.render_candidate = None;
-                }
-            } else {
+            if candidate
+                .record_draw(
+                    super::RenderDrawCall::Direct {
+                        first: first_vertex,
+                        count: vertex_count,
+                    },
+                    first_instance,
+                    instance_count,
+                )
+                .is_none()
+            {
                 self.render_candidate = None;
             }
         }
@@ -1984,7 +1983,31 @@ impl crate::CommandEncoder for super::CommandEncoder {
         instance_count: u32,
     ) {
         #[cfg(feature = "metal-rust")]
-        self.flush_deferred_transfers();
+        if !self
+            .render_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.render_candidate {
+            let recorded = candidate.index_buffer.clone().and_then(|binding| {
+                candidate.record_draw(
+                    super::RenderDrawCall::Indexed {
+                        binding,
+                        first: first_index,
+                        count: index_count,
+                        base_vertex,
+                    },
+                    first_instance,
+                    instance_count,
+                )
+            });
+            if recorded.is_none() {
+                self.render_candidate = None;
+            }
+        }
         let encoder = self.state.render.as_ref().unwrap();
         let index = self.state.index.as_ref().unwrap();
         let offset = (index.offset + index.stride * first_index as wgt::BufferAddress) as usize;
