@@ -99,6 +99,10 @@ ureq.workspace = true
 [target.'cfg(not(any(target_arch = "wasm32", miri)))'.dependencies]
 nv-flip.workspace = true
 
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2.workspace = true
+objc2-metal.workspace = true
+
 # Webassembly
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_log.workspace = true
