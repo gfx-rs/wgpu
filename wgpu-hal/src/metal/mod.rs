@@ -629,6 +629,9 @@ impl Queue {
                 } else {
                     unsafe { command.metal4_encode_transfers_on(&raw_device) }
                 };
+                if let Err(ref error) = encoded {
+                    eprintln!("metal4 compute candidate error: {error}");
+                }
                 if let Ok(Some(encoded)) = encoded {
                     // A compute candidate has already been encoded into the legacy buffer.
                     // Submit a fresh gate-only buffer on success, keeping the original as fallback.
@@ -1638,7 +1641,7 @@ type Metal4BufferBinding = (u32, Retained<ProtocolObject<dyn MTLBuffer>>, usize)
 
 /// Owned compute bindings captured from a HAL bind group for Metal 4 encoding.
 #[cfg(feature = "metal-rust")]
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Metal4ComputeBindings {
     buffers: Vec<Metal4BufferBinding>,
     textures: Vec<(u32, Retained<ProtocolObject<dyn MTLTexture>>)>,
@@ -1713,8 +1716,8 @@ pub unsafe fn encode_metal4_compute_dispatch(
             groups,
             sizes,
             &[Metal4Dispatch::Direct(workgroups)],
-            workgroup_size,
-            threadgroup_memory,
+            None,
+            (workgroup_size, threadgroup_memory),
         )
     }
 }
@@ -1726,23 +1729,46 @@ unsafe fn encode_metal4_compute_dispatches(
     groups: &[&Metal4ComputeBindings],
     sizes: Option<(u32, &[u32])>,
     dispatches: &[Metal4Dispatch],
-    workgroup_size: [usize; 3],
-    threadgroup_memory: &[u32],
+    versions: Option<&[Metal4BindingVersion]>,
+    workgroup: ([usize; 3], &[u32]),
 ) -> Result<metal_rust::metal4::EndedCommandBuffer, String> {
     use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, Size, Stages};
     use metal_rust::metal4::VisibilityOptions;
-    let mut descriptor = metal_rust::metal4::ArgumentTableDescriptor::new();
+    type BindingState<'a> = (Vec<&'a Metal4ComputeBindings>, Option<(u32, &'a [u32])>);
+    let (workgroup_size, threadgroup_memory) = workgroup;
+    let states: Vec<BindingState<'_>> = match versions {
+        Some(versions) if versions.len() == dispatches.len() => versions
+            .iter()
+            .map(|v| {
+                (
+                    v.groups.iter().collect(),
+                    v.sizes
+                        .as_ref()
+                        .map(|(slot, words)| (*slot, words.as_slice())),
+                )
+            })
+            .collect(),
+        Some(_) => return Err("dispatch and binding snapshot counts differ".into()),
+        None => vec![(groups.to_vec(), sizes)],
+    };
     let max_slot = |slots: &mut dyn Iterator<Item = u32>| slots.max().map_or(0, |v| v as usize + 1);
-    let mut buffer_slots = groups
-        .iter()
-        .flat_map(|group| group.buffers.iter().map(|v| v.0))
-        .chain(sizes.map(|v| v.0));
-    let mut texture_slots = groups
-        .iter()
-        .flat_map(|group| group.textures.iter().map(|v| v.0));
-    let mut sampler_slots = groups
-        .iter()
-        .flat_map(|group| group.samplers.iter().map(|v| v.0));
+    let mut descriptor = metal_rust::metal4::ArgumentTableDescriptor::new();
+    let mut buffer_slots = states.iter().flat_map(|(groups, sizes)| {
+        groups
+            .iter()
+            .flat_map(|group| group.buffers.iter().map(|v| v.0))
+            .chain(sizes.map(|v| v.0))
+    });
+    let mut texture_slots = states.iter().flat_map(|(groups, _)| {
+        groups
+            .iter()
+            .flat_map(|group| group.textures.iter().map(|v| v.0))
+    });
+    let mut sampler_slots = states.iter().flat_map(|(groups, _)| {
+        groups
+            .iter()
+            .flat_map(|group| group.samplers.iter().map(|v| v.0))
+    });
     descriptor
         .set_max_buffer_bind_count(max_slot(&mut buffer_slots))
         .map_err(|e| alloc::format!("{e:?}"))?;
@@ -1752,50 +1778,55 @@ unsafe fn encode_metal4_compute_dispatches(
     descriptor
         .set_max_sampler_state_bind_count(max_slot(&mut sampler_slots))
         .map_err(|e| alloc::format!("{e:?}"))?;
-    let table = device
-        .new_mtl4_argument_table(&descriptor)
-        .map_err(|e| alloc::format!("{e:?}"))?;
     let residency = device
         .new_residency_set(&ResidencySetDescriptor::new().map_err(|e| alloc::format!("{e:?}"))?)
         .map_err(|e| alloc::format!("{e:?}"))?;
-    for group in groups {
-        group.apply(&table)?;
-        for (_, raw, _) in &group.buffers {
-            // SAFETY: the capture owns this buffer; caller supplies synchronization.
-            let buffer = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(raw) }
+    let mut tables = Vec::with_capacity(states.len());
+    for (groups, sizes) in states {
+        let table = device
+            .new_mtl4_argument_table(&descriptor)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        for group in groups {
+            group.apply(&table)?;
+            for (_, raw, _) in &group.buffers {
+                // SAFETY: the capture owns this buffer; caller supplies synchronization.
+                let buffer = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(raw) }
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+                residency
+                    .add_allocation(ResidencyAllocation::Buffer(
+                        &metal_rust::Buffer::from_ffi_buffer(buffer),
+                    ))
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+            }
+            for (_, raw) in &group.textures {
+                // SAFETY: the capture owns this texture; caller supplies synchronization.
+                let texture = metal_rust::Texture::from_ffi_texture(unsafe {
+                    metal_rust_ffi::Texture::from_mtl_texture(raw)
+                });
+                residency
+                    .add_allocation(ResidencyAllocation::Texture(&texture))
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+            }
+        }
+        if let Some((slot, words)) = sizes {
+            if words.is_empty() {
+                return Err("empty Metal buffer-size table".into());
+            }
+            let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_ne_bytes()).collect();
+            let buffer = device
+                .new_buffer(bytes.len(), metal_rust::ResourceOptions::SHARED)
                 .map_err(|e| alloc::format!("{e:?}"))?;
-            let buffer = metal_rust::Buffer::from_ffi_buffer(buffer);
+            buffer
+                .write(0, &bytes)
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            table
+                .set_buffer(&buffer, 0, slot as usize)
+                .map_err(|e| alloc::format!("{e:?}"))?;
             residency
                 .add_allocation(ResidencyAllocation::Buffer(&buffer))
                 .map_err(|e| alloc::format!("{e:?}"))?;
         }
-        for (_, raw) in &group.textures {
-            // SAFETY: the capture owns this texture; caller supplies synchronization.
-            let texture = metal_rust::Texture::from_ffi_texture(unsafe {
-                metal_rust_ffi::Texture::from_mtl_texture(raw)
-            });
-            residency
-                .add_allocation(ResidencyAllocation::Texture(&texture))
-                .map_err(|e| alloc::format!("{e:?}"))?;
-        }
-    }
-    if let Some((slot, words)) = sizes {
-        if words.is_empty() {
-            return Err("empty Metal buffer-size table".into());
-        }
-        let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_ne_bytes()).collect();
-        let buffer = device
-            .new_buffer(bytes.len(), metal_rust::ResourceOptions::SHARED)
-            .map_err(|e| alloc::format!("{e:?}"))?;
-        buffer
-            .write(0, &bytes)
-            .map_err(|e| alloc::format!("{e:?}"))?;
-        table
-            .set_buffer(&buffer, 0, slot as usize)
-            .map_err(|e| alloc::format!("{e:?}"))?;
-        residency
-            .add_allocation(ResidencyAllocation::Buffer(&buffer))
-            .map_err(|e| alloc::format!("{e:?}"))?;
+        tables.push(table);
     }
     for dispatch in dispatches {
         if let Metal4Dispatch::Indirect { buffer, .. } = dispatch {
@@ -1827,9 +1858,6 @@ unsafe fn encode_metal4_compute_dispatches(
     encoder
         .set_compute_pipeline_state(pipeline)
         .map_err(|e| alloc::format!("{e:?}"))?;
-    encoder
-        .set_argument_table(Some(&table))
-        .map_err(|e| alloc::format!("{e:?}"))?;
     for (index, length) in threadgroup_memory.iter().enumerate() {
         let aligned = length
             .checked_add(15)
@@ -1849,6 +1877,14 @@ unsafe fn encode_metal4_compute_dispatches(
                 )
                 .map_err(|e| alloc::format!("{e:?}"))?;
         }
+        let table = if tables.len() == 1 {
+            &tables[0]
+        } else {
+            &tables[index]
+        };
+        encoder
+            .set_argument_table(Some(table))
+            .map_err(|e| alloc::format!("{e:?}"))?;
         let threads = Size::new(workgroup_size[0], workgroup_size[1], workgroup_size[2]);
         match workgroups {
             Metal4Dispatch::Direct(count) => encoder.dispatch_threadgroups(
@@ -2411,6 +2447,13 @@ enum Metal4Dispatch {
 
 #[cfg(feature = "metal-rust")]
 #[derive(Debug)]
+struct Metal4BindingVersion {
+    groups: Vec<Metal4ComputeBindings>,
+    sizes: Option<(u32, Vec<u32>)>,
+}
+
+#[cfg(feature = "metal-rust")]
+#[derive(Debug)]
 struct ComputeCandidate {
     active: bool,
     pipeline: Option<Retained<ProtocolObject<dyn MTLComputePipelineState>>>,
@@ -2420,6 +2463,7 @@ struct ComputeCandidate {
     workgroup_size: [usize; 3],
     threadgroup_memory: Vec<u32>,
     dispatches: Vec<Metal4Dispatch>,
+    versions: Vec<Metal4BindingVersion>,
 }
 
 #[cfg(feature = "metal-rust")]
@@ -2436,7 +2480,32 @@ impl ComputeCandidate {
             workgroup_size: [0; 3],
             threadgroup_memory: Vec::new(),
             dispatches: Vec::new(),
+            versions: Vec::new(),
         }
+    }
+    fn record(&mut self, dispatch: Metal4Dispatch) -> Option<()> {
+        self.pipeline.as_ref()?;
+        let groups: Vec<_> = self.groups.iter().flatten().cloned().collect();
+        let words: Vec<u32> = self
+            .size_bindings
+            .iter()
+            .map(|(binding, element)| {
+                groups
+                    .iter()
+                    .flat_map(|group| &group.sizes)
+                    .find(|(key, _)| *key == (binding.group, binding.binding, *element))
+                    .map(|(_, size)| u32::try_from(*size).unwrap_or(u32::MAX))
+                    .unwrap_or_default()
+            })
+            .collect();
+        let sizes = if words.is_empty() {
+            None
+        } else {
+            Some((self.size_slot?, words))
+        };
+        self.dispatches.push(dispatch);
+        self.versions.push(Metal4BindingVersion { groups, sizes });
+        Some(())
     }
     unsafe fn encode(
         &self,
@@ -2453,37 +2522,16 @@ impl ComputeCandidate {
         let pipeline = metal_rust::ComputePipelineState::from_ffi_compute_pipeline_state(unsafe {
             metal_rust_ffi::ComputePipelineState::from_mtl_compute_pipeline_state(raw_pipeline)
         });
-        let groups: Vec<_> = self.groups.iter().flatten().collect();
-        let words: Vec<u32> = self
-            .size_bindings
-            .iter()
-            .map(|(binding, element)| {
-                groups
-                    .iter()
-                    .flat_map(|group| &group.sizes)
-                    .find(|(key, _)| *key == (binding.group, binding.binding, *element))
-                    .map(|(_, size)| u32::try_from(*size).unwrap_or(u32::MAX))
-                    .unwrap_or_default()
-            })
-            .collect();
-        let sizes = if words.is_empty() {
-            None
-        } else {
-            Some((
-                self.size_slot.ok_or("missing sizes slot")?,
-                words.as_slice(),
-            ))
-        };
         // SAFETY: the candidate was captured from this command buffer's wgpu pipeline and bind groups.
         unsafe {
             encode_metal4_compute_dispatches(
                 &device,
                 &pipeline,
-                &groups,
-                sizes,
+                &[],
+                None,
                 &self.dispatches,
-                self.workgroup_size,
-                &self.threadgroup_memory,
+                Some(&self.versions),
+                (self.workgroup_size, &self.threadgroup_memory),
             )
         }
     }

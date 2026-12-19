@@ -148,8 +148,8 @@ fn compute_binding_snapshot_applies_dynamic_offset_and_executes() {
                 buffer: raw_indirect,
                 offset: 0,
             }],
-            [1, 1, 1],
-            &[],
+            None,
+            ([1, 1, 1], &[]),
         )
     }
     .unwrap();

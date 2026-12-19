@@ -1320,7 +1320,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 group.capture_metal4_compute_bindings(layout, group_index, dynamic_offsets)
             };
             if let Some(candidate) = &mut self.compute_candidate {
-                if !candidate.dispatches.is_empty() || capture.is_none() {
+                if capture.is_none() {
                     self.compute_candidate = None;
                 } else if let Some(slot) = candidate.groups.get_mut(group_index as usize) {
                     *slot = capture;
@@ -2178,9 +2178,12 @@ impl crate::CommandEncoder for super::CommandEncoder {
             if count.contains(&0) {
                 self.compute_candidate = None;
             } else {
-                candidate
-                    .dispatches
-                    .push(super::Metal4Dispatch::Direct(count));
+                if candidate
+                    .record(super::Metal4Dispatch::Direct(count))
+                    .is_none()
+                {
+                    self.compute_candidate = None;
+                }
             }
         }
         if count[0] > 0 && count[1] > 0 && count[2] > 0 {
@@ -2213,10 +2216,15 @@ impl crate::CommandEncoder for super::CommandEncoder {
         #[cfg(feature = "metal-rust")]
         if let Some(candidate) = &mut self.compute_candidate {
             if let Ok(offset) = usize::try_from(offset) {
-                candidate.dispatches.push(super::Metal4Dispatch::Indirect {
-                    buffer: buffer.raw.clone(),
-                    offset,
-                });
+                if candidate
+                    .record(super::Metal4Dispatch::Indirect {
+                        buffer: buffer.raw.clone(),
+                        offset,
+                    })
+                    .is_none()
+                {
+                    self.compute_candidate = None;
+                }
             } else {
                 self.compute_candidate = None;
             }
