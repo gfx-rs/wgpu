@@ -1530,3 +1530,6 @@ pub enum OsType {
     Tvos,
     VisionOs,
 }
+
+#[cfg(all(test, feature = "metal-rust"))]
+mod metal4_execution_tests;
