@@ -52,6 +52,20 @@ pub enum ImportTextureError {
     UnusedFileDescriptor(usize),
     #[error("Dedicated allocation is not supported for multi-plane images.")]
     InvalidMultiPlaneDedicatedAllocation,
+    #[error("Unable to determine DMA-buf size: {0:?}")]
+    UnknownDmaBufSize(Option<i32>),
+    #[error(
+        "DMA-buf size of {dmabuf_size} is too small for {what}, which requires {vk_size}",
+        what = match plane {
+            Some(plane) => format!("memory plane {plane}"),
+            None => "the image's allocation".to_owned(),
+        }
+    )]
+    DmaBufTooSmall {
+        plane: Option<u8>,
+        dmabuf_size: u64,
+        vk_size: u64,
+    },
     #[error("Format {format:?} does not support DRM format modifier {modifier:#x}.")]
     UnsupportedDrmFormatModifier { format: vk::Format, modifier: u64 },
     #[error(
@@ -365,6 +379,25 @@ impl MemoryProperties {
         let count = self.base.memory_heap_count as usize;
         &self.heap_usage[0..count]
     }
+}
+
+/// Query the size of a DMA-buf using `lseek`.
+///
+/// This is a helper for the DMA-buf importers (`texture_from_dmabuf_*`).
+///
+/// In principle, GetImageMemoryRequirements could give us this size, but the
+/// driver-reported values for multi-planar formats are dubious.
+#[cfg(unix)]
+fn dmabuf_size(fd: &std::os::fd::OwnedFd) -> Result<u64, ImportTextureError> {
+    let raw_fd = std::os::fd::AsRawFd::as_raw_fd(fd);
+    let size = unsafe { libc::lseek(raw_fd, 0, libc::SEEK_END) };
+    if size < 0 {
+        return Err(ImportTextureError::UnknownDmaBufSize(
+            std::io::Error::last_os_error().raw_os_error(),
+        ));
+    }
+    unsafe { libc::lseek(raw_fd, 0, libc::SEEK_SET) };
+    Ok(size as u64)
 }
 
 impl super::Device {
@@ -1099,7 +1132,7 @@ impl super::Device {
                 .map(|(_, &aspect)| aspect);
 
             let mut memory_type_bits = !0;
-            let mut allocation_size = 0;
+            let dmabuf_size = dmabuf_size(&fd)?;
             for aspect in aspects {
                 let mut plane_info =
                     vk::ImagePlaneMemoryRequirementsInfo::default().plane_aspect(aspect);
@@ -1117,23 +1150,51 @@ impl super::Device {
                 if dedicated.requires_dedicated_allocation != 0 {
                     return Err(ImportTextureError::InvalidMultiPlaneDedicatedAllocation);
                 }
+                // Driver-reported sizes here may be unreliable. See
+                // <https://github.com/gfx-rs/wgpu/pull/10629#discussion_r4980459262>.
+                // We just sanity check that the driver doesn't declare that it
+                // wants more memory than the DMA-buf provides. Note that even
+                // though we call `get_image_memory_requirements` per plane, it
+                // is supposed to be reporting the overall DMA-buf size, not the
+                // plane size.
+                if req.size > dmabuf_size {
+                    return Err(ImportTextureError::DmaBufTooSmall {
+                        plane: None,
+                        dmabuf_size,
+                        vk_size: req.size,
+                    });
+                }
+
+                let layout = unsafe {
+                    self.shared.raw.get_image_subresource_layout(
+                        image,
+                        vk::ImageSubresource {
+                            aspect_mask: aspect,
+                            mip_level: 0,
+                            array_layer: 0,
+                        },
+                    )
+                };
+                if layout.offset + layout.size > dmabuf_size {
+                    let memory_plane = MEMORY_PLANE_ASPECTS
+                        .iter()
+                        .position(|a| a == &aspect)
+                        .unwrap_or(0xff) as u8;
+                    return Err(ImportTextureError::DmaBufTooSmall {
+                        plane: Some(memory_plane),
+                        dmabuf_size,
+                        vk_size: layout.offset + layout.size,
+                    });
+                }
+
                 memory_type_bits &= req.memory_type_bits;
-                // Even though we call `get_image_memory_requirements` per plane, it is
-                // describing the overall memory block, not a particular plane.
-                // `bind_image_memory` binds from the start of the allocated memory
-                // (`memory_offset` is zero) to the end of the plane, not just from the
-                // start of the plane to the end of the plane. And `req.size` tells us the
-                // size of that binding, not the size of the plane. So we really do want
-                // `allocation_size` to be the maximum `req.size`, not the sum of
-                // `req.size`.
-                allocation_size = allocation_size.max(req.size);
             }
 
             let memory = self.import_dmabuf_fd(
                 external_memory_fd_fn,
                 fd,
                 memory_type_bits,
-                allocation_size,
+                dmabuf_size,
                 None,
             )?;
 
@@ -1174,6 +1235,18 @@ impl super::Device {
         image: vk::Image,
     ) -> Result<vk::DeviceMemory, ImportTextureError> {
         let requirements = unsafe { self.shared.raw.get_image_memory_requirements(image) };
+
+        // Unlike the multi-planar case we do expect `requirements.size` to be accurate here.
+        // This check was not present prior to multi-planar import support.
+        let dmabuf_size = dmabuf_size(&fd)?;
+        if requirements.size > dmabuf_size {
+            return Err(ImportTextureError::DmaBufTooSmall {
+                plane: None,
+                dmabuf_size,
+                vk_size: requirements.size,
+            });
+        }
+
         let memory = self.import_dmabuf_fd(
             external_memory_fd_fn,
             fd,
