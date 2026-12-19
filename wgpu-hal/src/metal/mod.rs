@@ -1202,6 +1202,14 @@ enum DeferredTransfer {
         destination: Buffer,
         region: crate::BufferCopy,
     },
+    BufferTexture {
+        buffer: Buffer,
+        texture: Retained<ProtocolObject<dyn MTLTexture>>,
+        region: crate::BufferTextureCopy,
+        extent: crate::CopyExtent,
+        options: objc2_metal::MTLBlitOption,
+        upload: bool,
+    },
     CopyTexture {
         source: Retained<ProtocolObject<dyn MTLTexture>>,
         destination: Retained<ProtocolObject<dyn MTLTexture>>,
@@ -1230,6 +1238,41 @@ impl DeferredTransfer {
                         region.dst_offset as usize,
                         region.size.get() as usize,
                     );
+                }
+            }
+            Self::BufferTexture {
+                buffer,
+                texture,
+                region,
+                extent,
+                options,
+                upload,
+            } => {
+                let row = region.buffer_layout.bytes_per_row.unwrap_or(0) as usize;
+                let image = if *upload && extent.depth == 1 {
+                    0
+                } else {
+                    region
+                        .buffer_layout
+                        .rows_per_image
+                        .map_or(0, |v| v as usize * row)
+                };
+                let base = &region.texture_base;
+                // SAFETY: the HAL caller validated the texture and buffer copy ranges.
+                unsafe {
+                    if *upload {
+                        encoder.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin_options(
+                            &buffer.raw, region.buffer_layout.offset as usize, row, image,
+                            conv::map_copy_extent(extent), texture, base.array_layer as usize,
+                            base.mip_level as usize, conv::map_origin(&base.origin), *options,
+                        );
+                    } else {
+                        encoder.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage_options(
+                            texture, base.array_layer as usize, base.mip_level as usize,
+                            conv::map_origin(&base.origin), conv::map_copy_extent(extent), &buffer.raw,
+                            region.buffer_layout.offset as usize, row, image, *options,
+                        );
+                    }
                 }
             }
             Self::CopyTexture {
@@ -2028,6 +2071,7 @@ impl CommandBuffer {
         enum ImportedTransfer {
             Buffers(metal_rust::Buffer, Option<metal_rust::Buffer>),
             Textures(metal_rust::metal::Texture, metal_rust::metal::Texture),
+            BufferTexture(metal_rust::Buffer, metal_rust::metal::Texture),
         }
         let import_texture = |texture: &ProtocolObject<dyn MTLTexture>| -> Result<metal_rust::metal::Texture, String> {
             if !core::ptr::eq(&*texture.device(), raw_device) {
@@ -2061,6 +2105,19 @@ impl CommandBuffer {
                         ])
                         .map_err(|e| alloc::format!("{e:?}"))?;
                     ImportedTransfer::Buffers(source, Some(destination))
+                }
+                DeferredTransfer::BufferTexture {
+                    buffer, texture, ..
+                } => {
+                    let buffer = import(buffer)?;
+                    let texture = import_texture(texture)?;
+                    residency
+                        .add_allocations(&[
+                            ResidencyAllocation::Buffer(&buffer),
+                            ResidencyAllocation::Texture(&texture),
+                        ])
+                        .map_err(|e| alloc::format!("{e:?}"))?;
+                    ImportedTransfer::BufferTexture(buffer, texture)
                 }
                 DeferredTransfer::CopyTexture {
                     source,
@@ -2133,6 +2190,71 @@ impl CommandBuffer {
                             offset,
                         )
                         .map_err(|e| alloc::format!("{e:?}"))?;
+                }
+                (
+                    DeferredTransfer::BufferTexture {
+                        region,
+                        extent,
+                        options,
+                        upload,
+                        ..
+                    },
+                    ImportedTransfer::BufferTexture(buffer, texture),
+                ) => {
+                    let base = &region.texture_base;
+                    let row = region.buffer_layout.bytes_per_row.unwrap_or(0) as usize;
+                    let image = if *upload && extent.depth == 1 {
+                        0
+                    } else {
+                        region
+                            .buffer_layout
+                            .rows_per_image
+                            .map_or(0, |v| v as usize * row)
+                    };
+                    let layout = metal_rust::metal4::BufferImageLayout {
+                        offset: region.buffer_layout.offset as usize,
+                        bytes_per_row: row,
+                        bytes_per_image: image,
+                    };
+                    let origin = metal_rust::metal::Origin::new(
+                        base.origin.x as usize,
+                        base.origin.y as usize,
+                        base.origin.z as usize,
+                    );
+                    let size = metal_rust::metal::Size::new(
+                        extent.width as usize,
+                        extent.height as usize,
+                        extent.depth as usize,
+                    );
+                    let option = metal_rust::metal::BlitOption::from_bits(options.0)
+                        .ok_or("unsupported blit options")?;
+                    if *upload {
+                        encoder.copy_buffer_to_texture(
+                            buffer,
+                            layout,
+                            size,
+                            texture,
+                            metal_rust::metal4::TextureOriginSelection {
+                                slice: base.array_layer as usize,
+                                level: base.mip_level as usize,
+                                origin,
+                            },
+                            Some(option),
+                        )
+                    } else {
+                        encoder.copy_texture_to_buffer(
+                            texture,
+                            metal_rust::metal4::TextureRegionSelection {
+                                slice: base.array_layer as usize,
+                                level: base.mip_level as usize,
+                                region: metal_rust::metal::Region::new(origin, size),
+                            },
+                            buffer,
+                            layout,
+                            Some(option),
+                        )
+                    }
+                    .map_err(|e| alloc::format!("{e:?}"))?;
                 }
                 (
                     DeferredTransfer::CopyTexture { region, .. },

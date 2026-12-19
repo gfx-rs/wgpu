@@ -19,6 +19,7 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(METAL_RUST_QUEUE_USES_METAL4_TRANSFER);
     tests.push(METAL_RUST_QUEUE_MIXED_SUBMISSION_ORDER);
     tests.push(METAL_RUST_QUEUE_TEXTURE_COPY);
+    tests.push(METAL_RUST_QUEUE_BUFFER_TEXTURE_COPY);
 }
 
 #[apply(gpu_test!)]
@@ -1125,6 +1126,133 @@ static METAL_RUST_QUEUE_TEXTURE_COPY: GpuTestConfiguration = GpuTestConfiguratio
                 assert_eq!(
                     &bytes[row * 256 + col * 4..row * 256 + col * 4 + 4],
                     &[255, 0, 0, 255]
+                );
+            }
+        }
+    });
+
+#[apply(gpu_test!)]
+static METAL_RUST_QUEUE_BUFFER_TEXTURE_COPY: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .test_features_limits()
+            .skip(FailureCase::backend(Backends::all() - Backends::METAL)),
+    )
+    .run_async(|ctx| async move {
+        let size = wgpu::Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        };
+        let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let source = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 1024,
+            usage: BufferUsages::MAP_WRITE | BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        });
+        {
+            let mut bytes = [0u8; 1024];
+            for row in 0..4 {
+                for col in 0..4 {
+                    bytes[row * 256 + col * 4..row * 256 + col * 4 + 4]
+                        .copy_from_slice(&[row as u8, col as u8, 91, 255]);
+                }
+            }
+            source
+                .slice(..)
+                .get_mapped_range_mut()
+                .unwrap()
+                .copy_from_slice(&bytes);
+        }
+        source.unmap();
+        let destination = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 1024,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let view = texture.create_view(&Default::default());
+        let mut init = ctx.device.create_command_encoder(&Default::default());
+        let attachments = [Some(wgpu::RenderPassColorAttachment {
+            view: &view,
+            resolve_target: None,
+            depth_slice: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                store: wgpu::StoreOp::Store,
+            },
+        })];
+        drop(init.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &attachments,
+            ..Default::default()
+        }));
+        init.clear_buffer(&destination, 0, None);
+        ctx.queue.submit([init.finish()]).unwrap();
+        let counter = || {
+            unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }
+                .unwrap()
+                .metal4_transfer_submissions()
+        };
+        let before = counter();
+        let layout = wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(256),
+            rows_per_image: Some(4),
+        };
+        let mut upload = ctx.device.create_command_encoder(&Default::default());
+        upload.copy_buffer_to_texture(
+            wgpu::TexelCopyBufferInfo {
+                buffer: &source,
+                layout,
+            },
+            texture.as_image_copy(),
+            size,
+        );
+        ctx.queue.submit([upload.finish()]).unwrap();
+        assert!(
+            counter() > before,
+            "buffer-to-texture copy did not enter Metal 4"
+        );
+        let before_read = counter();
+        let mut read = ctx.device.create_command_encoder(&Default::default());
+        read.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &destination,
+                layout,
+            },
+            size,
+        );
+        ctx.queue.submit([read.finish()]).unwrap();
+        assert!(
+            counter() > before_read,
+            "texture-to-buffer copy did not enter Metal 4"
+        );
+        destination
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        ctx.async_poll(wgpu::PollType::wait_indefinitely())
+            .await
+            .unwrap();
+        let bytes = destination.slice(..).get_mapped_range().unwrap();
+        for row in 0..4 {
+            for col in 0..4 {
+                assert_eq!(
+                    &bytes[row * 256 + col * 4..row * 256 + col * 4 + 4],
+                    &[row as u8, col as u8, 91, 255]
                 );
             }
         }

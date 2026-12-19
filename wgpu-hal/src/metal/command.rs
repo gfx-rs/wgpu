@@ -798,6 +798,27 @@ impl crate::CommandEncoder for super::CommandEncoder {
         T: Iterator<Item = crate::BufferTextureCopy>,
     {
         #[cfg(feature = "metal-rust")]
+        if let Some(transfers) = &mut self.deferred_transfers {
+            transfers.extend(regions.map(|region| {
+                let extent = region
+                    .texture_base
+                    .max_copy_size(&dst.copy_size)
+                    .min(&region.size);
+                let options = conv::get_blit_option(dst.format, region.texture_base.aspect);
+                super::DeferredTransfer::BufferTexture {
+                    buffer: super::Buffer {
+                        raw: src.raw.clone(),
+                    },
+                    texture: dst.raw_plane(region.texture_base.aspect).clone(),
+                    region,
+                    extent,
+                    options,
+                    upload: true,
+                }
+            }));
+            return;
+        }
+        #[cfg(feature = "metal-rust")]
         self.flush_deferred_transfers();
         let encoder = self.enter_blit();
         for copy in regions {
@@ -844,6 +865,27 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) where
         T: Iterator<Item = crate::BufferTextureCopy>,
     {
+        #[cfg(feature = "metal-rust")]
+        if let Some(transfers) = &mut self.deferred_transfers {
+            transfers.extend(regions.map(|region| {
+                let extent = region
+                    .texture_base
+                    .max_copy_size(&src.copy_size)
+                    .min(&region.size);
+                let options = conv::get_blit_option(src.format, region.texture_base.aspect);
+                super::DeferredTransfer::BufferTexture {
+                    buffer: super::Buffer {
+                        raw: dst.raw.clone(),
+                    },
+                    texture: src.raw_plane(region.texture_base.aspect).clone(),
+                    region,
+                    extent,
+                    options,
+                    upload: false,
+                }
+            }));
+            return;
+        }
         #[cfg(feature = "metal-rust")]
         self.flush_deferred_transfers();
         let encoder = self.enter_blit();
