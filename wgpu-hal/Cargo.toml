@@ -312,8 +312,8 @@ objc2-core-graphics = { workspace = true, optional = true }
 objc2-foundation = { workspace = true, optional = true }
 objc2-metal = { workspace = true, optional = true }
 objc2-quartz-core = { workspace = true, optional = true }
-metal-rust = { git = "https://github.com/maple-quartz18/Metal-Rust", rev = "f204a87b7b8fe1a4187688ab8fef8ee6d9be70c7", version = "=1.0.1", optional = true }
-metal-rust-ffi = { git = "https://github.com/maple-quartz18/Metal-Rust", rev = "f204a87b7b8fe1a4187688ab8fef8ee6d9be70c7", version = "=1.0.1", optional = true }
+metal-rust = { git = "https://github.com/maple-quartz18/Metal-Rust", rev = "b511851b59dcda38a5a0b6caf886b202c00a8bed", version = "=1.0.1", optional = true }
+metal-rust-ffi = { git = "https://github.com/maple-quartz18/Metal-Rust", rev = "b511851b59dcda38a5a0b6caf886b202c00a8bed", version = "=1.0.1", optional = true }
 
 # backend: Metal + Vulkan
 raw-window-metal = { workspace = true, optional = true }

@@ -1120,11 +1120,11 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     .map(|(index, at)| {
                         let view = at.target.view;
                         let raw = &view.attachment.texture;
-                        if view.attachment.base_mip_level != 0
-                            || view.attachment.base_array_layer != 0
-                            || at.depth_slice.is_some()
+                        if at.depth_slice.is_some()
                             || if at.resolve_target.is_some() {
-                                desc.sample_count <= 1
+                                view.attachment.base_mip_level != 0
+                                    || view.attachment.base_array_layer != 0
+                                    || desc.sample_count <= 1
                                     || !(at.ops.contains(crate::AttachmentOps::LOAD_CLEAR)
                                         || at.ops.contains(crate::AttachmentOps::LOAD))
                             } else {
@@ -1135,8 +1135,18 @@ impl crate::CommandEncoder for super::CommandEncoder {
                                         != (crate::AttachmentOps::LOAD
                                             | crate::AttachmentOps::STORE)
                             }
-                            || raw.width() != desc.extent.width as usize
-                            || raw.height() != desc.extent.height as usize
+                            || raw
+                                .width()
+                                .checked_shr(view.attachment.base_mip_level)
+                                .unwrap_or(0)
+                                .max(1)
+                                != desc.extent.width as usize
+                            || raw
+                                .height()
+                                .checked_shr(view.attachment.base_mip_level)
+                                .unwrap_or(0)
+                                .max(1)
+                                != desc.extent.height as usize
                         {
                             return None;
                         }
@@ -1172,6 +1182,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
                             index,
                             is_surface: view.is_surface,
                             texture: raw.clone(),
+                            level: view.attachment.base_mip_level,
+                            slice: view.attachment.base_array_layer,
                             resolve,
                             store: at.ops.contains(crate::AttachmentOps::STORE),
                             clear: at
@@ -1185,13 +1197,21 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     let view = at.target.view;
                     let raw = &view.attachment.texture;
                     if view.is_surface
-                        || view.attachment.base_mip_level != 0
-                        || view.attachment.base_array_layer != 0
                         || view.aspects.contains(crate::FormatAspects::STENCIL)
                         || !view.aspects.contains(crate::FormatAspects::DEPTH)
                         || raw.pixelFormat() != objc2_metal::MTLPixelFormat::Depth32Float
-                        || raw.width() != desc.extent.width as usize
-                        || raw.height() != desc.extent.height as usize
+                        || raw
+                            .width()
+                            .checked_shr(view.attachment.base_mip_level)
+                            .unwrap_or(0)
+                            .max(1)
+                            != desc.extent.width as usize
+                        || raw
+                            .height()
+                            .checked_shr(view.attachment.base_mip_level)
+                            .unwrap_or(0)
+                            .max(1)
+                            != desc.extent.height as usize
                     {
                         return None;
                     }
@@ -1208,6 +1228,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     };
                     Some(super::RenderDepthAttachment {
                         texture: raw.clone(),
+                        level: view.attachment.base_mip_level,
+                        slice: view.attachment.base_array_layer,
                         clear,
                     })
                 } else {

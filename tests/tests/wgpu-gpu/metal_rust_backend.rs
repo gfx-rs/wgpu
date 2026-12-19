@@ -39,6 +39,7 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(METAL_RUST_QUEUE_RENDER_DEPTH);
     tests.push(METAL_RUST_QUEUE_RENDER_DEPTH_ONLY);
     tests.push(METAL_RUST_QUEUE_RENDER_BLEND_CONSTANTS);
+    tests.push(METAL_RUST_QUEUE_RENDER_ATTACHMENT_SUBRESOURCES);
     tests.push(METAL_RUST_QUEUE_RENDER_MSAA_DEPTH);
     tests.push(METAL_RUST_QUEUE_RENDER_MSAA_DEPTH_LOAD);
     tests.push(METAL_RUST_QUEUE_RENDER_DEPTH_LOAD);
@@ -1854,6 +1855,153 @@ static METAL_RUST_QUEUE_RENDER_INDEXED: GpuTestConfiguration = GpuTestConfigurat
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
         let bytes = readback.slice(..).get_mapped_range().unwrap(); for row in 0..4 { for col in 0..4 { let expected = if (1..3).contains(&row) && (1..3).contains(&col) { [255,0,0,255] } else { [0,0,0,255] }; assert_eq!(&bytes[row*256+col*4..row*256+col*4+4], &expected); } }
     });
+
+#[apply(gpu_test!)]
+static METAL_RUST_QUEUE_RENDER_ATTACHMENT_SUBRESOURCES: GpuTestConfiguration =
+    GpuTestConfiguration::new()
+        .parameters(
+            TestParameters::default()
+                .test_features_limits()
+                .skip(FailureCase::backend(Backends::all() - Backends::METAL)),
+        )
+        .run_async(|ctx| async move {
+            let size = wgpu::Extent3d {
+                width: 4,
+                height: 4,
+                depth_or_array_layers: 2,
+            };
+            let make_texture = |format| {
+                ctx.device.create_texture(&wgpu::TextureDescriptor {
+                    label: None,
+                    size,
+                    mip_level_count: 2,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+            };
+            let color = make_texture(wgpu::TextureFormat::Rgba8Unorm);
+            let depth = make_texture(wgpu::TextureFormat::Depth32Float);
+            let view_desc = |level, layer| wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_mip_level: level,
+                mip_level_count: Some(1),
+                base_array_layer: layer,
+                array_layer_count: Some(1),
+                ..Default::default()
+            };
+            let untouched = color.create_view(&view_desc(0, 0));
+            let selected = color.create_view(&view_desc(1, 1));
+            let selected_depth = depth.create_view(&view_desc(1, 1));
+            let mut init = ctx.device.create_command_encoder(&Default::default());
+            {
+                let attachments = [Some(wgpu::RenderPassColorAttachment {
+                    view: &untouched,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLUE),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })];
+                let _pass = init.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &attachments,
+                    ..Default::default()
+                });
+            }
+            ctx.queue.submit([init.finish()]).unwrap();
+            let before = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }
+                .unwrap()
+                .metal4_render_submissions();
+            let mut encoder = ctx.device.create_command_encoder(&Default::default());
+            {
+                let attachments = [Some(wgpu::RenderPassColorAttachment {
+                    view: &selected,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::RED),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })];
+                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &attachments,
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &selected_depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(0.375),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+            }
+            ctx.queue.submit([encoder.finish()]).unwrap();
+            let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }
+                .unwrap()
+                .metal4_render_submissions();
+            assert!(after > before, "mip/layer render pass did not use Metal 4");
+            let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 3072,
+                usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut copy = ctx.device.create_command_encoder(&Default::default());
+            for (texture, mip, layer, offset, extent) in [
+                (&color, 0, 0, 0, 4),
+                (&color, 1, 1, 1024, 2),
+                (&depth, 1, 1, 2048, 2),
+            ] {
+                let mut source = texture.as_image_copy();
+                source.mip_level = mip;
+                source.origin.z = layer;
+                copy.copy_texture_to_buffer(
+                    source,
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &readback,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset,
+                            bytes_per_row: Some(256),
+                            rows_per_image: None,
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width: extent,
+                        height: extent,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+            ctx.queue.submit([copy.finish()]).unwrap();
+            readback
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, |result| result.unwrap());
+            ctx.async_poll(wgpu::PollType::wait_indefinitely())
+                .await
+                .unwrap();
+            let bytes = readback.slice(..).get_mapped_range().unwrap();
+            for row in 0..4 {
+                for col in 0..4 {
+                    let offset = row * 256 + col * 4;
+                    assert_eq!(&bytes[offset..offset + 4], &[0, 0, 255, 255]);
+                }
+            }
+            for row in 0..2 {
+                for col in 0..2 {
+                    let offset = row * 256 + col * 4;
+                    assert_eq!(&bytes[1024 + offset..1028 + offset], &[255, 0, 0, 255]);
+                    assert_eq!(
+                        f32::from_ne_bytes(bytes[2048 + offset..2052 + offset].try_into().unwrap()),
+                        0.375
+                    );
+                }
+            }
+        });
 
 #[apply(gpu_test!)]
 static METAL_RUST_QUEUE_RENDER_BLEND_CONSTANTS: GpuTestConfiguration = GpuTestConfiguration::new()
