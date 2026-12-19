@@ -525,6 +525,10 @@ pub(crate) enum Error<'a> {
     FunctionMustUseUnused(Span),
     FunctionMustUseReturnsVoid(Span, Span),
     FunctionMustUseOnNonFunction(Span),
+    ResourceBindingOnNonVariable {
+        group_span: Span,
+        binding_span: Span,
+    },
     InvalidWorkGroupUniformLoad(Span),
     InvalidStringLiteral {
         span: Span,
@@ -1377,6 +1381,15 @@ impl<'a> Error<'a> {
                     "place `@must_use` on a function declaration with a return type".into(),
                 ],
                 message: "attribute `@must_use` is only valid on function declarations".into(),
+            },
+            Error::ResourceBindingOnNonVariable {
+                group_span,
+                binding_span,
+            } => ParseError {
+                labels: vec![(*group_span, "".into()), (*binding_span, "".into())],
+                notes: vec![],
+                message: "attributes `@group` and `@binding` are only valid on `var` declarations"
+                    .into(),
             },
             Error::InvalidWorkGroupUniformLoad(span) => ParseError {
                 labels: vec![(*span, "".into())],

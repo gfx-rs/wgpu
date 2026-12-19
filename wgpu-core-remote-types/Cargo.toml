@@ -29,7 +29,7 @@ targets = [
 
 [dependencies]
 bitflags = { workspace = true, features = ["serde"] }
-hashbrown = { workspace = true }
+hashbrown = { workspace = true, features = ["serde"] }
 naga-types = { workspace = true }
 serde = { workspace = true }
 wgpu-types = { workspace = true, features = ["serde"] }

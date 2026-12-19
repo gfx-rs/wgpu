@@ -13,13 +13,13 @@ use objc2_metal::{
     MTLComputePipelineDescriptor, MTLComputePipelineState, MTLCounterSampleBufferDescriptor,
     MTLCounterSet, MTLDepthClipMode, MTLDepthStencilDescriptor, MTLDevice, MTLFunction,
     MTLIndirectAccelerationStructureInstanceDescriptor, MTLLanguageVersion, MTLLibrary,
-    MTLMeshRenderPipelineDescriptor, MTLMutability, MTLPackedFloat3, MTLPackedFloat4x3,
-    MTLPipelineBufferDescriptorArray, MTLPipelineOption, MTLPixelFormat, MTLPrimitiveTopologyClass,
-    MTLRenderPipelineColorAttachmentDescriptorArray, MTLRenderPipelineDescriptor, MTLResource,
-    MTLResourceID, MTLResourceOptions, MTLSamplerAddressMode, MTLSamplerDescriptor,
-    MTLSamplerMipFilter, MTLSamplerState, MTLSize, MTLStencilDescriptor, MTLStorageMode,
-    MTLTexture, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage, MTLTriangleFillMode,
-    MTLVertexDescriptor, MTLVertexStepFunction,
+    MTLMathMode, MTLMeshRenderPipelineDescriptor, MTLMutability, MTLPackedFloat3,
+    MTLPackedFloat4x3, MTLPipelineBufferDescriptorArray, MTLPipelineOption, MTLPixelFormat,
+    MTLPrimitiveTopologyClass, MTLRenderPipelineColorAttachmentDescriptorArray,
+    MTLRenderPipelineDescriptor, MTLResource, MTLResourceID, MTLResourceOptions,
+    MTLSamplerAddressMode, MTLSamplerDescriptor, MTLSamplerMipFilter, MTLSamplerState, MTLSize,
+    MTLStencilDescriptor, MTLStorageMode, MTLTexture, MTLTextureDescriptor, MTLTextureType,
+    MTLTextureUsage, MTLTriangleFillMode, MTLVertexDescriptor, MTLVertexStepFunction,
 };
 use wgpu_sync::{Condvar, CondvarMutex};
 
@@ -172,6 +172,13 @@ pub(super) fn compile_msl_library(
     // https://developer.apple.com/documentation/metal/mtlcompileoptions/preserveinvariance
     if available!(macos = 11.0, ios = 13.0, tvos = 14.0, visionos = 1.0) {
         options.setPreserveInvariance(true);
+    }
+
+    if available!(macos = 15.0, ios = 18.0, tvos = 18.0, visionos = 2.0) {
+        options.setMathMode(MTLMathMode::Relaxed);
+    } else {
+        #[allow(deprecated)]
+        options.setFastMathEnabled(false);
     }
 
     // Shader logging (`debugPrintf`) is only wanted for user shaders.
@@ -478,7 +485,7 @@ impl super::Device {
             raw,
             &capabilities_query,
             wgt::InstanceFlags::empty(),
-            wgt::MetalBackendOptions::default(),
+            wgt::MetalConcurrentCompilation::default(),
         );
         let counters = Arc::<wgt::HalCounters>::default();
         let icb = super::icb::IcbContext::new(&shared, Arc::clone(&counters)).map(Arc::new);

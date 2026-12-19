@@ -90,7 +90,6 @@ pub fn initialize_instance(backends: wgpu::Backends, params: &TestParameters) ->
                 ..Default::default()
             },
             vulkan: wgpu::VulkanBackendOptions::default(),
-            metal: wgpu::MetalBackendOptions::default(),
             // Allow the noop backend to be used in tests. This will not be used unless
             // WGPU_GPU_TESTS_USE_NOOP_BACKEND env var is set, because wgpu-info will not
             // enumerate the noop backend.
@@ -101,6 +100,7 @@ pub fn initialize_instance(backends: wgpu::Backends, params: &TestParameters) ->
                 enable: !cfg!(target_arch = "wasm32"),
                 ..Default::default()
             },
+            ..Default::default()
         }
         .with_env(),
         #[cfg(not(all(
