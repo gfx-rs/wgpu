@@ -27,6 +27,8 @@ mod device;
 mod icb;
 mod icb_probe;
 mod library_from_metallib;
+#[cfg(feature = "metal-rust")]
+pub mod metal4_sync;
 mod surface;
 mod time;
 
