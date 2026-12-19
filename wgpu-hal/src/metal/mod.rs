@@ -50,10 +50,10 @@ use objc2_metal::{
     MTLAccelerationStructure, MTLAccelerationStructureCommandEncoder, MTLArgumentBuffersTier,
     MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandQueue, MTLComputeCommandEncoder,
     MTLComputePipelineState, MTLCounterSampleBuffer, MTLCullMode, MTLDepthClipMode,
-    MTLDepthStencilState, MTLDevice, MTLDrawable, MTLIndexType, MTLLanguageVersion, MTLLibrary,
-    MTLPrimitiveType, MTLReadWriteTextureTier, MTLRenderCommandEncoder, MTLRenderPipelineState,
-    MTLRenderStages, MTLResource, MTLResourceUsage, MTLSamplerState, MTLSharedEvent, MTLSize,
-    MTLTexture, MTLTextureType, MTLTriangleFillMode, MTLWinding,
+    MTLDepthStencilState, MTLDevice, MTLDrawable, MTLFence, MTLIndexType, MTLLanguageVersion,
+    MTLLibrary, MTLPrimitiveType, MTLReadWriteTextureTier, MTLRenderCommandEncoder,
+    MTLRenderPipelineState, MTLRenderStages, MTLResource, MTLResourceUsage, MTLSamplerState,
+    MTLSharedEvent, MTLSize, MTLTexture, MTLTextureType, MTLTriangleFillMode, MTLWinding,
 };
 use objc2_quartz_core::CAMetalLayer;
 use wgpu_sync::{atomic, Condvar, Mutex, OnceCell, RwLock};
@@ -547,6 +547,7 @@ impl Queue {
                 pending_waits: Mutex::new(Vec::new()),
                 pending_signals: Mutex::new(Vec::new()),
                 relay: OnceCell::new(),
+                acceleration_structure_fence: OnceCell::new(),
             }),
             timestamp_period,
             icb: None,
@@ -693,6 +694,23 @@ pub struct QueueShared {
     pending_waits: PendingEvents,
     pending_signals: PendingEvents,
     relay: OnceCell<Relay>,
+    /// Orders acceleration structure encoders. A TLAS build reaches its BLASes
+    /// only through instance resource IDs, so Metal's hazard tracking cannot see
+    /// that it depends on their builds. Every acceleration structure encoder on
+    /// this queue waits for this fence when it begins and updates it when it
+    /// ends. Metal [evaluates fences when a command buffer is committed][doc],
+    /// so this also orders encoders in different command buffers, in whatever
+    /// order those were recorded.
+    ///
+    /// [doc]: https://developer.apple.com/documentation/metal/mtlaccelerationstructurecommandencoder/waitforfence(_:)
+    acceleration_structure_fence: OnceCell<Retained<ProtocolObject<dyn MTLFence>>>,
+}
+
+impl QueueShared {
+    fn acceleration_structure_fence(&self) -> &ProtocolObject<dyn MTLFence> {
+        self.acceleration_structure_fence
+            .get_or_init(|| self.raw.device().newFence().unwrap())
+    }
 }
 
 #[derive(Debug)]
