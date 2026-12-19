@@ -699,13 +699,18 @@ impl InstanceBuilder {
         mut desc: wgt::InstanceDescriptor,
         telemetry: Option<hal::Telemetry>,
     ) -> Self {
+        let mut flags = desc.flags;
+        if flags.contains(InstanceFlags::STRICT_WEBGPU_COMPLIANCE) {
+            flags |= InstanceFlags::AUTOMATIC_TIMESTAMP_NORMALIZATION;
+        }
+
         Self {
             instance: Instance {
                 _name: name.to_owned(),
                 instance_per_backend: Vec::new(),
                 requested_backends: desc.backends,
                 supported_backends: Backends::empty(),
-                flags: desc.flags,
+                flags,
                 // HACK: We must take ownership of the field here, without being able to pass it into
                 // try_add_hal(). Remove it from the mutable descriptor instead, while try_add_hal()
                 // borrows the handle from `this.display` instead.
