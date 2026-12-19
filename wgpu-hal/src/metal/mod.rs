@@ -3044,6 +3044,7 @@ struct RenderColorAttachment {
     is_surface: bool,
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
     resolve: Option<(Retained<ProtocolObject<dyn MTLTexture>>, bool)>,
+    store: bool,
     clear: Option<wgt::Color>,
 }
 
@@ -3266,11 +3267,12 @@ impl RenderCandidate {
             metal_rust::metal4::RenderPassDescriptor::new().map_err(|e| alloc::format!("{e:?}"))?;
         for ((color, texture), resolve) in self.colors.iter().zip(&textures).zip(&resolves) {
             match (color.clear, resolve) {
-                (Some(clear), Some(resolve)) => pass.set_color_attachment_with_resolve(
+                (clear, Some(resolve)) => pass.set_color_attachment_resolve_actions(
                     color.index,
                     texture,
                     resolve,
-                    ClearColor::new(clear.r, clear.g, clear.b, clear.a),
+                    clear.map(|color| ClearColor::new(color.r, color.g, color.b, color.a)),
+                    color.store,
                 ),
                 (Some(clear), None) => pass.set_color_attachment(
                     color.index,
@@ -3278,7 +3280,6 @@ impl RenderCandidate {
                     ClearColor::new(clear.r, clear.g, clear.b, clear.a),
                 ),
                 (None, None) => pass.set_color_attachment_load(color.index, texture),
-                (None, Some(_)) => return Err("resolve requires a clear load".into()),
             }
             .map_err(|e| alloc::format!("{e:?}"))?;
         }

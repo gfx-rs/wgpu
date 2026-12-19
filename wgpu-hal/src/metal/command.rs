@@ -1109,9 +1109,6 @@ impl crate::CommandEncoder for super::CommandEncoder {
             && desc.timestamp_writes.is_none()
             && desc.occlusion_query_set.is_none()
             && self.state.pending_timer_queries.is_empty()
-            // Multisampled color attachments currently require resolve targets.
-            && (desc.sample_count == 1
-                || desc.color_attachments.iter().flatten().all(|at| at.resolve_target.is_some()))
             && desc.extent.depth_or_array_layers == 1
         {
             (|| {
@@ -1129,9 +1126,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
                             || at.depth_slice.is_some()
                             || if at.resolve_target.is_some() {
                                 desc.sample_count <= 1
-                                    || at.ops
-                                        != (crate::AttachmentOps::LOAD_CLEAR
-                                            | crate::AttachmentOps::STORE_DISCARD)
+                                    || !(at.ops.contains(crate::AttachmentOps::LOAD_CLEAR)
+                                        || at.ops.contains(crate::AttachmentOps::LOAD))
                             } else {
                                 at.ops
                                     != (crate::AttachmentOps::LOAD_CLEAR
@@ -1178,6 +1174,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                             is_surface: view.is_surface,
                             texture: raw.clone(),
                             resolve,
+                            store: at.ops.contains(crate::AttachmentOps::STORE),
                             clear: at
                                 .ops
                                 .contains(crate::AttachmentOps::LOAD_CLEAR)

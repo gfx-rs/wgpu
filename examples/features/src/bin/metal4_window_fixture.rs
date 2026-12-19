@@ -224,6 +224,8 @@ mod macos {
             let depth_view = depth
                 .as_ref()
                 .map(|texture| texture.create_view(&Default::default()));
+            let reload_msaa = multisampled_view.is_some()
+                && std::env::var_os("WGPU_WINDOW_MSAA_RELOAD").is_some();
             // Renders a GREEN screen
             let mut encoder = self.device.create_command_encoder(&Default::default());
             // Create the renderpass which will clear the screen.
@@ -235,7 +237,7 @@ mod macos {
                     resolve_target: multisampled_view.as_ref().map(|_| &texture_view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::GREEN),
-                        store: if multisampled_view.is_some() {
+                        store: if multisampled_view.is_some() && !reload_msaa {
                             wgpu::StoreOp::Discard
                         } else {
                             wgpu::StoreOp::Store
@@ -270,12 +272,24 @@ mod macos {
             let mut second = self.device.create_command_encoder(&Default::default());
             {
                 let attachments = [Some(wgpu::RenderPassColorAttachment {
-                    view: &texture_view,
+                    view: if reload_msaa {
+                        multisampled_view.as_ref().unwrap()
+                    } else {
+                        &texture_view
+                    },
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target: if reload_msaa {
+                        Some(&texture_view)
+                    } else {
+                        None
+                    },
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
+                        store: if reload_msaa {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
                     },
                 })];
                 let mut pass = second.begin_render_pass(&wgpu::RenderPassDescriptor {
