@@ -2407,9 +2407,9 @@ static METAL_RUST_QUEUE_RENDER_INDIRECT: GpuTestConfiguration = GpuTestConfigura
     .parameters(TestParameters::default().test_features_limits().skip(FailureCase::backend(Backends::all() - Backends::METAL)))
     .run_async(|ctx| async move {
         let arguments = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 128, usage: BufferUsages::STORAGE | BufferUsages::INDIRECT, mapped_at_creation: false });
-        let index = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 8, usage: BufferUsages::INDEX | BufferUsages::COPY_DST, mapped_at_creation: false });
-        ctx.queue.write_buffer(&index, 0, &[9, 0, 0, 0, 1, 0, 2, 0]);
-        let compute_shader = ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl("@group(0) @binding(0) var<storage, read_write> args: array<u32>; @compute @workgroup_size(1) fn main() { args[8]=3u; args[9]=1u; args[10]=0u; args[11]=0u; args[16]=3u; args[17]=1u; args[18]=0u; args[19]=0u; args[20]=0u; }".into()) });
+        let index = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 12, usage: BufferUsages::INDEX | BufferUsages::COPY_DST, mapped_at_creation: false });
+        ctx.queue.write_buffer(&index, 0, &[9, 0, 9, 0, 0, 0, 1, 0, 2, 0, 0, 0]);
+        let compute_shader = ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl("@group(0) @binding(0) var<storage, read_write> args: array<u32>; @compute @workgroup_size(1) fn main() { args[8]=3u; args[9]=1u; args[10]=0u; args[11]=0u; args[16]=3u; args[17]=1u; args[18]=1u; args[19]=0u; args[20]=0u; }".into()) });
         let compute_pipeline = ctx.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &compute_shader, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
         let group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &compute_pipeline.get_bind_group_layout(0), entries: &[wgpu::BindGroupEntry { binding: 0, resource: arguments.as_entire_binding() }] });
         let mut producer = ctx.device.create_command_encoder(&Default::default());
@@ -2424,7 +2424,7 @@ static METAL_RUST_QUEUE_RENDER_INDIRECT: GpuTestConfiguration = GpuTestConfigura
         for (case, indexed, visible) in [(0, false, true), (1, true, true), (2, false, false), (3, true, false)] {
             let before = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions();
             let mut encoder = ctx.device.create_command_encoder(&Default::default());
-            { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); if indexed { pass.set_index_buffer(index.slice(2..8), wgpu::IndexFormat::Uint16); pass.draw_indexed_indirect(&arguments, if visible { 64 } else { 96 }); } else { pass.draw_indirect(&arguments, if visible { 32 } else { 96 }); } }
+            { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); if indexed { pass.set_index_buffer(index.slice(2..10), wgpu::IndexFormat::Uint16); pass.draw_indexed_indirect(&arguments, if visible { 64 } else { 96 }); } else { pass.draw_indirect(&arguments, if visible { 32 } else { 96 }); } }
             ctx.queue.submit([encoder.finish()]).unwrap();
             let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions();
             assert!(after > before, "indirect render did not use Metal 4 (indexed={indexed})");
