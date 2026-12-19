@@ -1411,6 +1411,16 @@ pub type ComputeBufferSizes = (u32, Vec<(u32, u32, u32)>);
 
 #[cfg(feature = "metal-rust")]
 impl ComputePipeline {
+    /// Returns the native resource binding assigned by the pipeline layout.
+    pub fn interop_binding(
+        &self,
+        group: u32,
+        binding: u32,
+    ) -> Option<&naga::back::msl::BindTarget> {
+        self.interop_bindings
+            .get(&naga::ResourceBinding { group, binding })
+    }
+
     /// Returns the native buffer slot assigned to a WGSL binding.
     pub fn interop_buffer_slot(&self, group: u32, binding: u32) -> Option<u32> {
         self.interop_bindings

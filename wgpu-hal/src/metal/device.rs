@@ -542,6 +542,29 @@ impl super::Device {
         Some(metal_rust::Texture::from_ffi_texture(native))
     }
 
+    /// Imports a sampler owned by this device.
+    ///
+    /// # Safety
+    /// Keep the originating sampler alive through native GPU execution.
+    #[cfg(feature = "metal-rust")]
+    pub unsafe fn metal_rust_sampler(
+        &self,
+        sampler: &super::Sampler,
+    ) -> Option<metal_rust::metal::SamplerState> {
+        if !core::ptr::eq(&*sampler.raw.device(), &*self.shared.device) {
+            return None;
+        }
+        // SAFETY: the sampler is retained and belongs to this device.
+        let native = unsafe {
+            metal_rust_ffi::__private::objects::metal::SamplerState::from_mtl_sampler_state(
+                &sampler.raw,
+            )
+        };
+        Some(metal_rust::metal::SamplerState::from_ffi_sampler_state(
+            native,
+        ))
+    }
+
     /// Imports a render pipeline owned by this device.
     ///
     /// # Safety

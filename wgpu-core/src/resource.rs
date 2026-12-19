@@ -3293,7 +3293,38 @@ impl Drop for Sampler {
     }
 }
 
+/// Owns a sampler while exposing its backend handle.
+pub struct SamplerHalGuard<A: hal::Api> {
+    sampler: Arc<Sampler>,
+    marker: core::marker::PhantomData<A>,
+}
+
+impl<A: hal::Api> core::ops::Deref for SamplerHalGuard<A> {
+    type Target = A::Sampler;
+
+    fn deref(&self) -> &Self::Target {
+        self.sampler
+            .raw()
+            .expect("validated sampler")
+            .as_any()
+            .downcast_ref()
+            .expect("validated backend")
+    }
+}
+
 impl Sampler {
+    /// Exposes the backend sampler while retaining its owner.
+    ///
+    /// # Safety
+    /// The caller must not destroy the raw sampler and must uphold HAL requirements.
+    pub unsafe fn as_hal<A: hal::Api>(self: Arc<Self>) -> Option<SamplerHalGuard<A>> {
+        self.raw().ok()?.as_any().downcast_ref::<A::Sampler>()?;
+        Some(SamplerHalGuard {
+            sampler: self,
+            marker: core::marker::PhantomData,
+        })
+    }
+
     pub(crate) fn raw(&self) -> Result<&dyn hal::DynSampler, InvalidResourceError> {
         self.raw
             .as_ref()

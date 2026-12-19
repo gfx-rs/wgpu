@@ -11,6 +11,7 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(METAL_RUST_GPU_ROUNDTRIP);
     tests.push(METAL_RUST_TEXTURE_ROUNDTRIP);
     tests.push(METAL_RUST_WGPU_COMPUTE);
+    tests.push(METAL_RUST_WGPU_SAMPLED_TEXTURE);
     tests.push(METAL_RUST_WGPU_RENDER);
 }
 
@@ -606,6 +607,75 @@ static METAL_RUST_WGPU_COMPUTE: GpuTestConfiguration = GpuTestConfiguration::new
         }
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
         assert_eq!(&*readback.slice(..).get_mapped_range().unwrap(), &42_u32.to_ne_bytes()); readback.unmap();
+    });
+
+#[apply(gpu_test!)]
+static METAL_RUST_WGPU_SAMPLED_TEXTURE: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(TestParameters::default().test_features_limits().skip(FailureCase::backend(Backends::all() - Backends::METAL)))
+    .run_async(|ctx| async move {
+        use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, Size};
+        use metal_rust::metal4::ArgumentTableDescriptor;
+        let input = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4, usage: BufferUsages::STORAGE | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let output = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4, usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let image = ctx.device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[], texture_binding_view_dimension: None });
+        let image_view = image.create_view(&Default::default());
+        let sampler = ctx.device.create_sampler(&Default::default());
+        let shader = ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl("@group(0) @binding(0) var<storage, read> input: array<u32, 1>; @group(0) @binding(1) var<storage, read_write> output: array<u32, 1>; @group(0) @binding(2) var image: texture_2d<f32>; @group(0) @binding(3) var smp: sampler; @compute @workgroup_size(1) fn main() { output[0] = input[0] + u32(textureSampleLevel(image, smp, vec2<f32>(0.5), 0.0).r * 255.0); }".into()) });
+        let pipeline = ctx.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &shader, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
+        {
+            // SAFETY: the wgpu owners stay live, compatible slots are used, and GPU accesses are event-ordered.
+            let hal = unsafe { ctx.device.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
+            let raw_pipeline = unsafe { pipeline.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
+            let native = hal.metal_rust_device();
+            let native_pipeline = unsafe { hal.metal_rust_compute_pipeline(&raw_pipeline) }.unwrap();
+            let input_slot = raw_pipeline.interop_buffer_slot(0, 0).unwrap();
+            let output_slot = raw_pipeline.interop_buffer_slot(0, 1).unwrap();
+            assert!(raw_pipeline.interop_buffer_sizes().is_none_or(|(_, sizes)| sizes.is_empty()));
+            let texture_slot = raw_pipeline.interop_binding(0, 2).unwrap().texture.unwrap();
+            let sampler_slot = match raw_pipeline.interop_binding(0, 3).unwrap().sampler.as_ref().unwrap() { wgpu::naga::back::msl::BindSamplerTarget::Resource(slot) => *slot, _ => panic!("expected sampler resource") };
+            let native_image = unsafe { hal.metal_rust_texture_view(&image_view.as_hal::<wgpu::hal::api::Metal>().unwrap()) }.unwrap();
+            let native_sampler = unsafe { hal.metal_rust_sampler(&sampler.as_hal::<wgpu::hal::api::Metal>().unwrap()) }.unwrap();
+            let wg = raw_pipeline.interop_workgroup_size();
+            assert!(raw_pipeline.interop_threadgroup_memory_sizes().is_empty());
+            let source = unsafe { hal.metal_rust_buffer(&input.as_hal::<wgpu::hal::api::Metal>().unwrap()) }.unwrap();
+            let destination = unsafe { hal.metal_rust_buffer(&output.as_hal::<wgpu::hal::api::Metal>().unwrap()) }.unwrap();
+            drop(raw_pipeline); drop(hal);
+            let mut table_desc = ArgumentTableDescriptor::new();
+            table_desc.set_max_buffer_bind_count((input_slot.max(output_slot) + 1) as usize).unwrap();
+            table_desc.set_max_texture_bind_count(texture_slot as usize + 1).unwrap();
+            table_desc.set_max_sampler_state_bind_count(sampler_slot as usize + 1).unwrap();
+            let table = native.new_mtl4_argument_table(&table_desc).unwrap();
+            table.set_texture(&native_image, texture_slot as usize).unwrap();
+            table.set_sampler_state(&native_sampler, sampler_slot as usize).unwrap();
+            table.set_buffer(&source, 0, input_slot as usize).unwrap();
+            table.set_buffer(&destination, 0, output_slot as usize).unwrap();
+            let residency = native.new_residency_set(&ResidencySetDescriptor::new().unwrap()).unwrap();
+            residency.add_allocations(&[ResidencyAllocation::Buffer(&source), ResidencyAllocation::Buffer(&destination), ResidencyAllocation::Texture(&native_image)]).unwrap(); residency.commit().unwrap();
+            let native_queue = native.new_mtl4_command_queue().unwrap(); native_queue.add_residency_set(&residency).unwrap();
+            let allocator = native.new_mtl4_command_allocator().unwrap();
+            let consumer = native.new_shared_event().unwrap(); let consumer_native = consumer.as_event(); let consumer_ffi = consumer.into_ffi(); let consumer_rollback = consumer_ffi.clone();
+            { let queue = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap(); queue.enable_strict_event_sync().unwrap(); }
+            ctx.queue.write_buffer(&input, 0, &41_u32.to_ne_bytes());
+            let mut init = ctx.device.create_command_encoder(&Default::default()); init.clear_buffer(&output, 0, None);
+            { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &image_view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::RED), store: wgpu::StoreOp::Store } })]; drop(init.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, color_attachments: &attachments, ..Default::default() })); }
+            let producer_index = ctx.queue.submit([init.finish()]).unwrap();
+            // SAFETY: the fence is borrowed without mutation and this index is from its queue.
+            let producer_event = unsafe { ctx.device.submission_fence_as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal_rust_shared_event().unwrap();
+            ctx.queue.submit([]);
+            native_queue.wait_for_event(&producer_event.as_event(), producer_index.hal_fence_value()).unwrap();
+            let mut command = native.new_mtl4_command_buffer().unwrap().begin(&allocator, None).unwrap();
+            let compute = command.compute_encoder().unwrap(); compute.set_compute_pipeline_state(&native_pipeline).unwrap(); compute.set_argument_table(Some(&table)).unwrap();
+            compute.dispatch_threadgroups(Size::new(1, 1, 1), Size::new(wg[0], wg[1], wg[2])).unwrap(); compute.end().unwrap();
+            let submitted = native_queue.submit(vec![command.end().unwrap()], None).unwrap(); native_queue.signal_event(&consumer_native, 1).unwrap();
+            let mut encoder = ctx.device.create_command_encoder(&Default::default()); encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, 4);
+            unsafe { ctx.queue.submit_with_hal_prepare([encoder.finish()],
+                Box::new(move |raw| raw.as_any().downcast_ref::<wgpu::hal::metal::Queue>().unwrap().add_metal_rust_wait(&consumer_ffi, 1)),
+                Box::new(move |raw| { raw.as_any().downcast_ref::<wgpu::hal::metal::Queue>().unwrap().remove_wait_event(consumer_rollback.as_mtl_shared_event()); })) }.unwrap();
+            submitted.wait().unwrap();
+        }
+        readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
+        assert_eq!(&*readback.slice(..).get_mapped_range().unwrap(), &296_u32.to_ne_bytes()); readback.unmap();
     });
 
 #[apply(gpu_test!)]

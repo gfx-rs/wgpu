@@ -464,6 +464,10 @@ pub struct CoreSampler {
 }
 
 impl CoreSampler {
+    pub unsafe fn as_hal<A: hal::Api>(&self) -> Option<impl Deref<Target = A::Sampler>> {
+        unsafe { self.wgpu_sampler.clone().as_hal::<A>() }
+    }
+
     pub(crate) fn from_core(core_sampler: Arc<wgc::resource::Sampler>) -> Self {
         Self {
             wgpu_sampler: core_sampler,
