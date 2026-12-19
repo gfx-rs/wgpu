@@ -934,15 +934,13 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                     | crate::MathFunction::QuantizeToF16 => {
                         self.need_bake_expressions.insert(arg);
                     }
-                    /* crate::MathFunction::Pack4x8unorm | */
-                    crate::MathFunction::Unpack4x8snorm
+                    crate::MathFunction::Pack4x8snorm | crate::MathFunction::Unpack4x8snorm
                         if !self.options.version.supports_pack_unpack_4x8() =>
                     {
                         // We have a fallback if the platform doesn't natively support these
                         self.need_bake_expressions.insert(arg);
                     }
-                    /* crate::MathFunction::Pack4x8unorm | */
-                    crate::MathFunction::Unpack4x8unorm
+                    crate::MathFunction::Pack4x8unorm | crate::MathFunction::Unpack4x8unorm
                         if !self.options.version.supports_pack_unpack_4x8() =>
                     {
                         self.need_bake_expressions.insert(arg);
@@ -1594,6 +1592,43 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
             write!(self.out, ".{component}")?;
         }
 
+        write!(self.out, ")")?;
+        Ok(())
+    }
+
+    /// Write a polyfill for `pack4x8snorm` or `pack4x8unorm`, for GLSL
+    /// versions that lack `packSnorm4x8` and `packUnorm4x8`.
+    fn write_pack4x8_polyfill(
+        &mut self,
+        arg: Handle<crate::Expression>,
+        signed: bool,
+        ctx: &back::FunctionCtx,
+    ) -> BackendResult {
+        let (cast, min, scale) = if signed {
+            ("uint", "-1.0", 127)
+        } else {
+            ("", "0.0", 255)
+        };
+
+        write!(self.out, "{cast}(")?;
+        for index in 0..4 {
+            if index != 0 {
+                write!(self.out, " | ")?;
+            }
+            if signed {
+                write!(self.out, "(int(round(clamp(")?;
+            } else {
+                write!(self.out, "uint(round(clamp(")?;
+            }
+            self.write_expr(arg, ctx)?;
+            write!(self.out, "[{index}], {min}, 1.0) * {scale}.0))")?;
+            if signed {
+                write!(self.out, " & 0xFF)")?;
+            }
+            if index != 0 {
+                write!(self.out, " << {}", index * 8)?;
+            }
+        }
         write!(self.out, ")")?;
         Ok(())
     }
@@ -3580,15 +3615,14 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                         if self.options.version.supports_pack_unpack_4x8() {
                             "packSnorm4x8"
                         } else {
-                            // polyfill should go here. Needs a corresponding entry in `need_bake_expression`
-                            return Err(Error::UnsupportedExternal("packSnorm4x8".into()));
+                            return self.write_pack4x8_polyfill(arg, true, ctx);
                         }
                     }
                     Mf::Pack4x8unorm => {
                         if self.options.version.supports_pack_unpack_4x8() {
                             "packUnorm4x8"
                         } else {
-                            return Err(Error::UnsupportedExternal("packUnorm4x8".to_owned()));
+                            return self.write_pack4x8_polyfill(arg, false, ctx);
                         }
                     }
                     Mf::Pack2x16snorm => {
