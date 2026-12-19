@@ -1316,7 +1316,39 @@ crate::impl_parent_device!(RenderPipeline);
 crate::impl_storage_item!(RenderPipeline);
 crate::impl_trackable!(RenderPipeline);
 
+/// Owns a render pipeline while exposing its backend handle.
+pub struct RenderPipelineHalGuard<A: hal::Api> {
+    pipeline: Arc<RenderPipeline>,
+    marker: PhantomData<A>,
+}
+impl<A: hal::Api> core::ops::Deref for RenderPipelineHalGuard<A> {
+    type Target = A::RenderPipeline;
+    fn deref(&self) -> &Self::Target {
+        self.pipeline
+            .raw()
+            .expect("validated pipeline")
+            .as_any()
+            .downcast_ref()
+            .expect("validated backend")
+    }
+}
+
 impl RenderPipeline {
+    /// Exposes the backend pipeline while retaining its owner.
+    ///
+    /// # Safety
+    /// The caller must not destroy the raw pipeline and must uphold HAL requirements.
+    pub unsafe fn as_hal<A: hal::Api>(self: Arc<Self>) -> Option<RenderPipelineHalGuard<A>> {
+        self.raw()
+            .ok()?
+            .as_any()
+            .downcast_ref::<A::RenderPipeline>()?;
+        Some(RenderPipelineHalGuard {
+            pipeline: self,
+            marker: PhantomData,
+        })
+    }
+
     pub(crate) fn raw(&self) -> Result<&dyn hal::DynRenderPipeline, InvalidResourceError> {
         let ResourceState::Valid(state) = &self.state else {
             return Err(InvalidResourceError(self.error_ident()));

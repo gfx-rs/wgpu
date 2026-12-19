@@ -18,6 +18,17 @@ static_assertions::assert_impl_all!(RenderPipeline: Send, Sync);
 crate::cmp::impl_eq_ord_hash_proxy!(RenderPipeline => .inner);
 
 impl RenderPipeline {
+    /// Exposes the backend pipeline while retaining its owner.
+    ///
+    /// # Safety
+    /// Do not destroy the raw pipeline and uphold all HAL requirements.
+    #[cfg(wgpu_core)]
+    pub unsafe fn as_hal<A: hal::Api>(
+        &self,
+    ) -> Option<impl core::ops::Deref<Target = A::RenderPipeline> + WasmNotSendSync> {
+        unsafe { self.inner.as_core_opt()?.as_hal::<A>() }
+    }
+
     /// Get an object representing the bind group layout at a given index.
     ///
     /// If this pipeline was created with a [default layout][RenderPipelineDescriptor::layout], then

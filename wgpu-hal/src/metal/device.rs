@@ -16,10 +16,11 @@ use objc2_metal::{
     MTLMathMode, MTLMeshRenderPipelineDescriptor, MTLMutability, MTLPackedFloat3,
     MTLPackedFloat4x3, MTLPipelineBufferDescriptorArray, MTLPipelineOption, MTLPixelFormat,
     MTLPrimitiveTopologyClass, MTLRenderPipelineColorAttachmentDescriptorArray,
-    MTLRenderPipelineDescriptor, MTLResource, MTLResourceID, MTLResourceOptions,
-    MTLSamplerAddressMode, MTLSamplerDescriptor, MTLSamplerMipFilter, MTLSamplerState, MTLSize,
-    MTLStencilDescriptor, MTLStorageMode, MTLTexture, MTLTextureDescriptor, MTLTextureType,
-    MTLTextureUsage, MTLTriangleFillMode, MTLVertexDescriptor, MTLVertexStepFunction,
+    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResource, MTLResourceID,
+    MTLResourceOptions, MTLSamplerAddressMode, MTLSamplerDescriptor, MTLSamplerMipFilter,
+    MTLSamplerState, MTLSize, MTLStencilDescriptor, MTLStorageMode, MTLTexture,
+    MTLTextureDescriptor, MTLTextureType, MTLTextureUsage, MTLTriangleFillMode,
+    MTLVertexDescriptor, MTLVertexStepFunction,
 };
 use wgpu_sync::{Condvar, CondvarMutex};
 
@@ -539,6 +540,26 @@ impl super::Device {
         // SAFETY: the caller maintains resource lifetime and synchronization.
         let native = unsafe { metal_rust_ffi::Texture::from_mtl_texture(&view.raw) };
         Some(metal_rust::Texture::from_ffi_texture(native))
+    }
+
+    /// Imports a render pipeline owned by this device.
+    ///
+    /// # Safety
+    /// Keep the originating pipeline alive and supply matching attachments, render state,
+    /// bindings and GPU synchronization until native execution completes.
+    #[cfg(feature = "metal-rust")]
+    pub unsafe fn metal_rust_render_pipeline(
+        &self,
+        pipeline: &super::RenderPipeline,
+    ) -> Option<metal_rust::RenderPipelineState> {
+        if !core::ptr::eq(&*pipeline.raw.device(), &*self.shared.device) {
+            return None;
+        }
+        // SAFETY: the caller supplies matching state and orders all GPU accesses.
+        let state = unsafe {
+            metal_rust_ffi::RenderPipelineState::from_mtl_render_pipeline_state(&pipeline.raw)
+        };
+        Some(metal_rust::RenderPipelineState::from_ffi_render_pipeline_state(state))
     }
 
     /// Imports a compute pipeline owned by this device.

@@ -628,6 +628,10 @@ pub struct CoreRenderPipeline {
 }
 
 impl CoreRenderPipeline {
+    pub unsafe fn as_hal<A: hal::Api>(&self) -> Option<impl Deref<Target = A::RenderPipeline>> {
+        unsafe { self.wgpu_render_pipeline.clone().as_hal::<A>() }
+    }
+
     pub(crate) fn from_core(core_render_pipeline: Arc<wgc::pipeline::RenderPipeline>) -> Self {
         Self {
             wgpu_render_pipeline: core_render_pipeline,
