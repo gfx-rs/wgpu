@@ -564,6 +564,24 @@ impl CoreQueue {
         unsafe { self.wgpu_queue.clone().as_hal::<A>() }
     }
 
+    pub(crate) unsafe fn submit_with_hal_prepare(
+        &self,
+        command_buffers: &mut dyn Iterator<Item = dispatch::DispatchCommandBuffer>,
+        prepare: wgc::device::queue::HalSubmissionAction,
+        rollback: wgc::device::queue::HalSubmissionAction,
+    ) -> Option<u64> {
+        let buffers = command_buffers.collect::<SmallVec<[_; 4]>>();
+        let core = buffers
+            .iter()
+            .map(|buffer| buffer.as_core().wgpu_command_buffer.clone())
+            .collect::<SmallVec<[_; 4]>>();
+        // SAFETY: the caller upholds the backend synchronization contract.
+        unsafe {
+            self.wgpu_queue
+                .submit_with_hal_prepare(&core, prepare, rollback)
+        }
+    }
+
     pub(crate) fn from_core(core_queue: Arc<wgc::device::queue::Queue>) -> Self {
         Self {
             wgpu_queue: core_queue,

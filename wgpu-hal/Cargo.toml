@@ -89,7 +89,7 @@ metal = [
     "dep:raw-window-metal",
 ]
 ## Use Metal-Rust for Metal device discovery before entering the existing Metal HAL.
-metal-rust = ["metal", "dep:metal-rust"]
+metal-rust = ["metal", "dep:metal-rust", "dep:metal-rust-ffi"]
 vulkan = [
     "naga/spv-out",
     "wgpu-sync/std", # Required for send/sync
@@ -312,7 +312,8 @@ objc2-core-graphics = { workspace = true, optional = true }
 objc2-foundation = { workspace = true, optional = true }
 objc2-metal = { workspace = true, optional = true }
 objc2-quartz-core = { workspace = true, optional = true }
-metal-rust = { git = "https://github.com/maple-quartz18/Metal-Rust", rev = "332b9124c0b2bfe62fc6e820fd37d44a936f8ee9", version = "=1.0.1", optional = true }
+metal-rust = { git = "https://github.com/maple-quartz18/Metal-Rust", rev = "0d546e33fb967884f07e50728e50427f3006aac7", version = "=1.0.1", optional = true }
+metal-rust-ffi = { git = "https://github.com/maple-quartz18/Metal-Rust", rev = "0d546e33fb967884f07e50728e50427f3006aac7", version = "=1.0.1", optional = true }
 
 # backend: Metal + Vulkan
 raw-window-metal = { workspace = true, optional = true }

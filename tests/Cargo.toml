@@ -37,7 +37,7 @@ harness = false
 [features]
 webgl = ["wgpu/webgl"]
 exhaust = ["wgpu/exhaust"]
-metal-rust = ["wgpu/metal-rust"]
+metal-rust = ["wgpu/metal-rust", "dep:metal-rust"]
 # This feature is not actually used by this package, but it being present somewhere in the workspace
 # allows us to force the build to have profiling code enabled so we can test that configuration.
 test-build-with-profiling = ["profiling/type-check"]
@@ -140,3 +140,6 @@ disallowed_types = "allow"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(wasm_test)'] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+metal-rust = { git = "https://github.com/maple-quartz18/Metal-Rust", rev = "0d546e33fb967884f07e50728e50427f3006aac7", version = "=1.0.1", optional = true }

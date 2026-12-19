@@ -498,6 +498,49 @@ impl super::Device {
         super::Buffer { raw }
     }
 
+    /// Retains this device for Metal-Rust interoperation.
+    #[cfg(feature = "metal-rust")]
+    pub fn metal_rust_device(&self) -> metal_rust::Device {
+        // SAFETY: the HAL retains this native device throughout this call.
+        let native = unsafe { metal_rust_ffi::Device::from_mtl_device(&self.shared.device) };
+        metal_rust::Device::from_ffi_device(native)
+    }
+
+    /// Imports a buffer owned by this device.
+    ///
+    /// # Safety
+    /// The caller must keep the wgpu owner alive and order GPU accesses through completion.
+    #[cfg(feature = "metal-rust")]
+    pub unsafe fn metal_rust_buffer(
+        &self,
+        buffer: &super::Buffer,
+    ) -> Result<metal_rust::Buffer, alloc::string::String> {
+        if !core::ptr::eq(&*buffer.raw.device(), &*self.shared.device) {
+            return Err("buffer belongs to another Metal device".into());
+        }
+        // SAFETY: the caller maintains resource lifetime and synchronization.
+        let native = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(&buffer.raw) }
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        Ok(metal_rust::Buffer::from_ffi_buffer(native))
+    }
+
+    /// Imports a texture view owned by this device.
+    ///
+    /// # Safety
+    /// The caller must keep the wgpu owner alive and order GPU accesses through completion.
+    #[cfg(feature = "metal-rust")]
+    pub unsafe fn metal_rust_texture_view(
+        &self,
+        view: &super::TextureView,
+    ) -> Option<metal_rust::Texture> {
+        if !core::ptr::eq(&*view.raw.device(), &*self.shared.device) {
+            return None;
+        }
+        // SAFETY: the caller maintains resource lifetime and synchronization.
+        let native = unsafe { metal_rust_ffi::Texture::from_mtl_texture(&view.raw) };
+        Some(metal_rust::Texture::from_ffi_texture(native))
+    }
+
     pub fn raw_device(&self) -> &Retained<ProtocolObject<dyn MTLDevice>> {
         &self.shared.device
     }
@@ -973,6 +1016,7 @@ impl crate::Device for super::Device {
             shared: Arc::clone(&self.shared),
             queue_shared: Arc::clone(&desc.queue.shared),
             raw_cmd_buf: None,
+            submission_gate: None,
             state: super::CommandState::default(),
             temp: super::Temp::default(),
             counters: Arc::clone(&self.counters),

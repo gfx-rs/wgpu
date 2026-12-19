@@ -40,6 +40,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -2295,7 +2296,7 @@ dependencies = [
 [[package]]
 name = "metal-rust"
 version = "1.0.1"
-source = "git+https://github.com/maple-quartz18/Metal-Rust?rev=332b9124c0b2bfe62fc6e820fd37d44a936f8ee9#332b9124c0b2bfe62fc6e820fd37d44a936f8ee9"
+source = "git+https://github.com/maple-quartz18/Metal-Rust?rev=0d546e33fb967884f07e50728e50427f3006aac7#0d546e33fb967884f07e50728e50427f3006aac7"
 dependencies = [
  "metal-rust-ffi",
  "raw-window-handle",
@@ -2304,7 +2305,7 @@ dependencies = [
 [[package]]
 name = "metal-rust-ffi"
 version = "1.0.1"
-source = "git+https://github.com/maple-quartz18/Metal-Rust?rev=332b9124c0b2bfe62fc6e820fd37d44a936f8ee9#332b9124c0b2bfe62fc6e820fd37d44a936f8ee9"
+source = "git+https://github.com/maple-quartz18/Metal-Rust?rev=0d546e33fb967884f07e50728e50427f3006aac7#0d546e33fb967884f07e50728e50427f3006aac7"
 dependencies = [
  "block2 0.6.2",
  "cc",
@@ -4005,7 +4006,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -4954,6 +4955,7 @@ dependencies = [
  "log",
  "mach-dxcompiler-rs",
  "metal-rust",
+ "metal-rust-ffi",
  "naga",
  "naga-types",
  "ndk-sys",
@@ -5044,6 +5046,7 @@ dependencies = [
  "libtest-mimic",
  "log",
  "macro_rules_attribute",
+ "metal-rust",
  "naga",
  "nanorand",
  "nv-flip",

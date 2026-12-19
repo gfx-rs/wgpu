@@ -55,6 +55,10 @@ pub struct Queue {
     pub(crate) device: Arc<Device>,
 }
 
+/// Backend-specific action executed while a queue submission is serialized.
+pub type HalSubmissionAction = Box<dyn FnOnce(&dyn hal::DynQueue)>;
+type HalSubmissionActions = (HalSubmissionAction, HalSubmissionAction);
+
 impl Queue {
     pub(crate) fn new(
         device: Arc<Device>,
@@ -858,7 +862,8 @@ impl<'a> PendingSubmission<'a> {
         self,
         pending_writes: MutexGuard<'a, PendingWrites>,
     ) -> Result<SubmissionResult<'a>, DeviceError> {
-        self.queue.submit_pending_submission(pending_writes, self)
+        self.queue
+            .submit_pending_submission(pending_writes, self, None)
     }
 }
 
@@ -1653,6 +1658,7 @@ impl Queue {
     fn submit_inner(
         &self,
         command_buffers: &[Arc<CommandBuffer>],
+        prepare: Option<HalSubmissionActions>,
     ) -> Result<SubmissionIndex, Box<(Option<SubmissionIndex>, QueueSubmitError)>> {
         profiling::scope!("Queue::submit");
         api_log!("Queue::submit");
@@ -1871,10 +1877,11 @@ impl Queue {
 
             let pending_writes = self.pending_writes.lock();
 
-            let SubmissionResult { snatch_guard } = match submission.submit(pending_writes) {
-                Ok(result) => result,
-                Err(e) => break 'error Err(e.into()),
-            };
+            let SubmissionResult { snatch_guard } =
+                match self.submit_pending_submission(pending_writes, submission, prepare) {
+                    Ok(result) => result,
+                    Err(e) => break 'error Err(e.into()),
+                };
             successfully_submitted = true;
 
             profiling::scope!("cleanup");
@@ -1929,13 +1936,34 @@ impl Queue {
     }
 
     pub fn submit(&self, command_buffers: &[Arc<CommandBuffer>]) -> Option<SubmissionIndex> {
-        match self.submit_inner(command_buffers) {
+        match self.submit_inner(command_buffers, None) {
             Ok(submit_index) => Some(submit_index),
             Err(e) => {
                 let (submit_index, e) = *e;
                 self.device
                     .handle_error(e, Some(self.label()), "Queue::submit");
                 submit_index
+            }
+        }
+    }
+
+    /// Submit with backend synchronization staged under the submission lock.
+    ///
+    /// # Safety
+    /// Callbacks must honor the backend's safety contract and must not submit recursively.
+    pub unsafe fn submit_with_hal_prepare(
+        &self,
+        command_buffers: &[Arc<CommandBuffer>],
+        prepare: HalSubmissionAction,
+        rollback: HalSubmissionAction,
+    ) -> Option<SubmissionIndex> {
+        match self.submit_inner(command_buffers, Some((prepare, rollback))) {
+            Ok(index) => Some(index),
+            Err(e) => {
+                let (index, error) = *e;
+                self.device
+                    .handle_error(error, Some(self.label()), "Queue::submit");
+                index
             }
         }
     }
@@ -2003,6 +2031,7 @@ impl Queue {
         &self,
         mut pending_writes: MutexGuard<'_, PendingWrites>,
         prepared: PendingSubmission<'a>,
+        prepare: Option<HalSubmissionActions>,
     ) -> Result<SubmissionResult<'a>, DeviceError> {
         let PendingSubmission {
             queue: _,
@@ -2081,14 +2110,25 @@ impl Queue {
                 submit_surface_textures.push(raw);
             }
 
-            unsafe {
+            let rollback = if let Some((prepare, rollback)) = prepare {
+                prepare(self.raw());
+                Some(rollback)
+            } else {
+                None
+            };
+            let result = unsafe {
                 self.raw().submit(
                     &hal_command_buffers,
                     &submit_surface_textures,
                     (self.device.fence.as_ref(), submit_index),
                 )
+            };
+            if let Err(error) = result {
+                if let Some(rollback) = rollback {
+                    rollback(self.raw());
+                }
+                return Err(self.device.handle_hal_error(error));
             }
-            .map_err(|e| self.device.handle_hal_error(e))?;
 
             // Submissions must have strictly increasing indices, so we must hold the
             // command index guard until we have submitted, to prevent another submission
