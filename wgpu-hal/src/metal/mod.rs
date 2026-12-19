@@ -1699,13 +1699,34 @@ impl CommandBuffer {
         &self,
         device: &Device,
     ) -> Result<Option<metal_rust::metal4::EndedCommandBuffer>, String> {
+        // SAFETY: the caller supplies the originating live device.
+        unsafe { self.metal4_encode_transfers_on(&device.shared.device) }
+    }
+
+    /// Internal queue-side lowering using the queue's native device.
+    unsafe fn metal4_encode_transfers_on(
+        &self,
+        raw_device: &ProtocolObject<dyn MTLDevice>,
+    ) -> Result<Option<metal_rust::metal4::EndedCommandBuffer>, String> {
         use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, Stages};
         use metal_rust::metal4::VisibilityOptions;
 
         if self.deferred_transfers.is_empty() {
             return Ok(None);
         }
-        let native = device.metal_rust_device();
+        // SAFETY: the queue retains this live native device.
+        let native = metal_rust::Device::from_ffi_device(unsafe {
+            metal_rust_ffi::Device::from_mtl_device(raw_device)
+        });
+        let import = |buffer: &Buffer| -> Result<metal_rust::Buffer, String> {
+            if !core::ptr::eq(&*buffer.raw.device(), raw_device) {
+                return Err("buffer belongs to another Metal device".into());
+            }
+            // SAFETY: the command buffer retains this live native buffer.
+            let buffer = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(&buffer.raw) }
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            Ok(metal_rust::Buffer::from_ffi_buffer(buffer))
+        };
         let allocator = native
             .new_mtl4_command_allocator()
             .map_err(|e| alloc::format!("{e:?}"))?;
@@ -1716,8 +1737,7 @@ impl CommandBuffer {
         for transfer in &self.deferred_transfers {
             let buffers = match transfer {
                 DeferredTransfer::Clear { buffer, .. } => {
-                    // SAFETY: guaranteed by the caller and checked by the import.
-                    let buffer = unsafe { device.metal_rust_buffer(buffer) }?;
+                    let buffer = import(buffer)?;
                     residency
                         .add_allocation(ResidencyAllocation::Buffer(&buffer))
                         .map_err(|e| alloc::format!("{e:?}"))?;
@@ -1728,9 +1748,8 @@ impl CommandBuffer {
                     destination,
                     ..
                 } => {
-                    // SAFETY: guaranteed by the caller and checked by the imports.
-                    let source = unsafe { device.metal_rust_buffer(source) }?;
-                    let destination = unsafe { device.metal_rust_buffer(destination) }?;
+                    let source = import(source)?;
+                    let destination = import(destination)?;
                     residency
                         .add_allocations(&[
                             ResidencyAllocation::Buffer(&source),
