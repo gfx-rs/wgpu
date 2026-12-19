@@ -139,6 +139,20 @@ impl FailureCase {
         }
     }
 
+    /// Specify the expected failure behavior.
+    ///
+    /// This can be used to ensure an expected failure continues to fail for the original
+    /// reason, as opposed to failing due to some unrelated regression.
+    ///
+    /// If you want to match any failure, use `FailureCase::flaky()` as the reason.
+    /// This is discouraged.
+    pub fn with_reasons(self, reasons: impl Into<Vec<FailureReason>>) -> Self {
+        Self {
+            reasons: reasons.into(),
+            ..self
+        }
+    }
+
     /// Tests running under WebGL.
     pub fn webgl2() -> Self {
         #[cfg(target_arch = "wasm32")]
@@ -178,14 +192,18 @@ impl FailureCase {
         cases
     }
 
+    /// Tests running on llvmpipe (lavapipe)
+    pub fn llvmpipe() -> Self {
+        FailureCase {
+            backends: Some(wgpu::Backends::VULKAN),
+            driver: Some("llvmpipe"),
+            ..FailureCase::default()
+        }
+    }
+
     pub fn lvp_poison_memory(message: &'static str) -> Self {
         if let Ok("true") = std::env::var("LVP_POISON_MEMORY").as_deref() {
-            FailureCase {
-                backends: Some(wgpu::Backends::VULKAN),
-                driver: Some("llvmpipe"),
-                reasons: vec![FailureReason::panic().with_message(message)],
-                ..FailureCase::default()
-            }
+            FailureCase::llvmpipe().with_reasons(vec![FailureReason::panic().with_message(message)])
         } else {
             FailureCase::never()
         }

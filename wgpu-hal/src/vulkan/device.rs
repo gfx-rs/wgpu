@@ -10,10 +10,90 @@ use core::{
 use arrayvec::ArrayVec;
 use ash::{ext, vk};
 use hashbrown::hash_map::Entry;
+use scopeguard::{guard, ScopeGuard};
 use wgpu_sync::{Mutex, RwLock};
 
 use super::{conv, descriptor::DescriptorCounts, RawTlasInstance};
 use crate::TlasInstance;
+
+#[derive(Clone, Debug, thiserror::Error)]
+pub enum ImportTextureError {
+    #[error(transparent)]
+    DeviceError(#[from] crate::DeviceError),
+    #[error("Vulkan driver does not support {}", .0.to_string_lossy())]
+    MissingExtension(&'static CStr),
+    #[error(
+        "Vulkan version {required} is required but this device supports only {available}.",
+        required = super::VkVersion(*required),
+        available = super::VkVersion(*available),
+    )]
+    UnsupportedVulkanVersion { available: u32, required: u32 },
+    #[error(
+        "No suitable memory type found. \
+        Image types = {image_types:#x}, import types = {import_types:#x}, flags = {flags:?}."
+    )]
+    NoCompatibleMemoryType {
+        image_types: u32,
+        import_types: u32,
+        flags: vk::MemoryPropertyFlags,
+    },
+    #[error("Expected {expected:?} planes, got {actual}.")]
+    InvalidPlaneCount {
+        expected: core::ops::RangeInclusive<usize>,
+        actual: usize,
+    },
+    #[error("Plane {plane} references file descriptor {fd}, but only {count} file descriptors were provided.")]
+    InvalidFileDescriptorIndex {
+        plane: usize,
+        fd: usize,
+        count: usize,
+    },
+    #[error("File descriptor {0} was not used for any plane.")]
+    UnusedFileDescriptor(usize),
+    #[error("Dedicated allocation is not supported for multi-plane images.")]
+    InvalidMultiPlaneDedicatedAllocation,
+    #[error("Unable to determine DMA-buf size: {0:?}")]
+    UnknownDmaBufSize(Option<i32>),
+    #[error(
+        "DMA-buf size of {dmabuf_size} is too small for {what}{plane}, which requires {vk_size}",
+        plane = plane.map(|p| format!(" {p}")).unwrap_or_default()
+    )]
+    DmaBufTooSmall {
+        what: &'static str,
+        plane: Option<u8>,
+        dmabuf_size: u64,
+        vk_size: u64,
+    },
+    #[error("Format {format:?} does not support DRM format modifier {modifier:#x}.")]
+    UnsupportedDrmFormatModifier { format: vk::Format, modifier: u64 },
+    #[error(
+        "Format {format:?} with DRM format modifier {modifier:#x} does not support disjoint planes."
+    )]
+    UnsupportedDisjointPlanes { format: vk::Format, modifier: u64 },
+    #[error(
+        "Format {format:?} with DRM format modifier {modifier:#x} does not support importing an \
+        image with usage {usage:?}, flags {flags:?}, extent {extent:?}, {mip_level_count} mip \
+        levels, {array_layer_count} array layers, and sample count {sample_count}."
+    )]
+    UnsupportedDmaBufImage {
+        format: vk::Format,
+        modifier: u64,
+        usage: vk::ImageUsageFlags,
+        flags: vk::ImageCreateFlags,
+        extent: vk::Extent3D,
+        mip_level_count: u32,
+        array_layer_count: u32,
+        sample_count: u32,
+    },
+}
+
+#[cfg(unix)]
+const MEMORY_PLANE_ASPECTS: [vk::ImageAspectFlags; 4] = [
+    vk::ImageAspectFlags::MEMORY_PLANE_0_EXT,
+    vk::ImageAspectFlags::MEMORY_PLANE_1_EXT,
+    vk::ImageAspectFlags::MEMORY_PLANE_2_EXT,
+    vk::ImageAspectFlags::MEMORY_PLANE_3_EXT,
+];
 
 impl super::DeviceShared {
     /// Set the name of `object` to `name`.
@@ -299,6 +379,25 @@ impl MemoryProperties {
     }
 }
 
+/// Query the size of a DMA-buf using `lseek`.
+///
+/// This is a helper for the DMA-buf importers (`texture_from_dmabuf_*`).
+///
+/// In principle, GetImageMemoryRequirements could give us this size, but the
+/// driver-reported values for multi-planar formats are dubious.
+#[cfg(unix)]
+fn dmabuf_size(fd: &std::os::fd::OwnedFd) -> Result<u64, ImportTextureError> {
+    let raw_fd = std::os::fd::AsRawFd::as_raw_fd(fd);
+    let size = unsafe { libc::lseek(raw_fd, 0, libc::SEEK_END) };
+    if size < 0 {
+        return Err(ImportTextureError::UnknownDmaBufSize(
+            std::io::Error::last_os_error().raw_os_error(),
+        ));
+    }
+    unsafe { libc::lseek(raw_fd, 0, libc::SEEK_SET) };
+    Ok(size as u64)
+}
+
 impl super::Device {
     /// # Safety
     ///
@@ -334,11 +433,46 @@ impl super::Device {
         }
     }
 
+    /// Find a compatible memory type for an image.
+    ///
+    /// `type_bits_req` is the bitmask of memory types that are compatible with the image,
+    /// as returned by [`vkGetImageMemoryRequirements`].
+    ///
+    /// [`vkGetImageMemoryRequirements`]: https://docs.vulkan.org/refpages/latest/refpages/source/vkGetImageMemoryRequirements.html
     fn find_memory_type_index(
         &self,
         type_bits_req: u32,
         flags_req: vk::MemoryPropertyFlags,
     ) -> Option<usize> {
+        // We delegate to `find_memory_type_index_for_import`, but:
+        // - We set `import_type_bits_req` to `!0`, since we're not doing an import and
+        //   there aren't any import-related memory type requirements.
+        // - We return an `Option` instead of `Result<usize, ImportTextureError>` since
+        //   `ImportTextureError` would be confusing here and our caller(s) don't need
+        //   error information.
+        self.find_memory_type_index_for_import(type_bits_req, !0, flags_req)
+            .ok()
+    }
+
+    /// Find a compatible memory type for an imported image.
+    ///
+    /// `image_type_bits_req` is the bitmask of memory types that are compatible with the image,
+    /// as returned by [`vkGetImageMemoryRequirements`].
+    ///
+    /// `import_type_bits_req` is the bitmask of memory types that are compatible with the imported memory,
+    /// as returned by [`vkGetMemoryFdPropertiesKHR`] or [`vkGetMemoryWin32HandlePropertiesKHR`].
+    ///
+    /// [`vkGetImageMemoryRequirements`]: https://docs.vulkan.org/refpages/latest/refpages/source/vkGetImageMemoryRequirements.html
+    /// [`vkGetMemoryFdPropertiesKHR`]: https://docs.vulkan.org/refpages/latest/refpages/source/vkGetMemoryFdPropertiesKHR.html
+    /// [`vkGetMemoryWin32HandlePropertiesKHR`]: https://docs.vulkan.org/refpages/latest/refpages/source/VkMemoryWin32HandlePropertiesKHR.html
+    fn find_memory_type_index_for_import(
+        &self,
+        image_type_bits_req: u32,
+        import_type_bits_req: u32,
+        flags_req: vk::MemoryPropertyFlags,
+    ) -> Result<usize, ImportTextureError> {
+        let combined_type_bits_req = image_type_bits_req & import_type_bits_req;
+
         let mem_properties = unsafe {
             self.shared
                 .instance
@@ -349,39 +483,77 @@ impl super::Device {
         // https://registry.khronos.org/vulkan/specs/1.3-extensions/man/html/VkPhysicalDeviceMemoryProperties.html
         for (i, mem_ty) in mem_properties.memory_types_as_slice().iter().enumerate() {
             let types_bits = 1 << i;
-            let is_required_memory_type = type_bits_req & types_bits != 0;
+            let is_required_memory_type = combined_type_bits_req & types_bits != 0;
             let has_required_properties = mem_ty.property_flags & flags_req == flags_req;
             if is_required_memory_type && has_required_properties {
-                return Some(i);
+                return Ok(i);
             }
         }
 
-        None
+        Err(ImportTextureError::NoCompatibleMemoryType {
+            image_types: image_type_bits_req,
+            import_types: import_type_bits_req,
+            flags: flags_req,
+        })
     }
 
+    /// Create a [`vk::Image`].
+    ///
+    /// Create a [`vk::Image`] and query its memory requirements, but do not allocate or bind memory.
+    ///
+    /// If `desc.usage` contains [`wgt::TextureUses::TRANSIENT`], attempts to adjust the
+    /// memory requirements to include [`vk::MemoryPropertyFlags::LAZILY_ALLOCATED`].
+    ///
+    /// This helper is used by `create_texture` and `texture_from_d3d11_shared_handle`.
     fn create_image_without_memory(
         &self,
         desc: &crate::TextureDescriptor,
         external_memory_image_create_info: Option<&mut vk::ExternalMemoryImageCreateInfo>,
     ) -> Result<ImageWithoutMemory, crate::DeviceError> {
-        self.create_image_without_memory_with_tiling(
+        let raw = self.create_vk_image(
             desc,
             vk::ImageTiling::OPTIMAL,
+            vk::ImageCreateFlags::empty(),
             external_memory_image_create_info,
             None,
-        )
+        )?;
+        let mut req = unsafe { self.shared.raw.get_image_memory_requirements(raw) };
+
+        if desc.usage.contains(wgt::TextureUses::TRANSIENT) {
+            let mem_type_index = self.find_memory_type_index(
+                req.memory_type_bits,
+                vk::MemoryPropertyFlags::LAZILY_ALLOCATED,
+            );
+            if let Some(mem_type_index) = mem_type_index {
+                req.memory_type_bits = 1 << mem_type_index;
+            }
+        }
+
+        Ok(ImageWithoutMemory {
+            raw,
+            requirements: req,
+        })
     }
 
-    fn create_image_without_memory_with_tiling(
+    /// Compute the parameters for creating a [`vk::Image`] within [`Self::create_vk_image`].
+    ///
+    /// # Panics
+    ///
+    /// If `extra_flags` contains flags other than [`vk::ImageCreateFlags::ALIAS`] and
+    /// [`vk::ImageCreateFlags::DISJOINT`].
+    fn vk_image_params(
         &self,
         desc: &crate::TextureDescriptor,
         tiling: vk::ImageTiling,
-        external_memory_image_create_info: Option<&mut vk::ExternalMemoryImageCreateInfo>,
-        drm_modifier_info: Option<&mut vk::ImageDrmFormatModifierExplicitCreateInfoEXT>,
-    ) -> Result<ImageWithoutMemory, crate::DeviceError> {
-        let copy_size = desc.copy_extent();
+        extra_flags: vk::ImageCreateFlags,
+        external_memory: bool,
+    ) -> VkImageParams {
+        assert!(
+            (extra_flags & !(vk::ImageCreateFlags::ALIAS | vk::ImageCreateFlags::DISJOINT))
+                .is_empty()
+        );
 
-        let mut raw_flags = vk::ImageCreateFlags::empty();
+        let mut raw_flags = extra_flags;
         if desc.dimension == wgt::TextureDimension::D3
             && desc.usage.contains(wgt::TextureUses::COLOR_TARGET)
         {
@@ -408,6 +580,20 @@ impl super::Device {
         if desc.format.is_multi_planar_format() {
             raw_flags |=
                 vk::ImageCreateFlags::MUTABLE_FORMAT | vk::ImageCreateFlags::EXTENDED_USAGE;
+
+            // DRM format modifier tiling requires a format list with MUTABLE_FORMAT.
+            if tiling == vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT && vk_view_formats.is_empty() {
+                vk_view_formats = [
+                    wgt::TextureAspect::Plane0,
+                    wgt::TextureAspect::Plane1,
+                    wgt::TextureAspect::Plane2,
+                ]
+                .into_iter()
+                .filter_map(|aspect| desc.format.aspect_specific_format(aspect))
+                .map(|format| self.shared.private_caps.map_texture_format(format))
+                .collect();
+                vk_view_formats.push(original_format);
+            }
         }
 
         let mut usage = conv::map_texture_usage(desc.usage);
@@ -416,7 +602,7 @@ impl super::Device {
         // usage the format supports so that such views stay valid. Images backed by external
         // memory are left alone: their usage has to match the resource being imported.
         if !usage.intersects(conv::VIEWABLE_IMAGE_USAGES)
-            && external_memory_image_create_info.is_none()
+            && !external_memory
             && super::adapter::supports_format(
                 &self.shared.instance.raw,
                 self.shared.physical_device,
@@ -428,22 +614,60 @@ impl super::Device {
             usage |= vk::ImageUsageFlags::SAMPLED;
         }
 
+        VkImageParams {
+            flags: raw_flags,
+            format: original_format,
+            usage,
+            view_formats: vk_view_formats,
+        }
+    }
+
+    /// Create a [`vk::Image`].
+    ///
+    /// This is the lowest-level image creation helper, used by various other image creation
+    /// paths. It does not allocate or bind memory.
+    ///
+    /// # Panics
+    ///
+    /// If `extra_flags` contains flags other than [`vk::ImageCreateFlags::ALIAS`] and
+    /// [`vk::ImageCreateFlags::DISJOINT`].
+    fn create_vk_image(
+        &self,
+        desc: &crate::TextureDescriptor,
+        tiling: vk::ImageTiling,
+        extra_flags: vk::ImageCreateFlags,
+        external_memory_image_create_info: Option<&mut vk::ExternalMemoryImageCreateInfo>,
+        drm_modifier_info: Option<&mut vk::ImageDrmFormatModifierExplicitCreateInfoEXT>,
+    ) -> Result<vk::Image, crate::DeviceError> {
+        assert!(
+            (extra_flags & !(vk::ImageCreateFlags::ALIAS | vk::ImageCreateFlags::DISJOINT))
+                .is_empty()
+        );
+
+        let copy_size = desc.copy_extent();
+        let params = self.vk_image_params(
+            desc,
+            tiling,
+            extra_flags,
+            external_memory_image_create_info.is_some(),
+        );
+
         let mut vk_info = vk::ImageCreateInfo::default()
-            .flags(raw_flags)
+            .flags(params.flags)
             .image_type(conv::map_texture_dimension(desc.dimension))
-            .format(original_format)
+            .format(params.format)
             .extent(conv::map_copy_extent(&copy_size))
             .mip_levels(desc.mip_level_count)
             .array_layers(desc.array_layer_count())
             .samples(vk::SampleCountFlags::from_raw(desc.sample_count))
             .tiling(tiling)
-            .usage(usage)
+            .usage(params.usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE)
             .initial_layout(vk::ImageLayout::UNDEFINED);
 
         let mut format_list_info = vk::ImageFormatListCreateInfo::default();
-        if !vk_view_formats.is_empty() {
-            format_list_info = format_list_info.view_formats(&vk_view_formats);
+        if !params.view_formats.is_empty() {
+            format_list_info = format_list_info.view_formats(&params.view_formats);
             vk_info = vk_info.push_next(&mut format_list_info);
         }
 
@@ -461,22 +685,7 @@ impl super::Device {
             // VK_ERROR_COMPRESSION_EXHAUSTED_EXT
             super::map_host_device_oom_and_ioca_err(err)
         }
-        let mut req = unsafe { self.shared.raw.get_image_memory_requirements(raw) };
-
-        if desc.usage.contains(wgt::TextureUses::TRANSIENT) {
-            let mem_type_index = self.find_memory_type_index(
-                req.memory_type_bits,
-                vk::MemoryPropertyFlags::LAZILY_ALLOCATED,
-            );
-            if let Some(mem_type_index) = mem_type_index {
-                req.memory_type_bits = 1 << mem_type_index;
-            }
-        }
-
-        Ok(ImageWithoutMemory {
-            raw,
-            requirements: req,
-        })
+        Ok(raw)
     }
 
     /// Create a [`super::Texture`] backed by a D3D11 texture or D3D12 resource shared via an NT
@@ -495,16 +704,15 @@ impl super::Device {
         handle: windows::Win32::Foundation::HANDLE,
         handle_type: vk::ExternalMemoryHandleTypeFlags,
         desc: &crate::TextureDescriptor,
-    ) -> Result<super::Texture, crate::DeviceError> {
+    ) -> Result<super::Texture, ImportTextureError> {
         let ext = self
             .shared
             .extension_fns
             .external_memory_win32
             .as_ref()
-            .ok_or_else(|| {
-                log::error!("Vulkan driver does not support VK_KHR_external_memory_win32");
-                crate::DeviceError::Unexpected
-            })?;
+            .ok_or(ImportTextureError::MissingExtension(
+                ash::khr::external_memory_win32::NAME,
+            ))?;
 
         // A handle from outside Vulkan can only be imported as one of the memory types that
         // `vkGetMemoryWin32HandlePropertiesKHR` reports. That call does not accept opaque handles.
@@ -526,7 +734,7 @@ impl super::Device {
 
         let image =
             self.create_image_without_memory(desc, Some(&mut external_memory_image_info))?;
-        let raw_image = scopeguard::guard(image.raw, |raw| unsafe {
+        let raw_image = guard(image.raw, |raw| unsafe {
             self.shared.raw.destroy_image(raw, None)
         });
 
@@ -544,12 +752,12 @@ impl super::Device {
             import_memory_info.p_next = <*const _>::cast(&mut dedicated_allocate_info);
         }
 
-        let Some(mem_type_index) = self.find_memory_type_index(
-            image.requirements.memory_type_bits & handle_memory_type_bits,
-            vk::MemoryPropertyFlags::DEVICE_LOCAL,
-        ) else {
-            return Err(crate::DeviceError::Unexpected);
-        };
+        let flags = vk::MemoryPropertyFlags::DEVICE_LOCAL;
+        let mem_type_index = self.find_memory_type_index_for_import(
+            image.requirements.memory_type_bits,
+            handle_memory_type_bits,
+            flags,
+        )?;
 
         let memory_allocate_info = vk::MemoryAllocateInfo::default()
             .allocation_size(image.requirements.size)
@@ -557,35 +765,38 @@ impl super::Device {
             .push_next(&mut import_memory_info);
         let memory = unsafe { self.shared.raw.allocate_memory(&memory_allocate_info, None) }
             .map_err(super::map_host_device_oom_err)?;
-        let memory = scopeguard::guard(memory, |memory| unsafe {
+        let memory = guard(memory, |memory| unsafe {
             self.shared.raw.free_memory(memory, None)
         });
 
         unsafe { self.shared.raw.bind_image_memory(*raw_image, *memory, 0) }
             .map_err(super::map_host_device_oom_err)?;
 
-        let memory = scopeguard::ScopeGuard::into_inner(memory);
-        let raw_image = scopeguard::ScopeGuard::into_inner(raw_image);
+        let memory = ScopeGuard::into_inner(memory);
+        let raw_image = ScopeGuard::into_inner(raw_image);
         Ok(unsafe {
             self.texture_from_raw(
                 raw_image,
                 desc,
                 None,
-                super::TextureMemory::Dedicated(memory),
+                super::TextureMemory::DeviceMemory(vec![memory]),
             )
         })
     }
 
-    /// Import a DMA-buf as a texture. Currently only supports single-plane DMA-bufs.
+    /// Import a DMA-buf as a texture.
+    ///
+    /// This function only supports single-plane textures. For multi-planar
+    /// textures, use [`texture_from_dmabuf_fds`].
     ///
     /// # Safety
     ///
-    /// - Requires the VK_KHR_external_memory_fd, VK_EXT_external_memory_dma_buf, and
-    ///   VK_EXT_image_drm_format_modifier extensions
-    /// - The `fd` must be a valid DMA-buf file descriptor matching `desc`
-    /// - On success, Vulkan takes ownership of the file descriptor. On failure,
-    ///   the file descriptor is closed.
-    /// - The `drm_modifier`, `stride`, and `offset` must match the DMA-buf layout
+    /// - `fd` must be a valid DMA-buf file descriptor. On success, Vulkan
+    ///   takes ownership of the file descriptor. On failure, the file
+    ///   descriptor is closed.
+    /// - `desc`, `drm_modifier`, `stride`, and `offset` must match the DMA-buf.
+    ///
+    /// [`texture_from_dmabuf_fds`]: `Self::texture_from_dmabuf_fds`
     #[cfg(unix)]
     pub unsafe fn texture_from_dmabuf_fd(
         &self,
@@ -594,18 +805,70 @@ impl super::Device {
         drm_modifier: u64,
         stride: u64,
         offset: u64,
-    ) -> Result<super::Texture, crate::DeviceError> {
-        use std::os::unix::io::IntoRawFd;
+    ) -> Result<super::Texture, ImportTextureError> {
+        let planes = vec![super::DmaBufPlane {
+            fd_index: 0,
+            layout: super::DmaBufPlaneLayout { offset, stride },
+        }];
+        unsafe { self.texture_from_dmabuf_fds(vec![fd], &planes, desc, drm_modifier) }
+    }
 
-        let enabled_extensions = &self.shared.enabled_extensions;
-        if !enabled_extensions.contains(&ext::external_memory_dma_buf::NAME)
-            || !enabled_extensions.contains(&ext::image_drm_format_modifier::NAME)
+    /// Import a texture whose memory planes are in one or more DMA-buf objects.
+    ///
+    /// Texture formats with a single image plane may still have multiple memory
+    /// planes, to support things like auxiliary compression metadata.
+    ///
+    /// Each entry of `planes` describes one memory plane and uses an index
+    /// into `fds` to identify the DMA-buf containing that plane. Multiple
+    /// planes can be located in the same DMA-buf. When there are multiple
+    /// DMA-bufs, the import uses `VK_IMAGE_CREATE_DISJOINT_BIT`.
+    ///
+    /// `fds` is not checked for duplicates. Having multiple entries in `fds`
+    /// that refer to the same underlying DMA-buf is not forbidden, but is
+    /// discouraged. Duplicates may result in unnecessarily using disjoint
+    /// imports, which are less widely supported. Duplication could also have
+    /// performance implications or increase exposure to driver bugs.
+    ///
+    /// This function implements all supported DMA-buf imports.
+    /// [`Self::texture_from_dmabuf_fd`] is a wrapper around it, kept for
+    /// backwards compatibility.
+    ///
+    /// # Safety
+    ///
+    /// - Each entry of `fds` must be a valid DMA-buf file descriptor. On
+    ///   success, Vulkan takes ownership of the file descriptors. On failure,
+    ///   they are closed.
+    /// - `desc`, `drm_modifier`, and the plane layouts must match the DMA-bufs,
+    ///   and `planes` must be in memory plane order.
+    #[cfg(unix)]
+    pub unsafe fn texture_from_dmabuf_fds(
+        &self,
+        mut fds: Vec<std::os::unix::io::OwnedFd>,
+        planes: &[super::DmaBufPlane],
+        desc: &crate::TextureDescriptor,
+        drm_modifier: u64,
+    ) -> Result<super::Texture, ImportTextureError> {
+        if planes.is_empty() || planes.len() > MEMORY_PLANE_ASPECTS.len() {
+            return Err(ImportTextureError::InvalidPlaneCount {
+                expected: 1..=MEMORY_PLANE_ASPECTS.len(),
+                actual: planes.len(),
+            });
+        }
+        if let Some((plane_index, fd_index)) =
+            planes.iter().enumerate().find_map(|(index, plane)| {
+                (plane.fd_index >= fds.len()).then_some((index, plane.fd_index))
+            })
         {
-            log::error!(
-                "Vulkan driver does not support VK_EXT_external_memory_dma_buf \
-                 or VK_EXT_image_drm_format_modifier"
-            );
-            return Err(crate::DeviceError::Unexpected);
+            return Err(ImportTextureError::InvalidFileDescriptorIndex {
+                plane: plane_index,
+                fd: fd_index,
+                count: fds.len(),
+            });
+        }
+        if let Some(fd_index) =
+            (0..fds.len()).find(|&fd_index| !planes.iter().any(|plane| plane.fd_index == fd_index))
+        {
+            return Err(ImportTextureError::UnusedFileDescriptor(fd_index));
         }
 
         let external_memory_fd_fn = self
@@ -613,120 +876,469 @@ impl super::Device {
             .extension_fns
             .external_memory_fd
             .as_ref()
-            .ok_or_else(|| {
-                log::error!("VK_KHR_external_memory_fd extension not loaded");
-                crate::DeviceError::Unexpected
-            })?;
+            .ok_or(ImportTextureError::MissingExtension(
+                ash::khr::external_memory_fd::NAME,
+            ))?;
+
+        let disjoint = fds.len() > 1;
+
+        // Setting ALIAS_BIT here should be redundant:
+        //
+        // > If the pNext chain includes a `VkExternalMemoryImageCreateInfo` [...] structure
+        // > whose `handleTypes` member is not 0, it is as if `VK_IMAGE_CREATE_ALIAS_BIT` is set.
+        //
+        // <https://docs.vulkan.org/refpages/latest/refpages/source/VkImageCreateFlagBits.html#:~:text=If%20the%20pNext%20chain%20includes>:
+        let mut flags = vk::ImageCreateFlags::ALIAS;
+        if disjoint {
+            flags |= vk::ImageCreateFlags::DISJOINT;
+        }
+
+        // If doing this on every import is found to have a noticeable performance impact,
+        // this could be split out to a separate function that must be called separately.
+        // (Although that would be a non-obvious breaking change.)
+        self.check_dmabuf_import_support(desc, flags, drm_modifier, planes.len())?;
 
         let mut external_memory_image_info = vk::ExternalMemoryImageCreateInfo::default()
             .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
 
-        let plane_layout = vk::SubresourceLayout {
-            offset,
-            row_pitch: stride,
-            size: 0,
-            array_pitch: 0,
-            depth_pitch: 0,
-        };
+        let vk_plane_layouts: Vec<_> = planes
+            .iter()
+            .map(|plane| vk::SubresourceLayout {
+                offset: plane.layout.offset,
+                row_pitch: plane.layout.stride,
+                size: 0,
+                array_pitch: 0,
+                depth_pitch: 0,
+            })
+            .collect();
+
         let mut drm_modifier_info = vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default()
             .drm_format_modifier(drm_modifier)
-            .plane_layouts(core::slice::from_ref(&plane_layout));
+            .plane_layouts(&vk_plane_layouts);
 
-        let image = self.create_image_without_memory_with_tiling(
+        let raw = self.create_vk_image(
             desc,
             vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT,
+            flags,
             Some(&mut external_memory_image_info),
             Some(&mut drm_modifier_info),
         )?;
 
-        // Convert to raw fd. We must close it ourselves if any operation below
-        // fails, since Vulkan only takes ownership on successful vkAllocateMemory.
-        let fd_raw = fd.into_raw_fd();
-
-        let result = self.import_dmabuf_memory(
-            external_memory_fd_fn,
-            fd_raw,
-            image.raw,
-            &image.requirements,
-        );
+        let result = if disjoint {
+            self.import_disjoint_dmabuf_memory(
+                external_memory_fd_fn,
+                fds,
+                planes,
+                raw,
+                &MEMORY_PLANE_ASPECTS[..planes.len()],
+            )
+        } else {
+            self.import_dmabuf_memory(external_memory_fd_fn, fds.pop().unwrap(), raw)
+                .map(|memory| vec![memory])
+        };
 
         match result {
-            Ok(memory) => Ok(unsafe {
+            Ok(memories) => Ok(unsafe {
                 self.texture_from_raw(
-                    image.raw,
+                    raw,
                     desc,
                     None,
-                    super::TextureMemory::Dedicated(memory),
+                    super::TextureMemory::DeviceMemory(memories),
                 )
             }),
             Err(e) => {
                 // Clean up the VkImage on failure.
-                unsafe { self.shared.raw.destroy_image(image.raw, None) };
+                unsafe { self.shared.raw.destroy_image(raw, None) };
                 Err(e)
             }
         }
     }
 
+    /// Query the device's DMA-buf import support.
+    ///
+    /// Check whether a DMA-buf with `drm_modifier` and `plane_count` memory
+    /// planes can be imported by [`Self::texture_from_dmabuf_fd`] or
+    /// [`Self::texture_from_dmabuf_fds`] with [`crate::TextureDescriptor`] `desc`.
+    ///
+    /// Checks compatibility with [`vk::ImageCreateFlags::DISJOINT`] if it is
+    /// specified in `extra_flags`.
+    ///
+    /// # Panics
+    ///
+    /// If `extra_flags` contains flags other than [`vk::ImageCreateFlags::ALIAS`] and
+    /// [`vk::ImageCreateFlags::DISJOINT`].
+    #[cfg(unix)]
+    fn check_dmabuf_import_support(
+        &self,
+        desc: &crate::TextureDescriptor,
+        extra_flags: vk::ImageCreateFlags,
+        drm_modifier: u64,
+        plane_count: usize,
+    ) -> Result<(), ImportTextureError> {
+        if let Err(err) = self.shared.private_caps.dmabuf_import.as_ref() {
+            return Err(err.clone());
+        }
+
+        // This API is part of Vulkan 1.1, but our convention is to call it via the
+        // extension. In the unlikely event of a 1.1+ device that doesn't expose the
+        // extension, panic rather than returning an error, since an error implies the
+        // caller has done something wrong or support is not present. See
+        // <https://github.com/gfx-rs/wgpu/issues/11465#issuecomment-7783381728>.
+        let properties2_fn = self
+            .shared
+            .instance
+            .get_physical_device_properties
+            .as_ref()
+            .expect("Vulkan 1.1+ device should support VK_KHR_get_physical_device_properties2");
+
+        let physical_device = self.shared.physical_device;
+        let tiling = vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT;
+        let params = self.vk_image_params(desc, tiling, extra_flags, true);
+
+        let modifier_count = {
+            let mut modifier_list = vk::DrmFormatModifierPropertiesListEXT::default();
+            let mut format_properties =
+                vk::FormatProperties2::default().push_next(&mut modifier_list);
+            unsafe {
+                properties2_fn.get_physical_device_format_properties2(
+                    physical_device,
+                    params.format,
+                    &mut format_properties,
+                )
+            };
+            modifier_list.drm_format_modifier_count as usize
+        };
+        let mut modifiers = vec![vk::DrmFormatModifierPropertiesEXT::default(); modifier_count];
+        let mut modifier_list = vk::DrmFormatModifierPropertiesListEXT::default()
+            .drm_format_modifier_properties(&mut modifiers);
+        let mut format_properties = vk::FormatProperties2::default().push_next(&mut modifier_list);
+        unsafe {
+            properties2_fn.get_physical_device_format_properties2(
+                physical_device,
+                params.format,
+                &mut format_properties,
+            )
+        };
+        let written = modifier_list.drm_format_modifier_count as usize;
+        let modifier_properties = modifiers[..written.min(modifier_count)]
+            .iter()
+            .find(|properties| properties.drm_format_modifier == drm_modifier)
+            .ok_or(ImportTextureError::UnsupportedDrmFormatModifier {
+                format: params.format,
+                modifier: drm_modifier,
+            })?;
+
+        let modifier_plane_count = modifier_properties.drm_format_modifier_plane_count as usize;
+        if modifier_plane_count != plane_count {
+            return Err(ImportTextureError::InvalidPlaneCount {
+                expected: modifier_plane_count..=modifier_plane_count,
+                actual: plane_count,
+            });
+        }
+
+        if extra_flags.contains(vk::ImageCreateFlags::DISJOINT)
+            && !modifier_properties
+                .drm_format_modifier_tiling_features
+                .contains(vk::FormatFeatureFlags::DISJOINT)
+        {
+            return Err(ImportTextureError::UnsupportedDisjointPlanes {
+                format: params.format,
+                modifier: drm_modifier,
+            });
+        }
+
+        let mut modifier_info = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
+            .drm_format_modifier(drm_modifier)
+            .sharing_mode(vk::SharingMode::EXCLUSIVE);
+        let mut external_info = vk::PhysicalDeviceExternalImageFormatInfo::default()
+            .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+        let mut format_list_info =
+            vk::ImageFormatListCreateInfo::default().view_formats(&params.view_formats);
+        let mut image_format_info = vk::PhysicalDeviceImageFormatInfo2::default()
+            .format(params.format)
+            .ty(conv::map_texture_dimension(desc.dimension))
+            .tiling(tiling)
+            .usage(params.usage)
+            .flags(params.flags)
+            .push_next(&mut modifier_info)
+            .push_next(&mut external_info);
+        if !params.view_formats.is_empty() {
+            image_format_info = image_format_info.push_next(&mut format_list_info);
+        }
+        let mut external_properties = vk::ExternalImageFormatProperties::default();
+        let mut image_format_properties =
+            vk::ImageFormatProperties2::default().push_next(&mut external_properties);
+        let result = unsafe {
+            properties2_fn.get_physical_device_image_format_properties2(
+                physical_device,
+                &image_format_info,
+                &mut image_format_properties,
+            )
+        };
+        let extent = conv::map_copy_extent(&desc.copy_extent());
+        let supported = match result {
+            Ok(()) => {
+                let limits = image_format_properties.image_format_properties;
+                extent.width <= limits.max_extent.width
+                    && extent.height <= limits.max_extent.height
+                    && extent.depth <= limits.max_extent.depth
+                    && desc.mip_level_count <= limits.max_mip_levels
+                    && desc.array_layer_count() <= limits.max_array_layers
+                    && limits
+                        .sample_counts
+                        .contains(vk::SampleCountFlags::from_raw(desc.sample_count))
+                    && external_properties
+                        .external_memory_properties
+                        .external_memory_features
+                        .contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE)
+                    && !(extra_flags.contains(vk::ImageCreateFlags::DISJOINT)
+                        && external_properties
+                            .external_memory_properties
+                            .external_memory_features
+                            .contains(vk::ExternalMemoryFeatureFlags::DEDICATED_ONLY))
+            }
+            Err(vk::Result::ERROR_FORMAT_NOT_SUPPORTED) => false,
+            Err(err) => return Err(super::map_host_device_oom_err(err).into()),
+        };
+        if !supported {
+            return Err(ImportTextureError::UnsupportedDmaBufImage {
+                format: params.format,
+                modifier: drm_modifier,
+                usage: params.usage,
+                flags: params.flags,
+                extent,
+                mip_level_count: desc.mip_level_count,
+                array_layer_count: desc.array_layer_count(),
+                sample_count: desc.sample_count,
+            });
+        }
+
+        Ok(())
+    }
+
+    /// Import each DMA-buf object and bind it to its planes of the disjoint
+    /// image. `plane_aspects` has the aspect of each entry of `planes`.
+    /// Returns the imported memory in the order of `fds`.
+    ///
+    /// On failure, any imported memory is freed and file descriptors that have
+    /// not been consumed by Vulkan are closed. The image is in an indeterminate
+    /// state, and must be destroyed by the caller.
+    #[cfg(unix)]
+    fn import_disjoint_dmabuf_memory(
+        &self,
+        external_memory_fd_fn: &ash::khr::external_memory_fd::Device,
+        fds: Vec<std::os::unix::io::OwnedFd>,
+        planes: &[super::DmaBufPlane],
+        image: vk::Image,
+        plane_aspects: &[vk::ImageAspectFlags],
+    ) -> Result<Vec<vk::DeviceMemory>, ImportTextureError> {
+        let mut memories = guard(Vec::with_capacity(fds.len()), |memories| {
+            for memory in memories {
+                unsafe { self.shared.raw.free_memory(memory, None) };
+            }
+        });
+
+        for (fd_index, fd) in fds.into_iter().enumerate() {
+            let aspects = planes
+                .iter()
+                .zip(plane_aspects)
+                .filter(|(plane, _)| plane.fd_index == fd_index)
+                .map(|(_, &aspect)| aspect);
+
+            let mut memory_type_bits = !0;
+            let dmabuf_size = dmabuf_size(&fd)?;
+            let mut planes_total_size = 0;
+            for aspect in aspects {
+                let mut plane_info =
+                    vk::ImagePlaneMemoryRequirementsInfo::default().plane_aspect(aspect);
+                let info = vk::ImageMemoryRequirementsInfo2::default()
+                    .image(image)
+                    .push_next(&mut plane_info);
+                let mut dedicated = vk::MemoryDedicatedRequirements::default();
+                let mut req = vk::MemoryRequirements2::default().push_next(&mut dedicated);
+                unsafe {
+                    self.shared
+                        .raw
+                        .get_image_memory_requirements2(&info, &mut req)
+                };
+                let req = req.memory_requirements;
+                if dedicated.requires_dedicated_allocation != 0 {
+                    return Err(ImportTextureError::InvalidMultiPlaneDedicatedAllocation);
+                }
+                // Driver-reported sizes here may be unreliable. See
+                // <https://github.com/gfx-rs/wgpu/pull/10629#discussion_r4980459262>.
+                // We just sanity check that the driver doesn't declare that it
+                // wants more memory than the DMA-buf provides. Note that even
+                // though we call `get_image_memory_requirements` per plane, it
+                // is supposed to be reporting the overall DMA-buf size, not the
+                // plane size.
+                if req.size > dmabuf_size {
+                    return Err(ImportTextureError::DmaBufTooSmall {
+                        what: "the image's allocation",
+                        plane: None,
+                        dmabuf_size,
+                        vk_size: req.size,
+                    });
+                }
+
+                let layout = unsafe {
+                    self.shared.raw.get_image_subresource_layout(
+                        image,
+                        vk::ImageSubresource {
+                            aspect_mask: aspect,
+                            mip_level: 0,
+                            array_layer: 0,
+                        },
+                    )
+                };
+                planes_total_size += layout.size;
+                if layout.offset + layout.size > dmabuf_size {
+                    let memory_plane = MEMORY_PLANE_ASPECTS
+                        .iter()
+                        .position(|a| a == &aspect)
+                        .unwrap_or(0xff) as u8;
+                    return Err(ImportTextureError::DmaBufTooSmall {
+                        what: "memory plane",
+                        plane: Some(memory_plane),
+                        dmabuf_size,
+                        vk_size: layout.offset + layout.size,
+                    });
+                }
+
+                memory_type_bits &= req.memory_type_bits;
+            }
+
+            if planes_total_size > dmabuf_size {
+                return Err(ImportTextureError::DmaBufTooSmall {
+                    what: "all of the planes",
+                    plane: None,
+                    dmabuf_size,
+                    vk_size: planes_total_size,
+                });
+            }
+            let memory = self.import_dmabuf_fd(
+                external_memory_fd_fn,
+                fd,
+                memory_type_bits,
+                dmabuf_size,
+                None,
+            )?;
+
+            memories.push(memory);
+        }
+
+        let mut plane_infos: Vec<_> = plane_aspects
+            .iter()
+            .map(|&aspect| vk::BindImagePlaneMemoryInfo::default().plane_aspect(aspect))
+            .collect();
+        let bind_infos: Vec<_> = planes
+            .iter()
+            .zip(plane_infos.iter_mut())
+            .map(|(plane, plane_info)| {
+                vk::BindImageMemoryInfo::default()
+                    .image(image)
+                    .memory(memories[plane.fd_index])
+                    .memory_offset(0)
+                    .push_next(plane_info)
+            })
+            .collect();
+
+        unsafe { self.shared.raw.bind_image_memory2(&bind_infos) }
+            .map_err(super::map_host_device_oom_err)?;
+
+        Ok(ScopeGuard::into_inner(memories))
+    }
+
     /// Import DMA-buf memory and bind it to the image.
     ///
-    /// On failure, the raw fd is closed (if not yet consumed by Vulkan) and the
-    /// caller is responsible for destroying the VkImage.
+    /// On failure, the fd is closed (if not yet consumed by Vulkan). The image is in an
+    /// indeterminate state, and must be destroyed by the caller.
     #[cfg(unix)]
     fn import_dmabuf_memory(
         &self,
         external_memory_fd_fn: &ash::khr::external_memory_fd::Device,
-        fd_raw: i32,
+        fd: std::os::unix::io::OwnedFd,
         image: vk::Image,
-        requirements: &vk::MemoryRequirements,
-    ) -> Result<vk::DeviceMemory, crate::DeviceError> {
-        let mut fd_props = vk::MemoryFdPropertiesKHR::default();
-        unsafe {
-            external_memory_fd_fn.get_memory_fd_properties(
-                vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT,
-                fd_raw,
-                &mut fd_props,
-            )
+    ) -> Result<vk::DeviceMemory, ImportTextureError> {
+        let requirements = unsafe { self.shared.raw.get_image_memory_requirements(image) };
+
+        // Unlike the multi-planar case we do expect `requirements.size` to be accurate here.
+        // This check was not present prior to multi-planar import support.
+        let dmabuf_size = dmabuf_size(&fd)?;
+        if requirements.size > dmabuf_size {
+            return Err(ImportTextureError::DmaBufTooSmall {
+                what: "the image's allocation",
+                plane: None,
+                dmabuf_size,
+                vk_size: requirements.size,
+            });
         }
-        .map_err(|e| {
-            unsafe { libc::close(fd_raw) };
-            super::map_host_device_oom_err(e)
-        })?;
 
-        let mem_type_index = self
-            .find_memory_type_index(
-                requirements.memory_type_bits & fd_props.memory_type_bits,
-                vk::MemoryPropertyFlags::empty(),
-            )
-            .ok_or_else(|| {
-                unsafe { libc::close(fd_raw) };
-                crate::DeviceError::Unexpected
-            })?;
+        let memory = self.import_dmabuf_fd(
+            external_memory_fd_fn,
+            fd,
+            requirements.memory_type_bits,
+            requirements.size,
+            Some(image),
+        )?;
 
-        let mut dedicated_allocate_info = vk::MemoryDedicatedAllocateInfo::default().image(image);
-
-        let mut import_memory_info = vk::ImportMemoryFdInfoKHR::default()
-            .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT)
-            .fd(fd_raw);
-
-        let memory_allocate_info = vk::MemoryAllocateInfo::default()
-            .allocation_size(requirements.size)
-            .memory_type_index(mem_type_index as _)
-            .push_next(&mut import_memory_info)
-            .push_next(&mut dedicated_allocate_info);
-
-        // vkAllocateMemory takes ownership of the fd on success.
-        // On failure, the fd is NOT consumed and we must close it.
-        let memory = unsafe { self.shared.raw.allocate_memory(&memory_allocate_info, None) }
-            .map_err(|e| {
-                unsafe { libc::close(fd_raw) };
-                super::map_host_device_oom_err(e)
-            })?;
-
-        // From this point, the fd is consumed. Only VkDeviceMemory needs cleanup on error.
         unsafe { self.shared.raw.bind_image_memory(image, memory, 0) }.map_err(|e| {
             unsafe { self.shared.raw.free_memory(memory, None) };
             super::map_host_device_oom_err(e)
         })?;
+
+        Ok(memory)
+    }
+
+    /// Import a DMA-buf as device memory. If `dedicated_image` is provided,
+    /// the memory is allocated as a dedicated allocation for that image.
+    ///
+    /// On failure, the fd is closed (if not yet consumed by Vulkan).
+    #[cfg(unix)]
+    fn import_dmabuf_fd(
+        &self,
+        external_memory_fd_fn: &ash::khr::external_memory_fd::Device,
+        fd: std::os::unix::io::OwnedFd,
+        memory_type_bits: u32,
+        allocation_size: vk::DeviceSize,
+        dedicated_image: Option<vk::Image>,
+    ) -> Result<vk::DeviceMemory, ImportTextureError> {
+        use std::os::unix::io::{AsRawFd, IntoRawFd};
+
+        let mut fd_props = vk::MemoryFdPropertiesKHR::default();
+        unsafe {
+            external_memory_fd_fn.get_memory_fd_properties(
+                vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT,
+                fd.as_raw_fd(),
+                &mut fd_props,
+            )
+        }
+        .map_err(super::map_host_device_oom_err)?;
+
+        let flags = vk::MemoryPropertyFlags::empty();
+        let mem_type_index = self.find_memory_type_index_for_import(
+            memory_type_bits,
+            fd_props.memory_type_bits,
+            flags,
+        )?;
+
+        let mut import_memory_info = vk::ImportMemoryFdInfoKHR::default()
+            .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT)
+            .fd(fd.as_raw_fd());
+        let mut dedicated_allocate_info = vk::MemoryDedicatedAllocateInfo::default();
+        let mut memory_allocate_info = vk::MemoryAllocateInfo::default()
+            .allocation_size(allocation_size)
+            .memory_type_index(mem_type_index as _)
+            .push_next(&mut import_memory_info);
+        if let Some(image) = dedicated_image {
+            dedicated_allocate_info = dedicated_allocate_info.image(image);
+            memory_allocate_info = memory_allocate_info.push_next(&mut dedicated_allocate_info);
+        }
+
+        let memory = unsafe { self.shared.raw.allocate_memory(&memory_allocate_info, None) }
+            .map_err(super::map_host_device_oom_err)?;
+        // vkAllocateMemory took ownership of the fd.
+        let _ = fd.into_raw_fd();
 
         Ok(memory)
     }
@@ -1341,9 +1953,11 @@ impl crate::Device for super::Device {
                     log::warn!("Failed to free texture allocation: {err}");
                 }
             }
-            super::TextureMemory::Dedicated(memory) => unsafe {
-                self.shared.raw.free_memory(memory, None);
-            },
+            super::TextureMemory::DeviceMemory(memories) => {
+                for memory in memories {
+                    unsafe { self.shared.raw.free_memory(memory, None) };
+                }
+            }
             super::TextureMemory::External => {}
         }
 
@@ -3366,6 +3980,15 @@ impl super::DeviceShared {
             }
         }
     }
+}
+
+/// Parameters for creating a [`vk::Image`], computed by [`super::Device::vk_image_params`].
+struct VkImageParams {
+    flags: vk::ImageCreateFlags,
+    format: vk::Format,
+    usage: vk::ImageUsageFlags,
+    /// Contents of `VkImageFormatListCreateInfo`, if non-empty.
+    view_formats: Vec<vk::Format>,
 }
 
 struct ImageWithoutMemory {
