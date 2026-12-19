@@ -1082,6 +1082,11 @@ impl super::Device {
                         .external_memory_properties
                         .external_memory_features
                         .contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE)
+                    && !(extra_flags.contains(vk::ImageCreateFlags::DISJOINT)
+                        && external_properties
+                            .external_memory_properties
+                            .external_memory_features
+                            .contains(vk::ExternalMemoryFeatureFlags::DEDICATED_ONLY))
             }
             Err(vk::Result::ERROR_FORMAT_NOT_SUPPORTED) => false,
             Err(err) => return Err(super::map_host_device_oom_err(err).into()),
