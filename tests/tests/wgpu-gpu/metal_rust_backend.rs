@@ -25,6 +25,7 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(METAL_RUST_QUEUE_COMPUTE_RUNTIME);
     tests.push(METAL_RUST_QUEUE_COMPUTE_MULTIPLE);
     tests.push(METAL_RUST_QUEUE_COMPUTE_REBIND);
+    tests.push(METAL_RUST_QUEUE_COMPUTE_PIPELINE_SWITCH);
     tests.push(METAL_RUST_QUEUE_COMPUTE_INDIRECT);
     tests.push(METAL_RUST_QUEUE_COMPUTE_FOLLOWED_BY_COPY);
 }
@@ -1469,4 +1470,29 @@ static METAL_RUST_QUEUE_COMPUTE_REBIND: GpuTestConfiguration = GpuTestConfigurat
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_buffer_to_buffer(&first, 0, &readback, 0, 4); copy.copy_buffer_to_buffer(&second, 0, &readback, 4, 4); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
         let mapped = readback.slice(..).get_mapped_range().unwrap(); assert_eq!(&mapped[..4], &42u32.to_ne_bytes()); assert_eq!(&mapped[4..8], &100u32.to_ne_bytes());
+    });
+
+#[apply(gpu_test!)]
+static METAL_RUST_QUEUE_COMPUTE_PIPELINE_SWITCH: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(TestParameters::default().test_features_limits().skip(FailureCase::backend(Backends::all() - Backends::METAL)))
+    .run_async(|ctx| async move {
+        let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4, usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let layout = ctx.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None }] });
+        let pipeline_layout = ctx.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+        let make_pipeline = |value: u32| {
+            let shader = ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(format!("@group(0) @binding(0) var<storage,read_write> data: array<u32, 1>; @compute @workgroup_size({value}) fn main(@builtin(local_invocation_index) i: u32) {{ if i == {}u {{ data[0] += {value}u; }} }}", value - 1).into()) });
+            ctx.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: Some(&pipeline_layout), module: &shader, entry_point: Some("main"), compilation_options: Default::default(), cache: None })
+        };
+        let first = make_pipeline(1); let second = make_pipeline(2);
+        let group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }] });
+        ctx.queue.write_buffer(&buffer, 0, &41u32.to_ne_bytes()); ctx.queue.submit([]).unwrap();
+        let before = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions();
+        let mut encoder = ctx.device.create_command_encoder(&Default::default());
+        { let mut pass = encoder.begin_compute_pass(&Default::default()); pass.set_pipeline(&first); pass.set_bind_group(0, &group, &[]); pass.dispatch_workgroups(1, 1, 1); pass.set_pipeline(&second); pass.dispatch_workgroups(1, 1, 1); }
+        ctx.queue.submit([encoder.finish()]).unwrap();
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions(); assert!(after > before, "pipeline switching should use Metal 4");
+        let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_buffer_to_buffer(&buffer, 0, &readback, 0, 4); ctx.queue.submit([copy.finish()]).unwrap();
+        readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
+        assert_eq!(&*readback.slice(..).get_mapped_range().unwrap(), &44u32.to_ne_bytes());
     });

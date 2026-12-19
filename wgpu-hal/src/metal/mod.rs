@@ -1855,18 +1855,6 @@ unsafe fn encode_metal4_compute_dispatches(
     let encoder = command
         .compute_encoder()
         .map_err(|e| alloc::format!("{e:?}"))?;
-    encoder
-        .set_compute_pipeline_state(pipeline)
-        .map_err(|e| alloc::format!("{e:?}"))?;
-    for (index, length) in threadgroup_memory.iter().enumerate() {
-        let aligned = length
-            .checked_add(15)
-            .ok_or("threadgroup memory size overflow")?
-            & !15;
-        encoder
-            .set_threadgroup_memory_length(aligned as usize, index)
-            .map_err(|e| alloc::format!("{e:?}"))?;
-    }
     for (index, workgroups) in dispatches.iter().enumerate() {
         if index != 0 {
             encoder
@@ -1875,6 +1863,34 @@ unsafe fn encode_metal4_compute_dispatches(
                     Stages::StageDispatch,
                     VisibilityOptions::VisibilityOptionDevice,
                 )
+                .map_err(|e| alloc::format!("{e:?}"))?;
+        }
+        let version = versions.map(|versions| &versions[index]);
+        let version_pipeline = if let Some(version) = version {
+            // SAFETY: callers provide retained pipeline objects from the same device.
+            let state = unsafe {
+                metal_rust_ffi::ComputePipelineState::from_mtl_compute_pipeline_state(
+                    &version.pipeline,
+                )
+            };
+            Some(metal_rust::ComputePipelineState::from_ffi_compute_pipeline_state(state))
+        } else {
+            None
+        };
+        encoder
+            .set_compute_pipeline_state(version_pipeline.as_ref().unwrap_or(pipeline))
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        let (workgroup_size, threadgroup_memory) = version
+            .map_or((workgroup_size, threadgroup_memory), |v| {
+                (v.workgroup_size, v.threadgroup_memory.as_slice())
+            });
+        for (memory_index, length) in threadgroup_memory.iter().enumerate() {
+            let aligned = length
+                .checked_add(15)
+                .ok_or("threadgroup memory size overflow")?
+                & !15;
+            encoder
+                .set_threadgroup_memory_length(aligned as usize, memory_index)
                 .map_err(|e| alloc::format!("{e:?}"))?;
         }
         let table = if tables.len() == 1 {
@@ -2450,6 +2466,9 @@ enum Metal4Dispatch {
 struct Metal4BindingVersion {
     groups: Vec<Metal4ComputeBindings>,
     sizes: Option<(u32, Vec<u32>)>,
+    pipeline: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
+    workgroup_size: [usize; 3],
+    threadgroup_memory: Vec<u32>,
 }
 
 #[cfg(feature = "metal-rust")]
@@ -2484,7 +2503,7 @@ impl ComputeCandidate {
         }
     }
     fn record(&mut self, dispatch: Metal4Dispatch) -> Option<()> {
-        self.pipeline.as_ref()?;
+        let pipeline = self.pipeline.as_ref()?.clone();
         let groups: Vec<_> = self.groups.iter().flatten().cloned().collect();
         let words: Vec<u32> = self
             .size_bindings
@@ -2504,7 +2523,13 @@ impl ComputeCandidate {
             Some((self.size_slot?, words))
         };
         self.dispatches.push(dispatch);
-        self.versions.push(Metal4BindingVersion { groups, sizes });
+        self.versions.push(Metal4BindingVersion {
+            groups,
+            sizes,
+            pipeline,
+            workgroup_size: self.workgroup_size,
+            threadgroup_memory: self.threadgroup_memory.clone(),
+        });
         Some(())
     }
     unsafe fn encode(

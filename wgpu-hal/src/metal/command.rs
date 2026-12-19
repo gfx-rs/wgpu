@@ -2107,7 +2107,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }
         #[cfg(feature = "metal-rust")]
         if let Some(candidate) = &mut self.compute_candidate {
-            if !candidate.dispatches.is_empty() || pipeline.cs_info.immediates.is_some() {
+            if pipeline.cs_info.immediates.is_some() {
                 self.compute_candidate = None;
             } else {
                 candidate.pipeline = Some(pipeline.raw.clone());
