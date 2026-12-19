@@ -1105,7 +1105,6 @@ impl crate::CommandEncoder for super::CommandEncoder {
         #[cfg(feature = "metal-rust")]
         let candidate = if self.deferred_transfers.as_ref().is_some_and(Vec::is_empty)
             && desc.color_attachments.len() == 1
-            && desc.depth_stencil_attachment.is_none()
             && desc.multiview_mask.is_none()
             && desc.timestamp_writes.is_none()
             && desc.occlusion_query_set.is_none()
@@ -1127,10 +1126,43 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 {
                     return None;
                 }
+                let depth = if let Some(at) = &desc.depth_stencil_attachment {
+                    let view = at.target.view;
+                    let raw = &view.attachment.texture;
+                    if view.is_surface
+                        || view.attachment.base_mip_level != 0
+                        || view.attachment.base_array_layer != 0
+                        || view.aspects.contains(crate::FormatAspects::STENCIL)
+                        || !view.aspects.contains(crate::FormatAspects::DEPTH)
+                        || raw.pixelFormat() != objc2_metal::MTLPixelFormat::Depth32Float
+                        || raw.width() != desc.extent.width as usize
+                        || raw.height() != desc.extent.height as usize
+                    {
+                        return None;
+                    }
+                    let clear = if at.depth_ops
+                        == (crate::AttachmentOps::LOAD_CLEAR | crate::AttachmentOps::STORE)
+                    {
+                        Some(f64::from(at.clear_value.0))
+                    } else if at.depth_ops
+                        == (crate::AttachmentOps::LOAD | crate::AttachmentOps::STORE)
+                    {
+                        None
+                    } else {
+                        return None;
+                    };
+                    Some(super::RenderDepthAttachment {
+                        texture: raw.clone(),
+                        clear,
+                    })
+                } else {
+                    None
+                };
                 Some(super::RenderCandidate {
                     active: true,
                     texture: raw.clone(),
                     clear: at.clear_value,
+                    depth,
                     current_pipeline: None,
                     vertex_mappings: Vec::new(),
                     sizes_slot: None,
@@ -1604,8 +1636,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }
         #[cfg(feature = "metal-rust")]
         if let Some(candidate) = &mut self.render_candidate {
-            if pipeline.depth_stencil.is_some()
-                || pipeline.raw_depth_clip_mode.is_some()
+            if pipeline.raw_depth_clip_mode.is_some()
                 || pipeline.ts_info.is_some()
                 || pipeline.ms_info.is_some()
                 || pipeline
@@ -1634,6 +1665,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     pipeline.raw_cull_mode,
                     pipeline.raw_front_winding,
                     pipeline.raw_triangle_fill_mode,
+                    pipeline.depth_stencil.clone(),
                 ));
             }
         }

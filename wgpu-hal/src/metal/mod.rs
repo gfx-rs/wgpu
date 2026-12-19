@@ -2530,12 +2530,23 @@ enum RenderDrawCall {
 
 #[cfg(feature = "metal-rust")]
 #[derive(Debug)]
+struct RenderDepthAttachment {
+    texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    clear: Option<f64>,
+}
+
+#[cfg(feature = "metal-rust")]
+#[derive(Debug)]
 struct RenderDraw {
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     primitive: MTLPrimitiveType,
     cull: MTLCullMode,
     winding: MTLWinding,
     fill: MTLTriangleFillMode,
+    depth_stencil: Option<(
+        Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+        wgt::DepthBiasState,
+    )>,
     viewport: Option<objc2_metal::MTLViewport>,
     scissor: Option<objc2_metal::MTLScissorRect>,
     call: RenderDrawCall,
@@ -2552,6 +2563,10 @@ type RenderPipelineSnapshot = (
     MTLCullMode,
     MTLWinding,
     MTLTriangleFillMode,
+    Option<(
+        Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+        wgt::DepthBiasState,
+    )>,
 );
 
 #[cfg(feature = "metal-rust")]
@@ -2560,6 +2575,7 @@ struct RenderCandidate {
     active: bool,
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
     clear: wgt::Color,
+    depth: Option<RenderDepthAttachment>,
     current_pipeline: Option<RenderPipelineSnapshot>,
     vertex_mappings: Vec<u32>,
     sizes_slot: Option<u32>,
@@ -2578,7 +2594,8 @@ impl RenderCandidate {
         first_instance: u32,
         instance_count: u32,
     ) -> Option<()> {
-        let (pipeline, primitive, cull, winding, fill) = self.current_pipeline.as_ref()?;
+        let (pipeline, primitive, cull, winding, fill, depth_stencil) =
+            self.current_pipeline.as_ref()?;
         let vertex_buffers = self
             .vertex_mappings
             .iter()
@@ -2594,6 +2611,7 @@ impl RenderCandidate {
             cull: *cull,
             winding: *winding,
             fill: *fill,
+            depth_stencil: depth_stencil.clone(),
             viewport: self.viewport,
             scissor: self.scissor,
             call,
@@ -2625,6 +2643,21 @@ impl RenderCandidate {
         residency
             .add_allocation(ResidencyAllocation::Texture(&texture))
             .map_err(|e| alloc::format!("{e:?}"))?;
+        let depth_texture = if let Some(depth) = &self.depth {
+            if !core::ptr::eq(&*depth.texture.device(), raw_device) {
+                return Err("depth texture belongs to another device".into());
+            }
+            // SAFETY: the candidate retains the native texture and the queue orders access.
+            let texture = metal_rust::Texture::from_ffi_texture(unsafe {
+                metal_rust_ffi::Texture::from_mtl_texture(&depth.texture)
+            });
+            residency
+                .add_allocation(ResidencyAllocation::Texture(&texture))
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            Some(texture)
+        } else {
+            None
+        };
         let mut descriptor = metal_rust::metal4::ArgumentTableDescriptor::new();
         let max_slot = self
             .draws
@@ -2712,6 +2745,13 @@ impl RenderCandidate {
             ClearColor::new(self.clear.r, self.clear.g, self.clear.b, self.clear.a),
         )
         .map_err(|e| alloc::format!("{e:?}"))?;
+        if let (Some(depth), Some(texture)) = (&self.depth, &depth_texture) {
+            match depth.clear {
+                Some(value) => pass.set_depth32_attachment_clear(texture, value),
+                None => pass.set_depth32_attachment_load(texture),
+            }
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        }
         let allocator = device
             .new_mtl4_command_allocator()
             .map_err(|e| alloc::format!("{e:?}"))?;
@@ -2750,6 +2790,19 @@ impl RenderCandidate {
                     &metal_rust::RenderPipelineState::from_ffi_render_pipeline_state(pipeline),
                 )
                 .map_err(|e| alloc::format!("{e:?}"))?;
+            let depth = draw.depth_stencil.as_ref().map(|(raw, bias)| {
+                // SAFETY: the captured native state remains live and belongs to this pipeline's device.
+                let state = unsafe { metal_rust_ffi::__private::objects::metal::DepthStencilState::from_mtl_depth_stencil_state(raw) };
+                (metal_rust::metal::DepthStencilState::from_ffi_depth_stencil_state(state), bias)
+            });
+            encoder
+                .set_depth_stencil_state(depth.as_ref().map(|(state, _)| state))
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            if let Some((_, bias)) = &depth {
+                encoder
+                    .set_depth_bias(bias.constant as f32, bias.slope_scale, bias.clamp)
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+            }
             encoder
                 .set_cull_mode(
                     draw.cull
