@@ -1113,6 +1113,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
             && desc.extent.depth_or_array_layers == 1
         {
             (|| {
+                let mut surface: Option<Arc<wgpu_sync::Mutex<super::Metal4SurfaceFrame>>> = None;
                 let colors: Vec<_> = desc
                     .color_attachments
                     .iter()
@@ -1121,8 +1122,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     .map(|(index, at)| {
                         let view = at.target.view;
                         let raw = &view.attachment.texture;
-                        if view.is_surface
-                            || view.attachment.base_mip_level != 0
+                        if view.attachment.base_mip_level != 0
                             || view.attachment.base_array_layer != 0
                             || at.depth_slice.is_some()
                             || at.resolve_target.is_some()
@@ -1135,8 +1135,16 @@ impl crate::CommandEncoder for super::CommandEncoder {
                         {
                             return None;
                         }
+                        if view.is_surface {
+                            let frame = view.metal4_frame.as_ref()?;
+                            if surface.as_ref().is_some_and(|old| !Arc::ptr_eq(old, frame)) {
+                                return None;
+                            }
+                            surface = Some(Arc::clone(frame));
+                        }
                         Some(super::RenderColorAttachment {
                             index,
+                            is_surface: view.is_surface,
                             texture: raw.clone(),
                             clear: at
                                 .ops
@@ -1183,6 +1191,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 Some(super::RenderCandidate {
                     active: true,
                     colors,
+                    surface,
                     depth,
                     current_pipeline: None,
                     vertex_mappings: Vec::new(),

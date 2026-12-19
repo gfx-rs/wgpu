@@ -18,6 +18,8 @@ mod macos {
         size: winit::dpi::PhysicalSize<u32>,
         surface: wgpu::Surface<'static>,
         surface_format: wgpu::TextureFormat,
+        pipeline: wgpu::RenderPipeline,
+        render_count: u32,
     }
 
     impl State {
@@ -43,6 +45,35 @@ mod macos {
             let surface = instance.create_surface(window.clone()).unwrap();
             let cap = surface.get_capabilities(&adapter);
             let surface_format = cap.formats[0];
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("window fixture triangle"),
+                source: wgpu::ShaderSource::Wgsl("@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { let p = array<vec2<f32>,3>(vec2(-0.7,-0.6),vec2(0.7,-0.6),vec2(0.0,0.7)); return vec4(p[i],0.0,1.0); } @fragment fn fs() -> @location(0) vec4<f32> { return vec4(1.0,0.0,0.0,1.0); }".into()),
+            });
+            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("window fixture pipeline"),
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: surface_format.add_srgb_suffix(),
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
 
             let state = State {
                 instance,
@@ -52,6 +83,8 @@ mod macos {
                 size,
                 surface,
                 surface_format,
+                pipeline,
+                render_count: 0,
             };
 
             // Configure surface for the first time
@@ -85,6 +118,19 @@ mod macos {
 
             // reconfigure the surface
             self.configure_surface();
+        }
+
+        fn submit(&self, command: wgpu::CommandBuffer) {
+            if std::env::var_os("WGPU_WINDOW_WORKER_SUBMIT").is_some() {
+                std::thread::scope(|scope| {
+                    scope
+                        .spawn(|| self.queue.submit([command]).unwrap())
+                        .join()
+                        .unwrap();
+                });
+            } else {
+                self.queue.submit([command]).unwrap();
+            }
         }
 
         fn render(&mut self) {
@@ -126,7 +172,7 @@ mod macos {
             // Renders a GREEN screen
             let mut encoder = self.device.create_command_encoder(&Default::default());
             // Create the renderpass which will clear the screen.
-            let renderpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            let mut renderpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &texture_view,
@@ -143,15 +189,45 @@ mod macos {
                 multiview_mask: None,
             });
 
-            // If you wanted to call any drawing commands, they would go here.
+            renderpass.set_pipeline(&self.pipeline);
+            renderpass.draw(0..3, 0..1);
 
             // End the renderpass.
             drop(renderpass);
 
             // Submit the command in the queue to execute
-            self.queue.submit([encoder.finish()]);
-            self.window.pre_present_notify();
-            self.queue.present(surface_texture);
+            self.submit(encoder.finish());
+            // A second submission targets the same drawable and must load the
+            // previous contents before a single final presentation signal.
+            let mut second = self.device.create_command_encoder(&Default::default());
+            {
+                let attachments = [Some(wgpu::RenderPassColorAttachment {
+                    view: &texture_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })];
+                let mut pass = second.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &attachments,
+                    ..Default::default()
+                });
+                if std::env::var_os("WGPU_WINDOW_MIXED_LEGACY").is_some() {
+                    pass.set_blend_constant(wgpu::Color::WHITE);
+                }
+            }
+            self.submit(second.finish());
+            self.render_count += 1;
+            if std::env::var_os("WGPU_WINDOW_DISCARD").is_some()
+                && self.render_count.is_multiple_of(10)
+            {
+                drop(surface_texture);
+            } else {
+                self.window.pre_present_notify();
+                self.queue.present(surface_texture);
+            }
         }
     }
 
@@ -159,6 +235,7 @@ mod macos {
     struct App {
         state: Option<State>,
         frames: u32,
+        frame_limit: u32,
         started: Option<std::time::Instant>,
     }
 
@@ -177,6 +254,10 @@ mod macos {
             ));
             self.state = Some(state);
             self.started = Some(std::time::Instant::now());
+            self.frame_limit = std::env::var("WGPU_WINDOW_FRAMES")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(180);
 
             window.request_redraw();
         }
@@ -196,12 +277,20 @@ mod macos {
                 WindowEvent::RedrawRequested => {
                     state.render();
                     self.frames += 1;
+                    if std::env::var_os("WGPU_WINDOW_RECONFIGURE").is_some()
+                        && self.frames.is_multiple_of(45)
+                    {
+                        state.configure_surface();
+                    }
                     // SAFETY: this guard is only used for the lifetime of this synchronous read.
                     let queue = unsafe { state.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
                     let presented = queue.presented_drawables();
                     let callbacks = queue.present_callbacks();
                     let metal4 = queue.metal4_render_submissions();
-                    if presented > 0 && self.frames >= 3 {
+                    if self.frames == 10 {
+                        println!("WINDOW_PROGRESS callbacks={} presented={} metal4_render_submissions={}", callbacks, presented, metal4);
+                    }
+                    if (presented > 0 && self.frames >= 3) || self.frames >= self.frame_limit {
                         if std::env::var_os("WGPU_METAL4_REQUIRED").is_some() {
                             assert!(
                                 metal4 > 0,
@@ -209,8 +298,8 @@ mod macos {
                             );
                         }
                         println!(
-                            "WINDOW_FIXTURE frames={} presented={} metal4_render_submissions={}",
-                            self.frames, presented, metal4
+                            "WINDOW_FIXTURE frames={} callbacks={} presented={} metal4_render_submissions={}",
+                            self.frames, callbacks, presented, metal4
                         );
                         event_loop.exit();
                     } else {

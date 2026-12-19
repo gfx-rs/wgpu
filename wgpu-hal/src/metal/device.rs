@@ -451,6 +451,8 @@ impl super::Device {
             copy_size,
             #[cfg(feature = "metal-rust")]
             is_surface: true,
+            #[cfg(feature = "metal-rust")]
+            metal4_frame: None,
             _drop_guard: DropGuard::from_option(drop_callback),
         }
     }
@@ -475,6 +477,8 @@ impl super::Device {
             copy_size,
             #[cfg(feature = "metal-rust")]
             is_surface: true,
+            #[cfg(feature = "metal-rust")]
+            metal4_frame: None,
             _drop_guard: DropGuard::from_option(drop_callback),
         }
     }
@@ -837,6 +841,8 @@ impl crate::Device for super::Device {
             copy_size: desc.copy_extent(),
             #[cfg(feature = "metal-rust")]
             is_surface: false,
+            #[cfg(feature = "metal-rust")]
+            metal4_frame: None,
             _drop_guard: None,
         })
     }
@@ -1040,6 +1046,8 @@ impl crate::Device for super::Device {
             aspects,
             #[cfg(feature = "metal-rust")]
             is_surface: texture.is_surface,
+            #[cfg(feature = "metal-rust")]
+            metal4_frame: texture.metal4_frame.clone(),
         })
     }
 

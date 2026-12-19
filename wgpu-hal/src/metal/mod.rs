@@ -51,7 +51,7 @@ use objc2::{
 };
 use objc2_foundation::{ns_string, NSString};
 #[cfg(feature = "metal-rust")]
-use objc2_metal::{MTL4CommandQueue, MTLCommandEncoder, MTLGPUFamily};
+use objc2_metal::{MTL4CommandQueue, MTLCommandEncoder, MTLGPUFamily, MTLResidencySet};
 use objc2_metal::{
     MTLAccelerationStructure, MTLAccelerationStructureCommandEncoder, MTLArgumentBuffersTier,
     MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandQueue, MTLComputeCommandEncoder,
@@ -581,9 +581,13 @@ impl Queue {
             .raw
             .commandBufferWithUnretainedReferences()
             .ok_or(crate::DeviceError::Lost)?;
-        let finish_cb = self
+        let progress_cb = self
             .shared
             .raw
+            .commandBufferWithUnretainedReferences()
+            .ok_or(crate::DeviceError::Lost)?;
+        let completion_queue = timeline.completion_queue.clone();
+        let finish_cb = completion_queue
             .commandBufferWithUnretainedReferences()
             .ok_or(crate::DeviceError::Lost)?;
         let timeline_event = timeline
@@ -592,7 +596,7 @@ impl Queue {
             .as_ref()
             .ok_or(crate::DeviceError::Lost)?;
         if timeline.value != 0 {
-            relay_cb.encodeWaitForEvent_value(timeline_event.as_ref(), timeline.value);
+            relay_cb.encodeWaitForEvent_value(timeline.surface_progress.as_ref(), timeline.value);
         }
         for command in command_buffers {
             if command.submission_gate.is_none() {
@@ -608,7 +612,11 @@ impl Queue {
                 failed: Arc::new(atomic::AtomicBool::new(false)),
             })
         };
-        let mut event_owners = vec![Arc::clone(&timeline.fence), event_owner(relay_done.clone())];
+        let mut event_owners = vec![
+            Arc::clone(&timeline.fence),
+            event_owner(relay_done.clone()),
+            event_owner(timeline.surface_progress.clone()),
+        ];
         if let Some(event) = &signal_fence.shared_event {
             event_owners.push(event_owner(event.clone()));
         }
@@ -691,13 +699,25 @@ impl Queue {
                 gate,
                 done_raw,
                 progress,
+                command
+                    .render_candidate
+                    .as_ref()
+                    .and_then(|candidate| candidate.surface.clone()),
             )));
         }
         let mut feedback_events = Vec::new();
         let mut queue_usable = true;
         for (index, plan) in plans.into_iter().enumerate() {
-            let Some((is_compute, is_render, encoded, placeholder, gate, done_raw, progress)) =
-                plan
+            let Some((
+                is_compute,
+                is_render,
+                encoded,
+                placeholder,
+                gate,
+                done_raw,
+                progress,
+                surface,
+            )) = plan
             else {
                 continue;
             };
@@ -713,6 +733,23 @@ impl Queue {
             // once: later gates depend on completion of earlier commands.
             if native_queue.wait_for_event(&gate.as_event(), 1).is_err() {
                 continue;
+            }
+            let mut frame = surface.as_ref().map(|surface| surface.lock());
+            let surface_resources = match frame.as_ref() {
+                Some(frame) => match frame.import() {
+                    Some(resources) => Some(resources),
+                    None => continue,
+                },
+                None => None,
+            };
+            if let Some((drawable, residency)) = &surface_resources {
+                if native_queue.add_layer_residency_set(residency).is_err() {
+                    continue;
+                }
+                if native_queue.wait_for_drawable(drawable).is_err() {
+                    let _ = native_queue.remove_layer_residency_set(residency);
+                    continue;
+                }
             }
             let callback_event = event_owner(done_raw.clone());
             event_owners.push(Arc::clone(&callback_event));
@@ -730,6 +767,9 @@ impl Queue {
                 })
                 .is_ok()
             {
+                if let Some(frame) = frame.as_mut() {
+                    frame.used = true;
+                }
                 // GPU progress must not depend on the CPU feedback callback: a
                 // later queue wait can otherwise prevent that callback firing.
                 // Final fence publication still waits for feedback separately.
@@ -761,6 +801,12 @@ impl Queue {
                 }
                 selected[index] = placeholder;
             }
+            if let Some((_, residency)) = &surface_resources {
+                if native_queue.remove_layer_residency_set(residency).is_err() {
+                    timeline.failed.store(true, atomic::Ordering::Release);
+                    signal_fence.failed.store(true, atomic::Ordering::Release);
+                }
+            }
         }
 
         {
@@ -788,10 +834,15 @@ impl Queue {
                 let next_gate = next_command.submission_gate.as_ref().expect("checked gate");
                 selected[index].encodeSignalEvent_value(next_gate.as_ref(), 1);
             }
-            finish_cb.encodeWaitForEvent_value(gate.as_ref(), 2);
+            progress_cb.encodeWaitForEvent_value(gate.as_ref(), 2);
         }
         relay_cb.encodeSignalEvent_value(relay_done.as_ref(), 1);
-        finish_cb.encodeWaitForEvent_value(relay_done.as_ref(), 1);
+        progress_cb.encodeWaitForEvent_value(relay_done.as_ref(), 1);
+        // GPU progress must not wait for CPU feedback: a later native queue
+        // wait may otherwise prevent the earlier feedback callback from firing.
+        progress_cb.encodeSignalEvent_value(timeline.surface_progress.as_ref(), next);
+        // A separate serial queue publishes fences in order after feedback.
+        finish_cb.encodeWaitForEvent_value(timeline.surface_progress.as_ref(), next);
         for feedback in &feedback_events {
             finish_cb.encodeWaitForEvent_value(feedback.as_ref(), 1);
         }
@@ -806,9 +857,26 @@ impl Queue {
                 event_owners.push(event_owner(event));
             }
         }
+        // Event signals can unblock another queue before the signaling command
+        // buffer has fully completed. Retain every event independently until
+        // each unretained-reference command buffer has actually completed.
+        for command in iter::once(&relay_cb)
+            .chain(selected.iter())
+            .chain(iter::once(&progress_cb))
+        {
+            let owners = event_owners.clone();
+            let keepalive = block2::RcBlock::new(move |_cmd_buf| {
+                let _ = &owners;
+            });
+            // SAFETY: Metal copies the handler and invokes it after this command completes.
+            unsafe {
+                command.addCompletedHandler(block2::RcBlock::as_ptr(&keepalive));
+            }
+        }
         let fence_sync = Arc::clone(&signal_fence.sync);
         let block = block2::RcBlock::new(move |_cmd_buf| {
             let _keep_events_alive = &event_owners;
+            let _keep_queue_alive = &completion_queue;
             let mut value = fence_sync.0.lock();
             *value = (*value).max(signal_value);
             drop(value);
@@ -829,6 +897,7 @@ impl Queue {
                 debug_assert!(previous > 0);
             }
         }
+        progress_cb.commit();
         finish_cb.commit();
         timeline.value = next;
         Ok(())
@@ -1055,6 +1124,8 @@ pub struct QueueShared {
 #[derive(Debug)]
 struct Metal4QueueTimeline {
     native_queue: Retained<ProtocolObject<dyn MTL4CommandQueue>>,
+    completion_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    surface_progress: Retained<ProtocolObject<dyn MTLSharedEvent>>,
     fence: Arc<Fence>,
     value: u64,
     failed: Arc<atomic::AtomicBool>,
@@ -1085,19 +1156,37 @@ impl QueueShared {
             } else {
                 None
             };
-            event.zip(native_queue).map(|(event, native_queue)| {
-                let _ = relay.set(Relay);
-                Metal4QueueTimeline {
-                    native_queue,
-                    fence: Arc::new(Fence {
-                        sync: Arc::new((wgpu_sync::CondvarMutex::new(0), Condvar::new())),
-                        shared_event: Some(event),
-                        failed: Arc::new(atomic::AtomicBool::new(false)),
-                    }),
-                    value: 0,
-                    failed: Arc::new(atomic::AtomicBool::new(false)),
-                }
-            })
+            let surface_progress = if supported {
+                device.newSharedEvent()
+            } else {
+                None
+            };
+            let completion_queue = if supported {
+                device.newCommandQueue()
+            } else {
+                None
+            };
+            event
+                .zip(native_queue)
+                .zip(surface_progress)
+                .zip(completion_queue)
+                .map(
+                    |(((event, native_queue), surface_progress), completion_queue)| {
+                        let _ = relay.set(Relay);
+                        Metal4QueueTimeline {
+                            native_queue,
+                            completion_queue,
+                            surface_progress,
+                            fence: Arc::new(Fence {
+                                sync: Arc::new((wgpu_sync::CondvarMutex::new(0), Condvar::new())),
+                                shared_event: Some(event),
+                                failed: Arc::new(atomic::AtomicBool::new(false)),
+                            }),
+                            value: 0,
+                            failed: Arc::new(atomic::AtomicBool::new(false)),
+                        }
+                    },
+                )
         };
         Self {
             raw,
@@ -1139,6 +1228,8 @@ pub struct Surface {
     render_layer: Mutex<Retained<CAMetalLayer>>,
     swapchain_format: RwLock<Option<wgt::TextureFormat>>,
     extent: RwLock<wgt::Extent3d>,
+    #[cfg(feature = "metal-rust")]
+    metal4_presentations: Arc<(wgpu_sync::CondvarMutex<usize>, Condvar)>,
     /// Whether the hosting window has been visible at some point, see `acquire_texture`.
     #[cfg(target_os = "macos")]
     has_been_visible: atomic::AtomicBool,
@@ -1147,6 +1238,48 @@ pub struct Surface {
 unsafe impl Send for Surface {}
 unsafe impl Sync for Surface {}
 
+/// Frame-local native object identities. The owning SurfaceTexture retains both
+/// objects until `active` is cleared under this mutex on present or discard.
+#[cfg(feature = "metal-rust")]
+#[derive(Debug)]
+struct Metal4SurfaceFrame {
+    active: bool,
+    used: bool,
+    drawable: usize,
+    residency: usize,
+}
+
+#[cfg(feature = "metal-rust")]
+impl Metal4SurfaceFrame {
+    fn import(
+        &self,
+    ) -> Option<(
+        metal_rust::quartz_core::Drawable,
+        metal_rust::quartz_core::LayerResidencySet,
+    )> {
+        if !self.active {
+            return None;
+        }
+        // SAFETY: active is protected by the frame mutex; the owning SurfaceTexture
+        // retains both native objects until it clears active under the same mutex.
+        let drawable = unsafe {
+            &*(self.drawable as *const ProtocolObject<dyn objc2_quartz_core::CAMetalDrawable>)
+        };
+        // SAFETY: same frame-lifetime and lock invariant as the drawable above.
+        let residency = unsafe { &*(self.residency as *const ProtocolObject<dyn MTLResidencySet>) };
+        // SAFETY: these are the live objects acquired from the same configured
+        // layer. The queue controls ordering, residency, and a single presentation.
+        let drawable = unsafe { metal_rust_ffi::Drawable::from_cametal_drawable(drawable) };
+        // SAFETY: this is the layer-owned immutable set on the originating device.
+        let residency =
+            unsafe { metal_rust_ffi::LayerResidencySet::from_mtl_layer_residency_set(residency) };
+        Some((
+            metal_rust::quartz_core::Drawable::from_ffi_drawable(drawable),
+            metal_rust::quartz_core::LayerResidencySet::from_ffi_layer_residency_set(residency),
+        ))
+    }
+}
+
 #[derive(Debug)]
 pub struct SurfaceTexture {
     texture: Texture,
@@ -1154,6 +1287,17 @@ pub struct SurfaceTexture {
     // window resizing.
     drawable: Retained<ProtocolObject<dyn MTLDrawable>>,
     present_with_transaction: bool,
+    #[cfg(feature = "metal-rust")]
+    _metal4_residency: Option<Retained<ProtocolObject<dyn MTLResidencySet>>>,
+}
+
+#[cfg(feature = "metal-rust")]
+impl Drop for SurfaceTexture {
+    fn drop(&mut self) {
+        if let Some(frame) = &self.texture.metal4_frame {
+            frame.lock().active = false;
+        }
+    }
 }
 
 impl crate::DynSurfaceTexture for SurfaceTexture {}
@@ -1301,11 +1445,13 @@ impl crate::Queue for Queue {
     }
     unsafe fn present(
         &self,
-        _surface: &Surface,
+        surface: &Surface,
         texture: SurfaceTexture,
         _damage_rects: &[wgt::Rect<u32>],
     ) -> Result<(), crate::SurfaceError> {
         autoreleasepool(|_| {
+            #[cfg(not(feature = "metal-rust"))]
+            let _ = surface;
             #[cfg(feature = "metal-rust")]
             if available!(macos = 10.15.4, ios = 13.0, tvos = 16.0, visionos = 1.0)
                 && self
@@ -1331,6 +1477,106 @@ impl crate::Queue for Queue {
                         .addPresentedHandler(block2::RcBlock::as_ptr(&handler));
                 }
             }
+            #[cfg(feature = "metal-rust")]
+            {
+                // wgpu-core serializes present against submit. The timeline lock
+                // preserves queue ordering and the frame lock protects native identities.
+                let timeline = self.shared.metal4_timeline.lock();
+                if let (Some(timeline), Some(surface_frame)) =
+                    (timeline.as_ref(), texture.texture.metal4_frame.as_ref())
+                {
+                    let frame = surface_frame.lock();
+                    if frame.used {
+                        let result = (|| {
+                            let (drawable, residency) = frame
+                                .import()
+                                .ok_or(crate::SurfaceError::Device(crate::DeviceError::Lost))?;
+                            // SAFETY: the retained queue belongs to this device; the mutex serializes all operations.
+                            let queue =
+                                metal_rust::metal4::CommandQueue::from_ffi_command_queue(unsafe {
+                                    metal_rust_ffi::Metal4CommandQueue::from_mtl4_command_queue(
+                                        &timeline.native_queue,
+                                    )
+                                });
+                            let event = timeline.surface_progress.clone();
+                            // SAFETY: the event is retained and created on the originating device.
+                            let event = unsafe {
+                                metal_rust_ffi::__private::objects::metal::SharedEvent::from_retained_mtl_shared_event(event)
+                            };
+                            let event =
+                                metal_rust::metal::SharedEvent::from_ffi_shared_event(event);
+                            // Keep the drawable, queue and progress event alive until
+                            // all earlier presentation operations have left the queue.
+                            let raw_device = self.shared.raw.device();
+                            // SAFETY: this is the same device that created the queue.
+                            let device = metal_rust::Device::from_ffi_device(unsafe {
+                                metal_rust_ffi::Device::from_mtl_device(&raw_device)
+                            });
+                            let allocator = device.new_mtl4_command_allocator().map_err(|_| {
+                                crate::SurfaceError::Device(crate::DeviceError::Lost)
+                            })?;
+                            let mut marker = device
+                                .new_mtl4_command_buffer()
+                                .and_then(|buffer| buffer.begin(&allocator, None))
+                                .map_err(|_| {
+                                    crate::SurfaceError::Device(crate::DeviceError::Lost)
+                                })?;
+                            marker.retain_drawable(&drawable);
+                            marker.retain_layer_residency_set(&residency);
+                            let marker = marker.end().map_err(|_| {
+                                crate::SurfaceError::Device(crate::DeviceError::Lost)
+                            })?;
+                            let event_owner = Arc::new(Fence {
+                                sync: Arc::new((wgpu_sync::CondvarMutex::new(0), Condvar::new())),
+                                shared_event: Some(timeline.surface_progress.clone()),
+                                failed: Arc::new(atomic::AtomicBool::new(false)),
+                            });
+                            queue
+                                .wait_for_event(&event.as_event(), timeline.value)
+                                .map_err(|_| {
+                                    crate::SurfaceError::Device(crate::DeviceError::Lost)
+                                })?;
+                            queue.add_layer_residency_set(&residency).map_err(|_| {
+                                crate::SurfaceError::Device(crate::DeviceError::Lost)
+                            })?;
+                            queue.signal_drawable(&drawable).map_err(|_| {
+                                crate::SurfaceError::Device(crate::DeviceError::Lost)
+                            })?;
+                            let queue_failed = Arc::clone(&timeline.failed);
+                            let presentations = Arc::clone(&surface.metal4_presentations);
+                            *presentations.0.lock() += 1;
+                            let callback_presentations = Arc::clone(&presentations);
+                            if queue
+                                .submit_with_callback(vec![marker], None, move |result| {
+                                    let _keep_event_alive = &event_owner;
+                                    if result.is_err() {
+                                        queue_failed.store(true, atomic::Ordering::Release);
+                                    }
+                                    let mut count = callback_presentations.0.lock();
+                                    *count -= 1;
+                                    drop(count);
+                                    callback_presentations.1.notify_all();
+                                })
+                                .is_err()
+                            {
+                                let mut count = presentations.0.lock();
+                                *count -= 1;
+                                drop(count);
+                                presentations.1.notify_all();
+                                return Err(crate::SurfaceError::Device(crate::DeviceError::Lost));
+                            }
+                            drawable.present().map_err(|_| {
+                                crate::SurfaceError::Device(crate::DeviceError::Lost)
+                            })?;
+                            queue.remove_layer_residency_set(&residency).map_err(|_| {
+                                crate::SurfaceError::Device(crate::DeviceError::Lost)
+                            })?;
+                            Ok(())
+                        })();
+                        return result;
+                    }
+                }
+            }
             // We do not bother adjusting `command_buffer_created_not_submitted`
             // because we immediately commit this buffer.
             let command_buffer = self.shared.raw.commandBuffer().unwrap();
@@ -1347,8 +1593,8 @@ impl crate::Queue for Queue {
                 command_buffer.waitUntilScheduled();
                 texture.drawable.present();
             }
-        });
-        Ok(())
+            Ok(())
+        })
     }
 
     unsafe fn get_timestamp_period(&self) -> f32 {
@@ -1357,12 +1603,52 @@ impl crate::Queue for Queue {
 
     unsafe fn wait_for_idle(&self) -> Result<(), crate::DeviceError> {
         autoreleasepool(|_| {
-            let command_buffer = self.shared.raw.commandBuffer().unwrap();
+            #[cfg(feature = "metal-rust")]
+            if let Some(timeline) = self.shared.metal4_timeline.lock().as_ref() {
+                // Presentation markers are not part of wgpu's submission fence.
+                // An empty marker waits for all earlier native queue operations.
+                // SAFETY: the queue and device are retained and externally serialized.
+                let queue = metal_rust::metal4::CommandQueue::from_ffi_command_queue(unsafe {
+                    metal_rust_ffi::Metal4CommandQueue::from_mtl4_command_queue(
+                        &timeline.native_queue,
+                    )
+                });
+                let raw = self.shared.raw.device();
+                // SAFETY: raw is the live device belonging to this queue.
+                let device = metal_rust::Device::from_ffi_device(unsafe {
+                    metal_rust_ffi::Device::from_mtl_device(&raw)
+                });
+                let allocator = device
+                    .new_mtl4_command_allocator()
+                    .map_err(|_| crate::DeviceError::Lost)?;
+                let marker = device
+                    .new_mtl4_command_buffer()
+                    .and_then(|b| b.begin(&allocator, None))
+                    .and_then(|b| b.end())
+                    .map_err(|_| crate::DeviceError::Lost)?;
+                queue
+                    .submit(vec![marker], None)
+                    .and_then(|submitted| submitted.wait())
+                    .map_err(|_| crate::DeviceError::Lost)?;
+            }
+            let command_buffer = self
+                .shared
+                .raw
+                .commandBuffer()
+                .ok_or(crate::DeviceError::Lost)?;
             command_buffer.setLabel(Some(ns_string!("(wgpu internal) wait_for_idle")));
+            #[cfg(feature = "metal-rust")]
+            if let Some(timeline) = self.shared.metal4_timeline.lock().as_ref() {
+                if timeline.value != 0 {
+                    if let Some(event) = &timeline.fence.shared_event {
+                        command_buffer.encodeWaitForEvent_value(event.as_ref(), timeline.value);
+                    }
+                }
+            }
             command_buffer.commit();
             command_buffer.waitUntilCompleted();
-        });
-        Ok(())
+            Ok(())
+        })
     }
 }
 
@@ -1508,6 +1794,8 @@ pub struct Texture {
     copy_size: crate::CopyExtent,
     #[cfg(feature = "metal-rust")]
     is_surface: bool,
+    #[cfg(feature = "metal-rust")]
+    metal4_frame: Option<Arc<Mutex<Metal4SurfaceFrame>>>,
 
     // The `drop_guard` field must be the last field of this struct so it is dropped last.
     // Do not add new fields after it.
@@ -1561,6 +1849,8 @@ pub struct TextureView {
     aspects: crate::FormatAspects,
     #[cfg(feature = "metal-rust")]
     is_surface: bool,
+    #[cfg(feature = "metal-rust")]
+    metal4_frame: Option<Arc<Mutex<Metal4SurfaceFrame>>>,
 }
 
 impl crate::DynTextureView for TextureView {}
@@ -2751,6 +3041,7 @@ enum RenderDrawCall {
 #[derive(Debug)]
 struct RenderColorAttachment {
     index: usize,
+    is_surface: bool,
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
     clear: Option<wgt::Color>,
 }
@@ -2810,6 +3101,7 @@ type RenderPipelineSnapshot = (
 struct RenderCandidate {
     active: bool,
     colors: Vec<RenderColorAttachment>,
+    surface: Option<Arc<Mutex<Metal4SurfaceFrame>>>,
     depth: Option<RenderDepthAttachment>,
     current_pipeline: Option<RenderPipelineSnapshot>,
     vertex_mappings: Vec<u32>,
@@ -2887,9 +3179,11 @@ impl RenderCandidate {
             let texture = metal_rust::Texture::from_ffi_texture(unsafe {
                 metal_rust_ffi::Texture::from_mtl_texture(&color.texture)
             });
-            residency
-                .add_allocation(ResidencyAllocation::Texture(&texture))
-                .map_err(|e| alloc::format!("{e:?}"))?;
+            if !color.is_surface {
+                residency
+                    .add_allocation(ResidencyAllocation::Texture(&texture))
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+            }
             textures.push(texture);
         }
         let depth_texture = if let Some(depth) = &self.depth {
@@ -2981,6 +3275,16 @@ impl RenderCandidate {
             .map_err(|e| alloc::format!("{e:?}"))?;
         for buffer in index_buffers.iter().flatten() {
             command.retain_buffer(buffer);
+        }
+        if let Some(surface) = &self.surface {
+            let frame = surface.lock();
+            if !frame.active {
+                return Err("surface frame was already released".into());
+            }
+            let (drawable, residency) =
+                frame.import().ok_or("surface frame was already released")?;
+            command.retain_drawable(&drawable);
+            command.retain_layer_residency_set(&residency);
         }
         let encoder = command
             .render_encoder(&pass, None)
