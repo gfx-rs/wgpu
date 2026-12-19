@@ -718,6 +718,24 @@ impl crate::CommandEncoder for super::CommandEncoder {
         T: Iterator<Item = crate::TextureCopy>,
     {
         #[cfg(feature = "metal-rust")]
+        let regions: Vec<_> = regions.collect();
+        #[cfg(feature = "metal-rust")]
+        if regions.iter().all(|copy| {
+            src.raw_plane(copy.src_base.aspect).pixelFormat()
+                == dst.raw_plane(copy.dst_base.aspect).pixelFormat()
+        }) {
+            if let Some(transfers) = &mut self.deferred_transfers {
+                transfers.extend(regions.into_iter().map(|region| {
+                    super::DeferredTransfer::CopyTexture {
+                        source: src.raw_plane(region.src_base.aspect).clone(),
+                        destination: dst.raw_plane(region.dst_base.aspect).clone(),
+                        region,
+                    }
+                }));
+                return;
+            }
+        }
+        #[cfg(feature = "metal-rust")]
         self.flush_deferred_transfers();
         let mut reinterpreted_dst = None;
         let encoder = self.enter_blit();

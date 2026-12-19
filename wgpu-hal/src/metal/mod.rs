@@ -1202,6 +1202,11 @@ enum DeferredTransfer {
         destination: Buffer,
         region: crate::BufferCopy,
     },
+    CopyTexture {
+        source: Retained<ProtocolObject<dyn MTLTexture>>,
+        destination: Retained<ProtocolObject<dyn MTLTexture>>,
+        region: crate::TextureCopy,
+    },
 }
 
 #[cfg(feature = "metal-rust")]
@@ -1224,6 +1229,26 @@ impl DeferredTransfer {
                         &destination.raw,
                         region.dst_offset as usize,
                         region.size.get() as usize,
+                    );
+                }
+            }
+            Self::CopyTexture {
+                source,
+                destination,
+                region,
+            } => {
+                // SAFETY: the HAL caller validated these texture subresources and extent.
+                unsafe {
+                    encoder.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                        source,
+                        region.src_base.array_layer as usize,
+                        region.src_base.mip_level as usize,
+                        conv::map_origin(&region.src_base.origin),
+                        conv::map_copy_extent(&region.size),
+                        destination,
+                        region.dst_base.array_layer as usize,
+                        region.dst_base.mip_level as usize,
+                        conv::map_origin(&region.dst_base.origin),
                     );
                 }
             }
@@ -2000,6 +2025,18 @@ impl CommandBuffer {
         let residency = native
             .new_residency_set(&ResidencySetDescriptor::new().map_err(|e| alloc::format!("{e:?}"))?)
             .map_err(|e| alloc::format!("{e:?}"))?;
+        enum ImportedTransfer {
+            Buffers(metal_rust::Buffer, Option<metal_rust::Buffer>),
+            Textures(metal_rust::metal::Texture, metal_rust::metal::Texture),
+        }
+        let import_texture = |texture: &ProtocolObject<dyn MTLTexture>| -> Result<metal_rust::metal::Texture, String> {
+            if !core::ptr::eq(&*texture.device(), raw_device) {
+                return Err("texture belongs to another Metal device".into());
+            }
+            // SAFETY: the command buffer retains this texture and the queue orders its GPU use.
+            let texture = unsafe { metal_rust_ffi::Texture::from_mtl_texture(texture) };
+            Ok(metal_rust::metal::Texture::from_ffi_texture(texture))
+        };
         let mut imported = Vec::with_capacity(self.deferred_transfers.len());
         for transfer in &self.deferred_transfers {
             let buffers = match transfer {
@@ -2008,7 +2045,7 @@ impl CommandBuffer {
                     residency
                         .add_allocation(ResidencyAllocation::Buffer(&buffer))
                         .map_err(|e| alloc::format!("{e:?}"))?;
-                    (buffer, None)
+                    ImportedTransfer::Buffers(buffer, None)
                 }
                 DeferredTransfer::Copy {
                     source,
@@ -2023,7 +2060,22 @@ impl CommandBuffer {
                             ResidencyAllocation::Buffer(&destination),
                         ])
                         .map_err(|e| alloc::format!("{e:?}"))?;
-                    (source, Some(destination))
+                    ImportedTransfer::Buffers(source, Some(destination))
+                }
+                DeferredTransfer::CopyTexture {
+                    source,
+                    destination,
+                    ..
+                } => {
+                    let source = import_texture(source)?;
+                    let destination = import_texture(destination)?;
+                    residency
+                        .add_allocations(&[
+                            ResidencyAllocation::Texture(&source),
+                            ResidencyAllocation::Texture(&destination),
+                        ])
+                        .map_err(|e| alloc::format!("{e:?}"))?;
+                    ImportedTransfer::Textures(source, destination)
                 }
             };
             imported.push(buffers);
@@ -2040,7 +2092,7 @@ impl CommandBuffer {
         let encoder = command
             .compute_encoder()
             .map_err(|e| alloc::format!("{e:?}"))?;
-        for (index, (transfer, (source, destination))) in
+        for (index, (transfer, resources)) in
             self.deferred_transfers.iter().zip(&imported).enumerate()
         {
             if index != 0 {
@@ -2052,8 +2104,8 @@ impl CommandBuffer {
                     )
                     .map_err(|e| alloc::format!("{e:?}"))?;
             }
-            match transfer {
-                DeferredTransfer::Clear { range, .. } => {
+            match (transfer, resources) {
+                (DeferredTransfer::Clear { range, .. }, ImportedTransfer::Buffers(source, _)) => {
                     let start =
                         usize::try_from(range.start).map_err(|_| "buffer offset exceeds usize")?;
                     let end =
@@ -2062,7 +2114,10 @@ impl CommandBuffer {
                         .fill_buffer(source, start..end, 0)
                         .map_err(|e| alloc::format!("{e:?}"))?;
                 }
-                DeferredTransfer::Copy { region, .. } => {
+                (
+                    DeferredTransfer::Copy { region, .. },
+                    ImportedTransfer::Buffers(source, destination),
+                ) => {
                     let start = usize::try_from(region.src_offset)
                         .map_err(|_| "buffer offset exceeds usize")?;
                     let length = usize::try_from(region.size.get())
@@ -2079,6 +2134,40 @@ impl CommandBuffer {
                         )
                         .map_err(|e| alloc::format!("{e:?}"))?;
                 }
+                (
+                    DeferredTransfer::CopyTexture { region, .. },
+                    ImportedTransfer::Textures(source, destination),
+                ) => {
+                    let src = &region.src_base;
+                    let dst = &region.dst_base;
+                    let origin = |v: &wgt::Origin3d| {
+                        metal_rust::metal::Origin::new(v.x as usize, v.y as usize, v.z as usize)
+                    };
+                    encoder
+                        .copy_texture_region(
+                            source,
+                            metal_rust::metal4::TextureRegionSelection {
+                                slice: src.array_layer as usize,
+                                level: src.mip_level as usize,
+                                region: metal_rust::metal::Region::new(
+                                    origin(&src.origin),
+                                    metal_rust::metal::Size::new(
+                                        region.size.width as usize,
+                                        region.size.height as usize,
+                                        region.size.depth as usize,
+                                    ),
+                                ),
+                            },
+                            destination,
+                            metal_rust::metal4::TextureOriginSelection {
+                                slice: dst.array_layer as usize,
+                                level: dst.mip_level as usize,
+                                origin: origin(&dst.origin),
+                            },
+                        )
+                        .map_err(|e| alloc::format!("{e:?}"))?;
+                }
+                _ => return Err("transfer resources do not match operation".into()),
             }
         }
         encoder.end().map_err(|e| alloc::format!("{e:?}"))?;
