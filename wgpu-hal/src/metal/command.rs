@@ -1109,10 +1109,9 @@ impl crate::CommandEncoder for super::CommandEncoder {
             && desc.timestamp_writes.is_none()
             && desc.occlusion_query_set.is_none()
             && self.state.pending_timer_queries.is_empty()
-            // The native MSAA path currently covers color resolve without depth.
+            // Multisampled color attachments currently require resolve targets.
             && (desc.sample_count == 1
-                || (desc.depth_stencil_attachment.is_none()
-                    && desc.color_attachments.iter().flatten().all(|at| at.resolve_target.is_some())))
+                || desc.color_attachments.iter().flatten().all(|at| at.resolve_target.is_some()))
             && desc.extent.depth_or_array_layers == 1
         {
             (|| {
