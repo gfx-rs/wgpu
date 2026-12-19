@@ -2692,7 +2692,7 @@ type RenderPipelineSnapshot = (
 struct RenderCandidate {
     active: bool,
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
-    clear: wgt::Color,
+    clear: Option<wgt::Color>,
     depth: Option<RenderDepthAttachment>,
     current_pipeline: Option<RenderPipelineSnapshot>,
     vertex_mappings: Vec<u32>,
@@ -2828,11 +2828,14 @@ impl RenderCandidate {
         residency.commit().map_err(|e| alloc::format!("{e:?}"))?;
         let pass =
             metal_rust::metal4::RenderPassDescriptor::new().map_err(|e| alloc::format!("{e:?}"))?;
-        pass.set_color_attachment(
-            0,
-            &texture,
-            ClearColor::new(self.clear.r, self.clear.g, self.clear.b, self.clear.a),
-        )
+        match self.clear {
+            Some(clear) => pass.set_color_attachment(
+                0,
+                &texture,
+                ClearColor::new(clear.r, clear.g, clear.b, clear.a),
+            ),
+            None => pass.set_color_attachment_load(0, &texture),
+        }
         .map_err(|e| alloc::format!("{e:?}"))?;
         if let (Some(depth), Some(texture)) = (&self.depth, &depth_texture) {
             match depth.clear {

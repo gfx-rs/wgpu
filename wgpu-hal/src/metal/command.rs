@@ -1120,7 +1120,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     || view.attachment.base_array_layer != 0
                     || at.depth_slice.is_some()
                     || at.resolve_target.is_some()
-                    || at.ops != (crate::AttachmentOps::LOAD_CLEAR | crate::AttachmentOps::STORE)
+                    || (at.ops != (crate::AttachmentOps::LOAD_CLEAR | crate::AttachmentOps::STORE)
+                        && at.ops != (crate::AttachmentOps::LOAD | crate::AttachmentOps::STORE))
                     || raw.width() != desc.extent.width as usize
                     || raw.height() != desc.extent.height as usize
                 {
@@ -1161,7 +1162,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 Some(super::RenderCandidate {
                     active: true,
                     texture: raw.clone(),
-                    clear: at.clear_value,
+                    clear: at
+                        .ops
+                        .contains(crate::AttachmentOps::LOAD_CLEAR)
+                        .then_some(at.clear_value),
                     depth,
                     current_pipeline: None,
                     vertex_mappings: Vec::new(),
