@@ -1705,7 +1705,32 @@ pub unsafe fn encode_metal4_compute_dispatch(
     workgroup_size: [usize; 3],
     threadgroup_memory: &[u32],
 ) -> Result<metal_rust::metal4::EndedCommandBuffer, String> {
-    use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, Size};
+    // SAFETY: this is the single-dispatch specialization of the same contract.
+    unsafe {
+        encode_metal4_compute_dispatches(
+            device,
+            pipeline,
+            groups,
+            sizes,
+            &[Metal4Dispatch::Direct(workgroups)],
+            workgroup_size,
+            threadgroup_memory,
+        )
+    }
+}
+
+#[cfg(feature = "metal-rust")]
+unsafe fn encode_metal4_compute_dispatches(
+    device: &metal_rust::Device,
+    pipeline: &metal_rust::ComputePipelineState,
+    groups: &[&Metal4ComputeBindings],
+    sizes: Option<(u32, &[u32])>,
+    dispatches: &[Metal4Dispatch],
+    workgroup_size: [usize; 3],
+    threadgroup_memory: &[u32],
+) -> Result<metal_rust::metal4::EndedCommandBuffer, String> {
+    use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, Size, Stages};
+    use metal_rust::metal4::VisibilityOptions;
     let mut descriptor = metal_rust::metal4::ArgumentTableDescriptor::new();
     let max_slot = |slots: &mut dyn Iterator<Item = u32>| slots.max().map_or(0, |v| v as usize + 1);
     let mut buffer_slots = groups
@@ -1772,6 +1797,18 @@ pub unsafe fn encode_metal4_compute_dispatch(
             .add_allocation(ResidencyAllocation::Buffer(&buffer))
             .map_err(|e| alloc::format!("{e:?}"))?;
     }
+    for dispatch in dispatches {
+        if let Metal4Dispatch::Indirect { buffer, .. } = dispatch {
+            // SAFETY: the candidate retains the indirect buffer and the caller orders its use.
+            let buffer = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(buffer) }
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            residency
+                .add_allocation(ResidencyAllocation::Buffer(
+                    &metal_rust::Buffer::from_ffi_buffer(buffer),
+                ))
+                .map_err(|e| alloc::format!("{e:?}"))?;
+        }
+    }
     residency.commit().map_err(|e| alloc::format!("{e:?}"))?;
     let allocator = device
         .new_mtl4_command_allocator()
@@ -1802,16 +1839,35 @@ pub unsafe fn encode_metal4_compute_dispatch(
             .set_threadgroup_memory_length(aligned as usize, index)
             .map_err(|e| alloc::format!("{e:?}"))?;
     }
-    encoder
-        .dispatch_threadgroups(
-            Size::new(
-                workgroups[0] as usize,
-                workgroups[1] as usize,
-                workgroups[2] as usize,
+    for (index, workgroups) in dispatches.iter().enumerate() {
+        if index != 0 {
+            encoder
+                .barrier_after_encoder_stages(
+                    Stages::StageDispatch,
+                    Stages::StageDispatch,
+                    VisibilityOptions::VisibilityOptionDevice,
+                )
+                .map_err(|e| alloc::format!("{e:?}"))?;
+        }
+        let threads = Size::new(workgroup_size[0], workgroup_size[1], workgroup_size[2]);
+        match workgroups {
+            Metal4Dispatch::Direct(count) => encoder.dispatch_threadgroups(
+                Size::new(count[0] as usize, count[1] as usize, count[2] as usize),
+                threads,
             ),
-            Size::new(workgroup_size[0], workgroup_size[1], workgroup_size[2]),
-        )
+            Metal4Dispatch::Indirect { buffer, offset } => {
+                // SAFETY: the candidate retains the indirect buffer and the caller orders its use.
+                let buffer = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(buffer) }
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+                encoder.dispatch_threadgroups_indirect(
+                    &metal_rust::Buffer::from_ffi_buffer(buffer),
+                    *offset,
+                    threads,
+                )
+            }
+        }
         .map_err(|e| alloc::format!("{e:?}"))?;
+    }
     encoder.end().map_err(|e| alloc::format!("{e:?}"))?;
     command.end().map_err(|e| alloc::format!("{e:?}"))
 }
@@ -2345,6 +2401,16 @@ struct CommandState {
 
 #[cfg(feature = "metal-rust")]
 #[derive(Debug)]
+enum Metal4Dispatch {
+    Direct([u32; 3]),
+    Indirect {
+        buffer: Retained<ProtocolObject<dyn MTLBuffer>>,
+        offset: usize,
+    },
+}
+
+#[cfg(feature = "metal-rust")]
+#[derive(Debug)]
 struct ComputeCandidate {
     active: bool,
     pipeline: Option<Retained<ProtocolObject<dyn MTLComputePipelineState>>>,
@@ -2353,7 +2419,7 @@ struct ComputeCandidate {
     groups: Vec<Option<Metal4ComputeBindings>>,
     workgroup_size: [usize; 3],
     threadgroup_memory: Vec<u32>,
-    dispatch: Option<[u32; 3]>,
+    dispatches: Vec<Metal4Dispatch>,
 }
 
 #[cfg(feature = "metal-rust")]
@@ -2369,7 +2435,7 @@ impl ComputeCandidate {
                 .collect(),
             workgroup_size: [0; 3],
             threadgroup_memory: Vec::new(),
-            dispatch: None,
+            dispatches: Vec::new(),
         }
     }
     unsafe fn encode(
@@ -2410,12 +2476,12 @@ impl ComputeCandidate {
         };
         // SAFETY: the candidate was captured from this command buffer's wgpu pipeline and bind groups.
         unsafe {
-            encode_metal4_compute_dispatch(
+            encode_metal4_compute_dispatches(
                 &device,
                 &pipeline,
                 &groups,
                 sizes,
-                self.dispatch.ok_or("no dispatch")?,
+                &self.dispatches,
                 self.workgroup_size,
                 &self.threadgroup_memory,
             )

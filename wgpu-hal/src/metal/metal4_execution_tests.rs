@@ -126,4 +126,33 @@ fn compute_binding_snapshot_applies_dynamic_offset_and_executes() {
     let queue = device.new_mtl4_command_queue().unwrap();
     queue.submit(vec![command], None).unwrap().wait().unwrap();
     assert_eq!(buffer.read(256, 4).unwrap(), 42u32.to_ne_bytes());
+    let raw_indirect = raw_device
+        .newBufferWithLength_options(12, MTLResourceOptions::StorageModeShared)
+        .unwrap();
+    // SAFETY: the indirect buffer is retained and belongs to the same device.
+    let indirect = metal_rust::Buffer::from_ffi_buffer(
+        unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(&raw_indirect) }.unwrap(),
+    );
+    indirect
+        .write(0, &[1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
+        .unwrap();
+    // SAFETY: the pipeline, resources, and indirect arguments belong to this device;
+    // the prior submission completed before this one is encoded.
+    let command = unsafe {
+        super::encode_metal4_compute_dispatches(
+            &device,
+            &pipeline,
+            &[&snapshot],
+            Some((1, &[4])),
+            &[super::Metal4Dispatch::Indirect {
+                buffer: raw_indirect,
+                offset: 0,
+            }],
+            [1, 1, 1],
+            &[],
+        )
+    }
+    .unwrap();
+    queue.submit(vec![command], None).unwrap().wait().unwrap();
+    assert_eq!(buffer.read(256, 4).unwrap(), 43u32.to_ne_bytes());
 }

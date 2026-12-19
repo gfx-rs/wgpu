@@ -638,7 +638,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
             compute_candidate: self
                 .compute_candidate
                 .take()
-                .filter(|c| !c.active && c.dispatch.is_some()),
+                .filter(|c| !c.active && !c.dispatches.is_empty()),
         })
     }
 
@@ -1320,7 +1320,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 group.capture_metal4_compute_bindings(layout, group_index, dynamic_offsets)
             };
             if let Some(candidate) = &mut self.compute_candidate {
-                if candidate.dispatch.is_some() || capture.is_none() {
+                if !candidate.dispatches.is_empty() || capture.is_none() {
                     self.compute_candidate = None;
                 } else if let Some(slot) = candidate.groups.get_mut(group_index as usize) {
                     *slot = capture;
@@ -2107,7 +2107,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }
         #[cfg(feature = "metal-rust")]
         if let Some(candidate) = &mut self.compute_candidate {
-            if candidate.dispatch.is_some() || pipeline.cs_info.immediates.is_some() {
+            if !candidate.dispatches.is_empty() || pipeline.cs_info.immediates.is_some() {
                 self.compute_candidate = None;
             } else {
                 candidate.pipeline = Some(pipeline.raw.clone());
@@ -2175,10 +2175,12 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }
         #[cfg(feature = "metal-rust")]
         if let Some(candidate) = &mut self.compute_candidate {
-            if candidate.dispatch.is_some() || count.contains(&0) {
+            if count.contains(&0) {
                 self.compute_candidate = None;
             } else {
-                candidate.dispatch = Some(count);
+                candidate
+                    .dispatches
+                    .push(super::Metal4Dispatch::Direct(count));
             }
         }
         if count[0] > 0 && count[1] > 0 && count[2] > 0 {
@@ -2201,7 +2203,24 @@ impl crate::CommandEncoder for super::CommandEncoder {
         offset: wgt::BufferAddress,
     ) {
         #[cfg(feature = "metal-rust")]
-        self.flush_deferred_transfers();
+        if !self
+            .compute_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.compute_candidate {
+            if let Ok(offset) = usize::try_from(offset) {
+                candidate.dispatches.push(super::Metal4Dispatch::Indirect {
+                    buffer: buffer.raw.clone(),
+                    offset,
+                });
+            } else {
+                self.compute_candidate = None;
+            }
+        }
         let encoder = self.state.compute.as_ref().unwrap();
         unsafe {
             encoder
