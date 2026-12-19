@@ -24,6 +24,77 @@ use wgc::{
     id::PointerId,
 };
 
+/// Parse the actions of a `trace.ron` file.
+///
+/// Each action is followed by a [`trace::RECORD_SEPARATOR`]. Records that only
+/// contain whitespace and `//` comments are ignored. If the text after the last
+/// separator can't be parsed, it is assumed to be an action that was cut short (for
+/// example, because the traced program crashed while writing it), and is skipped
+/// with a warning. Any other action that can't be parsed is an error.
+pub fn parse_trace(content: &str) -> Result<Vec<trace::Action<'_, PointerReferences>>, String> {
+    if content.trim_start().starts_with('[') {
+        return Err(
+            "The trace uses the old `[...]` format, which is no longer supported. \
+            Record it again with this version of wgpu."
+                .to_string(),
+        );
+    }
+
+    let mut actions = Vec::new();
+    let mut offset = 0;
+    let mut records = content.split(trace::RECORD_SEPARATOR).peekable();
+    while let Some(record) = records.next() {
+        let start = offset;
+        offset += record.len() + trace::RECORD_SEPARATOR.len_utf8();
+        let is_blank = record
+            .lines()
+            .map(str::trim)
+            .all(|line| line.is_empty() || line.starts_with("//"));
+        if is_blank {
+            continue;
+        }
+        match ron::de::from_str(record) {
+            Ok(action) => actions.push(action),
+            Err(e) => {
+                let e = error_in_trace(content, start, e);
+                if records.peek().is_none() {
+                    log::warn!("Skipping the incomplete last action of the trace: {e}");
+                } else {
+                    return Err(format!("Failed to parse the trace: {e}"));
+                }
+            }
+        }
+    }
+    Ok(actions)
+}
+
+/// Make the position of `error`, which is relative to the record at byte `start`
+/// of `content`, relative to `content`.
+fn error_in_trace(
+    content: &str,
+    start: usize,
+    error: ron::error::SpannedError,
+) -> ron::error::SpannedError {
+    let before = &content[..start];
+    let lines = before.matches('\n').count();
+    let cols = before.chars().rev().take_while(|&c| c != '\n').count();
+    let shift = |position: ron::error::Position| ron::error::Position {
+        line: position.line + lines,
+        col: if position.line == 1 {
+            position.col + cols
+        } else {
+            position.col
+        },
+    };
+    ron::error::SpannedError {
+        code: error.code,
+        span: ron::error::Span {
+            start: shift(error.span.start),
+            end: shift(error.span.end),
+        },
+    }
+}
+
 #[derive(Debug)]
 pub struct Player {
     pipeline_layouts: HashMap<
