@@ -1109,7 +1109,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
             && desc.timestamp_writes.is_none()
             && desc.occlusion_query_set.is_none()
             && self.state.pending_timer_queries.is_empty()
-            && desc.sample_count == 1
+            // The native MSAA path currently covers color resolve without depth.
+            && (desc.sample_count == 1
+                || (desc.depth_stencil_attachment.is_none()
+                    && desc.color_attachments.iter().flatten().all(|at| at.resolve_target.is_some())))
             && desc.extent.depth_or_array_layers == 1
         {
             (|| {
@@ -1125,11 +1128,19 @@ impl crate::CommandEncoder for super::CommandEncoder {
                         if view.attachment.base_mip_level != 0
                             || view.attachment.base_array_layer != 0
                             || at.depth_slice.is_some()
-                            || at.resolve_target.is_some()
-                            || (at.ops
-                                != (crate::AttachmentOps::LOAD_CLEAR | crate::AttachmentOps::STORE)
-                                && at.ops
-                                    != (crate::AttachmentOps::LOAD | crate::AttachmentOps::STORE))
+                            || if at.resolve_target.is_some() {
+                                desc.sample_count <= 1
+                                    || at.ops
+                                        != (crate::AttachmentOps::LOAD_CLEAR
+                                            | crate::AttachmentOps::STORE_DISCARD)
+                            } else {
+                                at.ops
+                                    != (crate::AttachmentOps::LOAD_CLEAR
+                                        | crate::AttachmentOps::STORE)
+                                    && at.ops
+                                        != (crate::AttachmentOps::LOAD
+                                            | crate::AttachmentOps::STORE)
+                            }
                             || raw.width() != desc.extent.width as usize
                             || raw.height() != desc.extent.height as usize
                         {
@@ -1142,10 +1153,32 @@ impl crate::CommandEncoder for super::CommandEncoder {
                             }
                             surface = Some(Arc::clone(frame));
                         }
+                        let resolve = if let Some(resolve) = &at.resolve_target {
+                            let view = resolve.view;
+                            let texture = &view.attachment.texture;
+                            if view.attachment.base_mip_level != 0
+                                || view.attachment.base_array_layer != 0
+                                || texture.width() != desc.extent.width as usize
+                                || texture.height() != desc.extent.height as usize
+                            {
+                                return None;
+                            }
+                            if view.is_surface {
+                                let frame = view.metal4_frame.as_ref()?;
+                                if surface.as_ref().is_some_and(|old| !Arc::ptr_eq(old, frame)) {
+                                    return None;
+                                }
+                                surface = Some(Arc::clone(frame));
+                            }
+                            Some((texture.clone(), view.is_surface))
+                        } else {
+                            None
+                        };
                         Some(super::RenderColorAttachment {
                             index,
                             is_surface: view.is_surface,
                             texture: raw.clone(),
+                            resolve,
                             clear: at
                                 .ops
                                 .contains(crate::AttachmentOps::LOAD_CLEAR)

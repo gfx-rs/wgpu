@@ -3043,6 +3043,7 @@ struct RenderColorAttachment {
     index: usize,
     is_surface: bool,
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    resolve: Option<(Retained<ProtocolObject<dyn MTLTexture>>, bool)>,
     clear: Option<wgt::Color>,
 }
 
@@ -3171,6 +3172,7 @@ impl RenderCandidate {
             .new_residency_set(&ResidencySetDescriptor::new().map_err(|e| alloc::format!("{e:?}"))?)
             .map_err(|e| alloc::format!("{e:?}"))?;
         let mut textures = Vec::with_capacity(self.colors.len());
+        let mut resolves = Vec::with_capacity(self.colors.len());
         for color in &self.colors {
             if !core::ptr::eq(&*color.texture.device(), raw_device) {
                 return Err("render target belongs to another device".into());
@@ -3185,6 +3187,24 @@ impl RenderCandidate {
                     .map_err(|e| alloc::format!("{e:?}"))?;
             }
             textures.push(texture);
+            let resolve = if let Some((raw, is_surface)) = &color.resolve {
+                if !core::ptr::eq(&*raw.device(), raw_device) {
+                    return Err("resolve target belongs to another device".into());
+                }
+                // SAFETY: the candidate retains the texture and the queue orders access.
+                let texture = metal_rust::Texture::from_ffi_texture(unsafe {
+                    metal_rust_ffi::Texture::from_mtl_texture(raw)
+                });
+                if !is_surface {
+                    residency
+                        .add_allocation(ResidencyAllocation::Texture(&texture))
+                        .map_err(|e| alloc::format!("{e:?}"))?;
+                }
+                Some(texture)
+            } else {
+                None
+            };
+            resolves.push(resolve);
         }
         let depth_texture = if let Some(depth) = &self.depth {
             if !core::ptr::eq(&*depth.texture.device(), raw_device) {
@@ -3244,14 +3264,21 @@ impl RenderCandidate {
         residency.commit().map_err(|e| alloc::format!("{e:?}"))?;
         let pass =
             metal_rust::metal4::RenderPassDescriptor::new().map_err(|e| alloc::format!("{e:?}"))?;
-        for (color, texture) in self.colors.iter().zip(&textures) {
-            match color.clear {
-                Some(clear) => pass.set_color_attachment(
+        for ((color, texture), resolve) in self.colors.iter().zip(&textures).zip(&resolves) {
+            match (color.clear, resolve) {
+                (Some(clear), Some(resolve)) => pass.set_color_attachment_with_resolve(
+                    color.index,
+                    texture,
+                    resolve,
+                    ClearColor::new(clear.r, clear.g, clear.b, clear.a),
+                ),
+                (Some(clear), None) => pass.set_color_attachment(
                     color.index,
                     texture,
                     ClearColor::new(clear.r, clear.g, clear.b, clear.a),
                 ),
-                None => pass.set_color_attachment_load(color.index, texture),
+                (None, None) => pass.set_color_attachment_load(color.index, texture),
+                (None, Some(_)) => return Err("resolve requires a clear load".into()),
             }
             .map_err(|e| alloc::format!("{e:?}"))?;
         }

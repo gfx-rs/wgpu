@@ -60,7 +60,14 @@ mod macos {
                 },
                 primitive: Default::default(),
                 depth_stencil: None,
-                multisample: Default::default(),
+                multisample: wgpu::MultisampleState {
+                    count: if std::env::var_os("WGPU_WINDOW_MSAA").is_some() {
+                        4
+                    } else {
+                        1
+                    },
+                    ..Default::default()
+                },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
                     entry_point: Some("fs"),
@@ -169,18 +176,42 @@ mod macos {
                     ..Default::default()
                 });
 
+            let multisampled = std::env::var_os("WGPU_WINDOW_MSAA").map(|_| {
+                self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("window fixture MSAA"),
+                    size: wgpu::Extent3d {
+                        width: self.size.width,
+                        height: self.size.height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 4,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: self.surface_format.add_srgb_suffix(),
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+            });
+            let multisampled_view = multisampled
+                .as_ref()
+                .map(|texture| texture.create_view(&Default::default()));
             // Renders a GREEN screen
             let mut encoder = self.device.create_command_encoder(&Default::default());
             // Create the renderpass which will clear the screen.
             let mut renderpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &texture_view,
+                    view: multisampled_view.as_ref().unwrap_or(&texture_view),
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target: multisampled_view.as_ref().map(|_| &texture_view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::GREEN),
-                        store: wgpu::StoreOp::Store,
+                        store: if multisampled_view.is_some() {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
                     },
                 })],
                 depth_stencil_attachment: None,
