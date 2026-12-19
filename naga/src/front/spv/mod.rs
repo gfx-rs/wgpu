@@ -465,6 +465,11 @@ enum BodyFragment {
         default: BodyIndex,
     },
     Break,
+    /// A break targeting the enclosing loop's merge block (`OpLoopMerge`).
+    /// When emitted inside one or more `Switch` statements, lowering propagates
+    /// it out of each enclosing switch via a local boolean flag so it exits the
+    /// loop rather than only the switch.
+    LoopBreak,
     Continue,
 }
 
