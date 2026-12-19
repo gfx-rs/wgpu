@@ -2245,7 +2245,26 @@ impl crate::CommandEncoder for super::CommandEncoder {
         draw_count: u32,
     ) {
         #[cfg(feature = "metal-rust")]
-        self.flush_deferred_transfers();
+        {
+            if draw_count != 1 || !self.render_candidate.as_ref().is_some_and(|c| c.active) {
+                self.flush_deferred_transfers();
+            }
+            if let Some(candidate) = &mut self.render_candidate {
+                let recorded = usize::try_from(offset).ok().and_then(|offset| {
+                    candidate.record_draw(
+                        super::RenderDrawCall::Indirect {
+                            arguments: buffer.raw.clone(),
+                            offset,
+                        },
+                        0,
+                        0,
+                    )
+                });
+                if recorded.is_none() {
+                    self.render_candidate = None;
+                }
+            }
+        }
         if unsafe { self.defer_multi_draw_via_icb(IcbDrawKind::Draw, buffer, offset, draw_count) } {
             return;
         }
@@ -2269,7 +2288,29 @@ impl crate::CommandEncoder for super::CommandEncoder {
         draw_count: u32,
     ) {
         #[cfg(feature = "metal-rust")]
-        self.flush_deferred_transfers();
+        {
+            if draw_count != 1 || !self.render_candidate.as_ref().is_some_and(|c| c.active) {
+                self.flush_deferred_transfers();
+            }
+            if let Some(candidate) = &mut self.render_candidate {
+                let recorded = candidate.index_buffer.clone().and_then(|binding| {
+                    usize::try_from(offset).ok().and_then(|offset| {
+                        candidate.record_draw(
+                            super::RenderDrawCall::IndexedIndirect {
+                                binding,
+                                arguments: buffer.raw.clone(),
+                                offset,
+                            },
+                            0,
+                            0,
+                        )
+                    })
+                });
+                if recorded.is_none() {
+                    self.render_candidate = None;
+                }
+            }
+        }
         let kind = {
             let index = self.state.index.as_ref().unwrap();
             IcbDrawKind::DrawIndexed {

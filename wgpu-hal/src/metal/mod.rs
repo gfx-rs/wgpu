@@ -3137,6 +3137,15 @@ enum RenderDrawCall {
         count: u32,
         base_vertex: i32,
     },
+    Indirect {
+        arguments: Retained<ProtocolObject<dyn MTLBuffer>>,
+        offset: usize,
+    },
+    IndexedIndirect {
+        binding: RenderIndexBuffer,
+        arguments: Retained<ProtocolObject<dyn MTLBuffer>>,
+        offset: usize,
+    },
 }
 
 #[cfg(feature = "metal-rust")]
@@ -3354,8 +3363,14 @@ impl RenderCandidate {
             tables.push((vertex, fragment));
         }
         let mut index_buffers = Vec::with_capacity(self.draws.len());
+        let mut argument_buffers = Vec::with_capacity(self.draws.len());
         for draw in &self.draws {
-            if let RenderDrawCall::Indexed { binding, .. } = &draw.call {
+            let index = match &draw.call {
+                RenderDrawCall::Indexed { binding, .. }
+                | RenderDrawCall::IndexedIndirect { binding, .. } => Some(binding),
+                _ => None,
+            };
+            if let Some(binding) = index {
                 if !core::ptr::eq(&*binding.raw.device(), raw_device) {
                     return Err("index buffer belongs to another device".into());
                 }
@@ -3369,6 +3384,26 @@ impl RenderCandidate {
                 index_buffers.push(Some(buffer));
             } else {
                 index_buffers.push(None);
+            }
+            let arguments = match &draw.call {
+                RenderDrawCall::Indirect { arguments, .. }
+                | RenderDrawCall::IndexedIndirect { arguments, .. } => Some(arguments),
+                _ => None,
+            };
+            if let Some(raw) = arguments {
+                if !core::ptr::eq(&*raw.device(), raw_device) {
+                    return Err("indirect buffer belongs to another device".into());
+                }
+                // SAFETY: the draw retains the buffer and the queue orders its GPU use.
+                let buffer = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(raw) }
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+                let buffer = metal_rust::Buffer::from_ffi_buffer(buffer);
+                residency
+                    .add_allocation(ResidencyAllocation::Buffer(&buffer))
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+                argument_buffers.push(Some(buffer));
+            } else {
+                argument_buffers.push(None);
             }
         }
         residency.commit().map_err(|e| alloc::format!("{e:?}"))?;
@@ -3430,6 +3465,9 @@ impl RenderCandidate {
         for buffer in index_buffers.iter().flatten() {
             command.retain_buffer(buffer);
         }
+        for buffer in argument_buffers.iter().flatten() {
+            command.retain_buffer(buffer);
+        }
         if let Some(surface) = &self.surface {
             let frame = surface.lock();
             if !frame.active {
@@ -3443,8 +3481,12 @@ impl RenderCandidate {
         let encoder = command
             .render_encoder(&pass, None)
             .map_err(|e| alloc::format!("{e:?}"))?;
-        for ((draw, (vertex_table, fragment_table)), index_buffer) in
-            self.draws.iter().zip(&tables).zip(&index_buffers)
+        for (((draw, (vertex_table, fragment_table)), index_buffer), argument_buffer) in self
+            .draws
+            .iter()
+            .zip(&tables)
+            .zip(&index_buffers)
+            .zip(&argument_buffers)
         {
             if let Some(table) = vertex_table {
                 encoder
@@ -3598,6 +3640,36 @@ impl RenderCandidate {
                                 base_vertex: *base_vertex as isize,
                                 base_instance: draw.first_instance as usize,
                             },
+                        )
+                        .map_err(|e| alloc::format!("{e:?}"))?;
+                }
+                RenderDrawCall::Indirect { offset, .. } => encoder
+                    .draw_primitives_indirect(
+                        primitive,
+                        argument_buffer.as_ref().ok_or("missing indirect buffer")?,
+                        *offset,
+                    )
+                    .map_err(|e| alloc::format!("{e:?}"))?,
+                RenderDrawCall::IndexedIndirect {
+                    binding, offset, ..
+                } => {
+                    let index_type = match binding.format {
+                        wgt::IndexFormat::Uint16 => metal_rust::metal::IndexType::IndexTypeUInt16,
+                        wgt::IndexFormat::Uint32 => metal_rust::metal::IndexType::IndexTypeUInt32,
+                    };
+                    let end = binding
+                        .offset
+                        .checked_add(binding.size)
+                        .ok_or("index range overflow")?;
+                    encoder
+                        .draw_indexed_primitives_indirect(
+                            primitive,
+                            index_type,
+                            index_buffer.as_ref().ok_or("missing index buffer")?,
+                            usize::try_from(binding.offset).map_err(|_| "index offset overflow")?
+                                ..usize::try_from(end).map_err(|_| "index end overflow")?,
+                            argument_buffer.as_ref().ok_or("missing indirect buffer")?,
+                            *offset,
                         )
                         .map_err(|e| alloc::format!("{e:?}"))?;
                 }
