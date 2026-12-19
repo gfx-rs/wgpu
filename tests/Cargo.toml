@@ -142,4 +142,4 @@ disallowed_types = "allow"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(wasm_test)'] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
-metal-rust = { git = "https://github.com/maple-quartz18/Metal-Rust", rev = "c99c06a4e8fa9c40103860035c6376a8fcf9870f", version = "=1.0.1", optional = true }
+metal-rust = { git = "https://github.com/maple-quartz18/Metal-Rust", rev = "45c4ab1b6da998974af4ab52cf14a65fa4eda19f", version = "=1.0.1", optional = true }
