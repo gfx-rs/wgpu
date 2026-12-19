@@ -3364,6 +3364,28 @@ impl RenderCandidate {
         }
         let mut index_buffers = Vec::with_capacity(self.draws.len());
         let mut argument_buffers = Vec::with_capacity(self.draws.len());
+        let mut retained_buffers: FastHashMap<
+            *const ProtocolObject<dyn MTLBuffer>,
+            metal_rust::Buffer,
+        > = FastHashMap::default();
+        let mut import_draw_buffer = |raw: &Retained<ProtocolObject<dyn MTLBuffer>>| {
+            let key = Retained::as_ptr(raw);
+            if let Some(buffer) = retained_buffers.get(&key) {
+                return Ok::<_, String>(buffer.clone());
+            }
+            if !core::ptr::eq(&*raw.device(), raw_device) {
+                return Err("draw buffer belongs to another device".into());
+            }
+            // SAFETY: the draw retains the buffer and the queue orders its GPU use.
+            let buffer = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(raw) }
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            let buffer = metal_rust::Buffer::from_ffi_buffer(buffer);
+            residency
+                .add_allocation(ResidencyAllocation::Buffer(&buffer))
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            retained_buffers.insert(key, buffer.clone());
+            Ok(buffer)
+        };
         for draw in &self.draws {
             let index = match &draw.call {
                 RenderDrawCall::Indexed { binding, .. }
@@ -3371,17 +3393,7 @@ impl RenderCandidate {
                 _ => None,
             };
             if let Some(binding) = index {
-                if !core::ptr::eq(&*binding.raw.device(), raw_device) {
-                    return Err("index buffer belongs to another device".into());
-                }
-                // SAFETY: the draw retains its native buffer and the queue orders its use.
-                let raw = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(&binding.raw) }
-                    .map_err(|e| alloc::format!("{e:?}"))?;
-                let buffer = metal_rust::Buffer::from_ffi_buffer(raw);
-                residency
-                    .add_allocation(ResidencyAllocation::Buffer(&buffer))
-                    .map_err(|e| alloc::format!("{e:?}"))?;
-                index_buffers.push(Some(buffer));
+                index_buffers.push(Some(import_draw_buffer(&binding.raw)?));
             } else {
                 index_buffers.push(None);
             }
@@ -3391,17 +3403,7 @@ impl RenderCandidate {
                 _ => None,
             };
             if let Some(raw) = arguments {
-                if !core::ptr::eq(&*raw.device(), raw_device) {
-                    return Err("indirect buffer belongs to another device".into());
-                }
-                // SAFETY: the draw retains the buffer and the queue orders its GPU use.
-                let buffer = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(raw) }
-                    .map_err(|e| alloc::format!("{e:?}"))?;
-                let buffer = metal_rust::Buffer::from_ffi_buffer(buffer);
-                residency
-                    .add_allocation(ResidencyAllocation::Buffer(&buffer))
-                    .map_err(|e| alloc::format!("{e:?}"))?;
-                argument_buffers.push(Some(buffer));
+                argument_buffers.push(Some(import_draw_buffer(raw)?));
             } else {
                 argument_buffers.push(None);
             }
@@ -3462,10 +3464,7 @@ impl RenderCandidate {
         command
             .use_residency_set(&residency)
             .map_err(|e| alloc::format!("{e:?}"))?;
-        for buffer in index_buffers.iter().flatten() {
-            command.retain_buffer(buffer);
-        }
-        for buffer in argument_buffers.iter().flatten() {
+        for buffer in retained_buffers.values() {
             command.retain_buffer(buffer);
         }
         if let Some(surface) = &self.surface {

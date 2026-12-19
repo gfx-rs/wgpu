@@ -2246,15 +2246,20 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) {
         #[cfg(feature = "metal-rust")]
         {
-            if draw_count != 1 || !self.render_candidate.as_ref().is_some_and(|c| c.active) {
+            if draw_count >= super::icb::ICB_MIN_DRAW_COUNT
+                || !self.render_candidate.as_ref().is_some_and(|c| c.active)
+            {
                 self.flush_deferred_transfers();
             }
             if let Some(candidate) = &mut self.render_candidate {
-                let recorded = usize::try_from(offset).ok().and_then(|offset| {
+                let recorded = (0..draw_count).try_for_each(|draw| {
+                    let position = offset.checked_add(
+                        u64::from(draw).checked_mul(size_of::<wgt::DrawIndirectArgs>() as u64)?,
+                    )?;
                     candidate.record_draw(
                         super::RenderDrawCall::Indirect {
                             arguments: buffer.raw.clone(),
-                            offset,
+                            offset: usize::try_from(position).ok()?,
                         },
                         0,
                         0,
@@ -2289,17 +2294,25 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) {
         #[cfg(feature = "metal-rust")]
         {
-            if draw_count != 1 || !self.render_candidate.as_ref().is_some_and(|c| c.active) {
+            if draw_count >= super::icb::ICB_MIN_DRAW_COUNT
+                || !self.render_candidate.as_ref().is_some_and(|c| c.active)
+            {
                 self.flush_deferred_transfers();
             }
             if let Some(candidate) = &mut self.render_candidate {
                 let recorded = candidate.index_buffer.clone().and_then(|binding| {
-                    usize::try_from(offset).ok().and_then(|offset| {
+                    (0..draw_count).try_for_each(|draw| {
+                        let position =
+                            offset.checked_add(u64::from(draw).checked_mul(size_of::<
+                                wgt::DrawIndexedIndirectArgs,
+                            >(
+                            )
+                                as u64)?)?;
                         candidate.record_draw(
                             super::RenderDrawCall::IndexedIndirect {
-                                binding,
+                                binding: binding.clone(),
                                 arguments: buffer.raw.clone(),
-                                offset,
+                                offset: usize::try_from(position).ok()?,
                             },
                             0,
                             0,
