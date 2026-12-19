@@ -16,6 +16,17 @@ static_assertions::assert_impl_all!(ComputePipeline: Send, Sync);
 crate::cmp::impl_eq_ord_hash_proxy!(ComputePipeline => .inner);
 
 impl ComputePipeline {
+    /// Access the backend compute pipeline while retaining its owner.
+    ///
+    /// # Safety
+    /// The raw pipeline must not be destroyed and all HAL requirements must be upheld.
+    #[cfg(wgpu_core)]
+    pub unsafe fn as_hal<A: hal::Api>(
+        &self,
+    ) -> Option<impl core::ops::Deref<Target = A::ComputePipeline> + WasmNotSendSync> {
+        unsafe { self.inner.as_core_opt()?.as_hal::<A>() }
+    }
+
     /// Get an object representing the bind group layout at a given index.
     ///
     /// If this pipeline was created with a [default layout][ComputePipelineDescriptor::layout],

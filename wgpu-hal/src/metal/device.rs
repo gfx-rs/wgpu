@@ -541,6 +541,26 @@ impl super::Device {
         Some(metal_rust::Texture::from_ffi_texture(native))
     }
 
+    /// Imports a compute pipeline owned by this device.
+    ///
+    /// # Safety
+    /// The caller must keep the wgpu pipeline alive, provide compatible bindings,
+    /// and synchronize every GPU access until native execution completes.
+    #[cfg(feature = "metal-rust")]
+    pub unsafe fn metal_rust_compute_pipeline(
+        &self,
+        pipeline: &super::ComputePipeline,
+    ) -> Option<metal_rust::ComputePipelineState> {
+        if !core::ptr::eq(&*pipeline.raw.device(), &*self.shared.device) {
+            return None;
+        }
+        // SAFETY: the caller supplies matching bindings and native GPU synchronization.
+        let state = unsafe {
+            metal_rust_ffi::ComputePipelineState::from_mtl_compute_pipeline_state(&pipeline.raw)
+        };
+        Some(metal_rust::ComputePipelineState::from_ffi_compute_pipeline_state(state))
+    }
+
     pub fn raw_device(&self) -> &Retained<ProtocolObject<dyn MTLDevice>> {
         &self.shared.device
     }
@@ -2146,7 +2166,12 @@ impl crate::Device for super::Device {
 
             self.counters.compute_pipelines.add(1);
 
-            Ok(super::ComputePipeline { raw, cs_info })
+            Ok(super::ComputePipeline {
+                raw,
+                cs_info,
+                #[cfg(feature = "metal-rust")]
+                interop_bindings: desc.layout.per_stage_map.cs.resources.clone(),
+            })
         })
     }
 

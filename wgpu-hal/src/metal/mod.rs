@@ -1323,6 +1323,43 @@ impl crate::DynRenderPipeline for RenderPipeline {}
 pub struct ComputePipeline {
     raw: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     cs_info: PipelineStageInfo,
+    #[cfg(feature = "metal-rust")]
+    interop_bindings: naga::back::msl::BindingMap,
+}
+
+/// Metal buffer size table slot and ordered WGSL group, binding and element indices.
+#[cfg(feature = "metal-rust")]
+pub type ComputeBufferSizes = (u32, Vec<(u32, u32, u32)>);
+
+#[cfg(feature = "metal-rust")]
+impl ComputePipeline {
+    /// Returns the native buffer slot assigned to a WGSL binding.
+    pub fn interop_buffer_slot(&self, group: u32, binding: u32) -> Option<u32> {
+        self.interop_bindings
+            .get(&naga::ResourceBinding { group, binding })?
+            .buffer
+            .map(u32::from)
+    }
+    /// Returns the generated buffer-size slot and its binding order.
+    pub fn interop_buffer_sizes(&self) -> Option<ComputeBufferSizes> {
+        Some((
+            u32::from(self.cs_info.sizes_slot?),
+            self.cs_info
+                .sized_bindings
+                .iter()
+                .map(|(b, i)| (b.group, b.binding, *i))
+                .collect(),
+        ))
+    }
+    /// Returns the compiled workgroup dimensions.
+    pub fn interop_workgroup_size(&self) -> [usize; 3] {
+        let size = self.cs_info.raw_wg_size;
+        [size.width, size.height, size.depth]
+    }
+    /// Returns the compiled threadgroup memory allocations.
+    pub fn interop_threadgroup_memory_sizes(&self) -> &[u32] {
+        &self.cs_info.work_group_memory_sizes
+    }
 }
 
 #[cfg(send_sync)]
