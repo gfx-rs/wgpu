@@ -25,7 +25,7 @@ pub(super) struct State {
     stencil: super::StencilState,
     depth_bias: wgt::DepthBiasState,
     alpha_to_coverage_enabled: bool,
-    samplers: [Option<glow::Sampler>; super::MAX_SAMPLERS],
+    samplers: [Option<(glow::Sampler, Option<glow::Sampler>)>; super::MAX_SAMPLERS],
     texture_slots: [TextureSlotDesc; super::MAX_TEXTURE_SLOTS],
     render_size: wgt::Extent3d,
     resolve_attachments: ArrayVec<(u32, super::TextureView), { crate::MAX_COLOR_ATTACHMENTS }>,
@@ -197,9 +197,15 @@ impl super::CommandEncoder {
                     .sampler_index
                     .is_some_and(|si| dirty_samplers & (1 << si) != 0)
             {
-                let sampler = slot
-                    .sampler_index
-                    .and_then(|si| self.state.samplers[si as usize]);
+                let sampler = slot.sampler_index.and_then(|si| {
+                    self.state.samplers[si as usize].map(|(raw, raw_external)| {
+                        if slot.tex_target == super::TEXTURE_EXTERNAL_OES {
+                            raw_external.unwrap_or(raw)
+                        } else {
+                            raw
+                        }
+                    })
+                });
                 self.cmd_buffer
                     .commands
                     .push(C::BindSampler(texture_index as u32, sampler));
@@ -779,9 +785,9 @@ impl crate::CommandEncoder for super::CommandEncoder {
                         size,
                     });
                 }
-                super::RawBinding::Sampler(sampler) => {
+                super::RawBinding::Sampler { raw, raw_external } => {
                     dirty_samplers |= 1 << slot;
-                    self.state.samplers[slot as usize] = Some(sampler);
+                    self.state.samplers[slot as usize] = Some((raw, raw_external));
                 }
                 super::RawBinding::Texture {
                     raw,
@@ -803,6 +809,35 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     self.cmd_buffer.commands.push(C::BindImage {
                         slot,
                         binding: binding.clone(),
+                    });
+                }
+                super::RawBinding::ExternalTexture {
+                    raw,
+                    target,
+                    params_raw,
+                    params_offset,
+                    params_size,
+                } => {
+                    dirty_textures |= 1 << slot;
+                    self.state.texture_slots[slot as usize].tex_target = target;
+                    self.cmd_buffer.commands.push(C::BindTexture {
+                        slot,
+                        texture: raw,
+                        target,
+                        aspects: crate::FormatAspects::COLOR,
+                        mip_levels: 0..1,
+                    });
+                    let params_slot =
+                        layout.get_external_texture_params_slot(&naga::ResourceBinding {
+                            group: index,
+                            binding: binding_layout.binding,
+                        }) as u32;
+                    self.cmd_buffer.commands.push(C::BindBuffer {
+                        target: glow::UNIFORM_BUFFER,
+                        slot: params_slot,
+                        buffer: params_raw,
+                        offset: params_offset,
+                        size: params_size,
                     });
                 }
             }

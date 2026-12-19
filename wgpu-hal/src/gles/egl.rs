@@ -435,6 +435,7 @@ impl Inner {
         flags: wgt::InstanceFlags,
         egl: Arc<EglInstance>,
         display: khronos_egl::Display,
+        client_api: wgt::GlClientApi,
         force_gles_minor_version: wgt::Gles3MinorVersion,
     ) -> Result<Self, crate::InstanceError> {
         let version = initialize_display(&egl, display)
@@ -523,7 +524,12 @@ impl Inner {
         gl_context_attributes.push(3);
         gl_context_attributes.push(khronos_egl::CONTEXT_MINOR_VERSION);
         gl_context_attributes.push(3);
-        if supports_opengl && force_gles_minor_version != wgt::Gles3MinorVersion::Automatic {
+        if matches!(
+            client_api,
+            wgt::GlClientApi::OpenGl | wgt::GlClientApi::Auto
+        ) && supports_opengl
+            && force_gles_minor_version != wgt::Gles3MinorVersion::Automatic
+        {
             log::warn!("Ignoring specified GLES minor version as OpenGL is used");
         }
         gles_context_attributes.push(khronos_egl::CONTEXT_MAJOR_VERSION);
@@ -639,15 +645,30 @@ impl Inner {
                 }
             };
 
-            let result = if supports_opengl {
-                create_context(khronos_egl::OPENGL_API, &gl_context_attributes).or_else(
-                    |gl_error| {
-                        log::debug!("Failed to create desktop OpenGL context: {gl_error}, falling back to OpenGL ES");
+            let result = match client_api {
+                wgt::GlClientApi::Auto => {
+                    if supports_opengl {
+                        create_context(khronos_egl::OPENGL_API, &gl_context_attributes).or_else(
+                            |gl_error| {
+                                log::debug!("Failed to create desktop OpenGL context: {gl_error}, falling back to OpenGL ES");
+                                create_context(khronos_egl::OPENGL_ES_API, &gles_context_attributes)
+                            },
+                        )
+                    } else {
                         create_context(khronos_egl::OPENGL_ES_API, &gles_context_attributes)
-                    },
-                )
-            } else {
-                create_context(khronos_egl::OPENGL_ES_API, &gles_context_attributes)
+                    }
+                }
+                wgt::GlClientApi::OpenGl => {
+                    if !supports_opengl {
+                        return Err(crate::InstanceError::new(String::from(
+                            "desktop OpenGL requested via GlClientApi::OpenGl, but EGL display does not support it",
+                        )));
+                    }
+                    create_context(khronos_egl::OPENGL_API, &gl_context_attributes)
+                }
+                wgt::GlClientApi::OpenGlEs => {
+                    create_context(khronos_egl::OPENGL_ES_API, &gles_context_attributes)
+                }
             };
 
             result.map_err(|e| {
@@ -976,6 +997,7 @@ impl crate::Instance for Instance {
             desc.flags,
             egl,
             display,
+            desc.backend_options.gl.client_api,
             desc.backend_options.gl.gles_minor_version,
         )?;
 
