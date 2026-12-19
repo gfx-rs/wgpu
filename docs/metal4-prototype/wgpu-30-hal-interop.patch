@@ -1,5 +1,4 @@
 diff --git a/third_party/wgpu-hal/src/metal/adapter.rs b/third_party/wgpu-hal/src/metal/adapter.rs
-index 6087329a2e9..4a88379e618 100644
 --- a/third_party/wgpu-hal/src/metal/adapter.rs
 +++ b/third_party/wgpu-hal/src/metal/adapter.rs
 @@ -60,6 +60,14 @@ impl super::Adapter {
@@ -26,7 +25,6 @@ index 6087329a2e9..4a88379e618 100644
                          pending_waits: Mutex::new(Vec::new()),
                          pending_signals: Mutex::new(Vec::new()),
 diff --git a/third_party/wgpu-hal/src/metal/command.rs b/third_party/wgpu-hal/src/metal/command.rs
-index ba41a631299..c4ada8faade 100644
 --- a/third_party/wgpu-hal/src/metal/command.rs
 +++ b/third_party/wgpu-hal/src/metal/command.rs
 @@ -157,6 +157,33 @@ impl super::CommandEncoder {
@@ -126,7 +124,6 @@ index ba41a631299..c4ada8faade 100644
          })
      }
 diff --git a/third_party/wgpu-hal/src/metal/device.rs b/third_party/wgpu-hal/src/metal/device.rs
-index bfa9fae99f4..e54ba31dc37 100644
 --- a/third_party/wgpu-hal/src/metal/device.rs
 +++ b/third_party/wgpu-hal/src/metal/device.rs
 @@ -16,7 +16,7 @@ use objc2_metal::{
@@ -575,7 +572,6 @@ index bfa9fae99f4..e54ba31dc37 100644
      }
  
 diff --git a/third_party/wgpu-hal/src/metal/mod.rs b/third_party/wgpu-hal/src/metal/mod.rs
-index 54402fa889b..f22ab40d496 100644
 --- a/third_party/wgpu-hal/src/metal/mod.rs
 +++ b/third_party/wgpu-hal/src/metal/mod.rs
 @@ -43,6 +43,7 @@ use objc2::{
@@ -1354,7 +1350,6 @@ index 54402fa889b..f22ab40d496 100644
  }
  
 diff --git a/third_party/wgpu-hal/src/metal/surface.rs b/third_party/wgpu-hal/src/metal/surface.rs
-index 5dc81e1c505..dde5ad01502 100644
 --- a/third_party/wgpu-hal/src/metal/surface.rs
 +++ b/third_party/wgpu-hal/src/metal/surface.rs
 @@ -1,11 +1,11 @@
