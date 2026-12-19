@@ -55,13 +55,11 @@ pub enum ImportTextureError {
     #[error("Unable to determine DMA-buf size: {0:?}")]
     UnknownDmaBufSize(Option<i32>),
     #[error(
-        "DMA-buf size of {dmabuf_size} is too small for {what}, which requires {vk_size}",
-        what = match plane {
-            Some(plane) => format!("memory plane {plane}"),
-            None => "the image's allocation".to_owned(),
-        }
+        "DMA-buf size of {dmabuf_size} is too small for {what}{plane}, which requires {vk_size}",
+        plane = plane.map(|p| format!(" {p}")).unwrap_or_default()
     )]
     DmaBufTooSmall {
+        what: &'static str,
         plane: Option<u8>,
         dmabuf_size: u64,
         vk_size: u64,
@@ -1149,6 +1147,7 @@ impl super::Device {
 
             let mut memory_type_bits = !0;
             let dmabuf_size = dmabuf_size(&fd)?;
+            let mut planes_total_size = 0;
             for aspect in aspects {
                 let mut plane_info =
                     vk::ImagePlaneMemoryRequirementsInfo::default().plane_aspect(aspect);
@@ -1175,6 +1174,7 @@ impl super::Device {
                 // plane size.
                 if req.size > dmabuf_size {
                     return Err(ImportTextureError::DmaBufTooSmall {
+                        what: "the image's allocation",
                         plane: None,
                         dmabuf_size,
                         vk_size: req.size,
@@ -1191,12 +1191,14 @@ impl super::Device {
                         },
                     )
                 };
+                planes_total_size += layout.size;
                 if layout.offset + layout.size > dmabuf_size {
                     let memory_plane = MEMORY_PLANE_ASPECTS
                         .iter()
                         .position(|a| a == &aspect)
                         .unwrap_or(0xff) as u8;
                     return Err(ImportTextureError::DmaBufTooSmall {
+                        what: "memory plane",
                         plane: Some(memory_plane),
                         dmabuf_size,
                         vk_size: layout.offset + layout.size,
@@ -1206,6 +1208,14 @@ impl super::Device {
                 memory_type_bits &= req.memory_type_bits;
             }
 
+            if planes_total_size > dmabuf_size {
+                return Err(ImportTextureError::DmaBufTooSmall {
+                    what: "all of the planes",
+                    plane: None,
+                    dmabuf_size,
+                    vk_size: planes_total_size,
+                });
+            }
             let memory = self.import_dmabuf_fd(
                 external_memory_fd_fn,
                 fd,
@@ -1257,6 +1267,7 @@ impl super::Device {
         let dmabuf_size = dmabuf_size(&fd)?;
         if requirements.size > dmabuf_size {
             return Err(ImportTextureError::DmaBufTooSmall {
+                what: "the image's allocation",
                 plane: None,
                 dmabuf_size,
                 vk_size: requirements.size,
