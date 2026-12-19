@@ -584,15 +584,15 @@ static METAL_RUST_WGPU_COMPUTE: GpuTestConfiguration = GpuTestConfiguration::new
             residency.add_allocations(&[ResidencyAllocation::Buffer(&source), ResidencyAllocation::Buffer(&destination)]).unwrap(); residency.commit().unwrap();
             let native_queue = native.new_mtl4_command_queue().unwrap(); native_queue.add_residency_set(&residency).unwrap();
             let allocator = native.new_mtl4_command_allocator().unwrap();
-            let producer = native.new_shared_event().unwrap(); let producer_native = producer.as_event(); let producer_ffi = producer.into_ffi(); let producer_rollback = producer_ffi.clone();
             let consumer = native.new_shared_event().unwrap(); let consumer_native = consumer.as_event(); let consumer_ffi = consumer.into_ffi(); let consumer_rollback = consumer_ffi.clone();
             { let queue = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap(); queue.enable_strict_event_sync().unwrap(); }
             ctx.queue.write_buffer(&input, 0, &41_u32.to_ne_bytes());
             let mut init = ctx.device.create_command_encoder(&Default::default()); init.clear_buffer(&output, 0, None);
-            unsafe { ctx.queue.submit_with_hal_prepare([init.finish()],
-                Box::new(move |raw| raw.as_any().downcast_ref::<wgpu::hal::metal::Queue>().unwrap().add_metal_rust_signal(&producer_ffi, 1)),
-                Box::new(move |raw| { raw.as_any().downcast_ref::<wgpu::hal::metal::Queue>().unwrap().remove_signal_event(producer_rollback.as_mtl_shared_event()); })) }.unwrap();
-            native_queue.wait_for_event(&producer_native, 1).unwrap();
+            let producer_index = ctx.queue.submit([init.finish()]).unwrap();
+            // SAFETY: the fence is borrowed without mutation and this index is from its queue.
+            let producer_event = unsafe { ctx.device.submission_fence_as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal_rust_shared_event().unwrap();
+            ctx.queue.submit([]);
+            native_queue.wait_for_event(&producer_event.as_event(), producer_index.hal_fence_value()).unwrap();
             let mut command = native.new_mtl4_command_buffer().unwrap().begin(&allocator, None).unwrap();
             let compute = command.compute_encoder().unwrap(); compute.set_compute_pipeline_state(&native_pipeline).unwrap(); compute.set_argument_table(Some(&table)).unwrap();
             compute.dispatch_threadgroups(Size::new(1, 1, 1), Size::new(wg[0], wg[1], wg[2])).unwrap(); compute.end().unwrap();

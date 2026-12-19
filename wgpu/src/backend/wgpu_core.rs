@@ -257,6 +257,12 @@ impl CoreDevice {
         unsafe { self.wgpu_device.clone().as_hal::<A>() }
     }
 
+    pub unsafe fn submission_fence_as_hal<A: hal::Api>(
+        &self,
+    ) -> Option<impl Deref<Target = A::Fence>> {
+        unsafe { self.wgpu_device.clone().submission_fence_as_hal::<A>() }
+    }
+
     pub unsafe fn create_texture_from_hal<A: hal::Api>(
         &self,
         hal_texture: A::Texture,

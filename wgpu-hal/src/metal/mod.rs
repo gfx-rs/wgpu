@@ -1411,6 +1411,21 @@ impl Fence {
         self.shared_event.clone()
     }
 
+    /// Retains this fence's shared event as a Metal-Rust owner.
+    #[cfg(feature = "metal-rust")]
+    pub fn metal_rust_shared_event(&self) -> Option<metal_rust::metal::SharedEvent> {
+        let event = self.shared_event.clone()?;
+        // SAFETY: the fence owns a retained MTLSharedEvent on this device.
+        let imported = unsafe {
+            metal_rust_ffi::__private::objects::metal::SharedEvent::from_retained_mtl_shared_event(
+                event,
+            )
+        };
+        Some(metal_rust::metal::SharedEvent::from_ffi_shared_event(
+            imported,
+        ))
+    }
+
     pub fn raw_shared_event(&self) -> Option<&ProtocolObject<dyn MTLSharedEvent>> {
         self.shared_event.as_deref()
     }

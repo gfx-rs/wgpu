@@ -2296,7 +2296,7 @@ dependencies = [
 [[package]]
 name = "metal-rust"
 version = "1.0.1"
-source = "git+https://github.com/maple-quartz18/Metal-Rust?rev=485e8b62529b3490291123da7c2d1b2772f6d195#485e8b62529b3490291123da7c2d1b2772f6d195"
+source = "git+https://github.com/maple-quartz18/Metal-Rust?rev=f6161b7ad3d268e8006f5383c056ccb2a2c8cdca#f6161b7ad3d268e8006f5383c056ccb2a2c8cdca"
 dependencies = [
  "metal-rust-ffi",
  "raw-window-handle",
@@ -2305,7 +2305,7 @@ dependencies = [
 [[package]]
 name = "metal-rust-ffi"
 version = "1.0.1"
-source = "git+https://github.com/maple-quartz18/Metal-Rust?rev=485e8b62529b3490291123da7c2d1b2772f6d195#485e8b62529b3490291123da7c2d1b2772f6d195"
+source = "git+https://github.com/maple-quartz18/Metal-Rust?rev=f6161b7ad3d268e8006f5383c056ccb2a2c8cdca#f6161b7ad3d268e8006f5383c056ccb2a2c8cdca"
 dependencies = [
  "block2 0.6.2",
  "cc",

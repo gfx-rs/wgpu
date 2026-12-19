@@ -56,6 +56,12 @@ impl Queue {
 pub struct SubmissionIndex {
     pub(crate) index: u64,
 }
+impl SubmissionIndex {
+    /// Returns the backend fence value associated with this submission.
+    pub fn hal_fence_value(&self) -> u64 {
+        self.index
+    }
+}
 #[cfg(send_sync)]
 static_assertions::assert_impl_all!(SubmissionIndex: Send, Sync);
 
