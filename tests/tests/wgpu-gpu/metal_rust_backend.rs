@@ -15,6 +15,7 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(METAL_RUST_WGPU_RENDER);
     tests.push(METAL_RUST_MIXED_TRANSFER_ORDER);
     tests.push(METAL_RUST_RAW_TRANSFER_FLUSH);
+    tests.push(METAL_RUST_HAL_TRANSFERS_ON_METAL4);
 }
 
 #[apply(gpu_test!)]
@@ -816,4 +817,70 @@ static METAL_RUST_RAW_TRANSFER_FLUSH: GpuTestConfiguration = GpuTestConfiguratio
         ctx.async_poll(wgpu::PollType::wait_indefinitely())
             .await
             .unwrap();
+    });
+
+#[apply(gpu_test!)]
+static METAL_RUST_HAL_TRANSFERS_ON_METAL4: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .test_features_limits()
+            .skip(FailureCase::backend(Backends::all() - Backends::METAL)),
+    )
+    .run_async(|ctx| async move {
+        let source = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 8,
+            usage: BufferUsages::MAP_WRITE | BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        });
+        source
+            .slice(..)
+            .get_mapped_range_mut()
+            .unwrap()
+            .copy_from_slice(&[1, 2, 3, 4, 9, 8, 7, 6]);
+        source.unmap();
+        let destination = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 8,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // SAFETY: all HAL objects come from this device and stay live through completion.
+        unsafe {
+            let device = ctx.device.as_hal::<wgpu::hal::api::Metal>().unwrap();
+            let queue = ctx.queue.as_hal::<wgpu::hal::api::Metal>().unwrap();
+            let source_raw = { let guard = source.as_hal::<wgpu::hal::api::Metal>().unwrap(); wgpu::hal::metal::Device::buffer_from_raw(guard.raw_handle().into()) };
+            let destination_raw = { let guard = destination.as_hal::<wgpu::hal::api::Metal>().unwrap(); wgpu::hal::metal::Device::buffer_from_raw(guard.raw_handle().into()) };
+            let native_destination = device.metal_rust_buffer(&destination_raw).unwrap();
+            let mut encoder = wgpu::hal::Device::create_command_encoder(
+                &*device,
+                &wgpu::hal::CommandEncoderDescriptor {
+                    label: None,
+                    queue: &*queue,
+                },
+            )
+            .unwrap();
+            wgpu::hal::CommandEncoder::begin_encoding(&mut encoder, None).unwrap();
+            wgpu::hal::CommandEncoder::clear_buffer(&mut encoder, &destination_raw, 0..8);
+            wgpu::hal::CommandEncoder::copy_buffer_to_buffer(
+                &mut encoder,
+                &source_raw,
+                &destination_raw,
+                core::iter::once(wgpu::hal::BufferCopy {
+                    src_offset: 0,
+                    dst_offset: 4,
+                    size: core::num::NonZeroU64::new(4).unwrap(),
+                }),
+            );
+            let command = wgpu::hal::CommandEncoder::end_encoding(&mut encoder).unwrap();
+            let metal4 = command.metal4_encode_transfers(&device).unwrap().unwrap();
+            let native_queue = device.metal_rust_device().new_mtl4_command_queue().unwrap();
+            native_queue
+                .submit(vec![metal4], None)
+                .unwrap()
+                .wait()
+                .unwrap();
+            assert_eq!(native_destination.read(0, 8).unwrap(), &[0, 0, 0, 0, 1, 2, 3, 4]);
+            drop(command);
+        }
     });

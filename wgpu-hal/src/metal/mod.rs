@@ -1686,6 +1686,120 @@ pub struct CommandBuffer {
     deferred_transfers: Vec<DeferredTransfer>,
 }
 
+#[cfg(feature = "metal-rust")]
+impl CommandBuffer {
+    /// Encodes this buffer's deferred transfers with a Metal 4 compute encoder.
+    /// Returns `None` if this command buffer has no deferred transfers.
+    ///
+    /// # Safety
+    /// The caller must use the originating device, submit the returned buffer
+    /// at the original queue position, and synchronize all accesses to these
+    /// resources. Do not also submit the legacy command buffer for execution.
+    pub unsafe fn metal4_encode_transfers(
+        &self,
+        device: &Device,
+    ) -> Result<Option<metal_rust::metal4::EndedCommandBuffer>, String> {
+        use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, Stages};
+        use metal_rust::metal4::VisibilityOptions;
+
+        if self.deferred_transfers.is_empty() {
+            return Ok(None);
+        }
+        let native = device.metal_rust_device();
+        let allocator = native
+            .new_mtl4_command_allocator()
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        let residency = native
+            .new_residency_set(&ResidencySetDescriptor::new().map_err(|e| alloc::format!("{e:?}"))?)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        let mut imported = Vec::with_capacity(self.deferred_transfers.len());
+        for transfer in &self.deferred_transfers {
+            let buffers = match transfer {
+                DeferredTransfer::Clear { buffer, .. } => {
+                    // SAFETY: guaranteed by the caller and checked by the import.
+                    let buffer = unsafe { device.metal_rust_buffer(buffer) }?;
+                    residency
+                        .add_allocation(ResidencyAllocation::Buffer(&buffer))
+                        .map_err(|e| alloc::format!("{e:?}"))?;
+                    (buffer, None)
+                }
+                DeferredTransfer::Copy {
+                    source,
+                    destination,
+                    ..
+                } => {
+                    // SAFETY: guaranteed by the caller and checked by the imports.
+                    let source = unsafe { device.metal_rust_buffer(source) }?;
+                    let destination = unsafe { device.metal_rust_buffer(destination) }?;
+                    residency
+                        .add_allocations(&[
+                            ResidencyAllocation::Buffer(&source),
+                            ResidencyAllocation::Buffer(&destination),
+                        ])
+                        .map_err(|e| alloc::format!("{e:?}"))?;
+                    (source, Some(destination))
+                }
+            };
+            imported.push(buffers);
+        }
+        residency.commit().map_err(|e| alloc::format!("{e:?}"))?;
+        let mut command = native
+            .new_mtl4_command_buffer()
+            .map_err(|e| alloc::format!("{e:?}"))?
+            .begin(&allocator, None)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        command
+            .use_residency_set(&residency)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        let encoder = command
+            .compute_encoder()
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        for (index, (transfer, (source, destination))) in
+            self.deferred_transfers.iter().zip(&imported).enumerate()
+        {
+            if index != 0 {
+                encoder
+                    .barrier_after_encoder_stages(
+                        Stages::StageBlit,
+                        Stages::StageBlit,
+                        VisibilityOptions::VisibilityOptionDevice,
+                    )
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+            }
+            match transfer {
+                DeferredTransfer::Clear { range, .. } => {
+                    let start =
+                        usize::try_from(range.start).map_err(|_| "buffer offset exceeds usize")?;
+                    let end =
+                        usize::try_from(range.end).map_err(|_| "buffer offset exceeds usize")?;
+                    encoder
+                        .fill_buffer(source, start..end, 0)
+                        .map_err(|e| alloc::format!("{e:?}"))?;
+                }
+                DeferredTransfer::Copy { region, .. } => {
+                    let start = usize::try_from(region.src_offset)
+                        .map_err(|_| "buffer offset exceeds usize")?;
+                    let length = usize::try_from(region.size.get())
+                        .map_err(|_| "buffer size exceeds usize")?;
+                    let end = start.checked_add(length).ok_or("buffer range overflow")?;
+                    let offset = usize::try_from(region.dst_offset)
+                        .map_err(|_| "buffer offset exceeds usize")?;
+                    encoder
+                        .copy_buffer(
+                            source,
+                            start..end,
+                            destination.as_ref().expect("copy destination"),
+                            offset,
+                        )
+                        .map_err(|e| alloc::format!("{e:?}"))?;
+                }
+            }
+        }
+        encoder.end().map_err(|e| alloc::format!("{e:?}"))?;
+        command.end().map(Some).map_err(|e| alloc::format!("{e:?}"))
+    }
+}
+
 impl crate::DynCommandBuffer for CommandBuffer {}
 
 unsafe impl Send for CommandBuffer {}
