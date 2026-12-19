@@ -16,6 +16,8 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(METAL_RUST_MIXED_TRANSFER_ORDER);
     tests.push(METAL_RUST_RAW_TRANSFER_FLUSH);
     tests.push(METAL_RUST_HAL_TRANSFERS_ON_METAL4);
+    tests.push(METAL_RUST_QUEUE_USES_METAL4_TRANSFER);
+    tests.push(METAL_RUST_QUEUE_MIXED_SUBMISSION_ORDER);
 }
 
 #[apply(gpu_test!)]
@@ -142,6 +144,9 @@ static METAL_RUST_EVENT_HANDOFF: GpuTestConfiguration = GpuTestConfiguration::ne
             let event = native.new_shared_event().unwrap();
             let native_event = event.as_event();
             let ffi_event = event.into_ffi();
+            let before = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }
+                .unwrap()
+                .metal4_transfer_submissions();
             {
                 // SAFETY: this isolated test serializes submissions on its own queue.
                 let queue = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
@@ -189,6 +194,9 @@ static METAL_RUST_EVENT_HANDOFF: GpuTestConfiguration = GpuTestConfiguration::ne
                 )
             };
             assert!(index.is_some());
+            let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }
+                .unwrap()
+                .metal4_transfer_submissions();
             concurrent.join().unwrap();
             let completed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let observed = completed.clone();
@@ -203,6 +211,7 @@ static METAL_RUST_EVENT_HANDOFF: GpuTestConfiguration = GpuTestConfiguration::ne
             let completed_early = completed.load(std::sync::atomic::Ordering::Acquire);
             let queue = native.new_mtl4_command_queue().unwrap();
             queue.signal_event(&native_event, 1).unwrap();
+            assert!(after > before, "event-gated submission did not use Metal 4");
             assert!(
                 !completed_early,
                 "wgpu consumer completed before native event"
@@ -849,8 +858,14 @@ static METAL_RUST_HAL_TRANSFERS_ON_METAL4: GpuTestConfiguration = GpuTestConfigu
         unsafe {
             let device = ctx.device.as_hal::<wgpu::hal::api::Metal>().unwrap();
             let queue = ctx.queue.as_hal::<wgpu::hal::api::Metal>().unwrap();
-            let source_raw = { let guard = source.as_hal::<wgpu::hal::api::Metal>().unwrap(); wgpu::hal::metal::Device::buffer_from_raw(guard.raw_handle().into()) };
-            let destination_raw = { let guard = destination.as_hal::<wgpu::hal::api::Metal>().unwrap(); wgpu::hal::metal::Device::buffer_from_raw(guard.raw_handle().into()) };
+            let source_raw = {
+                let guard = source.as_hal::<wgpu::hal::api::Metal>().unwrap();
+                wgpu::hal::metal::Device::buffer_from_raw(guard.raw_handle().into())
+            };
+            let destination_raw = {
+                let guard = destination.as_hal::<wgpu::hal::api::Metal>().unwrap();
+                wgpu::hal::metal::Device::buffer_from_raw(guard.raw_handle().into())
+            };
             let native_destination = device.metal_rust_buffer(&destination_raw).unwrap();
             let mut encoder = wgpu::hal::Device::create_command_encoder(
                 &*device,
@@ -880,7 +895,136 @@ static METAL_RUST_HAL_TRANSFERS_ON_METAL4: GpuTestConfiguration = GpuTestConfigu
                 .unwrap()
                 .wait()
                 .unwrap();
-            assert_eq!(native_destination.read(0, 8).unwrap(), &[0, 0, 0, 0, 1, 2, 3, 4]);
+            assert_eq!(
+                native_destination.read(0, 8).unwrap(),
+                &[0, 0, 0, 0, 1, 2, 3, 4]
+            );
             drop(command);
         }
+    });
+
+#[apply(gpu_test!)]
+static METAL_RUST_QUEUE_USES_METAL4_TRANSFER: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .test_features_limits()
+            .skip(FailureCase::backend(Backends::all() - Backends::METAL)),
+    )
+    .run_async(|ctx| async move {
+        let source = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 8,
+            usage: BufferUsages::MAP_WRITE | BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        });
+        source
+            .slice(..)
+            .get_mapped_range_mut()
+            .unwrap()
+            .copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        source.unmap();
+        let destination = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 8,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut initialize = ctx.device.create_command_encoder(&Default::default());
+        initialize.clear_buffer(&destination, 0, None);
+        ctx.queue.submit([initialize.finish()]).unwrap();
+        let before = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }
+            .unwrap()
+            .metal4_transfer_submissions();
+        let mut copy = ctx.device.create_command_encoder(&Default::default());
+        copy.copy_buffer_to_buffer(&source, 0, &destination, 0, 8);
+        ctx.queue.submit([copy.finish()]).unwrap();
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }
+            .unwrap()
+            .metal4_transfer_submissions();
+        assert!(
+            after > before,
+            "normal wgpu submission did not reach the Metal 4 queue"
+        );
+        destination
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, |result| result.unwrap());
+        ctx.async_poll(wgpu::PollType::wait_indefinitely())
+            .await
+            .unwrap();
+        assert_eq!(
+            &*destination.slice(..).get_mapped_range().unwrap(),
+            &[1, 2, 3, 4, 5, 6, 7, 8]
+        );
+        destination.unmap();
+    });
+
+#[apply(gpu_test!)]
+static METAL_RUST_QUEUE_MIXED_SUBMISSION_ORDER: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .test_features_limits()
+            .skip(FailureCase::backend(Backends::all() - Backends::METAL)),
+    )
+    .run_async(|ctx| async move {
+        let source = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 8,
+            usage: BufferUsages::MAP_WRITE | BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        });
+        source
+            .slice(..)
+            .get_mapped_range_mut()
+            .unwrap()
+            .copy_from_slice(&[11, 22, 33, 44, 55, 66, 77, 88]);
+        source.unmap();
+        let middle = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 8,
+            usage: BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let intermediate = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 8,
+            usage: BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let output = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 8,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let before = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }
+            .unwrap()
+            .metal4_transfer_submissions();
+        let mut first = ctx.device.create_command_encoder(&Default::default());
+        first.copy_buffer_to_buffer(&source, 0, &middle, 0, 8);
+        ctx.queue.submit([first.finish()]).unwrap();
+        let mut second = ctx.device.create_command_encoder(&Default::default());
+        second.insert_debug_marker("force legacy path");
+        second.copy_buffer_to_buffer(&middle, 0, &intermediate, 0, 8);
+        ctx.queue.submit([second.finish()]).unwrap();
+        let mut third = ctx.device.create_command_encoder(&Default::default());
+        third.copy_buffer_to_buffer(&intermediate, 0, &output, 0, 8);
+        ctx.queue.submit([third.finish()]).unwrap();
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }
+            .unwrap()
+            .metal4_transfer_submissions();
+        assert!(
+            after >= before + 2,
+            "expected native transfers around the legacy batch"
+        );
+        output
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, |result| result.unwrap());
+        ctx.async_poll(wgpu::PollType::wait_indefinitely())
+            .await
+            .unwrap();
+        assert_eq!(
+            &*output.slice(..).get_mapped_range().unwrap(),
+            &[11, 22, 33, 44, 55, 66, 77, 88]
+        );
+        output.unmap();
     });

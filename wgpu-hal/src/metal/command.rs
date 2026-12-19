@@ -174,11 +174,7 @@ impl super::CommandEncoder {
     pub fn raw_command_buffer(&self) -> Option<&ProtocolObject<dyn MTLCommandBuffer>> {
         // A raw caller could otherwise insert commands before deferred transfers.
         #[cfg(feature = "metal-rust")]
-        if self
-            .deferred_transfers
-            .as_ref()
-            .is_some_and(|transfers| !transfers.is_empty())
-        {
+        if self.deferred_transfers.is_some() {
             return None;
         }
         self.raw_cmd_buf.as_deref()

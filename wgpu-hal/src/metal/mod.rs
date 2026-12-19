@@ -50,8 +50,6 @@ use objc2::{
     runtime::ProtocolObject,
 };
 use objc2_foundation::{ns_string, NSString};
-#[cfg(feature = "metal-rust")]
-use objc2_metal::MTLCommandEncoder;
 use objc2_metal::{
     MTLAccelerationStructure, MTLAccelerationStructureCommandEncoder, MTLArgumentBuffersTier,
     MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandQueue, MTLComputeCommandEncoder,
@@ -61,6 +59,8 @@ use objc2_metal::{
     MTLRenderStages, MTLResource, MTLResourceUsage, MTLSamplerState, MTLSharedEvent, MTLSize,
     MTLTexture, MTLTextureType, MTLTriangleFillMode, MTLWinding,
 };
+#[cfg(feature = "metal-rust")]
+use objc2_metal::{MTLCommandEncoder, MTLGPUFamily};
 use objc2_quartz_core::CAMetalLayer;
 use wgpu_sync::{atomic, Condvar, Mutex, OnceCell, RwLock};
 
@@ -555,18 +555,208 @@ pub struct Queue {
 static_assertions::assert_impl_all!(Queue: Send, Sync);
 
 impl Queue {
+    #[cfg(feature = "metal-rust")]
+    unsafe fn submit_metal4_timeline(
+        &self,
+        command_buffers: &[&CommandBuffer],
+        signal_fence: &Fence,
+        signal_value: crate::FenceValue,
+        timeline: &mut Metal4QueueTimeline,
+    ) -> Result<(), crate::DeviceError> {
+        if timeline.failed.load(atomic::Ordering::Acquire)
+            || signal_fence.failed.load(atomic::Ordering::Acquire)
+        {
+            return Err(crate::DeviceError::Lost);
+        }
+        let next = timeline
+            .value
+            .checked_add(1)
+            .ok_or(crate::DeviceError::Lost)?;
+        let raw_device = self.shared.raw.device();
+        let relay_done = raw_device
+            .newSharedEvent()
+            .ok_or(crate::DeviceError::OutOfMemory)?;
+        let relay_cb = self
+            .shared
+            .raw
+            .commandBufferWithUnretainedReferences()
+            .ok_or(crate::DeviceError::Lost)?;
+        let finish_cb = self
+            .shared
+            .raw
+            .commandBufferWithUnretainedReferences()
+            .ok_or(crate::DeviceError::Lost)?;
+        let timeline_event = timeline
+            .fence
+            .shared_event
+            .as_ref()
+            .ok_or(crate::DeviceError::Lost)?;
+        if timeline.value != 0 {
+            relay_cb.encodeWaitForEvent_value(timeline_event.as_ref(), timeline.value);
+        }
+        for command in command_buffers {
+            if command.submission_gate.is_none() {
+                return Err(crate::DeviceError::Lost);
+            }
+        }
+
+        // Keep events alive until the final unretained command buffer completes.
+        let event_owner = |event| {
+            Arc::new(Fence {
+                sync: Arc::new((wgpu_sync::CondvarMutex::new(0), Condvar::new())),
+                shared_event: Some(event),
+                failed: Arc::new(atomic::AtomicBool::new(false)),
+            })
+        };
+        let mut event_owners = vec![Arc::clone(&timeline.fence), event_owner(relay_done.clone())];
+        if let Some(event) = &signal_fence.shared_event {
+            event_owners.push(event_owner(event.clone()));
+        }
+
+        // Encode earlier buffers first, so a later encoding failure cannot strand
+        // already-submitted Metal 4 work waiting on a gate that will never fire.
+        for (index, command) in command_buffers.iter().enumerate() {
+            let mut native_submission = false;
+            if index + 1 == command_buffers.len() && !command.deferred_transfers.is_empty() {
+                // SAFETY: this command belongs to the queue's device and remains live.
+                if let Ok(Some(encoded)) =
+                    unsafe { command.metal4_encode_transfers_on(&raw_device) }
+                {
+                    // SAFETY: the queue owns this live Metal device.
+                    let native = metal_rust::Device::from_ffi_device(unsafe {
+                        metal_rust_ffi::Device::from_mtl_device(&raw_device)
+                    });
+                    if let (Ok(native_queue), Ok(done)) =
+                        (native.new_mtl4_command_queue(), native.new_shared_event())
+                    {
+                        let gate = command
+                            .submission_gate
+                            .as_ref()
+                            .expect("checked gate")
+                            .clone();
+                        // SAFETY: the gate is a retained shared event created by this queue's device.
+                        let gate = unsafe {
+                            metal_rust_ffi::__private::objects::metal::SharedEvent::from_retained_mtl_shared_event(gate)
+                        };
+                        let gate = metal_rust::metal::SharedEvent::from_ffi_shared_event(gate);
+                        let done_ffi = done.into_ffi();
+                        // SAFETY: this live wrapper owns the same retained native event.
+                        let done_raw = unsafe { done_ffi.as_mtl_shared_event() }.retain();
+                        if native_queue.wait_for_event(&gate.as_event(), 1).is_ok() {
+                            let callback_event = Arc::new(Fence {
+                                sync: Arc::new((wgpu_sync::CondvarMutex::new(0), Condvar::new())),
+                                shared_event: Some(done_raw.clone()),
+                                failed: Arc::new(atomic::AtomicBool::new(false)),
+                            });
+                            event_owners.push(Arc::clone(&callback_event));
+                            let queue_failed = Arc::clone(&timeline.failed);
+                            let fence_failed = Arc::clone(&signal_fence.failed);
+                            if native_queue
+                                .submit_with_callback(vec![encoded], None, move |result| {
+                                    if result.is_err() {
+                                        queue_failed.store(true, atomic::Ordering::Release);
+                                        fence_failed.store(true, atomic::Ordering::Release);
+                                    }
+                                    if let Some(event) = &callback_event.shared_event {
+                                        event.setSignaledValue(1);
+                                    }
+                                })
+                                .is_ok()
+                            {
+                                // The completion callback signals this event after checking
+                                // feedback, including failures, without blocking the CPU.
+                                command.raw.encodeWaitForEvent_value(done_raw.as_ref(), 1);
+                                self.shared
+                                    .metal4_submissions
+                                    .fetch_add(1, atomic::Ordering::AcqRel);
+                                native_submission = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if !native_submission && !command.deferred_transfers.is_empty() {
+                let encoder = command
+                    .raw
+                    .blitCommandEncoder()
+                    .ok_or(crate::DeviceError::Lost)?;
+                for transfer in &command.deferred_transfers {
+                    transfer.encode_legacy(&encoder);
+                }
+                encoder.endEncoding();
+            }
+        }
+
+        {
+            let mut waits = self.shared.pending_waits.lock();
+            for (event, value) in waits.drain(..) {
+                relay_cb.encodeWaitForEvent_value(event.as_ref(), value);
+                event_owners.push(event_owner(event));
+            }
+        }
+        if let Some(first) = command_buffers.first() {
+            relay_cb.encodeSignalEvent_value(
+                first
+                    .submission_gate
+                    .as_ref()
+                    .expect("checked gate")
+                    .as_ref(),
+                1,
+            );
+        }
+        for (index, command) in command_buffers.iter().enumerate() {
+            let gate = command.submission_gate.as_ref().expect("checked gate");
+            event_owners.push(event_owner(gate.clone()));
+            command.raw.encodeSignalEvent_value(gate.as_ref(), 2);
+            if let Some(next_command) = command_buffers.get(index + 1) {
+                let next_gate = next_command.submission_gate.as_ref().expect("checked gate");
+                command.raw.encodeSignalEvent_value(next_gate.as_ref(), 1);
+            }
+            finish_cb.encodeWaitForEvent_value(gate.as_ref(), 2);
+        }
+        relay_cb.encodeSignalEvent_value(relay_done.as_ref(), 1);
+        finish_cb.encodeWaitForEvent_value(relay_done.as_ref(), 1);
+        if let Some(event) = &signal_fence.shared_event {
+            finish_cb.encodeSignalEvent_value(event.as_ref(), signal_value);
+        }
+        finish_cb.encodeSignalEvent_value(timeline_event.as_ref(), next);
+        {
+            let mut signals = self.shared.pending_signals.lock();
+            for (event, value) in signals.drain(..) {
+                finish_cb.encodeSignalEvent_value(event.as_ref(), value);
+                event_owners.push(event_owner(event));
+            }
+        }
+        let fence_sync = Arc::clone(&signal_fence.sync);
+        let block = block2::RcBlock::new(move |_cmd_buf| {
+            let _keep_events_alive = &event_owners;
+            let mut value = fence_sync.0.lock();
+            *value = (*value).max(signal_value);
+            drop(value);
+            fence_sync.1.notify_all();
+        });
+        // SAFETY: the block remains retained by Metal until this command buffer completes.
+        unsafe { finish_cb.addCompletedHandler(block2::RcBlock::as_ptr(&block)) };
+        relay_cb.commit();
+        for command in command_buffers {
+            command.raw.commit();
+            let previous = self
+                .shared
+                .command_buffer_created_not_submitted
+                .fetch_sub(1, atomic::Ordering::AcqRel);
+            debug_assert!(previous > 0);
+        }
+        finish_cb.commit();
+        timeline.value = next;
+        Ok(())
+    }
+
     pub unsafe fn queue_from_raw(
         raw: Retained<ProtocolObject<dyn MTLCommandQueue>>,
         timestamp_period: f32,
     ) -> Self {
         Self {
-            shared: Arc::new(QueueShared {
-                raw,
-                command_buffer_created_not_submitted: atomic::AtomicUsize::new(0),
-                pending_waits: Mutex::new(Vec::new()),
-                pending_signals: Mutex::new(Vec::new()),
-                relay: OnceCell::new(),
-            }),
+            shared: Arc::new(QueueShared::new(raw)),
             timestamp_period,
             icb: None,
         }
@@ -574,6 +764,14 @@ impl Queue {
 
     pub fn as_raw(&self) -> &ProtocolObject<dyn MTLCommandQueue> {
         &self.shared.raw
+    }
+
+    /// Number of transfer batches submitted through the Metal 4 queue.
+    #[cfg(feature = "metal-rust")]
+    pub fn metal4_transfer_submissions(&self) -> u64 {
+        self.shared
+            .metal4_submissions
+            .load(atomic::Ordering::Acquire)
     }
 
     /// Enable strict GPU-side ordering for [`Self::add_wait_event`].
@@ -714,6 +912,58 @@ pub struct QueueShared {
     pending_waits: PendingEvents,
     pending_signals: PendingEvents,
     relay: OnceCell<Relay>,
+    #[cfg(feature = "metal-rust")]
+    metal4_timeline: Mutex<Option<Metal4QueueTimeline>>,
+    #[cfg(feature = "metal-rust")]
+    metal4_submissions: atomic::AtomicU64,
+}
+
+#[cfg(feature = "metal-rust")]
+#[derive(Debug)]
+struct Metal4QueueTimeline {
+    fence: Arc<Fence>,
+    value: u64,
+    failed: Arc<atomic::AtomicBool>,
+}
+
+impl QueueShared {
+    fn new(raw: Retained<ProtocolObject<dyn MTLCommandQueue>>) -> Self {
+        let relay = OnceCell::new();
+        #[cfg(feature = "metal-rust")]
+        let metal4_timeline = {
+            let device = raw.device();
+            let supported = available!(macos = 26.0, ios = 26.0, tvos = 26.0, visionos = 26.0)
+                && device.supportsFamily(MTLGPUFamily::Metal4);
+            let event = if supported {
+                device.newSharedEvent()
+            } else {
+                None
+            };
+            event.map(|event| {
+                let _ = relay.set(Relay);
+                Metal4QueueTimeline {
+                    fence: Arc::new(Fence {
+                        sync: Arc::new((wgpu_sync::CondvarMutex::new(0), Condvar::new())),
+                        shared_event: Some(event),
+                        failed: Arc::new(atomic::AtomicBool::new(false)),
+                    }),
+                    value: 0,
+                    failed: Arc::new(atomic::AtomicBool::new(false)),
+                }
+            })
+        };
+        Self {
+            raw,
+            command_buffer_created_not_submitted: atomic::AtomicUsize::new(0),
+            pending_waits: Mutex::new(Vec::new()),
+            pending_signals: Mutex::new(Vec::new()),
+            relay,
+            #[cfg(feature = "metal-rust")]
+            metal4_timeline: Mutex::new(metal4_timeline),
+            #[cfg(feature = "metal-rust")]
+            metal4_submissions: atomic::AtomicU64::new(0),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -779,6 +1029,21 @@ impl crate::Queue for Queue {
             icb.release_idle();
         }
         autoreleasepool(|_| {
+            #[cfg(feature = "metal-rust")]
+            {
+                let mut timeline = self.shared.metal4_timeline.lock();
+                if let Some(timeline) = timeline.as_mut() {
+                    // SAFETY: HAL requires these command buffers and fence to belong to this queue.
+                    return unsafe {
+                        self.submit_metal4_timeline(
+                            command_buffers,
+                            signal_fence,
+                            signal_value,
+                            timeline,
+                        )
+                    };
+                }
+            }
             #[cfg(feature = "metal-rust")]
             for command in command_buffers {
                 if !command.deferred_transfers.is_empty() {
@@ -1540,6 +1805,8 @@ unsafe impl Sync for QuerySet {}
 pub struct Fence {
     sync: Arc<(wgpu_sync::CondvarMutex<crate::FenceValue>, Condvar)>,
     shared_event: Option<Retained<ProtocolObject<dyn MTLSharedEvent>>>,
+    #[cfg(feature = "metal-rust")]
+    failed: Arc<atomic::AtomicBool>,
 }
 
 impl crate::DynFence for Fence {}

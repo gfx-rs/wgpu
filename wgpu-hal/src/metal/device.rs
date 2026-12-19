@@ -2389,6 +2389,8 @@ impl crate::Device for super::Device {
         Ok(super::Fence {
             sync: Arc::new((CondvarMutex::new(0), Condvar::new())),
             shared_event,
+            #[cfg(feature = "metal-rust")]
+            failed: Arc::new(atomic::AtomicBool::new(false)),
         })
     }
 
@@ -2397,6 +2399,10 @@ impl crate::Device for super::Device {
     }
 
     unsafe fn get_fence_value(&self, fence: &super::Fence) -> DeviceResult<crate::FenceValue> {
+        #[cfg(feature = "metal-rust")]
+        if fence.failed.load(atomic::Ordering::Acquire) {
+            return Err(crate::DeviceError::Lost);
+        }
         Ok(fence.get_latest())
     }
     unsafe fn wait(
@@ -2405,6 +2411,10 @@ impl crate::Device for super::Device {
         wait_value: crate::FenceValue,
         timeout: Option<core::time::Duration>,
     ) -> DeviceResult<bool> {
+        #[cfg(feature = "metal-rust")]
+        if fence.failed.load(atomic::Ordering::Acquire) {
+            return Err(crate::DeviceError::Lost);
+        }
         let (ref mutex, ref condvar) = *fence.sync;
         let mut lock = mutex.lock();
 
@@ -2421,6 +2431,10 @@ impl crate::Device for super::Device {
             condvar.wait_while(&mut lock, |value| *value < wait_value);
         }
 
+        #[cfg(feature = "metal-rust")]
+        if fence.failed.load(atomic::Ordering::Acquire) {
+            return Err(crate::DeviceError::Lost);
+        }
         Ok(true)
     }
 
