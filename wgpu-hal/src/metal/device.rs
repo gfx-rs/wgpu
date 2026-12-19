@@ -449,6 +449,8 @@ impl super::Device {
             array_layers,
             mip_levels,
             copy_size,
+            #[cfg(feature = "metal-rust")]
+            is_surface: true,
             _drop_guard: DropGuard::from_option(drop_callback),
         }
     }
@@ -471,6 +473,8 @@ impl super::Device {
             array_layers,
             mip_levels,
             copy_size,
+            #[cfg(feature = "metal-rust")]
+            is_surface: true,
             _drop_guard: DropGuard::from_option(drop_callback),
         }
     }
@@ -831,6 +835,8 @@ impl crate::Device for super::Device {
             mip_levels: desc.mip_level_count,
             array_layers: desc.array_layer_count(),
             copy_size: desc.copy_extent(),
+            #[cfg(feature = "metal-rust")]
+            is_surface: false,
             _drop_guard: None,
         })
     }
@@ -1032,6 +1038,8 @@ impl crate::Device for super::Device {
             },
             raw,
             aspects,
+            #[cfg(feature = "metal-rust")]
+            is_surface: texture.is_surface,
         })
     }
 
@@ -1130,6 +1138,8 @@ impl crate::Device for super::Device {
             deferred_transfers: None,
             #[cfg(feature = "metal-rust")]
             compute_candidate: None,
+            #[cfg(feature = "metal-rust")]
+            render_candidate: None,
         })
     }
 

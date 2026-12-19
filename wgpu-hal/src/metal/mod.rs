@@ -623,19 +623,19 @@ impl Queue {
             let mut native_submission = false;
             if index + 1 == command_buffers.len() {
                 let is_compute = command.compute_candidate.is_some();
+                let is_render = command.render_candidate.is_some();
                 // SAFETY: both candidates originate from this queue's device and retain their resources.
-                let encoded = if let Some(candidate) = &command.compute_candidate {
+                let encoded = if let Some(candidate) = &command.render_candidate {
+                    unsafe { candidate.encode(&raw_device) }.map(Some)
+                } else if let Some(candidate) = &command.compute_candidate {
                     unsafe { candidate.encode(&raw_device) }.map(Some)
                 } else {
                     unsafe { command.metal4_encode_transfers_on(&raw_device) }
                 };
-                if let Err(ref error) = encoded {
-                    eprintln!("metal4 compute candidate error: {error}");
-                }
                 if let Ok(Some(encoded)) = encoded {
                     // A compute candidate has already been encoded into the legacy buffer.
                     // Submit a fresh gate-only buffer on success, keeping the original as fallback.
-                    let placeholder = if is_compute {
+                    let placeholder = if is_compute || is_render {
                         let cb = self
                             .shared
                             .raw
@@ -698,7 +698,12 @@ impl Queue {
                                 // feedback, including failures, without blocking the CPU.
                                 let selected_cb = placeholder.as_ref().unwrap_or(&command.raw);
                                 selected_cb.encodeWaitForEvent_value(done_raw.as_ref(), 1);
-                                if is_compute {
+                                if is_render {
+                                    self.shared
+                                        .metal4_render_submissions
+                                        .fetch_add(1, atomic::Ordering::AcqRel);
+                                    selected[index] = selected_cb.clone();
+                                } else if is_compute {
                                     self.shared
                                         .metal4_compute_submissions
                                         .fetch_add(1, atomic::Ordering::AcqRel);
@@ -822,6 +827,14 @@ impl Queue {
     pub fn metal4_compute_submissions(&self) -> u64 {
         self.shared
             .metal4_compute_submissions
+            .load(atomic::Ordering::Acquire)
+    }
+
+    /// Number of render batches submitted through Metal 4.
+    #[cfg(feature = "metal-rust")]
+    pub fn metal4_render_submissions(&self) -> u64 {
+        self.shared
+            .metal4_render_submissions
             .load(atomic::Ordering::Acquire)
     }
 
@@ -969,6 +982,8 @@ pub struct QueueShared {
     metal4_submissions: atomic::AtomicU64,
     #[cfg(feature = "metal-rust")]
     metal4_compute_submissions: atomic::AtomicU64,
+    #[cfg(feature = "metal-rust")]
+    metal4_render_submissions: atomic::AtomicU64,
 }
 
 #[cfg(feature = "metal-rust")]
@@ -1017,6 +1032,8 @@ impl QueueShared {
             metal4_submissions: atomic::AtomicU64::new(0),
             #[cfg(feature = "metal-rust")]
             metal4_compute_submissions: atomic::AtomicU64::new(0),
+            #[cfg(feature = "metal-rust")]
+            metal4_render_submissions: atomic::AtomicU64::new(0),
         }
     }
 }
@@ -1379,6 +1396,8 @@ pub struct Texture {
     array_layers: u32,
     mip_levels: u32,
     copy_size: crate::CopyExtent,
+    #[cfg(feature = "metal-rust")]
+    is_surface: bool,
 
     // The `drop_guard` field must be the last field of this struct so it is dropped last.
     // Do not add new fields after it.
@@ -1430,6 +1449,8 @@ pub struct TextureView {
     attachment: AttachmentInfo,
     raw: Retained<ProtocolObject<dyn MTLTexture>>,
     aspects: crate::FormatAspects,
+    #[cfg(feature = "metal-rust")]
+    is_surface: bool,
 }
 
 impl crate::DynTextureView for TextureView {}
@@ -2479,6 +2500,169 @@ struct CommandState {
 
 #[cfg(feature = "metal-rust")]
 #[derive(Debug)]
+struct RenderDraw {
+    pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    primitive: MTLPrimitiveType,
+    cull: MTLCullMode,
+    winding: MTLWinding,
+    fill: MTLTriangleFillMode,
+    viewport: Option<objc2_metal::MTLViewport>,
+    scissor: Option<objc2_metal::MTLScissorRect>,
+    vertices: (u32, u32, u32, u32),
+}
+
+#[cfg(feature = "metal-rust")]
+type RenderPipelineSnapshot = (
+    Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    MTLPrimitiveType,
+    MTLCullMode,
+    MTLWinding,
+    MTLTriangleFillMode,
+);
+
+#[cfg(feature = "metal-rust")]
+#[derive(Debug)]
+struct RenderCandidate {
+    active: bool,
+    texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    clear: wgt::Color,
+    current_pipeline: Option<RenderPipelineSnapshot>,
+    viewport: Option<objc2_metal::MTLViewport>,
+    scissor: Option<objc2_metal::MTLScissorRect>,
+    draws: Vec<RenderDraw>,
+}
+
+#[cfg(feature = "metal-rust")]
+impl RenderCandidate {
+    unsafe fn encode(
+        &self,
+        raw_device: &ProtocolObject<dyn MTLDevice>,
+    ) -> Result<metal_rust::metal4::EndedCommandBuffer, String> {
+        use metal_rust::metal::{ClearColor, ResidencyAllocation, ResidencySetDescriptor};
+        if !core::ptr::eq(&*self.texture.device(), raw_device) {
+            return Err("render target belongs to another device".into());
+        }
+        // SAFETY: queue and candidate retain these native objects and enforce GPU ordering.
+        let device = metal_rust::Device::from_ffi_device(unsafe {
+            metal_rust_ffi::Device::from_mtl_device(raw_device)
+        });
+        let texture = metal_rust::Texture::from_ffi_texture(unsafe {
+            metal_rust_ffi::Texture::from_mtl_texture(&self.texture)
+        });
+        let residency = device
+            .new_residency_set(&ResidencySetDescriptor::new().map_err(|e| alloc::format!("{e:?}"))?)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        residency
+            .add_allocation(ResidencyAllocation::Texture(&texture))
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        residency.commit().map_err(|e| alloc::format!("{e:?}"))?;
+        let pass =
+            metal_rust::metal4::RenderPassDescriptor::new().map_err(|e| alloc::format!("{e:?}"))?;
+        pass.set_color_attachment(
+            0,
+            &texture,
+            ClearColor::new(self.clear.r, self.clear.g, self.clear.b, self.clear.a),
+        )
+        .map_err(|e| alloc::format!("{e:?}"))?;
+        let allocator = device
+            .new_mtl4_command_allocator()
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        let mut command = device
+            .new_mtl4_command_buffer()
+            .map_err(|e| alloc::format!("{e:?}"))?
+            .begin(&allocator, None)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        command
+            .use_residency_set(&residency)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        let encoder = command
+            .render_encoder(&pass, None)
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        for draw in &self.draws {
+            if !core::ptr::eq(&*draw.pipeline.device(), raw_device) {
+                return Err("render pipeline belongs to another device".into());
+            }
+            // SAFETY: the candidate retains the pipeline and queue orders access.
+            let pipeline = unsafe {
+                metal_rust_ffi::RenderPipelineState::from_mtl_render_pipeline_state(&draw.pipeline)
+            };
+            encoder
+                .set_render_pipeline_state(
+                    &metal_rust::RenderPipelineState::from_ffi_render_pipeline_state(pipeline),
+                )
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            encoder
+                .set_cull_mode(
+                    draw.cull
+                        .0
+                        .try_into()
+                        .map_err(|_| "unsupported cull mode")?,
+                )
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            encoder
+                .set_front_facing_winding(
+                    draw.winding
+                        .0
+                        .try_into()
+                        .map_err(|_| "unsupported winding")?,
+                )
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            encoder
+                .set_triangle_fill_mode(
+                    draw.fill
+                        .0
+                        .try_into()
+                        .map_err(|_| "unsupported fill mode")?,
+                )
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            if let Some(viewport) = draw.viewport {
+                encoder
+                    .set_viewport(metal_rust::metal::Viewport::new(
+                        viewport.originX,
+                        viewport.originY,
+                        viewport.width,
+                        viewport.height,
+                        viewport.znear,
+                        viewport.zfar,
+                    ))
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+            }
+            if let Some(scissor) = draw.scissor {
+                encoder
+                    .set_scissor_rect(metal_rust::metal::ScissorRect {
+                        x: scissor.x,
+                        y: scissor.y,
+                        width: scissor.width,
+                        height: scissor.height,
+                    })
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+            }
+            let primitive = match draw.primitive {
+                MTLPrimitiveType::Point => metal_rust::PrimitiveType::Point,
+                MTLPrimitiveType::Line => metal_rust::PrimitiveType::Line,
+                MTLPrimitiveType::LineStrip => metal_rust::PrimitiveType::LineStrip,
+                MTLPrimitiveType::Triangle => metal_rust::PrimitiveType::Triangle,
+                MTLPrimitiveType::TriangleStrip => metal_rust::PrimitiveType::TriangleStrip,
+                _ => return Err("unsupported primitive".into()),
+            };
+            let (first, count, first_instance, instances) = draw.vertices;
+            encoder
+                .draw_primitives_instanced_base_instance(
+                    primitive,
+                    first as usize,
+                    count as usize,
+                    instances as usize,
+                    first_instance as usize,
+                )
+                .map_err(|e| alloc::format!("{e:?}"))?;
+        }
+        encoder.end().map_err(|e| alloc::format!("{e:?}"))?;
+        command.end().map_err(|e| alloc::format!("{e:?}"))
+    }
+}
+
+#[cfg(feature = "metal-rust")]
+#[derive(Debug)]
 enum Metal4Dispatch {
     Direct([u32; 3]),
     Indirect {
@@ -2631,6 +2815,8 @@ pub struct CommandEncoder {
     deferred_transfers: Option<Vec<DeferredTransfer>>,
     #[cfg(feature = "metal-rust")]
     compute_candidate: Option<ComputeCandidate>,
+    #[cfg(feature = "metal-rust")]
+    render_candidate: Option<RenderCandidate>,
 }
 
 impl fmt::Debug for CommandEncoder {
@@ -2656,6 +2842,8 @@ pub struct CommandBuffer {
     deferred_transfers: Vec<DeferredTransfer>,
     #[cfg(feature = "metal-rust")]
     compute_candidate: Option<ComputeCandidate>,
+    #[cfg(feature = "metal-rust")]
+    render_candidate: Option<RenderCandidate>,
 }
 
 #[cfg(feature = "metal-rust")]

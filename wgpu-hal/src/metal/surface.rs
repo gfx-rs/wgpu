@@ -418,6 +418,8 @@ impl crate::Surface for super::Surface {
                     height: extent.height,
                     depth: 1,
                 },
+                #[cfg(feature = "metal-rust")]
+                is_surface: true,
                 _drop_guard: None,
             },
             drawable: ProtocolObject::from_retained(drawable),
