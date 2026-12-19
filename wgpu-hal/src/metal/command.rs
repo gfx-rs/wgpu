@@ -1324,6 +1324,9 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     self.compute_candidate = None;
                 } else if let Some(slot) = candidate.groups.get_mut(group_index as usize) {
                     *slot = capture;
+                    let index = group_index as usize;
+                    candidate.group_order.retain(|&old| old != index);
+                    candidate.group_order.push(index);
                 } else {
                     self.compute_candidate = None;
                 }
@@ -1431,7 +1434,13 @@ impl crate::CommandEncoder for super::CommandEncoder {
         data: &[u32],
     ) {
         #[cfg(feature = "metal-rust")]
-        self.flush_deferred_transfers();
+        if !self
+            .compute_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
         let state_pc = &mut self.state.immediates;
         if state_pc.len() < layout.total_immediates as usize {
             state_pc.resize(layout.total_immediates as usize, 0);
@@ -2107,20 +2116,17 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }
         #[cfg(feature = "metal-rust")]
         if let Some(candidate) = &mut self.compute_candidate {
-            if pipeline.cs_info.immediates.is_some() {
-                self.compute_candidate = None;
-            } else {
-                candidate.pipeline = Some(pipeline.raw.clone());
-                candidate.size_slot = pipeline.cs_info.sizes_slot.map(u32::from);
-                candidate
-                    .size_bindings
-                    .clone_from(&pipeline.cs_info.sized_bindings);
-                let size = pipeline.cs_info.raw_wg_size;
-                candidate.workgroup_size = [size.width, size.height, size.depth];
-                candidate
-                    .threadgroup_memory
-                    .clone_from(&pipeline.cs_info.work_group_memory_sizes);
-            }
+            candidate.pipeline = Some(pipeline.raw.clone());
+            candidate.size_slot = pipeline.cs_info.sizes_slot.map(u32::from);
+            candidate.immediate_slot = pipeline.cs_info.immediates.map(|v| v.buffer_index);
+            candidate
+                .size_bindings
+                .clone_from(&pipeline.cs_info.sized_bindings);
+            let size = pipeline.cs_info.raw_wg_size;
+            candidate.workgroup_size = [size.width, size.height, size.depth];
+            candidate
+                .threadgroup_memory
+                .clone_from(&pipeline.cs_info.work_group_memory_sizes);
         }
         let previous_sizes =
             core::mem::take(&mut self.state.stage_infos.cs.work_group_memory_sizes);
@@ -2179,7 +2185,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 self.compute_candidate = None;
             } else {
                 if candidate
-                    .record(super::Metal4Dispatch::Direct(count))
+                    .record(super::Metal4Dispatch::Direct(count), &self.state.immediates)
                     .is_none()
                 {
                     self.compute_candidate = None;
@@ -2217,10 +2223,13 @@ impl crate::CommandEncoder for super::CommandEncoder {
         if let Some(candidate) = &mut self.compute_candidate {
             if let Ok(offset) = usize::try_from(offset) {
                 if candidate
-                    .record(super::Metal4Dispatch::Indirect {
-                        buffer: buffer.raw.clone(),
-                        offset,
-                    })
+                    .record(
+                        super::Metal4Dispatch::Indirect {
+                            buffer: buffer.raw.clone(),
+                            offset,
+                        },
+                        &self.state.immediates,
+                    )
                     .is_none()
                 {
                     self.compute_candidate = None;

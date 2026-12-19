@@ -1734,7 +1734,11 @@ unsafe fn encode_metal4_compute_dispatches(
 ) -> Result<metal_rust::metal4::EndedCommandBuffer, String> {
     use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, Size, Stages};
     use metal_rust::metal4::VisibilityOptions;
-    type BindingState<'a> = (Vec<&'a Metal4ComputeBindings>, Option<(u32, &'a [u32])>);
+    type BindingState<'a> = (
+        Vec<&'a Metal4ComputeBindings>,
+        Option<(u32, &'a [u32])>,
+        Option<(u32, &'a [u32])>,
+    );
     let (workgroup_size, threadgroup_memory) = workgroup;
     let states: Vec<BindingState<'_>> = match versions {
         Some(versions) if versions.len() == dispatches.len() => versions
@@ -1745,26 +1749,30 @@ unsafe fn encode_metal4_compute_dispatches(
                     v.sizes
                         .as_ref()
                         .map(|(slot, words)| (*slot, words.as_slice())),
+                    v.immediates
+                        .as_ref()
+                        .map(|(slot, words)| (*slot, words.as_slice())),
                 )
             })
             .collect(),
         Some(_) => return Err("dispatch and binding snapshot counts differ".into()),
-        None => vec![(groups.to_vec(), sizes)],
+        None => vec![(groups.to_vec(), sizes, None)],
     };
     let max_slot = |slots: &mut dyn Iterator<Item = u32>| slots.max().map_or(0, |v| v as usize + 1);
     let mut descriptor = metal_rust::metal4::ArgumentTableDescriptor::new();
-    let mut buffer_slots = states.iter().flat_map(|(groups, sizes)| {
+    let mut buffer_slots = states.iter().flat_map(|(groups, sizes, immediates)| {
         groups
             .iter()
             .flat_map(|group| group.buffers.iter().map(|v| v.0))
             .chain(sizes.map(|v| v.0))
+            .chain(immediates.map(|v| v.0))
     });
-    let mut texture_slots = states.iter().flat_map(|(groups, _)| {
+    let mut texture_slots = states.iter().flat_map(|(groups, _, _)| {
         groups
             .iter()
             .flat_map(|group| group.textures.iter().map(|v| v.0))
     });
-    let mut sampler_slots = states.iter().flat_map(|(groups, _)| {
+    let mut sampler_slots = states.iter().flat_map(|(groups, _, _)| {
         groups
             .iter()
             .flat_map(|group| group.samplers.iter().map(|v| v.0))
@@ -1782,7 +1790,7 @@ unsafe fn encode_metal4_compute_dispatches(
         .new_residency_set(&ResidencySetDescriptor::new().map_err(|e| alloc::format!("{e:?}"))?)
         .map_err(|e| alloc::format!("{e:?}"))?;
     let mut tables = Vec::with_capacity(states.len());
-    for (groups, sizes) in states {
+    for (groups, sizes, immediates) in states {
         let table = device
             .new_mtl4_argument_table(&descriptor)
             .map_err(|e| alloc::format!("{e:?}"))?;
@@ -1811,6 +1819,24 @@ unsafe fn encode_metal4_compute_dispatches(
         if let Some((slot, words)) = sizes {
             if words.is_empty() {
                 return Err("empty Metal buffer-size table".into());
+            }
+            let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_ne_bytes()).collect();
+            let buffer = device
+                .new_buffer(bytes.len(), metal_rust::ResourceOptions::SHARED)
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            buffer
+                .write(0, &bytes)
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            table
+                .set_buffer(&buffer, 0, slot as usize)
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            residency
+                .add_allocation(ResidencyAllocation::Buffer(&buffer))
+                .map_err(|e| alloc::format!("{e:?}"))?;
+        }
+        if let Some((slot, words)) = immediates {
+            if words.is_empty() {
+                return Err("empty immediate buffer".into());
             }
             let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_ne_bytes()).collect();
             let buffer = device
@@ -2466,6 +2492,7 @@ enum Metal4Dispatch {
 struct Metal4BindingVersion {
     groups: Vec<Metal4ComputeBindings>,
     sizes: Option<(u32, Vec<u32>)>,
+    immediates: Option<(u32, Vec<u32>)>,
     pipeline: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     workgroup_size: [usize; 3],
     threadgroup_memory: Vec<u32>,
@@ -2477,8 +2504,10 @@ struct ComputeCandidate {
     active: bool,
     pipeline: Option<Retained<ProtocolObject<dyn MTLComputePipelineState>>>,
     size_slot: Option<u32>,
+    immediate_slot: Option<u32>,
     size_bindings: Vec<(naga::ResourceBinding, u32)>,
     groups: Vec<Option<Metal4ComputeBindings>>,
+    group_order: Vec<usize>,
     workgroup_size: [usize; 3],
     threadgroup_memory: Vec<u32>,
     dispatches: Vec<Metal4Dispatch>,
@@ -2492,19 +2521,27 @@ impl ComputeCandidate {
             active: true,
             pipeline: None,
             size_slot: None,
+            immediate_slot: None,
             size_bindings: Vec::new(),
             groups: iter::repeat_with(|| None)
                 .take(crate::MAX_BIND_GROUPS)
                 .collect(),
+            group_order: Vec::new(),
             workgroup_size: [0; 3],
             threadgroup_memory: Vec::new(),
             dispatches: Vec::new(),
             versions: Vec::new(),
         }
     }
-    fn record(&mut self, dispatch: Metal4Dispatch) -> Option<()> {
+    fn record(&mut self, dispatch: Metal4Dispatch, immediates: &[u32]) -> Option<()> {
         let pipeline = self.pipeline.as_ref()?.clone();
-        let groups: Vec<_> = self.groups.iter().flatten().cloned().collect();
+        // Groups may come from different pipeline layouts. Apply their native
+        // slots in set_bind_group order so the most recent write wins.
+        let groups: Vec<_> = self
+            .group_order
+            .iter()
+            .filter_map(|&index| self.groups[index].clone())
+            .collect();
         let words: Vec<u32> = self
             .size_bindings
             .iter()
@@ -2522,10 +2559,16 @@ impl ComputeCandidate {
         } else {
             Some((self.size_slot?, words))
         };
+        let immediates = match self.immediate_slot {
+            Some(slot) if !immediates.is_empty() => Some((slot, immediates.to_vec())),
+            Some(_) => return None,
+            None => None,
+        };
         self.dispatches.push(dispatch);
         self.versions.push(Metal4BindingVersion {
             groups,
             sizes,
+            immediates,
             pipeline,
             workgroup_size: self.workgroup_size,
             threadgroup_memory: self.threadgroup_memory.clone(),

@@ -27,6 +27,7 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(METAL_RUST_QUEUE_COMPUTE_REBIND);
     tests.push(METAL_RUST_QUEUE_COMPUTE_PIPELINE_SWITCH);
     tests.push(METAL_RUST_QUEUE_COMPUTE_INDIRECT);
+    tests.push(METAL_RUST_QUEUE_COMPUTE_INDIRECT_RESTORE);
     tests.push(METAL_RUST_QUEUE_COMPUTE_FOLLOWED_BY_COPY);
 }
 
@@ -1442,7 +1443,15 @@ static METAL_RUST_QUEUE_COMPUTE_INDIRECT: GpuTestConfiguration = GpuTestConfigur
         { let mut pass = encoder.begin_compute_pass(&Default::default()); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &group, &[]); pass.dispatch_workgroups_indirect(&indirect, 0); }
         ctx.queue.submit([encoder.finish()]).unwrap();
         let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions();
-        assert_eq!(after, before, "wgpu indirect validation currently uses the legacy path");
+        assert!(after > before, "validated indirect dispatch should enter Metal 4");
+        let invalid = [ctx.device.limits().max_compute_workgroups_per_dimension + 1, 1, 1];
+        let bytes: Vec<u8> = invalid.iter().flat_map(|n| n.to_ne_bytes()).collect();
+        ctx.queue.write_buffer(&indirect, 0, &bytes); ctx.queue.submit([]).unwrap();
+        let mut invalid_encoder = ctx.device.create_command_encoder(&Default::default());
+        { let mut pass = invalid_encoder.begin_compute_pass(&Default::default()); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &group, &[]); pass.dispatch_workgroups_indirect(&indirect, 0); }
+        ctx.queue.submit([invalid_encoder.finish()]).unwrap();
+        let after_invalid = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions();
+        assert!(after_invalid > after, "invalid indirect arguments must be validated on Metal 4");
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         encoder.copy_buffer_to_buffer(&buffer, 0, &readback, 0, 4); ctx.queue.submit([encoder.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -1495,4 +1504,31 @@ static METAL_RUST_QUEUE_COMPUTE_PIPELINE_SWITCH: GpuTestConfiguration = GpuTestC
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_buffer_to_buffer(&buffer, 0, &readback, 0, 4); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
         assert_eq!(&*readback.slice(..).get_mapped_range().unwrap(), &44u32.to_ne_bytes());
+    });
+
+#[apply(gpu_test!)]
+static METAL_RUST_QUEUE_COMPUTE_INDIRECT_RESTORE: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(TestParameters::default().test_features_limits().skip(FailureCase::backend(Backends::all() - Backends::METAL)))
+    .run_async(|ctx| async move {
+        let make = || ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4, usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let left = make(); let right = make(); let output = make();
+        let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let indirect = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 12, usage: BufferUsages::INDIRECT | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let shader = ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl("@group(0) @binding(0) var<storage,read> a: array<u32, 1>; @group(0) @binding(1) var<storage,read> b: array<u32, 1>; @group(0) @binding(2) var<storage,read_write> out: array<u32, 1>; @compute @workgroup_size(1) fn main() { out[0] = a[0] + b[0]; }".into()) });
+        let pipeline = ctx.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &shader, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
+        let group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipeline.get_bind_group_layout(0), entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: left.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: right.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 2, resource: output.as_entire_binding() },
+        ] });
+        ctx.queue.write_buffer(&left, 0, &19u32.to_ne_bytes()); ctx.queue.write_buffer(&right, 0, &23u32.to_ne_bytes()); ctx.queue.write_buffer(&output, 0, &0u32.to_ne_bytes());
+        ctx.queue.write_buffer(&indirect, 0, &[1,0,0,0,1,0,0,0,1,0,0,0]); ctx.queue.submit([]).unwrap();
+        let before = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions();
+        let mut encoder = ctx.device.create_command_encoder(&Default::default());
+        { let mut pass = encoder.begin_compute_pass(&Default::default()); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &group, &[]); pass.dispatch_workgroups_indirect(&indirect, 0); }
+        ctx.queue.submit([encoder.finish()]).unwrap();
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions(); assert!(after > before, "indirect validation and restored bindings must use Metal 4");
+        let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_buffer_to_buffer(&output, 0, &readback, 0, 4); ctx.queue.submit([copy.finish()]).unwrap();
+        readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
+        assert_eq!(&*readback.slice(..).get_mapped_range().unwrap(), &42u32.to_ne_bytes());
     });
