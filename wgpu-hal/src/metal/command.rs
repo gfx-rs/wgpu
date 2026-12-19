@@ -157,6 +157,7 @@ impl Encoder<'_> {
 impl super::CommandEncoder {
     #[cfg(feature = "metal-rust")]
     fn flush_deferred_transfers(&mut self) {
+        self.compute_candidate = None;
         let Some(transfers) = self.deferred_transfers.take() else {
             return;
         };
@@ -174,7 +175,7 @@ impl super::CommandEncoder {
     pub fn raw_command_buffer(&self) -> Option<&ProtocolObject<dyn MTLCommandBuffer>> {
         // A raw caller could otherwise insert commands before deferred transfers.
         #[cfg(feature = "metal-rust")]
-        if self.deferred_transfers.is_some() {
+        if self.deferred_transfers.is_some() || self.compute_candidate.is_some() {
             return None;
         }
         self.raw_cmd_buf.as_deref()
@@ -574,6 +575,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         #[cfg(feature = "metal-rust")]
         {
             self.deferred_transfers = Some(Vec::new());
+            self.compute_candidate = None;
         }
 
         Ok(())
@@ -583,6 +585,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         #[cfg(feature = "metal-rust")]
         {
             self.deferred_transfers = None;
+            self.compute_candidate = None;
         }
         self.leave_blit();
         self.leave_acceleration_structure_builder();
@@ -631,6 +634,11 @@ impl crate::CommandEncoder for super::CommandEncoder {
             _icb_resources: core::mem::take(&mut self.deferred_multi_draw_resources),
             #[cfg(feature = "metal-rust")]
             deferred_transfers: self.deferred_transfers.take().unwrap_or_default(),
+            #[cfg(feature = "metal-rust")]
+            compute_candidate: self
+                .compute_candidate
+                .take()
+                .filter(|c| !c.active && c.dispatch.is_some()),
         })
     }
 
@@ -669,6 +677,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
             });
             return;
         }
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.enter_blit();
         encoder.fillBuffer_range_value(&buffer.raw, conv::map_range(&range), 0);
     }
@@ -694,6 +704,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
             }));
             return;
         }
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.enter_blit();
         for copy in regions {
             unsafe {
@@ -1294,7 +1306,29 @@ impl crate::CommandEncoder for super::CommandEncoder {
         dynamic_offsets: &[wgt::DynamicOffset],
     ) {
         #[cfg(feature = "metal-rust")]
-        self.flush_deferred_transfers();
+        if !self
+            .compute_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
+        #[cfg(feature = "metal-rust")]
+        if self.compute_candidate.as_ref().is_some_and(|c| c.active) {
+            // SAFETY: the HAL caller provides matching live group/layout and ordered resources.
+            let capture = unsafe {
+                group.capture_metal4_compute_bindings(layout, group_index, dynamic_offsets)
+            };
+            if let Some(candidate) = &mut self.compute_candidate {
+                if candidate.dispatch.is_some() || capture.is_none() {
+                    self.compute_candidate = None;
+                } else if let Some(slot) = candidate.groups.get_mut(group_index as usize) {
+                    *slot = capture;
+                } else {
+                    self.compute_candidate = None;
+                }
+            }
+        }
         let bg_info = layout.bind_group_infos[group_index as usize]
             .as_ref()
             .unwrap();
@@ -1964,7 +1998,16 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
     unsafe fn begin_compute_pass(&mut self, desc: &crate::ComputePassDescriptor<super::QuerySet>) {
         #[cfg(feature = "metal-rust")]
-        self.flush_deferred_transfers();
+        let eligible = self.deferred_transfers.as_ref().is_some_and(Vec::is_empty)
+            && desc.timestamp_writes.is_none()
+            && self.state.pending_timer_queries.is_empty();
+        #[cfg(feature = "metal-rust")]
+        {
+            self.flush_deferred_transfers();
+            if eligible {
+                self.compute_candidate = Some(super::ComputeCandidate::new());
+            }
+        }
         self.begin_pass();
 
         debug_assert!(self.state.blit.is_none());
@@ -2039,13 +2082,46 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
     unsafe fn end_compute_pass(&mut self) {
         #[cfg(feature = "metal-rust")]
-        self.flush_deferred_transfers();
+        if !self
+            .compute_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
         self.state.compute.take().unwrap().endEncoding();
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.compute_candidate {
+            candidate.active = false;
+        }
     }
 
     unsafe fn set_compute_pipeline(&mut self, pipeline: &super::ComputePipeline) {
         #[cfg(feature = "metal-rust")]
-        self.flush_deferred_transfers();
+        if !self
+            .compute_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.compute_candidate {
+            if candidate.dispatch.is_some() || pipeline.cs_info.immediates.is_some() {
+                self.compute_candidate = None;
+            } else {
+                candidate.pipeline = Some(pipeline.raw.clone());
+                candidate.size_slot = pipeline.cs_info.sizes_slot.map(u32::from);
+                candidate
+                    .size_bindings
+                    .clone_from(&pipeline.cs_info.sized_bindings);
+                let size = pipeline.cs_info.raw_wg_size;
+                candidate.workgroup_size = [size.width, size.height, size.depth];
+                candidate
+                    .threadgroup_memory
+                    .clone_from(&pipeline.cs_info.work_group_memory_sizes);
+            }
+        }
         let previous_sizes =
             core::mem::take(&mut self.state.stage_infos.cs.work_group_memory_sizes);
         self.state.stage_infos.cs.assign_from(&pipeline.cs_info);
@@ -2090,7 +2166,21 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
     unsafe fn dispatch_workgroups(&mut self, count: [u32; 3]) {
         #[cfg(feature = "metal-rust")]
-        self.flush_deferred_transfers();
+        if !self
+            .compute_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.compute_candidate {
+            if candidate.dispatch.is_some() || count.contains(&0) {
+                self.compute_candidate = None;
+            } else {
+                candidate.dispatch = Some(count);
+            }
+        }
         if count[0] > 0 && count[1] > 0 && count[2] > 0 {
             let encoder = self.state.compute.as_ref().unwrap();
             let raw_count = MTLSize {

@@ -615,13 +615,41 @@ impl Queue {
 
         // Encode earlier buffers first, so a later encoding failure cannot strand
         // already-submitted Metal 4 work waiting on a gate that will never fire.
+        let mut selected: Vec<_> = command_buffers
+            .iter()
+            .map(|command| command.raw.clone())
+            .collect();
         for (index, command) in command_buffers.iter().enumerate() {
             let mut native_submission = false;
-            if index + 1 == command_buffers.len() && !command.deferred_transfers.is_empty() {
-                // SAFETY: this command belongs to the queue's device and remains live.
-                if let Ok(Some(encoded)) =
+            if index + 1 == command_buffers.len() {
+                let is_compute = command.compute_candidate.is_some();
+                // SAFETY: both candidates originate from this queue's device and retain their resources.
+                let encoded = if let Some(candidate) = &command.compute_candidate {
+                    unsafe { candidate.encode(&raw_device) }.map(Some)
+                } else {
                     unsafe { command.metal4_encode_transfers_on(&raw_device) }
-                {
+                };
+                if let Ok(Some(encoded)) = encoded {
+                    // A compute candidate has already been encoded into the legacy buffer.
+                    // Submit a fresh gate-only buffer on success, keeping the original as fallback.
+                    let placeholder = if is_compute {
+                        let cb = self
+                            .shared
+                            .raw
+                            .commandBufferWithUnretainedReferences()
+                            .ok_or(crate::DeviceError::Lost)?;
+                        cb.encodeWaitForEvent_value(
+                            command
+                                .submission_gate
+                                .as_ref()
+                                .expect("checked gate")
+                                .as_ref(),
+                            1,
+                        );
+                        Some(cb)
+                    } else {
+                        None
+                    };
                     // SAFETY: the queue owns this live Metal device.
                     let native = metal_rust::Device::from_ffi_device(unsafe {
                         metal_rust_ffi::Device::from_mtl_device(&raw_device)
@@ -665,10 +693,18 @@ impl Queue {
                             {
                                 // The completion callback signals this event after checking
                                 // feedback, including failures, without blocking the CPU.
-                                command.raw.encodeWaitForEvent_value(done_raw.as_ref(), 1);
-                                self.shared
-                                    .metal4_submissions
-                                    .fetch_add(1, atomic::Ordering::AcqRel);
+                                let selected_cb = placeholder.as_ref().unwrap_or(&command.raw);
+                                selected_cb.encodeWaitForEvent_value(done_raw.as_ref(), 1);
+                                if is_compute {
+                                    self.shared
+                                        .metal4_compute_submissions
+                                        .fetch_add(1, atomic::Ordering::AcqRel);
+                                    selected[index] = selected_cb.clone();
+                                } else {
+                                    self.shared
+                                        .metal4_submissions
+                                        .fetch_add(1, atomic::Ordering::AcqRel);
+                                }
                                 native_submission = true;
                             }
                         }
@@ -707,10 +743,10 @@ impl Queue {
         for (index, command) in command_buffers.iter().enumerate() {
             let gate = command.submission_gate.as_ref().expect("checked gate");
             event_owners.push(event_owner(gate.clone()));
-            command.raw.encodeSignalEvent_value(gate.as_ref(), 2);
+            selected[index].encodeSignalEvent_value(gate.as_ref(), 2);
             if let Some(next_command) = command_buffers.get(index + 1) {
                 let next_gate = next_command.submission_gate.as_ref().expect("checked gate");
-                command.raw.encodeSignalEvent_value(next_gate.as_ref(), 1);
+                selected[index].encodeSignalEvent_value(next_gate.as_ref(), 1);
             }
             finish_cb.encodeWaitForEvent_value(gate.as_ref(), 2);
         }
@@ -738,13 +774,17 @@ impl Queue {
         // SAFETY: the block remains retained by Metal until this command buffer completes.
         unsafe { finish_cb.addCompletedHandler(block2::RcBlock::as_ptr(&block)) };
         relay_cb.commit();
-        for command in command_buffers {
-            command.raw.commit();
-            let previous = self
-                .shared
-                .command_buffer_created_not_submitted
-                .fetch_sub(1, atomic::Ordering::AcqRel);
-            debug_assert!(previous > 0);
+        for (index, command) in selected.iter().enumerate() {
+            command.commit();
+            // A substituted compute buffer leaves the original uncommitted; its
+            // Drop implementation owns the corresponding accounting decrement.
+            if core::ptr::eq(&**command, &*command_buffers[index].raw) {
+                let previous = self
+                    .shared
+                    .command_buffer_created_not_submitted
+                    .fetch_sub(1, atomic::Ordering::AcqRel);
+                debug_assert!(previous > 0);
+            }
         }
         finish_cb.commit();
         timeline.value = next;
@@ -771,6 +811,14 @@ impl Queue {
     pub fn metal4_transfer_submissions(&self) -> u64 {
         self.shared
             .metal4_submissions
+            .load(atomic::Ordering::Acquire)
+    }
+
+    /// Number of compute batches submitted through Metal 4.
+    #[cfg(feature = "metal-rust")]
+    pub fn metal4_compute_submissions(&self) -> u64 {
+        self.shared
+            .metal4_compute_submissions
             .load(atomic::Ordering::Acquire)
     }
 
@@ -916,6 +964,8 @@ pub struct QueueShared {
     metal4_timeline: Mutex<Option<Metal4QueueTimeline>>,
     #[cfg(feature = "metal-rust")]
     metal4_submissions: atomic::AtomicU64,
+    #[cfg(feature = "metal-rust")]
+    metal4_compute_submissions: atomic::AtomicU64,
 }
 
 #[cfg(feature = "metal-rust")]
@@ -962,6 +1012,8 @@ impl QueueShared {
             metal4_timeline: Mutex::new(metal4_timeline),
             #[cfg(feature = "metal-rust")]
             metal4_submissions: atomic::AtomicU64::new(0),
+            #[cfg(feature = "metal-rust")]
+            metal4_compute_submissions: atomic::AtomicU64::new(0),
         }
     }
 }
@@ -2291,6 +2343,86 @@ struct CommandState {
     pending_timer_queries: Vec<(QuerySet, u32)>,
 }
 
+#[cfg(feature = "metal-rust")]
+#[derive(Debug)]
+struct ComputeCandidate {
+    active: bool,
+    pipeline: Option<Retained<ProtocolObject<dyn MTLComputePipelineState>>>,
+    size_slot: Option<u32>,
+    size_bindings: Vec<(naga::ResourceBinding, u32)>,
+    groups: Vec<Option<Metal4ComputeBindings>>,
+    workgroup_size: [usize; 3],
+    threadgroup_memory: Vec<u32>,
+    dispatch: Option<[u32; 3]>,
+}
+
+#[cfg(feature = "metal-rust")]
+impl ComputeCandidate {
+    fn new() -> Self {
+        Self {
+            active: true,
+            pipeline: None,
+            size_slot: None,
+            size_bindings: Vec::new(),
+            groups: iter::repeat_with(|| None)
+                .take(crate::MAX_BIND_GROUPS)
+                .collect(),
+            workgroup_size: [0; 3],
+            threadgroup_memory: Vec::new(),
+            dispatch: None,
+        }
+    }
+    unsafe fn encode(
+        &self,
+        raw_device: &ProtocolObject<dyn MTLDevice>,
+    ) -> Result<metal_rust::metal4::EndedCommandBuffer, String> {
+        let raw_pipeline = self.pipeline.as_ref().ok_or("no compute pipeline")?;
+        if !core::ptr::eq(&*raw_pipeline.device(), raw_device) {
+            return Err("compute pipeline belongs to another device".into());
+        }
+        // SAFETY: device and pipeline are retained and GPU synchronization is managed by the queue.
+        let device = metal_rust::Device::from_ffi_device(unsafe {
+            metal_rust_ffi::Device::from_mtl_device(raw_device)
+        });
+        let pipeline = metal_rust::ComputePipelineState::from_ffi_compute_pipeline_state(unsafe {
+            metal_rust_ffi::ComputePipelineState::from_mtl_compute_pipeline_state(raw_pipeline)
+        });
+        let groups: Vec<_> = self.groups.iter().flatten().collect();
+        let words: Vec<u32> = self
+            .size_bindings
+            .iter()
+            .map(|(binding, element)| {
+                groups
+                    .iter()
+                    .flat_map(|group| &group.sizes)
+                    .find(|(key, _)| *key == (binding.group, binding.binding, *element))
+                    .map(|(_, size)| u32::try_from(*size).unwrap_or(u32::MAX))
+                    .unwrap_or_default()
+            })
+            .collect();
+        let sizes = if words.is_empty() {
+            None
+        } else {
+            Some((
+                self.size_slot.ok_or("missing sizes slot")?,
+                words.as_slice(),
+            ))
+        };
+        // SAFETY: the candidate was captured from this command buffer's wgpu pipeline and bind groups.
+        unsafe {
+            encode_metal4_compute_dispatch(
+                &device,
+                &pipeline,
+                &groups,
+                sizes,
+                self.dispatch.ok_or("no dispatch")?,
+                self.workgroup_size,
+                &self.threadgroup_memory,
+            )
+        }
+    }
+}
+
 // Any state in this struct that may be dirty after an abandoned encoding must
 // be reset in `discard_encoding` for possible encoder reuse.
 pub struct CommandEncoder {
@@ -2315,6 +2447,8 @@ pub struct CommandEncoder {
     icb: Option<Arc<icb::IcbContext>>,
     #[cfg(feature = "metal-rust")]
     deferred_transfers: Option<Vec<DeferredTransfer>>,
+    #[cfg(feature = "metal-rust")]
+    compute_candidate: Option<ComputeCandidate>,
 }
 
 impl fmt::Debug for CommandEncoder {
@@ -2338,6 +2472,8 @@ pub struct CommandBuffer {
     _icb_resources: Vec<icb::IcbExecutionResources>,
     #[cfg(feature = "metal-rust")]
     deferred_transfers: Vec<DeferredTransfer>,
+    #[cfg(feature = "metal-rust")]
+    compute_candidate: Option<ComputeCandidate>,
 }
 
 #[cfg(feature = "metal-rust")]

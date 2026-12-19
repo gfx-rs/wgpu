@@ -1128,6 +1128,8 @@ impl crate::Device for super::Device {
             icb: self.icb.clone(),
             #[cfg(feature = "metal-rust")]
             deferred_transfers: None,
+            #[cfg(feature = "metal-rust")]
+            compute_candidate: None,
         })
     }
 
