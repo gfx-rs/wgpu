@@ -1233,6 +1233,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     group_order: Vec::new(),
                     viewport: None,
                     scissor: None,
+                    blend_color: None,
                     draws: Vec::new(),
                 })
             })()
@@ -2045,7 +2046,15 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
     unsafe fn set_blend_constants(&mut self, color: &[f32; 4]) {
         #[cfg(feature = "metal-rust")]
-        self.flush_deferred_transfers();
+        if let Some(candidate) = &mut self.render_candidate {
+            if candidate.active {
+                candidate.blend_color = Some(*color);
+            } else {
+                self.flush_deferred_transfers();
+            }
+        } else {
+            self.flush_deferred_transfers();
+        }
         let encoder = self.state.render.as_ref().unwrap();
         encoder.setBlendColorRed_green_blue_alpha(color[0], color[1], color[2], color[3]);
     }

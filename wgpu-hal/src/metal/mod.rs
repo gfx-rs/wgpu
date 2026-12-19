@@ -3178,6 +3178,7 @@ struct RenderDraw {
     )>,
     viewport: Option<objc2_metal::MTLViewport>,
     scissor: Option<objc2_metal::MTLScissorRect>,
+    blend_color: Option<[f32; 4]>,
     call: RenderDrawCall,
     first_instance: u32,
     instance_count: u32,
@@ -3217,6 +3218,7 @@ struct RenderCandidate {
     group_order: Vec<usize>,
     viewport: Option<objc2_metal::MTLViewport>,
     scissor: Option<objc2_metal::MTLScissorRect>,
+    blend_color: Option<[f32; 4]>,
     draws: Vec<RenderDraw>,
 }
 
@@ -3248,6 +3250,7 @@ impl RenderCandidate {
             depth_stencil: depth_stencil.clone(),
             viewport: self.viewport,
             scissor: self.scissor,
+            blend_color: self.blend_color,
             call,
             first_instance,
             instance_count,
@@ -3507,6 +3510,11 @@ impl RenderCandidate {
                         width: scissor.width,
                         height: scissor.height,
                     })
+                    .map_err(|e| alloc::format!("{e:?}"))?;
+            }
+            if let Some([red, green, blue, alpha]) = draw.blend_color {
+                encoder
+                    .set_blend_color(red, green, blue, alpha)
                     .map_err(|e| alloc::format!("{e:?}"))?;
             }
             let primitive = match draw.primitive {
