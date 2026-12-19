@@ -894,6 +894,12 @@ pub enum RenderPassErrorInner {
     Device(#[from] DeviceError),
     #[error(transparent)]
     ColorAttachment(#[from] ColorAttachmentError),
+    #[error("Color attachment at index {index} is invalid")]
+    ColorAttachmentAtIndex {
+        index: usize,
+        #[source]
+        source: ColorAttachmentError,
+    },
     #[error(transparent)]
     InvalidAttachment(#[from] AttachmentError),
     #[error(transparent)]
@@ -1065,6 +1071,9 @@ impl WebGpuError for RenderPassError {
         match self.inner.as_ref() {
             RenderPassErrorInner::Device(e) => e.webgpu_error_type(),
             RenderPassErrorInner::ColorAttachment(e) => e.webgpu_error_type(),
+            RenderPassErrorInner::ColorAttachmentAtIndex { source, .. } => {
+                source.webgpu_error_type()
+            }
             RenderPassErrorInner::EncoderState(e) => e.webgpu_error_type(),
             RenderPassErrorInner::DebugGroupError(e) => e.webgpu_error_type(),
             RenderPassErrorInner::MissingFeatures(e) => e.webgpu_error_type(),
@@ -1483,6 +1492,7 @@ impl RenderPassInfo {
                 color_attachments_hal.push(None);
                 continue;
             };
+            let at_index = |source| RenderPassErrorInner::ColorAttachmentAtIndex { index, source };
             let color_view: &TextureView = &at.view;
             color_view.same_device(device)?;
             check_multiview(color_view)?;
@@ -1500,9 +1510,9 @@ impl RenderPassInfo {
                     | hal::FormatAspects::PLANE_1
                     | hal::FormatAspects::PLANE_2,
             ) {
-                return Err(RenderPassErrorInner::ColorAttachment(
-                    ColorAttachmentError::InvalidFormat(color_view.desc.format),
-                ));
+                return Err(at_index(ColorAttachmentError::InvalidFormat(
+                    color_view.desc.format,
+                )));
             }
 
             if color_view.desc.dimension == TextureViewDimension::D3 {
@@ -1515,22 +1525,16 @@ impl RenderPassInfo {
                         .mip_level_size(mip, color_view.parent.desc.dimension);
                     let limit = mip_size.depth_or_array_layers;
                     if depth_slice >= limit {
-                        return Err(RenderPassErrorInner::ColorAttachment(
-                            ColorAttachmentError::DepthSliceLimit {
-                                given: depth_slice,
-                                limit,
-                            },
-                        ));
+                        return Err(at_index(ColorAttachmentError::DepthSliceLimit {
+                            given: depth_slice,
+                            limit,
+                        }));
                     }
                 } else {
-                    return Err(RenderPassErrorInner::ColorAttachment(
-                        ColorAttachmentError::MissingDepthSlice,
-                    ));
+                    return Err(at_index(ColorAttachmentError::MissingDepthSlice));
                 }
             } else if at.depth_slice.is_some() {
-                return Err(RenderPassErrorInner::ColorAttachment(
-                    ColorAttachmentError::UnneededDepthSlice,
-                ));
+                return Err(at_index(ColorAttachmentError::UnneededDepthSlice));
             }
 
             validation::validate_color_attachment_bytes_per_sample(
@@ -1580,7 +1584,8 @@ impl RenderPassInfo {
                 Ok(())
             }
 
-            check_attachment_overlap(&mut attachment_set, color_view, at.depth_slice)?;
+            check_attachment_overlap(&mut attachment_set, color_view, at.depth_slice)
+                .map_err(at_index)?;
 
             Self::add_pass_texture_init_actions(
                 at.load_op,
@@ -1598,7 +1603,8 @@ impl RenderPassInfo {
                 resolve_view.same_device(device)?;
                 check_multiview(resolve_view)?;
 
-                check_attachment_overlap(&mut attachment_set, resolve_view, None)?;
+                check_attachment_overlap(&mut attachment_set, resolve_view, None)
+                    .map_err(at_index)?;
 
                 let resolve_location = AttachmentErrorLocation::Color {
                     index,
@@ -1902,7 +1908,7 @@ impl CommandEncoder {
                 ));
             }
 
-            for color_attachment in desc.color_attachments.iter() {
+            for (index, color_attachment) in desc.color_attachments.iter().enumerate() {
                 if let Some(RenderPassColorAttachment {
                     view,
                     depth_slice,
@@ -1918,9 +1924,10 @@ impl CommandEncoder {
                             .instance_flags
                             .contains(InstanceFlags::STRICT_WEBGPU_COMPLIANCE)
                     {
-                        return Err(RenderPassErrorInner::ColorAttachment(
-                            ColorAttachmentError::LoadOpDontCareUnderStrictWebgpuCompliance,
-                        ));
+                        return Err(RenderPassErrorInner::ColorAttachmentAtIndex {
+                            index,
+                            source: ColorAttachmentError::LoadOpDontCareUnderStrictWebgpuCompliance,
+                        });
                     }
 
                     if view
@@ -1929,11 +1936,12 @@ impl CommandEncoder {
                         .contains(TextureUsages::TRANSIENT_ATTACHMENT)
                         && !check_transient_attachment_ops(*load_op, *store_op)
                     {
-                        return Err(RenderPassErrorInner::ColorAttachment(
-                            ColorAttachmentError::InvalidTransientAttachmentOp((
+                        return Err(RenderPassErrorInner::ColorAttachmentAtIndex {
+                            index,
+                            source: ColorAttachmentError::InvalidTransientAttachmentOp((
                                 *load_op, *store_op,
                             )),
-                        ));
+                        });
                     }
 
                     let resolve_target = if let Some(resolve_target) = resolve_target {
