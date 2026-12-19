@@ -1035,7 +1035,7 @@ jobs:
           cargo --locked fmt -- --check
 
       - name: Install Tombi
-        uses: tombi-toml/setup-tombi@8db5783a902890d78c51007afcc16036e02c9f76 # v1.11.4
+        uses: tombi-toml/setup-tombi@9079b009e85fa0167f75ee1cdcae0bd5f581e506 # v1.12.1
         with:
           version: "1.1.3"
 
