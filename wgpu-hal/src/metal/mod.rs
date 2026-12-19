@@ -613,113 +613,11 @@ impl Queue {
             event_owners.push(event_owner(event.clone()));
         }
 
-        // Encode earlier buffers first, so a later encoding failure cannot strand
-        // already-submitted Metal 4 work waiting on a gate that will never fire.
-        let mut selected: Vec<_> = command_buffers
-            .iter()
-            .map(|command| command.raw.clone())
-            .collect();
-        for (index, command) in command_buffers.iter().enumerate() {
-            let mut native_submission = false;
-            if index + 1 == command_buffers.len() {
-                let is_compute = command.compute_candidate.is_some();
-                let is_render = command.render_candidate.is_some();
-                // SAFETY: both candidates originate from this queue's device and retain their resources.
-                let encoded = if let Some(candidate) = &command.render_candidate {
-                    unsafe { candidate.encode(&raw_device) }.map(Some)
-                } else if let Some(candidate) = &command.compute_candidate {
-                    unsafe { candidate.encode(&raw_device) }.map(Some)
-                } else {
-                    unsafe { command.metal4_encode_transfers_on(&raw_device) }
-                };
-                if let Ok(Some(encoded)) = encoded {
-                    // A compute candidate has already been encoded into the legacy buffer.
-                    // Submit a fresh gate-only buffer on success, keeping the original as fallback.
-                    let placeholder = if is_compute || is_render {
-                        let cb = self
-                            .shared
-                            .raw
-                            .commandBufferWithUnretainedReferences()
-                            .ok_or(crate::DeviceError::Lost)?;
-                        cb.encodeWaitForEvent_value(
-                            command
-                                .submission_gate
-                                .as_ref()
-                                .expect("checked gate")
-                                .as_ref(),
-                            1,
-                        );
-                        Some(cb)
-                    } else {
-                        None
-                    };
-                    // SAFETY: the queue owns this live Metal device.
-                    let native = metal_rust::Device::from_ffi_device(unsafe {
-                        metal_rust_ffi::Device::from_mtl_device(&raw_device)
-                    });
-                    if let (Ok(native_queue), Ok(done)) =
-                        (native.new_mtl4_command_queue(), native.new_shared_event())
-                    {
-                        let gate = command
-                            .submission_gate
-                            .as_ref()
-                            .expect("checked gate")
-                            .clone();
-                        // SAFETY: the gate is a retained shared event created by this queue's device.
-                        let gate = unsafe {
-                            metal_rust_ffi::__private::objects::metal::SharedEvent::from_retained_mtl_shared_event(gate)
-                        };
-                        let gate = metal_rust::metal::SharedEvent::from_ffi_shared_event(gate);
-                        let done_ffi = done.into_ffi();
-                        // SAFETY: this live wrapper owns the same retained native event.
-                        let done_raw = unsafe { done_ffi.as_mtl_shared_event() }.retain();
-                        if native_queue.wait_for_event(&gate.as_event(), 1).is_ok() {
-                            let callback_event = Arc::new(Fence {
-                                sync: Arc::new((wgpu_sync::CondvarMutex::new(0), Condvar::new())),
-                                shared_event: Some(done_raw.clone()),
-                                failed: Arc::new(atomic::AtomicBool::new(false)),
-                            });
-                            event_owners.push(Arc::clone(&callback_event));
-                            let queue_failed = Arc::clone(&timeline.failed);
-                            let fence_failed = Arc::clone(&signal_fence.failed);
-                            if native_queue
-                                .submit_with_callback(vec![encoded], None, move |result| {
-                                    if result.is_err() {
-                                        queue_failed.store(true, atomic::Ordering::Release);
-                                        fence_failed.store(true, atomic::Ordering::Release);
-                                    }
-                                    if let Some(event) = &callback_event.shared_event {
-                                        event.setSignaledValue(1);
-                                    }
-                                })
-                                .is_ok()
-                            {
-                                // The completion callback signals this event after checking
-                                // feedback, including failures, without blocking the CPU.
-                                let selected_cb = placeholder.as_ref().unwrap_or(&command.raw);
-                                selected_cb.encodeWaitForEvent_value(done_raw.as_ref(), 1);
-                                if is_render {
-                                    self.shared
-                                        .metal4_render_submissions
-                                        .fetch_add(1, atomic::Ordering::AcqRel);
-                                    selected[index] = selected_cb.clone();
-                                } else if is_compute {
-                                    self.shared
-                                        .metal4_compute_submissions
-                                        .fetch_add(1, atomic::Ordering::AcqRel);
-                                    selected[index] = selected_cb.clone();
-                                } else {
-                                    self.shared
-                                        .metal4_submissions
-                                        .fetch_add(1, atomic::Ordering::AcqRel);
-                                }
-                                native_submission = true;
-                            }
-                        }
-                    }
-                }
-            }
-            if !native_submission && !command.deferred_transfers.is_empty() {
+        // Prepare every fallback before submitting any Metal 4 work. Once the
+        // first native queue is committed, no later preparation error may leave
+        // an earlier queue blocked on a gate which will never be signaled.
+        for command in command_buffers {
+            if !command.deferred_transfers.is_empty() {
                 let encoder = command
                     .raw
                     .blitCommandEncoder()
@@ -728,6 +626,113 @@ impl Queue {
                     transfer.encode_legacy(&encoder);
                 }
                 encoder.endEncoding();
+            }
+        }
+        let mut selected: Vec<_> = command_buffers
+            .iter()
+            .map(|command| command.raw.clone())
+            .collect();
+        let mut plans = Vec::with_capacity(command_buffers.len());
+        for command in command_buffers {
+            let is_compute = command.compute_candidate.is_some();
+            let is_render = command.render_candidate.is_some();
+            // SAFETY: candidates retain the originating device's resources and the relay orders use.
+            let encoded = if let Some(candidate) = &command.render_candidate {
+                unsafe { candidate.encode(&raw_device) }.map(Some)
+            } else if let Some(candidate) = &command.compute_candidate {
+                unsafe { candidate.encode(&raw_device) }.map(Some)
+            } else {
+                unsafe { command.metal4_encode_transfers_on(&raw_device) }
+            };
+            let Ok(Some(encoded)) = encoded else {
+                plans.push(None);
+                continue;
+            };
+            let placeholder = self
+                .shared
+                .raw
+                .commandBufferWithUnretainedReferences()
+                .ok_or(crate::DeviceError::Lost)?;
+            placeholder.encodeWaitForEvent_value(
+                command
+                    .submission_gate
+                    .as_ref()
+                    .expect("checked gate")
+                    .as_ref(),
+                1,
+            );
+            // SAFETY: this queue owns the live native device.
+            let native = metal_rust::Device::from_ffi_device(unsafe {
+                metal_rust_ffi::Device::from_mtl_device(&raw_device)
+            });
+            let (Ok(native_queue), Ok(done)) =
+                (native.new_mtl4_command_queue(), native.new_shared_event())
+            else {
+                plans.push(None);
+                continue;
+            };
+            let gate = command
+                .submission_gate
+                .as_ref()
+                .expect("checked gate")
+                .clone();
+            // SAFETY: the shared event is retained and originates from this device.
+            let gate = unsafe {
+                metal_rust_ffi::__private::objects::metal::SharedEvent::from_retained_mtl_shared_event(gate)
+            };
+            let gate = metal_rust::metal::SharedEvent::from_ffi_shared_event(gate);
+            if native_queue.wait_for_event(&gate.as_event(), 1).is_err() {
+                plans.push(None);
+                continue;
+            }
+            let done_ffi = done.into_ffi();
+            // SAFETY: the wrapper owns the same retained native shared event.
+            let done_raw = unsafe { done_ffi.as_mtl_shared_event() }.retain();
+            plans.push(Some((
+                is_compute,
+                is_render,
+                encoded,
+                placeholder,
+                native_queue,
+                done_raw,
+            )));
+        }
+        for (index, plan) in plans.into_iter().enumerate() {
+            let Some((is_compute, is_render, encoded, placeholder, native_queue, done_raw)) = plan
+            else {
+                continue;
+            };
+            let callback_event = event_owner(done_raw.clone());
+            event_owners.push(Arc::clone(&callback_event));
+            let queue_failed = Arc::clone(&timeline.failed);
+            let fence_failed = Arc::clone(&signal_fence.failed);
+            if native_queue
+                .submit_with_callback(vec![encoded], None, move |result| {
+                    if result.is_err() {
+                        queue_failed.store(true, atomic::Ordering::Release);
+                        fence_failed.store(true, atomic::Ordering::Release);
+                    }
+                    if let Some(event) = &callback_event.shared_event {
+                        event.setSignaledValue(1);
+                    }
+                })
+                .is_ok()
+            {
+                placeholder.encodeWaitForEvent_value(done_raw.as_ref(), 1);
+                if is_render {
+                    self.shared
+                        .metal4_render_submissions
+                        .fetch_add(1, atomic::Ordering::AcqRel);
+                } else if is_compute {
+                    self.shared
+                        .metal4_compute_submissions
+                        .fetch_add(1, atomic::Ordering::AcqRel);
+                } else {
+                    self.shared
+                        .metal4_submissions
+                        .fetch_add(1, atomic::Ordering::AcqRel);
+                }
+                selected[index] = placeholder;
             }
         }
 
