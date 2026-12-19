@@ -583,6 +583,7 @@ fn create_validation_module(
             Some("(wgpu internal) Indirect draw validation shader module"),
             instance_flags,
         ),
+        // Integer-only, so disabling `preserve_non_finite_floats` is harmless.
         runtime_checks: wgt::ShaderRuntimeChecks::unchecked(),
     };
     let module = unsafe { device.create_shader_module(&hal_desc, hal_shader) }.map_err(
