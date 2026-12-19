@@ -1,4 +1,6 @@
-use alloc::{borrow::ToOwned as _, boxed::Box, collections::BTreeMap, sync::Arc, vec::Vec};
+use alloc::{
+    borrow::ToOwned as _, boxed::Box, collections::BTreeMap, ffi::CString, sync::Arc, vec::Vec,
+};
 use core::{ffi::CStr, marker::PhantomData};
 
 use ash::{ext, google, khr, vk};
@@ -2935,10 +2937,19 @@ impl super::Adapter {
         // level) but contains a few functions that can be loaded directly on the Device for a
         // dispatch-table-less pointer.
         let debug_utils_fn = if self.instance.extensions.contains(&ext::debug_utils::NAME) {
-            Some(ext::debug_utils::Device::new(
-                &self.instance.raw,
-                &raw_device,
-            ))
+            match load_debug_utils_device_fn(|name| unsafe {
+                self.instance
+                    .raw
+                    .get_device_proc_addr(raw_device.handle(), name.as_ptr())
+            }) {
+                Ok(fp) => Some(fp),
+                Err(unresolved) => {
+                    log::warn!(
+                        "VK_EXT_debug_utils is enabled, but vkGetDeviceProcAddr returned null for {unresolved:?}, so this device sets no debug labels or object names"
+                    );
+                    None
+                }
+            }
         } else {
             None
         };
@@ -3964,9 +3975,31 @@ fn query_cooperative_matrix_properties(
     result
 }
 
+fn load_debug_utils_device_fn(
+    mut get_proc_addr: impl FnMut(&CStr) -> vk::PFN_vkVoidFunction,
+) -> Result<ext::debug_utils::DeviceFn, CString> {
+    let mut unresolved = None;
+    let fp = ext::debug_utils::DeviceFn::load(|name| {
+        let f = get_proc_addr(name);
+        if f.is_none() && unresolved.is_none() {
+            unresolved = Some(name.to_owned());
+        }
+        f.map_or(core::ptr::null(), |f| f as *const core::ffi::c_void)
+    });
+    match unresolved {
+        None => Ok(fp),
+        Some(name) => Err(name),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::arm_driver_leaks_timeline_semaphores as leaks;
+    use super::load_debug_utils_device_fn as load;
+    use alloc::{borrow::ToOwned as _, ffi::CString};
+    use core::ffi::CStr;
+
+    unsafe extern "system" fn resolved() {}
 
     #[test]
     fn arm_timeline_semaphore_driver_versions() {
@@ -3979,5 +4012,47 @@ mod tests {
         assert!(leaks("?"));
         assert!(leaks("v1.x50p0"));
         assert!(leaks("v1.r50"));
+    }
+
+    fn missing(absent: &[&CStr]) -> Option<CString> {
+        load(|name| {
+            let resolves = !absent.contains(&name);
+            let resolved: unsafe extern "system" fn() = resolved;
+            resolves.then_some(resolved)
+        })
+        .err()
+    }
+
+    #[test]
+    fn debug_utils_are_loaded_when_every_function_resolves() {
+        assert!(load(|_| Some(resolved)).is_ok());
+    }
+
+    #[test]
+    fn a_debug_utils_function_the_driver_does_not_return_is_named() {
+        assert_eq!(
+            missing(&[c"vkSetDebugUtilsObjectNameEXT"]),
+            Some(c"vkSetDebugUtilsObjectNameEXT".to_owned())
+        );
+        assert_eq!(
+            missing(&[c"vkCmdInsertDebugUtilsLabelEXT"]),
+            Some(c"vkCmdInsertDebugUtilsLabelEXT".to_owned())
+        );
+        assert_eq!(
+            missing(&[c"vkQueueInsertDebugUtilsLabelEXT"]),
+            Some(c"vkQueueInsertDebugUtilsLabelEXT".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_first_unresolved_function_is_named() {
+        assert_eq!(
+            missing(&[
+                c"vkCmdEndDebugUtilsLabelEXT",
+                c"vkSetDebugUtilsObjectTagEXT"
+            ]),
+            Some(c"vkSetDebugUtilsObjectTagEXT".to_owned())
+        );
+        assert!(load(|_| None).is_err());
     }
 }
