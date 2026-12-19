@@ -403,6 +403,12 @@ impl CoreTexture {
         unsafe { self.wgpu_texture.clone().as_hal::<A>() }
     }
 
+    pub unsafe fn surface_texture_as_hal<A: hal::Api>(
+        &self,
+    ) -> Option<impl Deref<Target = A::SurfaceTexture>> {
+        unsafe { self.wgpu_texture.clone().surface_texture_as_hal::<A>() }
+    }
+
     pub(crate) fn from_core(core_texture: Arc<wgc::resource::Texture>) -> Self {
         Self {
             wgpu_texture: core_texture,
