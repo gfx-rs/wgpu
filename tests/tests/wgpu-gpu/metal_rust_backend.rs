@@ -2462,11 +2462,15 @@ static METAL_RUST_QUEUE_RENDER_MULTI_INDIRECT: GpuTestConfiguration = GpuTestCon
         let tint_values: [f32; 4] = [0.5, 1.0, 1.0, 1.0];
         ctx.queue.write_buffer(&tint, 0, bytemuck::cast_slice(&tint_values));
         let tint_group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipeline.get_bind_group_layout(0), entries: &[wgpu::BindGroupEntry { binding: 0, resource: tint.as_entire_binding() }] });
-        let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4096, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
-        for (case, indexed, count) in [(0, false, 3), (1, true, 3), (2, false, 511), (3, false, 512)] {
+        let tint2 = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 16, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let tint2_values: [f32; 4] = [0.5, 0.5, 1.0, 1.0];
+        ctx.queue.write_buffer(&tint2, 0, bytemuck::cast_slice(&tint2_values));
+        let tint_group2 = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipeline.get_bind_group_layout(0), entries: &[wgpu::BindGroupEntry { binding: 0, resource: tint2.as_entire_binding() }] });
+        let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 5120, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
+        for (case, indexed, count) in [(0, false, 3), (1, true, 3), (2, false, 511), (3, false, 512), (4, false, 3)] {
             let before = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions();
             let mut encoder = ctx.device.create_command_encoder(&Default::default());
-            { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &tint_group, &[]); if indexed { pass.set_index_buffer(index.slice(2..14), wgpu::IndexFormat::Uint16); pass.multi_draw_indexed_indirect(&arguments, 64, 3); } else if count > 3 { pass.multi_draw_indirect(&arguments, 8192, count); } else { pass.multi_draw_indirect(&arguments, 16, 3); } }
+            { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &tint_group, &[]); if indexed { pass.set_index_buffer(index.slice(2..14), wgpu::IndexFormat::Uint16); pass.multi_draw_indexed_indirect(&arguments, 64, 3); } else if count > 3 { pass.multi_draw_indirect(&arguments, 8192, count); } else { pass.multi_draw_indirect(&arguments, 16, 3); if case == 4 { pass.set_bind_group(0, &tint_group2, &[]); pass.multi_draw_indirect(&arguments, 16, 3); } } }
             ctx.queue.submit([encoder.finish()]).unwrap();
             let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions();
             if count < 512 { assert!(after > before, "multi indirect render did not use Metal 4 (indexed={indexed})"); } else { assert_eq!(after, before, "ICB threshold unexpectedly used the Metal 4 candidate"); }
@@ -2474,8 +2478,8 @@ static METAL_RUST_QUEUE_RENDER_MULTI_INDIRECT: GpuTestConfiguration = GpuTestCon
             copy.copy_texture_to_buffer(target.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: case * 1024, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size);
             ctx.queue.submit([copy.finish()]).unwrap();
         }
-        drop(group); drop(arguments); drop(index); drop(tint_group); drop(tint);
+        drop(group); drop(arguments); drop(index); drop(tint_group); drop(tint); drop(tint_group2); drop(tint2);
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
         let bytes = readback.slice(..).get_mapped_range().unwrap();
-        for base in [0, 1024, 2048, 3072] { for row in 0..4 { for col in 0..4 { let offset = base + row * 256 + col * 4; assert_eq!(&bytes[offset..offset+4], &[32, 128, 0, 128]); } } }
+        for base in [0, 1024, 2048, 3072, 4096] { for row in 0..4 { for col in 0..4 { let offset = base + row * 256 + col * 4; let expected = if base == 4096 { [40, 96, 0, 128] } else { [32, 128, 0, 128] }; assert_eq!(&bytes[offset..offset+4], &expected); } } }
     });

@@ -2106,6 +2106,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     },
                     first_instance,
                     instance_count,
+                    false,
                 )
                 .is_none()
             {
@@ -2171,6 +2172,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     },
                     first_instance,
                     instance_count,
+                    false,
                 )
             });
             if recorded.is_none() {
@@ -2263,6 +2265,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                         },
                         0,
                         0,
+                        draw != 0,
                     )
                 });
                 if recorded.is_none() {
@@ -2316,6 +2319,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                             },
                             0,
                             0,
+                            draw != 0,
                         )
                     })
                 });

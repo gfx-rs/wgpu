@@ -3193,6 +3193,8 @@ struct RenderDraw {
     scissor: Option<objc2_metal::MTLScissorRect>,
     blend_color: Option<[f32; 4]>,
     call: RenderDrawCall,
+    // Only subsequent draws in one multi-draw call share an unchanged state.
+    reuse_previous_state: bool,
     first_instance: u32,
     instance_count: u32,
     vertex_buffers: Vec<RenderVertexBinding>,
@@ -3242,6 +3244,7 @@ impl RenderCandidate {
         call: RenderDrawCall,
         first_instance: u32,
         instance_count: u32,
+        reuse_previous_state: bool,
     ) -> Option<()> {
         let (pipeline, primitive, cull, winding, fill, depth_stencil) =
             self.current_pipeline.as_ref()?;
@@ -3265,6 +3268,7 @@ impl RenderCandidate {
             scissor: self.scissor,
             blend_color: self.blend_color,
             call,
+            reuse_previous_state,
             first_instance,
             instance_count,
             vertex_buffers,
@@ -3340,8 +3344,16 @@ impl RenderCandidate {
         } else {
             None
         };
-        let mut tables = Vec::with_capacity(self.draws.len());
+        let mut tables: Vec<(
+            Option<metal_rust::metal4::ArgumentTable>,
+            Option<metal_rust::metal4::ArgumentTable>,
+        )> = Vec::with_capacity(self.draws.len());
         for draw in &self.draws {
+            if draw.reuse_previous_state {
+                let previous = tables.last().ok_or("missing previous draw tables")?;
+                tables.push(previous.clone());
+                continue;
+            }
             let vertex_groups: Vec<_> = draw.groups.iter().map(|(vs, _)| vs).collect();
             let fragment_groups: Vec<_> = draw.groups.iter().map(|(_, fs)| fs).collect();
             let vertex = encode_metal4_render_table(
@@ -3487,97 +3499,101 @@ impl RenderCandidate {
             .zip(&index_buffers)
             .zip(&argument_buffers)
         {
-            if let Some(table) = vertex_table {
+            if !draw.reuse_previous_state {
+                if let Some(table) = vertex_table {
+                    encoder
+                        .set_argument_table(
+                            Some(table),
+                            metal_rust::metal::RenderStages::RenderStageVertex,
+                        )
+                        .map_err(|e| alloc::format!("{e:?}"))?;
+                }
+                if let Some(table) = fragment_table {
+                    encoder
+                        .set_argument_table(
+                            Some(table),
+                            metal_rust::metal::RenderStages::RenderStageFragment,
+                        )
+                        .map_err(|e| alloc::format!("{e:?}"))?;
+                }
+                if !core::ptr::eq(&*draw.pipeline.device(), raw_device) {
+                    return Err("render pipeline belongs to another device".into());
+                }
+                // SAFETY: the candidate retains the pipeline and queue orders access.
+                let pipeline = unsafe {
+                    metal_rust_ffi::RenderPipelineState::from_mtl_render_pipeline_state(
+                        &draw.pipeline,
+                    )
+                };
                 encoder
-                    .set_argument_table(
-                        Some(table),
-                        metal_rust::metal::RenderStages::RenderStageVertex,
+                    .set_render_pipeline_state(
+                        &metal_rust::RenderPipelineState::from_ffi_render_pipeline_state(pipeline),
                     )
                     .map_err(|e| alloc::format!("{e:?}"))?;
-            }
-            if let Some(table) = fragment_table {
-                encoder
-                    .set_argument_table(
-                        Some(table),
-                        metal_rust::metal::RenderStages::RenderStageFragment,
-                    )
-                    .map_err(|e| alloc::format!("{e:?}"))?;
-            }
-            if !core::ptr::eq(&*draw.pipeline.device(), raw_device) {
-                return Err("render pipeline belongs to another device".into());
-            }
-            // SAFETY: the candidate retains the pipeline and queue orders access.
-            let pipeline = unsafe {
-                metal_rust_ffi::RenderPipelineState::from_mtl_render_pipeline_state(&draw.pipeline)
-            };
-            encoder
-                .set_render_pipeline_state(
-                    &metal_rust::RenderPipelineState::from_ffi_render_pipeline_state(pipeline),
-                )
-                .map_err(|e| alloc::format!("{e:?}"))?;
-            let depth = draw.depth_stencil.as_ref().map(|(raw, bias)| {
+                let depth = draw.depth_stencil.as_ref().map(|(raw, bias)| {
                 // SAFETY: the captured native state remains live and belongs to this pipeline's device.
                 let state = unsafe { metal_rust_ffi::__private::objects::metal::DepthStencilState::from_mtl_depth_stencil_state(raw) };
                 (metal_rust::metal::DepthStencilState::from_ffi_depth_stencil_state(state), bias)
             });
-            encoder
-                .set_depth_stencil_state(depth.as_ref().map(|(state, _)| state))
-                .map_err(|e| alloc::format!("{e:?}"))?;
-            if let Some((_, bias)) = &depth {
                 encoder
-                    .set_depth_bias(bias.constant as f32, bias.slope_scale, bias.clamp)
+                    .set_depth_stencil_state(depth.as_ref().map(|(state, _)| state))
                     .map_err(|e| alloc::format!("{e:?}"))?;
-            }
-            encoder
-                .set_cull_mode(
-                    draw.cull
-                        .0
-                        .try_into()
-                        .map_err(|_| "unsupported cull mode")?,
-                )
-                .map_err(|e| alloc::format!("{e:?}"))?;
-            encoder
-                .set_front_facing_winding(
-                    draw.winding
-                        .0
-                        .try_into()
-                        .map_err(|_| "unsupported winding")?,
-                )
-                .map_err(|e| alloc::format!("{e:?}"))?;
-            encoder
-                .set_triangle_fill_mode(
-                    draw.fill
-                        .0
-                        .try_into()
-                        .map_err(|_| "unsupported fill mode")?,
-                )
-                .map_err(|e| alloc::format!("{e:?}"))?;
-            if let Some(viewport) = draw.viewport {
+                if let Some((_, bias)) = &depth {
+                    encoder
+                        .set_depth_bias(bias.constant as f32, bias.slope_scale, bias.clamp)
+                        .map_err(|e| alloc::format!("{e:?}"))?;
+                }
                 encoder
-                    .set_viewport(metal_rust::metal::Viewport::new(
-                        viewport.originX,
-                        viewport.originY,
-                        viewport.width,
-                        viewport.height,
-                        viewport.znear,
-                        viewport.zfar,
-                    ))
+                    .set_cull_mode(
+                        draw.cull
+                            .0
+                            .try_into()
+                            .map_err(|_| "unsupported cull mode")?,
+                    )
                     .map_err(|e| alloc::format!("{e:?}"))?;
-            }
-            if let Some(scissor) = draw.scissor {
                 encoder
-                    .set_scissor_rect(metal_rust::metal::ScissorRect {
-                        x: scissor.x,
-                        y: scissor.y,
-                        width: scissor.width,
-                        height: scissor.height,
-                    })
+                    .set_front_facing_winding(
+                        draw.winding
+                            .0
+                            .try_into()
+                            .map_err(|_| "unsupported winding")?,
+                    )
                     .map_err(|e| alloc::format!("{e:?}"))?;
-            }
-            if let Some([red, green, blue, alpha]) = draw.blend_color {
                 encoder
-                    .set_blend_color(red, green, blue, alpha)
+                    .set_triangle_fill_mode(
+                        draw.fill
+                            .0
+                            .try_into()
+                            .map_err(|_| "unsupported fill mode")?,
+                    )
                     .map_err(|e| alloc::format!("{e:?}"))?;
+                if let Some(viewport) = draw.viewport {
+                    encoder
+                        .set_viewport(metal_rust::metal::Viewport::new(
+                            viewport.originX,
+                            viewport.originY,
+                            viewport.width,
+                            viewport.height,
+                            viewport.znear,
+                            viewport.zfar,
+                        ))
+                        .map_err(|e| alloc::format!("{e:?}"))?;
+                }
+                if let Some(scissor) = draw.scissor {
+                    encoder
+                        .set_scissor_rect(metal_rust::metal::ScissorRect {
+                            x: scissor.x,
+                            y: scissor.y,
+                            width: scissor.width,
+                            height: scissor.height,
+                        })
+                        .map_err(|e| alloc::format!("{e:?}"))?;
+                }
+                if let Some([red, green, blue, alpha]) = draw.blend_color {
+                    encoder
+                        .set_blend_color(red, green, blue, alpha)
+                        .map_err(|e| alloc::format!("{e:?}"))?;
+                }
             }
             let primitive = match draw.primitive {
                 MTLPrimitiveType::Point => metal_rust::PrimitiveType::Point,
