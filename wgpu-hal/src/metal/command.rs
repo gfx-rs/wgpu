@@ -505,6 +505,11 @@ impl crate::CommandEncoder for super::CommandEncoder {
             .fetch_add(1, atomic::Ordering::AcqRel);
         if previous >= adapter::MAX_COMMAND_BUFFERS {
             let current = previous + 1;
+            // This attempt never creates a command buffer, so it must not
+            // remain counted as an outstanding unsubmitted buffer.
+            self.queue_shared
+                .command_buffer_created_not_submitted
+                .fetch_sub(1, atomic::Ordering::AcqRel);
             log::warn!(
                 "metal: refusing to create new command buffer; {current} outstanding command \
                  buffers exceeds the limit of {}. Treating this as device lost. \
