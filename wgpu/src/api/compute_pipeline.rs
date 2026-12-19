@@ -16,6 +16,19 @@ static_assertions::assert_impl_all!(ComputePipeline: Send, Sync);
 crate::cmp::impl_eq_ord_hash_proxy!(ComputePipeline => .inner);
 
 impl ComputePipeline {
+    /// Returns whether this object belongs to the exact wgpu-core logical device.
+    #[cfg(wgpu_core)]
+    pub fn belongs_to_device(&self, device: &Device) -> bool {
+        use wgc::resource::ParentDevice as _;
+        let Some(resource) = self.inner.as_core_opt() else {
+            return false;
+        };
+        let Some(device) = device.inner.as_core_opt() else {
+            return false;
+        };
+        alloc::sync::Arc::ptr_eq(resource.as_core().device(), &device.as_core())
+    }
+
     /// Access the backend compute pipeline while retaining its owner.
     ///
     /// # Safety

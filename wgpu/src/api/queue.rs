@@ -22,6 +22,19 @@ static_assertions::assert_impl_all!(Queue: Send, Sync);
 crate::cmp::impl_eq_ord_hash_proxy!(Queue => .inner);
 
 impl Queue {
+    /// Returns whether this object belongs to the exact wgpu-core logical device.
+    #[cfg(wgpu_core)]
+    pub fn belongs_to_device(&self, device: &Device) -> bool {
+        use wgc::resource::ParentDevice as _;
+        let Some(resource) = self.inner.as_core_opt() else {
+            return false;
+        };
+        let Some(device) = device.inner.as_core_opt() else {
+            return false;
+        };
+        alloc::sync::Arc::ptr_eq(resource.as_core().device(), &device.as_core())
+    }
+
     #[cfg(custom)]
     /// Returns custom implementation of Queue (if custom backend and is internally T)
     pub fn as_custom<T: custom::QueueInterface>(&self) -> Option<&T> {

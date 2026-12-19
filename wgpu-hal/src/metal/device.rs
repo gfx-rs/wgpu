@@ -516,6 +516,18 @@ impl super::Device {
         metal_rust::Device::from_ffi_device(native)
     }
 
+    /// Returns whether this buffer belongs to the same native Metal device.
+    #[cfg(feature = "metal-rust")]
+    pub fn interop_owns_buffer(&self, buffer: &super::Buffer) -> bool {
+        core::ptr::eq(&*buffer.raw.device(), &*self.shared.device)
+    }
+
+    /// Returns whether this compute pipeline belongs to the same native Metal device.
+    #[cfg(feature = "metal-rust")]
+    pub fn interop_owns_compute_pipeline(&self, pipeline: &super::ComputePipeline) -> bool {
+        core::ptr::eq(&*pipeline.raw.device(), &*self.shared.device)
+    }
+
     /// Imports a buffer owned by this device.
     ///
     /// # Safety

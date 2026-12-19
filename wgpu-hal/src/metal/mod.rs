@@ -1084,6 +1084,44 @@ impl Queue {
     }
 }
 
+/// Independently retained shared event for a serialized external GPU handoff.
+#[cfg(feature = "metal-rust")]
+#[derive(Clone, Debug)]
+pub struct ExternalSharedEvent {
+    raw: Retained<ProtocolObject<dyn MTLSharedEvent>>,
+}
+
+#[cfg(feature = "metal-rust")]
+impl ExternalSharedEvent {
+    /// Retains the shared event independently of its Metal-Rust wrapper.
+    ///
+    /// # Safety
+    /// Every queue using this event must belong to its originating Metal device.
+    pub unsafe fn from_metal_rust(event: &metal_rust::metal::SharedEvent) -> Self {
+        let event = event.clone().into_ffi();
+        // SAFETY: the FFI owner retains a live MTLSharedEvent.
+        let raw = unsafe { event.as_mtl_shared_event() }.retain();
+        Self { raw }
+    }
+
+    /// Stages the event for the immediately following submission.
+    ///
+    /// # Safety
+    /// The event must belong to the queue's device. The caller must enable strict
+    /// event synchronization before encoding consumers and serialize this with submit.
+    pub unsafe fn stage_wait(&self, queue: &Queue, value: u64) {
+        queue.add_wait_event(self.raw.clone(), value);
+    }
+
+    /// Removes a staged event if the submission failed before consuming it.
+    ///
+    /// # Safety
+    /// The caller must hold the same submission lock used for staging.
+    pub unsafe fn remove_wait(&self, queue: &Queue) -> bool {
+        queue.remove_wait_event(&self.raw)
+    }
+}
+
 type PendingEvents = Mutex<Vec<(Retained<ProtocolObject<dyn MTLSharedEvent>>, u64)>>;
 
 /// Enables per-command-buffer event gates for external synchronization.

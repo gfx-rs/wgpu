@@ -5,6 +5,7 @@ use wgpu_test::{
 
 pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(METAL_RUST_BACKEND);
+    tests.push(METAL_RUST_LOGICAL_DEVICE_IDENTITY);
     tests.push(METAL_RUST_SHARED_BUFFER);
     tests.push(METAL_RUST_SHARED_TEXTURE_VIEW);
     tests.push(METAL_RUST_EVENT_HANDOFF);
@@ -48,6 +49,32 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(METAL_RUST_QUEUE_COMPUTE_INDIRECT_RESTORE);
     tests.push(METAL_RUST_QUEUE_COMPUTE_FOLLOWED_BY_COPY);
 }
+
+#[apply(gpu_test!)]
+static METAL_RUST_LOGICAL_DEVICE_IDENTITY: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(TestParameters::default().test_features_limits().skip(FailureCase::backend(Backends::all() - Backends::METAL)))
+    .run_async(|ctx| async move {
+        let (other, other_queue) = ctx.adapter.request_device(&Default::default()).await.unwrap();
+        let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4, usage: BufferUsages::COPY_DST, mapped_at_creation: false });
+        let layout = ctx.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[] });
+        let group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &layout, entries: &[] });
+        let shader = ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl("@compute @workgroup_size(1) fn cs() {} @vertex fn vs() -> @builtin(position) vec4<f32> { return vec4(0.0); } @fragment fn fs() -> @location(0) vec4<f32> { return vec4(1.0); }".into()) });
+        let compute = ctx.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &shader, entry_point: Some("cs"), compilation_options: Default::default(), cache: None });
+        let render = ctx.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: None, layout: None, vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] }, primitive: Default::default(), depth_stencil: None, multisample: Default::default(), fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba8Unorm, blend: None, write_mask: wgpu::ColorWrites::ALL })] }), multiview_mask: None, cache: None });
+        assert!(ctx.queue.belongs_to_device(&ctx.device) && !ctx.queue.belongs_to_device(&other));
+        assert!(other_queue.belongs_to_device(&other) && !other_queue.belongs_to_device(&ctx.device));
+        assert!(buffer.belongs_to_device(&ctx.device) && !buffer.belongs_to_device(&other));
+        assert!(group.belongs_to_device(&ctx.device) && !group.belongs_to_device(&other));
+        assert!(compute.belongs_to_device(&ctx.device) && !compute.belongs_to_device(&other));
+        assert!(render.belongs_to_device(&ctx.device) && !render.belongs_to_device(&other));
+        // Both logical devices use the same physical MTLDevice: logical identity
+        // and native device identity must remain distinct concepts.
+        let hal = unsafe { ctx.device.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
+        let raw_buffer = unsafe { buffer.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
+        let raw_compute = unsafe { compute.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
+        assert!(hal.interop_owns_buffer(&raw_buffer));
+        assert!(hal.interop_owns_compute_pipeline(&raw_compute));
+    });
 
 #[apply(gpu_test!)]
 static METAL_RUST_BACKEND: GpuTestConfiguration = GpuTestConfiguration::new()
@@ -303,8 +330,10 @@ static METAL_RUST_GPU_ROUNDTRIP: GpuTestConfiguration = GpuTestConfiguration::ne
             let producer_rollback = producer_ffi.clone();
             let consumer = native.new_shared_event().unwrap();
             let consumer_native = consumer.as_event();
-            let consumer_ffi = consumer.into_ffi();
-            let consumer_rollback = consumer_ffi.clone();
+            // SAFETY: the consumer event and both queues belong to this device.
+            let consumer_wait =
+                unsafe { wgpu::hal::metal::ExternalSharedEvent::from_metal_rust(&consumer) };
+            let consumer_rollback = consumer_wait.clone();
             let native_queue = native.new_mtl4_command_queue().unwrap();
             let allocator = native.new_mtl4_command_allocator().unwrap();
             let residency = native
@@ -367,16 +396,19 @@ static METAL_RUST_GPU_ROUNDTRIP: GpuTestConfiguration = GpuTestConfiguration::ne
                 ctx.queue.submit_with_hal_prepare(
                     [encoder.finish()],
                     Box::new(move |raw| {
-                        raw.as_any()
-                            .downcast_ref::<wgpu::hal::metal::Queue>()
-                            .unwrap()
-                            .add_metal_rust_wait(&consumer_ffi, 1)
+                        consumer_wait.stage_wait(
+                            raw.as_any()
+                                .downcast_ref::<wgpu::hal::metal::Queue>()
+                                .unwrap(),
+                            1,
+                        )
                     }),
                     Box::new(move |raw| {
-                        raw.as_any()
-                            .downcast_ref::<wgpu::hal::metal::Queue>()
-                            .unwrap()
-                            .remove_wait_event(consumer_rollback.as_mtl_shared_event());
+                        consumer_rollback.remove_wait(
+                            raw.as_any()
+                                .downcast_ref::<wgpu::hal::metal::Queue>()
+                                .unwrap(),
+                        );
                     }),
                 )
             }
