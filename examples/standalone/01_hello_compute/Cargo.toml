@@ -10,4 +10,4 @@ publish = false
 bytemuck = { version = "1.22.0", features = ["extern_crate_alloc"] }
 env_logger = "0.11"
 pollster = "1.0"
-wgpu = "30.0.0"
+wgpu = "31.0.0"

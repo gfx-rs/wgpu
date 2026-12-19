@@ -821,9 +821,9 @@ pub struct MappingInfo {
     /// The range of the buffer that is mapped.
     ///
     /// All [`BufferView`]s and [`BufferViewMut`]s must fall within this range.
-    pub(crate) range: Range<BufferAddress>,
+    pub range: Range<BufferAddress>,
     /// The mode in which the buffer is mapped.
-    pub(crate) kind: MapMode,
+    pub kind: MapMode,
 }
 
 /// The mapped portion of a buffer, if any, and its outstanding views.

@@ -1306,7 +1306,7 @@ impl RenderPipeline {
         Ok(())
     }
 
-    pub(crate) fn invalid(device: Arc<Device>, label: String) -> Arc<Self> {
+    pub fn invalid(device: Arc<Device>, label: String) -> Arc<Self> {
         Arc::new(Self {
             tracking_data: TrackingData::new(device.tracker_indices.render_pipelines.clone()),
             state: ResourceState::Invalid,
