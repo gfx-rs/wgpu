@@ -17,12 +17,19 @@ uniform usampler1D _group_0_binding_7_cs;
 layout(r32ui) writeonly uniform uimage1D _group_0_binding_2_cs;
 
 
+int naga_mod(int lhs, int rhs) {
+    int divisor = (rhs == int(0) || (lhs == int(-2147483648) && rhs == int(-1))) ? int(1) : rhs;
+    return lhs - (lhs / divisor) * divisor;
+}
+
+ivec2 naga_mod(ivec2 lhs, ivec2 rhs) {
+    return ivec2(naga_mod(lhs.x, rhs.x), naga_mod(lhs.y, rhs.y));
+}
+
 void main() {
     uvec3 local_id = gl_LocalInvocationID;
     uvec2 dim = uvec2(imageSize(_group_0_binding_1_cs).xy);
-    ivec2 _e5 = ivec2((dim * local_id.xy));
-    ivec2 _e8 = ivec2(10, 20);
-    ivec2 itc = (_e5 - _e8 * (_e5 / _e8));
+    ivec2 itc = naga_mod(ivec2((dim * local_id.xy)), ivec2(10, 20));
     uvec4 value1_ = texelFetch(_group_0_binding_0_cs, itc, int(local_id.z));
     uvec4 value1_2_ = texelFetch(_group_0_binding_0_cs, itc, int(uint(local_id.z)));
     uvec4 value2_ = texelFetch(_group_0_binding_3_cs, itc, int(local_id.z));
