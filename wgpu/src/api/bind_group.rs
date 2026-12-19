@@ -51,6 +51,19 @@ impl BindGroup {
         }
     }
 
+    /// Returns the HAL bind group while holding its resources against destruction.
+    ///
+    /// # Safety
+    /// The native handle must not be destroyed. The caller must preserve resource
+    /// initialization, synchronization, compatibility, and GPU lifetimes.
+    pub unsafe fn as_hal<A: hal::Api>(
+        &self,
+    ) -> Option<impl core::ops::Deref<Target = A::BindGroup> + WasmNotSendSync> {
+        let group = self.inner.as_core_opt()?.as_core();
+        // SAFETY: delegated to the caller; the returned guard holds the resource lock.
+        unsafe { group.as_hal::<A>() }
+    }
+
     /// Returns the underlying wgpu-core bind group if this `BindGroup` is on the wgpu-core backend, otherwise `None`.
     pub fn as_core(&self) -> Option<alloc::sync::Arc<wgc::binding_model::BindGroup>> {
         self.inner.as_core_opt().map(|bg| bg.as_core())

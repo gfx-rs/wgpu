@@ -2088,6 +2088,12 @@ impl Default for UseResourceInfo {
 pub struct BindGroup {
     #[cfg(feature = "metal-rust")]
     metal4_render_writable: bool,
+    #[cfg(feature = "metal-rust")]
+    interop_unsupported: bool,
+    #[cfg(feature = "metal-rust")]
+    interop_texture_bindings: Vec<u32>,
+    #[cfg(feature = "metal-rust")]
+    interop_sampler_bindings: Vec<u32>,
     counters: MultiStageResourceCounters,
     buffers: Vec<BufferLikeResource>,
     samplers: Vec<NonNull<ProtocolObject<dyn MTLSamplerState>>>,
@@ -2095,6 +2101,58 @@ pub struct BindGroup {
 
     argument_buffers: Vec<Retained<ProtocolObject<dyn MTLBuffer>>>,
     resources_to_use: HashMap<NonNull<ProtocolObject<dyn MTLResource>>, UseResourceInfo>,
+}
+
+/// Resources retained from a live Metal HAL bind group for native render interop.
+#[cfg(feature = "metal-rust")]
+pub enum MetalRustBindGroupResource {
+    /// A buffer binding and its optional dynamic-offset index and size.
+    Buffer {
+        binding: u32,
+        buffer: metal_rust::Buffer,
+        offset: u64,
+        dynamic_index: Option<u32>,
+        size: Option<u64>,
+    },
+    /// A texture binding.
+    Texture {
+        binding: u32,
+        texture: metal_rust::Texture,
+    },
+    /// A sampler binding.
+    Sampler {
+        binding: u32,
+        sampler: metal_rust::metal::SamplerState,
+    },
+}
+
+#[cfg(feature = "metal-rust")]
+impl fmt::Debug for MetalRustBindGroupResource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Buffer {
+                binding,
+                offset,
+                dynamic_index,
+                size,
+                ..
+            } => f
+                .debug_struct("Buffer")
+                .field("binding", binding)
+                .field("offset", offset)
+                .field("dynamic_index", dynamic_index)
+                .field("size", size)
+                .finish_non_exhaustive(),
+            Self::Texture { binding, .. } => f
+                .debug_struct("Texture")
+                .field("binding", binding)
+                .finish_non_exhaustive(),
+            Self::Sampler { binding, .. } => f
+                .debug_struct("Sampler")
+                .field("binding", binding)
+                .finish_non_exhaustive(),
+        }
+    }
 }
 
 #[cfg(feature = "metal-rust")]
@@ -2794,6 +2852,12 @@ pub type RenderBufferSizes = (u32, Vec<(u32, u32, u32)>, Vec<u32>);
 
 #[cfg(feature = "metal-rust")]
 impl RenderPipeline {
+    /// Returns the packed render-resource buffer slot, when used by the shader backend.
+    pub fn interop_resource_buffer_slot(&self, _stage: naga::ShaderStage) -> Option<u32> {
+        // The wgpu 31 MSL backend binds these resources individually.
+        None
+    }
+
     /// Returns the Metal buffer slot corresponding to a wgpu vertex-buffer slot.
     pub fn interop_vertex_buffer_slot(&self, slot: u32) -> Option<u32> {
         let metal_slot = adapter::MAX_BUFFERS.checked_sub(1)?.checked_sub(slot)?;

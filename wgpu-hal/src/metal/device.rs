@@ -546,6 +546,98 @@ impl super::Device {
         Ok(metal_rust::Buffer::from_ffi_buffer(native))
     }
 
+    /// Retains a render stage's bind-group resources for Metal 4 interop.
+    ///
+    /// # Safety
+    /// The caller must keep the wgpu bind group and all owners alive through
+    /// native GPU completion, synchronize access and honor dynamic offsets.
+    #[cfg(feature = "metal-rust")]
+    pub unsafe fn metal_rust_render_bindings(
+        &self,
+        group: &super::BindGroup,
+        stage: naga::ShaderStage,
+    ) -> Option<Vec<super::MetalRustBindGroupResource>> {
+        use super::{BufferLikeResource, MetalRustBindGroupResource as Output, ResourceData};
+        if group.interop_unsupported {
+            return None;
+        }
+        let (start, counts) = match stage {
+            naga::ShaderStage::Vertex => (ResourceData::default(), &group.counters.vs),
+            naga::ShaderStage::Fragment => (
+                ResourceData {
+                    buffers: group.counters.vs.buffers
+                        + group.counters.ts.buffers
+                        + group.counters.ms.buffers,
+                    textures: group.counters.vs.textures
+                        + group.counters.ts.textures
+                        + group.counters.ms.textures,
+                    samplers: group.counters.vs.samplers
+                        + group.counters.ts.samplers
+                        + group.counters.ms.samplers,
+                },
+                &group.counters.fs,
+            ),
+            _ => return None,
+        };
+        let mut result = Vec::new();
+        for source in group
+            .buffers
+            .get(start.buffers as usize..(start.buffers + counts.buffers) as usize)?
+        {
+            let BufferLikeResource::Buffer {
+                ptr,
+                offset,
+                dynamic_index,
+                binding_size,
+                binding_location,
+            } = source
+            else {
+                return None;
+            };
+            // SAFETY: caller keeps the bind group and its resources alive under the HAL guard.
+            let raw = unsafe { ptr.as_ref() };
+            if !core::ptr::eq(&*raw.device(), &*self.shared.device) {
+                return None;
+            }
+            // SAFETY: the HAL guard and caller maintain the native object's lifetime and GPU ordering.
+            let buffer = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(raw) }.ok()?;
+            result.push(Output::Buffer {
+                binding: *binding_location,
+                buffer: metal_rust::Buffer::from_ffi_buffer(buffer),
+                offset: *offset,
+                dynamic_index: *dynamic_index,
+                size: binding_size.map(|size| size.get()),
+            });
+        }
+        for i in start.textures..start.textures + counts.textures {
+            // SAFETY: caller maintains the resources through this import and GPU completion.
+            let raw = unsafe { group.textures.get(i as usize)?.as_ref() };
+            if !core::ptr::eq(&*raw.device(), &*self.shared.device) {
+                return None;
+            }
+            let texture = unsafe { metal_rust_ffi::Texture::from_mtl_texture(raw) };
+            result.push(Output::Texture {
+                binding: *group.interop_texture_bindings.get(i as usize)?,
+                texture: metal_rust::Texture::from_ffi_texture(texture),
+            });
+        }
+        for i in start.samplers..start.samplers + counts.samplers {
+            // SAFETY: caller maintains the resources through this import and GPU completion.
+            let raw = unsafe { group.samplers.get(i as usize)?.as_ref() };
+            if !core::ptr::eq(&*raw.device(), &*self.shared.device) {
+                return None;
+            }
+            let sampler = unsafe {
+                metal_rust_ffi::__private::objects::metal::SamplerState::from_mtl_sampler_state(raw)
+            };
+            result.push(Output::Sampler {
+                binding: *group.interop_sampler_bindings.get(i as usize)?,
+                sampler: metal_rust::metal::SamplerState::from_ffi_sampler_state(sampler),
+            });
+        }
+        Some(result)
+    }
+
     /// Imports a texture view owned by this device.
     ///
     /// # Safety
@@ -1379,6 +1471,14 @@ impl crate::Device for super::Device {
             let mut bg = super::BindGroup::default();
             #[cfg(feature = "metal-rust")]
             {
+                bg.interop_unsupported = desc.layout.entries.iter().any(|entry| {
+                    entry.count.is_some()
+                        || matches!(
+                            entry.ty,
+                            wgt::BindingType::ExternalTexture
+                                | wgt::BindingType::AccelerationStructure { .. }
+                        )
+                });
                 bg.metal4_render_writable = desc.layout.entries.iter().any(|entry| {
                     entry
                         .visibility
@@ -1595,6 +1695,8 @@ impl crate::Device for super::Device {
                                 bg.samplers.extend(
                                     desc.samplers[start..end].iter().map(|samp| samp.as_raw()),
                                 );
+                                #[cfg(feature = "metal-rust")]
+                                bg.interop_sampler_bindings.push(layout.binding);
                                 counter.samplers += 1;
                             }
                             wgt::BindingType::Texture { .. }
@@ -1606,6 +1708,8 @@ impl crate::Device for super::Device {
                                         .iter()
                                         .map(|tex| tex.view.as_raw()),
                                 );
+                                #[cfg(feature = "metal-rust")]
+                                bg.interop_texture_bindings.push(layout.binding);
                                 counter.textures += 1;
                             }
                             wgt::BindingType::AccelerationStructure { .. } => {

@@ -6,6 +6,7 @@ use wgpu_test::{
 pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(METAL_RUST_BACKEND);
     tests.push(METAL_RUST_LOGICAL_DEVICE_IDENTITY);
+    tests.push(METAL_RUST_RENDER_BIND_GROUP_INTEROP);
     tests.push(METAL_RUST_SHARED_BUFFER);
     tests.push(METAL_RUST_SHARED_TEXTURE_VIEW);
     tests.push(METAL_RUST_EVENT_HANDOFF);
@@ -49,6 +50,126 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(METAL_RUST_QUEUE_COMPUTE_INDIRECT_RESTORE);
     tests.push(METAL_RUST_QUEUE_COMPUTE_FOLLOWED_BY_COPY);
 }
+
+#[apply(gpu_test!)]
+static METAL_RUST_RENDER_BIND_GROUP_INTEROP: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .test_features_limits()
+            .skip(FailureCase::backend(Backends::all() - Backends::METAL)),
+    )
+    .run_async(|ctx| async move {
+        use wgpu::hal::metal::MetalRustBindGroupResource as R;
+        let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 512,
+            usage: BufferUsages::UNIFORM,
+            mapped_at_creation: false,
+        });
+        let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = texture.create_view(&Default::default());
+        let sampler = ctx.device.create_sampler(&Default::default());
+        let layout = ctx
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: None,
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: true,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 7,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+        let group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(256),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        {
+            let hal_device = unsafe { ctx.device.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
+            let hal_group = unsafe { group.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
+            let vs = unsafe {
+                hal_device.metal_rust_render_bindings(&hal_group, wgpu::naga::ShaderStage::Vertex)
+            }
+            .unwrap();
+            let fs = unsafe {
+                hal_device.metal_rust_render_bindings(&hal_group, wgpu::naga::ShaderStage::Fragment)
+            }
+            .unwrap();
+            assert!(matches!(
+                vs.as_slice(),
+                [R::Buffer {
+                    binding: 3,
+                    offset: 0,
+                    dynamic_index: Some(0),
+                    ..
+                }]
+            ));
+            assert!(matches!(
+                fs.as_slice(),
+                [
+                    R::Buffer { binding: 3, .. },
+                    R::Texture { binding: 5, .. },
+                    R::Sampler { binding: 7, .. }
+                ]
+            ));
+        }
+        buffer.destroy();
+        assert!(unsafe { group.as_hal::<wgpu::hal::api::Metal>() }.is_none());
+    });
 
 #[apply(gpu_test!)]
 static METAL_RUST_LOGICAL_DEVICE_IDENTITY: GpuTestConfiguration = GpuTestConfiguration::new()
