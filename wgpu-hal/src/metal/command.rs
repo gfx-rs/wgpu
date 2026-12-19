@@ -278,12 +278,18 @@ impl super::CommandEncoder {
                 self.state.acceleration_structure_builder =
                     cmd_buf.accelerationStructureCommandEncoder().to_owned();
             });
+            self.state
+                .acceleration_structure_builder
+                .as_ref()
+                .unwrap()
+                .waitForFence(self.queue_shared.acceleration_structure_fence());
         }
         self.state.acceleration_structure_builder.clone().unwrap()
     }
 
     pub(super) fn leave_acceleration_structure_builder(&mut self) {
         if let Some(encoder) = self.state.acceleration_structure_builder.take() {
+            encoder.updateFence(self.queue_shared.acceleration_structure_fence());
             encoder.endEncoding();
         }
     }
@@ -1954,6 +1960,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
         &mut self,
         _barriers: crate::AccelerationStructureBarrier,
     ) {
+        // Commands within one acceleration structure encoder are unordered, so
+        // end it. The next one waits for it, see
+        // `QueueShared::acceleration_structure_fence`.
+        self.leave_acceleration_structure_builder();
     }
 
     unsafe fn read_acceleration_structure_compact_size(
