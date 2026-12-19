@@ -2086,6 +2086,10 @@ impl crate::Device for super::Device {
                 fs_info,
                 ts_info,
                 ms_info,
+                #[cfg(feature = "metal-rust")]
+                interop_vertex_bindings: desc.layout.per_stage_map.vs.resources.clone(),
+                #[cfg(feature = "metal-rust")]
+                interop_fragment_bindings: desc.layout.per_stage_map.fs.resources.clone(),
                 raw_primitive_type,
                 raw_triangle_fill_mode,
                 raw_front_winding: conv::map_winding(desc.primitive.front_face),

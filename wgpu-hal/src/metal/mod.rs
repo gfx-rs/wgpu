@@ -1303,6 +1303,10 @@ pub struct RenderPipeline {
     fs_info: Option<PipelineStageInfo>,
     ts_info: Option<PipelineStageInfo>,
     ms_info: Option<PipelineStageInfo>,
+    #[cfg(feature = "metal-rust")]
+    interop_vertex_bindings: naga::back::msl::BindingMap,
+    #[cfg(feature = "metal-rust")]
+    interop_fragment_bindings: naga::back::msl::BindingMap,
     raw_primitive_type: MTLPrimitiveType,
     raw_triangle_fill_mode: MTLTriangleFillMode,
     raw_front_winding: MTLWinding,
@@ -1318,6 +1322,56 @@ pub struct RenderPipeline {
 static_assertions::assert_impl_all!(RenderPipeline: Send, Sync);
 
 impl crate::DynRenderPipeline for RenderPipeline {}
+
+/// Metal size-table slot, WGSL storage bindings and native vertex slots.
+#[cfg(feature = "metal-rust")]
+pub type RenderBufferSizes = (u32, Vec<(u32, u32, u32)>, Vec<u32>);
+
+#[cfg(feature = "metal-rust")]
+impl RenderPipeline {
+    /// Returns the Metal buffer slot corresponding to a wgpu vertex-buffer slot.
+    pub fn interop_vertex_buffer_slot(&self, slot: u32) -> Option<u32> {
+        let metal_slot = adapter::MAX_BUFFERS.checked_sub(1)?.checked_sub(slot)?;
+        self.vs_info
+            .as_ref()?
+            .vertex_buffer_mappings
+            .iter()
+            .any(|mapping| mapping.id == metal_slot)
+            .then_some(metal_slot)
+    }
+
+    /// Returns the shader size-table slot, storage bindings and vertex slots in order.
+    pub fn interop_sizes(&self, stage: naga::ShaderStage) -> Option<RenderBufferSizes> {
+        let info = match stage {
+            naga::ShaderStage::Vertex => self.vs_info.as_ref()?,
+            naga::ShaderStage::Fragment => self.fs_info.as_ref()?,
+            _ => return None,
+        };
+        Some((
+            u32::from(info.sizes_slot?),
+            info.sized_bindings
+                .iter()
+                .map(|(b, i)| (b.group, b.binding, *i))
+                .collect(),
+            info.vertex_buffer_mappings.iter().map(|m| m.id).collect(),
+        ))
+    }
+
+    /// Returns the native resource binding assigned by the pipeline layout.
+    pub fn interop_binding(
+        &self,
+        stage: naga::ShaderStage,
+        group: u32,
+        binding: u32,
+    ) -> Option<&naga::back::msl::BindTarget> {
+        let map = match stage {
+            naga::ShaderStage::Vertex => &self.interop_vertex_bindings,
+            naga::ShaderStage::Fragment => &self.interop_fragment_bindings,
+            _ => return None,
+        };
+        map.get(&naga::ResourceBinding { group, binding })
+    }
+}
 
 #[derive(Debug)]
 pub struct ComputePipeline {

@@ -612,25 +612,38 @@ static METAL_RUST_WGPU_COMPUTE: GpuTestConfiguration = GpuTestConfiguration::new
 static METAL_RUST_WGPU_RENDER: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(TestParameters::default().test_features_limits().skip(FailureCase::backend(Backends::all() - Backends::METAL)))
     .run_async(|ctx| async move {
-        use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, ClearColor};
-        use metal_rust::metal4::RenderPassDescriptor;
+        use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, ClearColor, RenderStages};
+        use metal_rust::metal4::{RenderPassDescriptor, ArgumentTableDescriptor};
         let texture = ctx.device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: 4, height: 4, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[], texture_binding_view_dimension: None });
         let view = texture.create_view(&Default::default());
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
-        let shader = ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl("@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { var p = array<vec2<f32>, 3>(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0)); return vec4(p[i], 0.0, 1.0); } @fragment fn fs() -> @location(0) vec4<f32> { return vec4(1.0, 0.0, 0.0, 1.0); }".into()) });
-        let pipeline = ctx.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: None, layout: None, vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] }, primitive: Default::default(), depth_stencil: None, multisample: Default::default(), fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba8Unorm, blend: None, write_mask: wgpu::ColorWrites::ALL })] }), multiview_mask: None, cache: None });
+        let vertices = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 24, usage: BufferUsages::VERTEX, mapped_at_creation: true });
+        { let mut bytes = Vec::new(); for value in [-1.0_f32, -1.0, 3.0, -1.0, -1.0, 3.0] { bytes.extend_from_slice(&value.to_ne_bytes()); } vertices.slice(..).get_mapped_range_mut().unwrap().copy_from_slice(&bytes); } vertices.unmap();
+        let shader = ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl("@vertex fn vs(@location(0) position: vec2<f32>) -> @builtin(position) vec4<f32> { return vec4(position, 0.0, 1.0); } @fragment fn fs() -> @location(0) vec4<f32> { return vec4(1.0, 0.0, 0.0, 1.0); }".into()) });
+        let pipeline = ctx.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: None, layout: None, vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[Some(wgpu::VertexBufferLayout { array_stride: 8, step_mode: wgpu::VertexStepMode::Vertex, attributes: &[wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 0, shader_location: 0 }] })] }, primitive: Default::default(), depth_stencil: None, multisample: Default::default(), fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba8Unorm, blend: None, write_mask: wgpu::ColorWrites::ALL })] }), multiview_mask: None, cache: None });
         {
             // SAFETY: pipeline and texture belong to this device, match the render pass,
             // and their owners remain live until the event-ordered work completes.
             let hal = unsafe { ctx.device.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
             let native = hal.metal_rust_device();
-            let native_pipeline = unsafe { hal.metal_rust_render_pipeline(&pipeline.as_hal::<wgpu::hal::api::Metal>().unwrap()) }.unwrap();
+            let raw_pipeline = unsafe { pipeline.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
+            let slot = raw_pipeline.interop_vertex_buffer_slot(0).unwrap();
+            let (size_slot, storage_sizes, vertex_slots) = raw_pipeline.interop_sizes(wgpu::naga::ShaderStage::Vertex).unwrap();
+            assert!(storage_sizes.is_empty());
+            assert_eq!(vertex_slots, vec![slot]);
+            let native_pipeline = unsafe { hal.metal_rust_render_pipeline(&raw_pipeline) }.unwrap();
+            let native_vertices = unsafe { hal.metal_rust_buffer(&vertices.as_hal::<wgpu::hal::api::Metal>().unwrap()) }.unwrap();
+            drop(raw_pipeline);
             let native_texture = unsafe { hal.metal_rust_texture_view(&view.as_hal::<wgpu::hal::api::Metal>().unwrap()) }.unwrap();
             drop(hal);
             let native_queue = native.new_mtl4_command_queue().unwrap();
             let allocator = native.new_mtl4_command_allocator().unwrap();
             let residency = native.new_residency_set(&ResidencySetDescriptor::new().unwrap()).unwrap();
-            residency.add_allocations(&[ResidencyAllocation::Texture(&native_texture)]).unwrap(); residency.commit().unwrap(); native_queue.add_residency_set(&residency).unwrap();
+            residency.add_allocations(&[ResidencyAllocation::Texture(&native_texture), ResidencyAllocation::Buffer(&native_vertices)]).unwrap(); residency.commit().unwrap(); native_queue.add_residency_set(&residency).unwrap();
+            let sizes = native.new_buffer(4, metal_rust::ResourceOptions::SHARED).unwrap(); sizes.write(0, &24_u32.to_ne_bytes()).unwrap();
+            residency.add_allocations(&[ResidencyAllocation::Buffer(&sizes)]).unwrap(); residency.commit().unwrap();
+            let mut table_desc = ArgumentTableDescriptor::new(); table_desc.set_max_buffer_bind_count(slot.max(size_slot) as usize + 1).unwrap();
+            let table = native.new_mtl4_argument_table(&table_desc).unwrap(); table.set_buffer(&native_vertices, 0, slot as usize).unwrap(); table.set_buffer(&sizes, 0, size_slot as usize).unwrap();
             let pass = RenderPassDescriptor::new().unwrap(); pass.set_color_attachment(0, &native_texture, ClearColor::new(0.0, 0.0, 0.0, 1.0)).unwrap();
             let completion = native.new_shared_event().unwrap(); let completion_native = completion.as_event(); let completion_ffi = completion.into_ffi(); let rollback = completion_ffi.clone();
             { let queue = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap(); queue.enable_strict_event_sync().unwrap(); }
@@ -640,7 +653,7 @@ static METAL_RUST_WGPU_RENDER: GpuTestConfiguration = GpuTestConfiguration::new(
             let event = unsafe { ctx.device.submission_fence_as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal_rust_shared_event().unwrap();
             native_queue.wait_for_event(&event.as_event(), index.hal_fence_value()).unwrap();
             let mut command = native.new_mtl4_command_buffer().unwrap().begin(&allocator, None).unwrap();
-            let render = command.render_encoder(&pass, None).unwrap(); render.set_render_pipeline_state(&native_pipeline).unwrap(); render.draw_primitives(metal_rust::PrimitiveType::Triangle, 0, 3).unwrap(); render.end().unwrap();
+            let render = command.render_encoder(&pass, None).unwrap(); render.set_render_pipeline_state(&native_pipeline).unwrap(); render.set_argument_table(Some(&table), RenderStages::RenderStageVertex).unwrap(); render.draw_primitives(metal_rust::PrimitiveType::Triangle, 0, 3).unwrap(); render.end().unwrap();
             let pending = native_queue.submit(vec![command.end().unwrap()], None).unwrap(); native_queue.signal_event(&completion_native, 1).unwrap();
             let mut encoder = ctx.device.create_command_encoder(&Default::default());
             encoder.copy_texture_to_buffer(wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All }, wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, wgpu::Extent3d { width: 4, height: 4, depth_or_array_layers: 1 });
