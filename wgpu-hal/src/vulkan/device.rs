@@ -817,18 +817,29 @@ impl super::Device {
 
     /// Import a texture whose memory planes are in one or more DMA-buf objects.
     ///
-    /// Each entry of `planes` describes one memory plane and identifies the
-    /// entry of `fds` containing it. A DMA-buf object may contain any subset
-    /// of the planes. If `fds` has a single entry, this is equivalent to
-    /// [`Self::texture_from_dmabuf_fd`]. Otherwise, the image is created with
-    /// `VK_IMAGE_CREATE_DISJOINT_BIT` and each DMA-buf object is imported
-    /// separately.
+    /// Texture formats with a single image plane may still have multiple memory
+    /// planes, to support things like auxiliary compression metadata.
+    ///
+    /// Each entry of `planes` describes one memory plane and uses an index
+    /// into `fds` to identify the DMA-buf containing that plane. Multiple
+    /// planes can be located in the same DMA-buf. When there are multiple
+    /// DMA-bufs, the import uses `VK_IMAGE_CREATE_DISJOINT_BIT`.
+    ///
+    /// `fds` is not checked for duplicates. Having multiple entries in `fds`
+    /// that refer to the same underlying DMA-buf is not forbidden, but is
+    /// discouraged. Duplicates may result in unnecessarily using disjoint
+    /// imports, which are less widely supported. Duplication could also have
+    /// performance implications or increase exposure to driver bugs.
+    ///
+    /// This function implements all supported DMA-buf imports.
+    /// [`Self::texture_from_dmabuf_fd`] is a wrapper around it, kept for
+    /// backwards compatibility.
     ///
     /// # Safety
     ///
-    /// - Each entry of `fds` must be a valid DMA-buf file descriptor, and no
-    ///   two entries may refer to the same DMA-buf object. On success, Vulkan
-    ///   takes ownership of the file descriptors. On failure, they are closed.
+    /// - Each entry of `fds` must be a valid DMA-buf file descriptor. On
+    ///   success, Vulkan takes ownership of the file descriptors. On failure,
+    ///   they are closed.
     /// - `desc`, `drm_modifier`, and the plane layouts must match the DMA-bufs,
     ///   and `planes` must be in memory plane order.
     #[cfg(unix)]
