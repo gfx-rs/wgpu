@@ -1104,7 +1104,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) -> Result<(), crate::DeviceError> {
         #[cfg(feature = "metal-rust")]
         let candidate = if self.deferred_transfers.as_ref().is_some_and(Vec::is_empty)
-            && desc.color_attachments.len() == 1
+            && !desc.color_attachments.is_empty()
             && desc.multiview_mask.is_none()
             && desc.timestamp_writes.is_none()
             && desc.occlusion_query_set.is_none()
@@ -1112,19 +1112,40 @@ impl crate::CommandEncoder for super::CommandEncoder {
             && desc.sample_count == 1
             && desc.extent.depth_or_array_layers == 1
         {
-            desc.color_attachments[0].as_ref().and_then(|at| {
-                let view = at.target.view;
-                let raw = &view.attachment.texture;
-                if view.is_surface
-                    || view.attachment.base_mip_level != 0
-                    || view.attachment.base_array_layer != 0
-                    || at.depth_slice.is_some()
-                    || at.resolve_target.is_some()
-                    || (at.ops != (crate::AttachmentOps::LOAD_CLEAR | crate::AttachmentOps::STORE)
-                        && at.ops != (crate::AttachmentOps::LOAD | crate::AttachmentOps::STORE))
-                    || raw.width() != desc.extent.width as usize
-                    || raw.height() != desc.extent.height as usize
-                {
+            (|| {
+                let colors: Vec<_> = desc
+                    .color_attachments
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, at)| at.as_ref().map(|at| (index, at)))
+                    .map(|(index, at)| {
+                        let view = at.target.view;
+                        let raw = &view.attachment.texture;
+                        if view.is_surface
+                            || view.attachment.base_mip_level != 0
+                            || view.attachment.base_array_layer != 0
+                            || at.depth_slice.is_some()
+                            || at.resolve_target.is_some()
+                            || (at.ops
+                                != (crate::AttachmentOps::LOAD_CLEAR | crate::AttachmentOps::STORE)
+                                && at.ops
+                                    != (crate::AttachmentOps::LOAD | crate::AttachmentOps::STORE))
+                            || raw.width() != desc.extent.width as usize
+                            || raw.height() != desc.extent.height as usize
+                        {
+                            return None;
+                        }
+                        Some(super::RenderColorAttachment {
+                            index,
+                            texture: raw.clone(),
+                            clear: at
+                                .ops
+                                .contains(crate::AttachmentOps::LOAD_CLEAR)
+                                .then_some(at.clear_value),
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                if colors.is_empty() {
                     return None;
                 }
                 let depth = if let Some(at) = &desc.depth_stencil_attachment {
@@ -1161,11 +1182,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 };
                 Some(super::RenderCandidate {
                     active: true,
-                    texture: raw.clone(),
-                    clear: at
-                        .ops
-                        .contains(crate::AttachmentOps::LOAD_CLEAR)
-                        .then_some(at.clear_value),
+                    colors,
                     depth,
                     current_pipeline: None,
                     vertex_mappings: Vec::new(),
@@ -1181,7 +1198,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     scissor: None,
                     draws: Vec::new(),
                 })
-            })
+            })()
         } else {
             None
         };

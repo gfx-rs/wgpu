@@ -2644,6 +2644,14 @@ enum RenderDrawCall {
 
 #[cfg(feature = "metal-rust")]
 #[derive(Debug)]
+struct RenderColorAttachment {
+    index: usize,
+    texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    clear: Option<wgt::Color>,
+}
+
+#[cfg(feature = "metal-rust")]
+#[derive(Debug)]
 struct RenderDepthAttachment {
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
     clear: Option<f64>,
@@ -2696,8 +2704,7 @@ type RenderPipelineSnapshot = (
 #[derive(Debug)]
 struct RenderCandidate {
     active: bool,
-    texture: Retained<ProtocolObject<dyn MTLTexture>>,
-    clear: Option<wgt::Color>,
+    colors: Vec<RenderColorAttachment>,
     depth: Option<RenderDepthAttachment>,
     current_pipeline: Option<RenderPipelineSnapshot>,
     vertex_mappings: Vec<u32>,
@@ -2759,22 +2766,27 @@ impl RenderCandidate {
         raw_device: &ProtocolObject<dyn MTLDevice>,
     ) -> Result<metal_rust::metal4::EndedCommandBuffer, String> {
         use metal_rust::metal::{ClearColor, ResidencyAllocation, ResidencySetDescriptor};
-        if !core::ptr::eq(&*self.texture.device(), raw_device) {
-            return Err("render target belongs to another device".into());
-        }
-        // SAFETY: queue and candidate retain these native objects and enforce GPU ordering.
+        // SAFETY: queue and candidates retain the native device and enforce GPU ordering.
         let device = metal_rust::Device::from_ffi_device(unsafe {
             metal_rust_ffi::Device::from_mtl_device(raw_device)
-        });
-        let texture = metal_rust::Texture::from_ffi_texture(unsafe {
-            metal_rust_ffi::Texture::from_mtl_texture(&self.texture)
         });
         let residency = device
             .new_residency_set(&ResidencySetDescriptor::new().map_err(|e| alloc::format!("{e:?}"))?)
             .map_err(|e| alloc::format!("{e:?}"))?;
-        residency
-            .add_allocation(ResidencyAllocation::Texture(&texture))
-            .map_err(|e| alloc::format!("{e:?}"))?;
+        let mut textures = Vec::with_capacity(self.colors.len());
+        for color in &self.colors {
+            if !core::ptr::eq(&*color.texture.device(), raw_device) {
+                return Err("render target belongs to another device".into());
+            }
+            // SAFETY: the candidate retains the native texture and the queue orders access.
+            let texture = metal_rust::Texture::from_ffi_texture(unsafe {
+                metal_rust_ffi::Texture::from_mtl_texture(&color.texture)
+            });
+            residency
+                .add_allocation(ResidencyAllocation::Texture(&texture))
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            textures.push(texture);
+        }
         let depth_texture = if let Some(depth) = &self.depth {
             if !core::ptr::eq(&*depth.texture.device(), raw_device) {
                 return Err("depth texture belongs to another device".into());
@@ -2833,15 +2845,17 @@ impl RenderCandidate {
         residency.commit().map_err(|e| alloc::format!("{e:?}"))?;
         let pass =
             metal_rust::metal4::RenderPassDescriptor::new().map_err(|e| alloc::format!("{e:?}"))?;
-        match self.clear {
-            Some(clear) => pass.set_color_attachment(
-                0,
-                &texture,
-                ClearColor::new(clear.r, clear.g, clear.b, clear.a),
-            ),
-            None => pass.set_color_attachment_load(0, &texture),
+        for (color, texture) in self.colors.iter().zip(&textures) {
+            match color.clear {
+                Some(clear) => pass.set_color_attachment(
+                    color.index,
+                    texture,
+                    ClearColor::new(clear.r, clear.g, clear.b, clear.a),
+                ),
+                None => pass.set_color_attachment_load(color.index, texture),
+            }
+            .map_err(|e| alloc::format!("{e:?}"))?;
         }
-        .map_err(|e| alloc::format!("{e:?}"))?;
         if let (Some(depth), Some(texture)) = (&self.depth, &depth_texture) {
             match depth.clear {
                 Some(value) => pass.set_depth32_attachment_clear(texture, value),
