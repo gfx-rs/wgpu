@@ -665,6 +665,7 @@ static METAL_RUST_WGPU_SAMPLED_TEXTURE: GpuTestConfiguration = GpuTestConfigurat
             ctx.queue.submit([]);
             native_queue.wait_for_event(&producer_event.as_event(), producer_index.hal_fence_value()).unwrap();
             let mut command = native.new_mtl4_command_buffer().unwrap().begin(&allocator, None).unwrap();
+            command.retain_buffer(&source); command.retain_buffer(&destination); command.retain_texture(&native_image);
             let compute = command.compute_encoder().unwrap(); compute.set_compute_pipeline_state(&native_pipeline).unwrap(); compute.set_argument_table(Some(&table)).unwrap();
             compute.dispatch_threadgroups(Size::new(1, 1, 1), Size::new(wg[0], wg[1], wg[2])).unwrap(); compute.end().unwrap();
             let submitted = native_queue.submit(vec![command.end().unwrap()], None).unwrap(); native_queue.signal_event(&consumer_native, 1).unwrap();
