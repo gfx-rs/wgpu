@@ -184,7 +184,7 @@ unsafe extern "system" fn debug_utils_messenger_callback(
     // <https://github.com/gfx-rs/wgpu/issues/9187>.
     #[cfg(all(
         debug_assertions,
-        feature = "internal_error_panic",
+        feature = "unexpected_error_panic",
         not(target_vendor = "apple")
     ))]
     if level == log::Level::Error
@@ -204,7 +204,7 @@ unsafe extern "system" fn debug_utils_messenger_callback(
 /// is set in `xtask/src/cts.rs`.
 #[cfg(all(
     debug_assertions,
-    feature = "internal_error_panic",
+    feature = "unexpected_error_panic",
     not(target_vendor = "apple")
 ))]
 fn cts_error_is_waived(message_id_number: i32) -> bool {
@@ -1143,6 +1143,13 @@ impl Drop for super::InstanceShared {
     }
 }
 
+crate::adapter_options! {
+    /// Options for enumerating Vulkan adapters.
+    #[backend(wgt::Backend::Vulkan)]
+    #[derive(Clone, Debug)]
+    pub struct VulkanAdapterOptions;
+}
+
 impl crate::Instance for super::Instance {
     type A = super::Api;
 
@@ -1211,6 +1218,7 @@ impl crate::Instance for super::Instance {
     unsafe fn enumerate_adapters(
         &self,
         _surface_hint: Option<&super::Surface>,
+        _options: Option<&VulkanAdapterOptions>,
     ) -> Vec<crate::ExposedAdapter<super::Api>> {
         use crate::auxil::db;
 

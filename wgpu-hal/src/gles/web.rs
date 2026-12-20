@@ -132,6 +132,7 @@ impl crate::Instance for Instance {
     unsafe fn enumerate_adapters(
         &self,
         surface_hint: Option<&Surface>,
+        _options: Option<&super::GlAdapterOptions>,
     ) -> Vec<crate::ExposedAdapter<super::Api>> {
         if let Some(surface_hint) = surface_hint {
             // The context may have been lost since the surface was created.

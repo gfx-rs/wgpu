@@ -224,7 +224,7 @@ impl FailureCase {
     /// Matches this failure case against an unexpected driver error.
     ///
     /// Depending on build configuration, the error may surface as either a
-    /// panic raised by the `internal_error_panic` feature (with the supplied
+    /// panic raised by the `unexpected_error_panic` feature (with the supplied
     /// message as a substring), or as a device-loss. Either behavior is
     /// accepted. In the device loss case, the original message has been
     /// discarded, and there is some risk this accepts a different error than

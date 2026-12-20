@@ -44,7 +44,7 @@ fn index_buffer_usage_requires_unrestricted_index_buffer() {
         instance
             .as_hal::<Noop>()
             .unwrap()
-            .enumerate_adapters(None)
+            .enumerate_adapters(None, None)
             .pop()
             .unwrap()
     };

@@ -38,6 +38,7 @@ mod semaphore_list;
 mod swapchain;
 
 pub use adapter::PhysicalDeviceFeatures;
+pub use instance::VulkanAdapterOptions;
 pub(crate) use pnext_chain::PnextChain;
 
 use alloc::{boxed::Box, ffi::CString, sync::Arc, vec::Vec};
@@ -100,6 +101,8 @@ impl crate::Api for Api {
     type RenderPipeline = RenderPipeline;
     type ComputePipeline = ComputePipeline;
     type RayTracingPipeline = RayTracingPipeline;
+
+    type AdapterOptions = VulkanAdapterOptions;
 }
 
 crate::impl_dyn_resource!(
@@ -1921,10 +1924,10 @@ fn map_pipeline_err(err: vk::Result) -> crate::DeviceError {
     map_host_device_oom_err(err)
 }
 
-/// Returns [`crate::DeviceError::Unexpected`] or panics if the `internal_error_panic`
-/// feature flag is enabled.
+/// Returns [`crate::DeviceError::Unexpected`], or panics if the
+/// `unexpected_error_panic` feature flag is enabled.
 fn get_unexpected_err(err: vk::Result) -> crate::DeviceError {
-    #[cfg(feature = "internal_error_panic")]
+    #[cfg(feature = "unexpected_error_panic")]
     panic!("Unexpected Vulkan error: {err:?}");
 
     // `DeviceError::Unexpected` cannot carry the result, so log it here.
