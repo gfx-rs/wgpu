@@ -1193,13 +1193,20 @@ impl crate::CommandEncoder for super::CommandEncoder {
                         })
                     })
                     .collect::<Option<Vec<_>>>()?;
-                let depth = if let Some(at) = &desc.depth_stencil_attachment {
+                let (depth, stencil) = if let Some(at) = &desc.depth_stencil_attachment {
                     let view = at.target.view;
                     let raw = &view.attachment.texture;
+                    let has_depth = view.aspects.contains(crate::FormatAspects::DEPTH);
+                    let has_stencil = view.aspects.contains(crate::FormatAspects::STENCIL);
+                    let format = raw.pixelFormat();
                     if view.is_surface
-                        || view.aspects.contains(crate::FormatAspects::STENCIL)
-                        || !view.aspects.contains(crate::FormatAspects::DEPTH)
-                        || raw.pixelFormat() != objc2_metal::MTLPixelFormat::Depth32Float
+                        || (!has_depth && !has_stencil)
+                        || (has_depth
+                            && format != objc2_metal::MTLPixelFormat::Depth32Float
+                            && format != objc2_metal::MTLPixelFormat::Depth32Float_Stencil8)
+                        || (has_stencil
+                            && format != objc2_metal::MTLPixelFormat::Stencil8
+                            && format != objc2_metal::MTLPixelFormat::Depth32Float_Stencil8)
                         || raw
                             .width()
                             .checked_shr(view.attachment.base_mip_level)
@@ -1215,27 +1222,53 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     {
                         return None;
                     }
-                    let clear = if at.depth_ops
-                        == (crate::AttachmentOps::LOAD_CLEAR | crate::AttachmentOps::STORE)
-                    {
-                        Some(f64::from(at.clear_value.0))
-                    } else if at.depth_ops
-                        == (crate::AttachmentOps::LOAD | crate::AttachmentOps::STORE)
-                    {
-                        None
+                    let depth = if has_depth {
+                        let clear = if at.depth_ops
+                            == (crate::AttachmentOps::LOAD_CLEAR | crate::AttachmentOps::STORE)
+                        {
+                            Some(f64::from(at.clear_value.0))
+                        } else if at.depth_ops
+                            == (crate::AttachmentOps::LOAD | crate::AttachmentOps::STORE)
+                        {
+                            None
+                        } else {
+                            return None;
+                        };
+                        Some(super::RenderDepthAttachment {
+                            texture: raw.clone(),
+                            level: view.attachment.base_mip_level,
+                            slice: view.attachment.base_array_layer,
+                            clear,
+                        })
                     } else {
-                        return None;
+                        None
                     };
-                    Some(super::RenderDepthAttachment {
-                        texture: raw.clone(),
-                        level: view.attachment.base_mip_level,
-                        slice: view.attachment.base_array_layer,
-                        clear,
-                    })
+                    let stencil = if has_stencil {
+                        let clear = if at.stencil_ops
+                            == (crate::AttachmentOps::LOAD_CLEAR | crate::AttachmentOps::STORE)
+                        {
+                            Some(at.clear_value.1)
+                        } else if at.stencil_ops
+                            == (crate::AttachmentOps::LOAD | crate::AttachmentOps::STORE)
+                        {
+                            None
+                        } else {
+                            return None;
+                        };
+                        Some(super::RenderStencilAttachment {
+                            texture: raw.clone(),
+                            level: view.attachment.base_mip_level,
+                            slice: view.attachment.base_array_layer,
+                            clear,
+                        })
+                    } else {
+                        None
+                    };
+                    (depth, stencil)
                 } else {
-                    None
+                    (None, None)
                 };
-                if colors.is_empty() && depth.is_none() {
+                if colors.is_empty() && depth.is_none() && stencil.is_none() {
                     return None;
                 }
                 Some(super::RenderCandidate {
@@ -1243,6 +1276,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     colors,
                     surface,
                     depth,
+                    stencil,
                     current_pipeline: None,
                     vertex_mappings: Vec::new(),
                     vertex_sizes: Default::default(),
@@ -1256,6 +1290,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     viewport: None,
                     scissor: None,
                     blend_color: None,
+                    stencil_reference: 0,
                     draws: Vec::new(),
                 })
             })()
@@ -2062,7 +2097,15 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
     unsafe fn set_stencil_reference(&mut self, value: u32) {
         #[cfg(feature = "metal-rust")]
-        self.flush_deferred_transfers();
+        if let Some(candidate) = &mut self.render_candidate {
+            if candidate.active {
+                candidate.stencil_reference = value;
+            } else {
+                self.flush_deferred_transfers();
+            }
+        } else {
+            self.flush_deferred_transfers();
+        }
         let encoder = self.state.render.as_ref().unwrap();
         encoder.setStencilFrontReferenceValue_backReferenceValue(value, value);
     }

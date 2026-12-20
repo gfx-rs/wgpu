@@ -3171,6 +3171,15 @@ struct RenderDepthAttachment {
 }
 
 #[cfg(feature = "metal-rust")]
+#[derive(Debug)]
+struct RenderStencilAttachment {
+    texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    level: u32,
+    slice: u32,
+    clear: Option<u32>,
+}
+
+#[cfg(feature = "metal-rust")]
 #[derive(Clone, Debug, Default)]
 struct RenderStageSizes {
     slot: Option<u32>,
@@ -3192,6 +3201,7 @@ struct RenderDraw {
     viewport: Option<objc2_metal::MTLViewport>,
     scissor: Option<objc2_metal::MTLScissorRect>,
     blend_color: Option<[f32; 4]>,
+    stencil_reference: u32,
     call: RenderDrawCall,
     // Only subsequent draws in one multi-draw call share an unchanged state.
     reuse_previous_state: bool,
@@ -3223,6 +3233,7 @@ struct RenderCandidate {
     colors: Vec<RenderColorAttachment>,
     surface: Option<Arc<Mutex<Metal4SurfaceFrame>>>,
     depth: Option<RenderDepthAttachment>,
+    stencil: Option<RenderStencilAttachment>,
     current_pipeline: Option<RenderPipelineSnapshot>,
     vertex_mappings: Vec<u32>,
     vertex_sizes: RenderStageSizes,
@@ -3234,6 +3245,7 @@ struct RenderCandidate {
     viewport: Option<objc2_metal::MTLViewport>,
     scissor: Option<objc2_metal::MTLScissorRect>,
     blend_color: Option<[f32; 4]>,
+    stencil_reference: u32,
     draws: Vec<RenderDraw>,
 }
 
@@ -3267,6 +3279,7 @@ impl RenderCandidate {
             viewport: self.viewport,
             scissor: self.scissor,
             blend_color: self.blend_color,
+            stencil_reference: self.stencil_reference,
             call,
             reuse_previous_state,
             first_instance,
@@ -3336,6 +3349,21 @@ impl RenderCandidate {
             // SAFETY: the candidate retains the native texture and the queue orders access.
             let texture = metal_rust::Texture::from_ffi_texture(unsafe {
                 metal_rust_ffi::Texture::from_mtl_texture(&depth.texture)
+            });
+            residency
+                .add_allocation(ResidencyAllocation::Texture(&texture))
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            Some(texture)
+        } else {
+            None
+        };
+        let stencil_texture = if let Some(stencil) = &self.stencil {
+            if !core::ptr::eq(&*stencil.texture.device(), raw_device) {
+                return Err("stencil texture belongs to another device".into());
+            }
+            // SAFETY: the candidate retains the texture and the queue orders access.
+            let texture = metal_rust::Texture::from_ffi_texture(unsafe {
+                metal_rust_ffi::Texture::from_mtl_texture(&stencil.texture)
             });
             residency
                 .add_allocation(ResidencyAllocation::Texture(&texture))
@@ -3465,6 +3493,21 @@ impl RenderCandidate {
                 .map_err(|e| alloc::format!("{e:?}"))?;
             }
         }
+        if let (Some(stencil), Some(texture)) = (&self.stencil, &stencil_texture) {
+            match stencil.clear {
+                Some(value) => pass.set_stencil_attachment_clear(texture, value),
+                None => pass.set_stencil_attachment_load(texture),
+            }
+            .map_err(|e| alloc::format!("{e:?}"))?;
+            if stencil.level != 0 || stencil.slice != 0 {
+                pass.set_stencil_attachment_subresource(
+                    texture,
+                    stencil.level as usize,
+                    stencil.slice as usize,
+                )
+                .map_err(|e| alloc::format!("{e:?}"))?;
+            }
+        }
         let allocator = device
             .new_mtl4_command_allocator()
             .map_err(|e| alloc::format!("{e:?}"))?;
@@ -3589,6 +3632,9 @@ impl RenderCandidate {
                         })
                         .map_err(|e| alloc::format!("{e:?}"))?;
                 }
+                encoder
+                    .set_stencil_reference_value(draw.stencil_reference)
+                    .map_err(|e| alloc::format!("{e:?}"))?;
                 if let Some([red, green, blue, alpha]) = draw.blend_color {
                     encoder
                         .set_blend_color(red, green, blue, alpha)
