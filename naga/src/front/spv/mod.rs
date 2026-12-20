@@ -327,22 +327,24 @@ struct LookupType {
     base_id: Option<spirv::Word>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 enum Constant {
     Constant(Handle<crate::Constant>),
+    /// `OpConstantNull` (not `OpUndef`), eligible for `Workgroup` zero-init folding.
+    Null(Handle<crate::Constant>),
     Override(Handle<crate::Override>),
 }
 
 impl Constant {
-    const fn to_expr(&self) -> crate::Expression {
-        match *self {
-            Self::Constant(c) => crate::Expression::Constant(c),
+    const fn to_expr(self) -> crate::Expression {
+        match self {
+            Self::Constant(c) | Self::Null(c) => crate::Expression::Constant(c),
             Self::Override(o) => crate::Expression::Override(o),
         }
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 struct LookupConstant {
     inner: Constant,
     type_id: spirv::Word,
@@ -1543,7 +1545,9 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         // register constants
         for (&id, con) in self.lookup_constant.iter() {
             let (expr, span) = match con.inner {
-                Constant::Constant(c) => (crate::Expression::Constant(c), constants.get_span(c)),
+                Constant::Constant(c) | Constant::Null(c) => {
+                    (crate::Expression::Constant(c), constants.get_span(c))
+                }
                 Constant::Override(o) => (crate::Expression::Override(o), overrides.get_span(o)),
             };
             let handle = expressions.append(expr, span);
@@ -2884,7 +2888,15 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             .global_expressions
             .append(crate::Expression::ZeroValue(ty), span);
 
-        self.insert_parsed_constant(module, id, type_id, ty, init, span)
+        let mut inner = self.make_parsed_constant(module, id, ty, init, span)?;
+        if inst.op == spirv::Op::ConstantNull {
+            if let Constant::Constant(handle) = inner {
+                inner = Constant::Null(handle);
+            }
+        }
+        self.lookup_constant
+            .insert(id, LookupConstant { inner, type_id });
+        Ok(())
     }
 
     fn parse_bool_constant(
@@ -2911,6 +2923,34 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         self.insert_parsed_constant(module, id, type_id, ty, init, span)
     }
 
+    fn make_parsed_constant(
+        &mut self,
+        module: &mut crate::Module,
+        id: u32,
+        ty: Handle<crate::Type>,
+        init: Handle<crate::Expression>,
+        span: crate::Span,
+    ) -> Result<Constant, Error> {
+        let decor = self.future_decor.remove(&id).unwrap_or_default();
+
+        if let Some(id) = decor.specialization_constant_id {
+            let o = crate::Override {
+                name: decor.name,
+                id: Some(id.try_into().map_err(|_| Error::SpecIdTooHigh(id))?),
+                ty,
+                init: Some(init),
+            };
+            Ok(Constant::Override(module.overrides.append(o, span)))
+        } else {
+            let c = crate::Constant {
+                name: decor.name,
+                ty,
+                init,
+            };
+            Ok(Constant::Constant(module.constants.append(c, span)))
+        }
+    }
+
     fn insert_parsed_constant(
         &mut self,
         module: &mut crate::Module,
@@ -2920,25 +2960,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         init: Handle<crate::Expression>,
         span: crate::Span,
     ) -> Result<(), Error> {
-        let decor = self.future_decor.remove(&id).unwrap_or_default();
-
-        let inner = if let Some(id) = decor.specialization_constant_id {
-            let o = crate::Override {
-                name: decor.name,
-                id: Some(id.try_into().map_err(|_| Error::SpecIdTooHigh(id))?),
-                ty,
-                init: Some(init),
-            };
-            Constant::Override(module.overrides.append(o, span))
-        } else {
-            let c = crate::Constant {
-                name: decor.name,
-                ty,
-                init,
-            };
-            Constant::Constant(module.constants.append(c, span))
-        };
-
+        let inner = self.make_parsed_constant(module, id, ty, init, span)?;
         self.lookup_constant
             .insert(id, LookupConstant { inner, type_id });
         Ok(())
@@ -2960,22 +2982,23 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             let start = self.data_offset;
             let init_id = self.next()?;
             let span = self.span_from_with_op(start);
-            let lconst = self.lookup_constant.lookup(init_id)?;
-            let expr = module
-                .global_expressions
-                .append(lconst.inner.to_expr(), span);
-            Some(expr)
+            Some((*self.lookup_constant.lookup(init_id)?, span))
         } else {
             None
         };
         let span = self.span_from_with_op(start);
         let dec = self.future_decor.remove(&id).unwrap_or_default();
 
-        let original_ty = self.lookup_type.lookup(type_id)?.handle;
+        let original_lty = self.lookup_type.lookup(type_id)?;
+        let original_ty = original_lty.handle;
         let mut ty = original_ty;
+        let mut workgroup_pointee_id = None;
 
-        if let crate::TypeInner::Pointer { base, space: _ } = module.types[original_ty].inner {
+        if let crate::TypeInner::Pointer { base, space } = module.types[original_ty].inner {
             ty = base;
+            if space == crate::AddressSpace::WorkGroup {
+                workgroup_pointee_id = original_lty.base_id;
+            }
         }
 
         if let crate::TypeInner::BindingArray { .. } = module.types[original_ty].inner {
@@ -3020,6 +3043,32 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                 if let crate::AddressSpace::Storage { ref mut access } = space {
                     *access &= dec.flags.to_storage_access();
                 }
+                // `VUID-StandaloneSpirv-OpVariable-04734` permits `OpConstantNull` on `Workgroup`
+                // variables (for example from `VK_KHR_zero_initialize_workgroup_memory` /
+                // `ZeroInitializeWorkgroupMemoryMode::Native`). Naga IR forbids
+                // `GlobalVariable::init` on `WorkGroup` because workgroup zero-initialization is
+                // controlled by backend options; other constants (`OpConstant`, `OpConstantFalse`,
+                // `OpConstantComposite`), `OpUndef`, overrides, and type-mismatched initializers
+                // are preserved so `Validator` rejects them.
+                let init = match init {
+                    Some((
+                        LookupConstant {
+                            inner: Constant::Null(_),
+                            type_id: init_type_id,
+                        },
+                        _,
+                    )) if space == crate::AddressSpace::WorkGroup
+                        && workgroup_pointee_id == Some(init_type_id) =>
+                    {
+                        None
+                    }
+                    Some((lconst, init_span)) => Some(
+                        module
+                            .global_expressions
+                            .append(lconst.inner.to_expr(), init_span),
+                    ),
+                    None => None,
+                };
                 let var = crate::GlobalVariable {
                     binding: dec.resource_binding(),
                     name: dec.name,
@@ -3220,7 +3269,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
 fn resolve_constant(gctx: crate::proc::GlobalCtx, constant: &Constant) -> Option<u32> {
     let constant = match *constant {
         Constant::Constant(constant) => constant,
-        Constant::Override(_) => return None,
+        Constant::Null(_) | Constant::Override(_) => return None,
     };
     match gctx.global_expressions[gctx.constants[constant].init] {
         crate::Expression::Literal(crate::Literal::U32(id)) => Some(id),
