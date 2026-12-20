@@ -1,4 +1,4 @@
-targets = "WGSL | METAL | SPIRV"
+targets = "WGSL | HLSL | METAL | SPIRV"
 capabilities = """
   STORAGE_BUFFER_BINDING_ARRAY
   | STORAGE_BUFFER_BINDING_ARRAY_NON_UNIFORM_INDEXING
@@ -37,3 +37,19 @@ resource_binding = { group = 0, binding = 0 }
 [[spv.binding_map]]
 bind_target = { descriptor_set = 0, binding = 1 }
 resource_binding = { group = 0, binding = 1 }
+
+[hlsl]
+fake_missing_bindings = true
+zero_initialize_workgroup_memory = true
+
+[[hlsl.binding_map]]
+bind_target = { binding_array_size = 10, register = 0, space = 0 }
+resource_binding = { group = 0, binding = 0 }
+
+[[hlsl.binding_map]]
+bind_target = { register = 10, space = 0 }
+resource_binding = { group = 0, binding = 1 }
+
+[[hlsl.binding_map]]
+bind_target = { register = 0, space = 1 }
+resource_binding = { group = 0, binding = 10 }

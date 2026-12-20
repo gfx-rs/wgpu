@@ -2062,11 +2062,15 @@ impl<W: Write> super::Writer<'_, W> {
         for (handle, _) in func_ctx.expressions.iter() {
             match func_ctx.expressions[handle] {
                 crate::Expression::ArrayLength(expr) => {
-                    let global_expr = match func_ctx.expressions[expr] {
-                        crate::Expression::GlobalVariable(_) => expr,
-                        crate::Expression::AccessIndex { base, index: _ } => base,
-                        ref other => unreachable!("Array length of {:?}", other),
-                    };
+                    // `&global`, `&global.member`, or either through one element of a
+                    // storage `binding_array` (`&global[i]`, `&global[i].member`).
+                    let mut global_expr = expr;
+                    while let crate::Expression::AccessIndex { base, .. }
+                    | crate::Expression::Access { base, .. } =
+                        func_ctx.expressions[global_expr]
+                    {
+                        global_expr = base;
+                    }
                     let global_var = match func_ctx.expressions[global_expr] {
                         crate::Expression::GlobalVariable(var_handle) => {
                             &module.global_variables[var_handle]
