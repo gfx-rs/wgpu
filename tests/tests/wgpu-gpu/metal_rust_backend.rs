@@ -3,6 +3,23 @@ use wgpu_test::{
     apply, gpu_test, FailureCase, GpuTestConfiguration, GpuTestInitializer, TestParameters,
 };
 
+fn metal4_available(queue: &wgpu::Queue) -> bool {
+    // SAFETY: the guard is only used to query the queue's initialized capabilities.
+    let hal = unsafe { queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap();
+    let supported = hal.metal4_supported();
+    assert_eq!(
+        hal.metal4_available(),
+        supported,
+        "Metal 4 queue initialization mismatch"
+    );
+    if !supported {
+        assert_eq!(hal.metal4_transfer_submissions(), 0);
+        assert_eq!(hal.metal4_compute_submissions(), 0);
+        assert_eq!(hal.metal4_render_submissions(), 0);
+    }
+    supported
+}
+
 pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     tests.push(METAL_RUST_BACKEND);
     tests.push(METAL_RUST_LOGICAL_DEVICE_IDENTITY);
@@ -326,7 +343,8 @@ static METAL_RUST_EVENT_HANDOFF: GpuTestConfiguration = GpuTestConfiguration::ne
             };
             let event = native.new_shared_event().unwrap();
             let native_event = event.as_event();
-            let ffi_event = event.into_ffi();
+            let producer = event.into_ffi();
+            let ffi_event = producer.clone();
             let before = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }
                 .unwrap()
                 .metal4_transfer_submissions();
@@ -392,9 +410,16 @@ static METAL_RUST_EVENT_HANDOFF: GpuTestConfiguration = GpuTestConfiguration::ne
                 std::thread::yield_now();
             }
             let completed_early = completed.load(std::sync::atomic::Ordering::Acquire);
-            let queue = native.new_mtl4_command_queue().unwrap();
-            queue.signal_event(&native_event, 1).unwrap();
-            assert!(after > before, "event-gated submission did not use Metal 4");
+            if metal4_available(&ctx.queue) {
+                let queue = native.new_mtl4_command_queue().unwrap();
+                queue.signal_event(&native_event, 1).unwrap();
+            } else {
+                producer.set_signaled_value(1).unwrap();
+            }
+            assert!(
+                !metal4_available(&ctx.queue) || after > before,
+                "event-gated submission did not use Metal 4"
+            );
             assert!(
                 !completed_early,
                 "wgpu consumer completed before native event"
@@ -419,6 +444,10 @@ static METAL_RUST_GPU_ROUNDTRIP: GpuTestConfiguration = GpuTestConfiguration::ne
         TestParameters::default().skip(FailureCase::backend(Backends::all() - Backends::METAL)),
     )
     .run_async(|ctx| async move {
+        if !metal4_available(&ctx.queue) {
+            eprintln!("Skipping direct Metal 4 encoding: native queue unavailable");
+            return;
+        }
         use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor};
         let input = ctx.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Metal 4 input"),
@@ -561,6 +590,10 @@ static METAL_RUST_TEXTURE_ROUNDTRIP: GpuTestConfiguration = GpuTestConfiguration
         TestParameters::default().skip(FailureCase::backend(Backends::all() - Backends::METAL)),
     )
     .run_async(|ctx| async move {
+        if !metal4_available(&ctx.queue) {
+            eprintln!("Skipping direct Metal 4 encoding: native queue unavailable");
+            return;
+        }
         use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor};
         let make_texture = || {
             ctx.device.create_texture(&wgpu::TextureDescriptor {
@@ -756,6 +789,10 @@ static METAL_RUST_TEXTURE_ROUNDTRIP: GpuTestConfiguration = GpuTestConfiguration
 static METAL_RUST_WGPU_COMPUTE: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(TestParameters::default().test_features_limits().skip(FailureCase::backend(Backends::all() - Backends::METAL)))
     .run_async(|ctx| async move {
+        if !metal4_available(&ctx.queue) {
+            eprintln!("Skipping direct Metal 4 encoding: native queue unavailable");
+            return;
+        }
         use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, Size};
         use metal_rust::metal4::ArgumentTableDescriptor;
         let input = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4, usage: BufferUsages::STORAGE | BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -818,6 +855,10 @@ static METAL_RUST_WGPU_COMPUTE: GpuTestConfiguration = GpuTestConfiguration::new
 static METAL_RUST_WGPU_COMPUTE_RUNTIME_LENGTH: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(TestParameters::default().test_features_limits().skip(FailureCase::backend(Backends::all() - Backends::METAL)))
     .run_async(|ctx| async move {
+        if !metal4_available(&ctx.queue) {
+            eprintln!("Skipping direct Metal 4 encoding: native queue unavailable");
+            return;
+        }
         use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, Size};
         use metal_rust::metal4::ArgumentTableDescriptor;
         let input = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4, usage: BufferUsages::STORAGE | BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -885,6 +926,10 @@ static METAL_RUST_WGPU_COMPUTE_RUNTIME_LENGTH: GpuTestConfiguration = GpuTestCon
 static METAL_RUST_WGPU_SAMPLED_TEXTURE: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(TestParameters::default().test_features_limits().skip(FailureCase::backend(Backends::all() - Backends::METAL)))
     .run_async(|ctx| async move {
+        if !metal4_available(&ctx.queue) {
+            eprintln!("Skipping direct Metal 4 encoding: native queue unavailable");
+            return;
+        }
         use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, Size};
         use metal_rust::metal4::ArgumentTableDescriptor;
         let input = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4, usage: BufferUsages::STORAGE | BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -954,6 +999,10 @@ static METAL_RUST_WGPU_SAMPLED_TEXTURE: GpuTestConfiguration = GpuTestConfigurat
 static METAL_RUST_WGPU_RENDER: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(TestParameters::default().test_features_limits().skip(FailureCase::backend(Backends::all() - Backends::METAL)))
     .run_async(|ctx| async move {
+        if !metal4_available(&ctx.queue) {
+            eprintln!("Skipping direct Metal 4 encoding: native queue unavailable");
+            return;
+        }
         use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, ClearColor, RenderStages};
         use metal_rust::metal4::{RenderPassDescriptor, ArgumentTableDescriptor};
         for (depth_clear, expected) in [(0.25, [0, 0, 0, 255]), (0.75, [255, 0, 0, 255])] {
@@ -1091,6 +1140,10 @@ static METAL_RUST_HAL_TRANSFERS_ON_METAL4: GpuTestConfiguration = GpuTestConfigu
             .skip(FailureCase::backend(Backends::all() - Backends::METAL)),
     )
     .run_async(|ctx| async move {
+        if !metal4_available(&ctx.queue) {
+            eprintln!("Skipping direct Metal 4 encoding: native queue unavailable");
+            return;
+        }
         let source = ctx.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: 8,
@@ -1197,7 +1250,7 @@ static METAL_RUST_QUEUE_USES_METAL4_TRANSFER: GpuTestConfiguration = GpuTestConf
             .unwrap()
             .metal4_transfer_submissions();
         assert!(
-            after > before,
+            !metal4_available(&ctx.queue) || after > before,
             "normal wgpu submission did not reach the Metal 4 queue"
         );
         destination
@@ -1268,7 +1321,7 @@ static METAL_RUST_QUEUE_MIXED_SUBMISSION_ORDER: GpuTestConfiguration = GpuTestCo
             .unwrap()
             .metal4_transfer_submissions();
         assert!(
-            after >= before + 2,
+            !metal4_available(&ctx.queue) || after >= before + 2,
             "expected native transfers around the legacy batch"
         );
         output
@@ -1346,7 +1399,10 @@ static METAL_RUST_QUEUE_TEXTURE_COPY: GpuTestConfiguration = GpuTestConfiguratio
         let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }
             .unwrap()
             .metal4_transfer_submissions();
-        assert!(after > before, "texture copy did not enter Metal 4");
+        assert!(
+            !metal4_available(&ctx.queue) || after > before,
+            "texture copy did not enter Metal 4"
+        );
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: 1024,
@@ -1476,7 +1532,7 @@ static METAL_RUST_QUEUE_BUFFER_TEXTURE_COPY: GpuTestConfiguration = GpuTestConfi
         );
         ctx.queue.submit([upload.finish()]).unwrap();
         assert!(
-            counter() > before,
+            !metal4_available(&ctx.queue) || counter() > before,
             "buffer-to-texture copy did not enter Metal 4"
         );
         let before_read = counter();
@@ -1491,7 +1547,7 @@ static METAL_RUST_QUEUE_BUFFER_TEXTURE_COPY: GpuTestConfiguration = GpuTestConfi
         );
         ctx.queue.submit([read.finish()]).unwrap();
         assert!(
-            counter() > before_read,
+            !metal4_available(&ctx.queue) || counter() > before_read,
             "texture-to-buffer copy did not enter Metal 4"
         );
         destination
@@ -1527,7 +1583,7 @@ static METAL_RUST_QUEUE_COMPUTE: GpuTestConfiguration = GpuTestConfiguration::ne
         { let mut pass = encoder.begin_compute_pass(&Default::default()); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &group, &[]); pass.dispatch_workgroups(1,1,1); }
         ctx.queue.submit([encoder.finish()]).unwrap();
         let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions();
-        assert!(after > before, "ordinary wgpu compute did not enter Metal 4");
+        assert!(!metal4_available(&ctx.queue) || after > before, "ordinary wgpu compute did not enter Metal 4");
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         encoder.copy_buffer_to_buffer(&buffer, 0, &readback, 0, 4); ctx.queue.submit([encoder.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -1550,7 +1606,7 @@ static METAL_RUST_QUEUE_COMPUTE_RUNTIME: GpuTestConfiguration = GpuTestConfigura
         { let mut pass = encoder.begin_compute_pass(&Default::default()); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &group, &[]); pass.dispatch_workgroups(1,1,1); }
         ctx.queue.submit([encoder.finish()]).unwrap();
         let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions();
-        assert!(after > before, "ordinary wgpu compute did not enter Metal 4");
+        assert!(!metal4_available(&ctx.queue) || after > before, "ordinary wgpu compute did not enter Metal 4");
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         encoder.copy_buffer_to_buffer(&buffer, 0, &readback, 0, 4); ctx.queue.submit([encoder.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -1574,7 +1630,7 @@ static METAL_RUST_QUEUE_COMPUTE_FOLLOWED_BY_COPY: GpuTestConfiguration = GpuTest
         encoder.copy_buffer_to_buffer(&buffer, 0, &readback, 0, 4);
         ctx.queue.submit([encoder.finish()]).unwrap();
         let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions();
-        assert!(after > before, "compute preceding a transfer should use Metal 4");
+        assert!(!metal4_available(&ctx.queue) || after > before, "compute preceding a transfer should use Metal 4");
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
         assert_eq!(&*readback.slice(..).get_mapped_range().unwrap(), &42u32.to_ne_bytes());
     });
@@ -1595,7 +1651,7 @@ static METAL_RUST_QUEUE_COMPUTE_MULTIPLE: GpuTestConfiguration = GpuTestConfigur
         { let mut pass = encoder.begin_compute_pass(&Default::default()); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &group, &[]); pass.dispatch_workgroups(1,1,1); pass.dispatch_workgroups(1,1,1); }
         ctx.queue.submit([encoder.finish()]).unwrap();
         let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions();
-        assert!(after > before, "ordinary wgpu compute did not enter Metal 4");
+        assert!(!metal4_available(&ctx.queue) || after > before, "ordinary wgpu compute did not enter Metal 4");
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         encoder.copy_buffer_to_buffer(&buffer, 0, &readback, 0, 4); ctx.queue.submit([encoder.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -1620,7 +1676,7 @@ static METAL_RUST_QUEUE_COMPUTE_INDIRECT: GpuTestConfiguration = GpuTestConfigur
         { let mut pass = encoder.begin_compute_pass(&Default::default()); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &group, &[]); pass.dispatch_workgroups_indirect(&indirect, 0); }
         ctx.queue.submit([encoder.finish()]).unwrap();
         let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions();
-        assert!(after > before, "validated indirect dispatch should enter Metal 4");
+        assert!(!metal4_available(&ctx.queue) || after > before, "validated indirect dispatch should enter Metal 4");
         let invalid = [ctx.device.limits().max_compute_workgroups_per_dimension + 1, 1, 1];
         let bytes: Vec<u8> = invalid.iter().flat_map(|n| n.to_ne_bytes()).collect();
         ctx.queue.write_buffer(&indirect, 0, &bytes); ctx.queue.submit([]).unwrap();
@@ -1628,7 +1684,7 @@ static METAL_RUST_QUEUE_COMPUTE_INDIRECT: GpuTestConfiguration = GpuTestConfigur
         { let mut pass = invalid_encoder.begin_compute_pass(&Default::default()); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &group, &[]); pass.dispatch_workgroups_indirect(&indirect, 0); }
         ctx.queue.submit([invalid_encoder.finish()]).unwrap();
         let after_invalid = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions();
-        assert!(after_invalid > after, "invalid indirect arguments must be validated on Metal 4");
+        assert!(!metal4_available(&ctx.queue) || after_invalid > after, "invalid indirect arguments must be validated on Metal 4");
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         encoder.copy_buffer_to_buffer(&buffer, 0, &readback, 0, 4); ctx.queue.submit([encoder.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -1652,7 +1708,7 @@ static METAL_RUST_QUEUE_COMPUTE_REBIND: GpuTestConfiguration = GpuTestConfigurat
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         { let mut pass = encoder.begin_compute_pass(&Default::default()); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &first_group, &[]); pass.dispatch_workgroups(1,1,1); pass.set_bind_group(0, &second_group, &[]); pass.dispatch_workgroups(1,1,1); }
         ctx.queue.submit([encoder.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions(); assert!(after > before, "rebinding should use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions(); assert!(!metal4_available(&ctx.queue) || after > before, "rebinding should use Metal 4");
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_buffer_to_buffer(&first, 0, &readback, 0, 4); copy.copy_buffer_to_buffer(&second, 0, &readback, 4, 4); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
         let mapped = readback.slice(..).get_mapped_range().unwrap(); assert_eq!(&mapped[..4], &42u32.to_ne_bytes()); assert_eq!(&mapped[4..8], &100u32.to_ne_bytes());
@@ -1677,7 +1733,7 @@ static METAL_RUST_QUEUE_COMPUTE_PIPELINE_SWITCH: GpuTestConfiguration = GpuTestC
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         { let mut pass = encoder.begin_compute_pass(&Default::default()); pass.set_pipeline(&first); pass.set_bind_group(0, &group, &[]); pass.dispatch_workgroups(1, 1, 1); pass.set_pipeline(&second); pass.dispatch_workgroups(1, 1, 1); }
         ctx.queue.submit([encoder.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions(); assert!(after > before, "pipeline switching should use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions(); assert!(!metal4_available(&ctx.queue) || after > before, "pipeline switching should use Metal 4");
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_buffer_to_buffer(&buffer, 0, &readback, 0, 4); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
         assert_eq!(&*readback.slice(..).get_mapped_range().unwrap(), &44u32.to_ne_bytes());
@@ -1704,7 +1760,7 @@ static METAL_RUST_QUEUE_COMPUTE_INDIRECT_RESTORE: GpuTestConfiguration = GpuTest
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         { let mut pass = encoder.begin_compute_pass(&Default::default()); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &group, &[]); pass.dispatch_workgroups_indirect(&indirect, 0); }
         ctx.queue.submit([encoder.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions(); assert!(after > before, "indirect validation and restored bindings must use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions(); assert!(!metal4_available(&ctx.queue) || after > before, "indirect validation and restored bindings must use Metal 4");
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_buffer_to_buffer(&output, 0, &readback, 0, 4); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
         assert_eq!(&*readback.slice(..).get_mapped_range().unwrap(), &42u32.to_ne_bytes());
@@ -1723,7 +1779,7 @@ static METAL_RUST_QUEUE_RENDER: GpuTestConfiguration = GpuTestConfiguration::new
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_viewport(0.0, 0.0, 4.0, 4.0, 0.0, 1.0); pass.set_scissor_rect(1, 1, 2, 2); pass.draw(0..3, 2..3); }
         ctx.queue.submit([encoder.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after > before, "ordinary wgpu render did not use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after > before, "ordinary wgpu render did not use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -1745,7 +1801,7 @@ static METAL_RUST_QUEUE_RENDER_MSAA_RESOLVE: GpuTestConfiguration = GpuTestConfi
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &multisampled_view, resolve_target: Some(&view), depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Discard } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_viewport(0.0, 0.0, 4.0, 4.0, 0.0, 1.0); pass.set_scissor_rect(1, 1, 2, 2); pass.draw(0..3, 2..3); }
         ctx.queue.submit([encoder.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after > before, "ordinary wgpu render did not use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after > before, "ordinary wgpu render did not use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -1770,7 +1826,7 @@ static METAL_RUST_QUEUE_RENDER_MSAA_STORE_LOAD: GpuTestConfiguration = GpuTestCo
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &multisampled_view, resolve_target: Some(&view), depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard } })]; let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); }
         ctx.queue.submit([encoder.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after >= before + 2, "both MSAA passes must use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after >= before + 2, "both MSAA passes must use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -1795,7 +1851,7 @@ static METAL_RUST_QUEUE_RENDER_MSAA_STORE_THEN_RESOLVE: GpuTestConfiguration = G
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &multisampled_view, resolve_target: Some(&view), depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard } })]; let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); }
         ctx.queue.submit([encoder.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after >= before + 2, "both MSAA passes must use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after >= before + 2, "both MSAA passes must use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -1820,7 +1876,7 @@ static METAL_RUST_QUEUE_RENDER_VERTEX: GpuTestConfiguration = GpuTestConfigurati
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_vertex_buffer(0, vertex.slice(8..)); pass.set_viewport(0.0, 0.0, 4.0, 4.0, 0.0, 1.0); pass.set_scissor_rect(1, 1, 1, 2); pass.draw(0..3, 2..3); pass.set_vertex_buffer(0, empty_vertex.slice(..)); pass.set_scissor_rect(2, 1, 1, 2); pass.draw(0..3, 2..3); }
         ctx.queue.submit([encoder.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after > before, "ordinary wgpu render did not use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after > before, "ordinary wgpu render did not use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -1852,7 +1908,7 @@ static METAL_RUST_QUEUE_RENDER_INDEXED: GpuTestConfiguration = GpuTestConfigurat
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_vertex_buffer(0, vertex.slice(..)); pass.set_index_buffer(indices16.slice(2..), wgpu::IndexFormat::Uint16); pass.set_viewport(0.0, 0.0, 4.0, 4.0, 0.0, 1.0); pass.set_scissor_rect(1, 1, 1, 2); pass.draw_indexed(1..4, 1, 2..3); pass.set_vertex_buffer(0, vertex.slice(8..)); pass.set_index_buffer(indices32.slice(4..), wgpu::IndexFormat::Uint32); pass.set_scissor_rect(2, 1, 1, 2); pass.draw_indexed(0..3, 0, 0..1); }
         ctx.queue.submit([encoder.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after > before, "ordinary wgpu render did not use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after > before, "ordinary wgpu render did not use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -1948,7 +2004,10 @@ static METAL_RUST_QUEUE_RENDER_ATTACHMENT_SUBRESOURCES: GpuTestConfiguration =
             let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }
                 .unwrap()
                 .metal4_render_submissions();
-            assert!(after > before, "mip/layer render pass did not use Metal 4");
+            assert!(
+                !metal4_available(&ctx.queue) || after > before,
+                "mip/layer render pass did not use Metal 4"
+            );
             let mut layer_pass = ctx.device.create_command_encoder(&Default::default());
             {
                 let attachments = [Some(wgpu::RenderPassColorAttachment {
@@ -1970,7 +2029,7 @@ static METAL_RUST_QUEUE_RENDER_ATTACHMENT_SUBRESOURCES: GpuTestConfiguration =
                 .unwrap()
                 .metal4_render_submissions();
             assert!(
-                after_layer > after,
+                !metal4_available(&ctx.queue) || after_layer > after,
                 "array-layer render pass did not use Metal 4"
             );
             let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor {
@@ -2048,7 +2107,7 @@ static METAL_RUST_QUEUE_RENDER_BLEND_CONSTANTS: GpuTestConfiguration = GpuTestCo
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_blend_constant(wgpu::Color::RED); pass.set_scissor_rect(0, 0, 2, 4); pass.draw(0..3, 0..1); pass.set_blend_constant(wgpu::Color::GREEN); pass.set_scissor_rect(2, 0, 2, 4); pass.draw(0..3, 0..1); }
         ctx.queue.submit([encoder.finish()]).unwrap();
         let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions();
-        assert!(after > before, "blend constants caused Metal 4 fallback");
+        assert!(!metal4_available(&ctx.queue) || after > before, "blend constants caused Metal 4 fallback");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default());
         copy.copy_texture_to_buffer(target.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size);
@@ -2073,12 +2132,12 @@ static METAL_RUST_QUEUE_RENDER_DEPTH_ONLY: GpuTestConfiguration = GpuTestConfigu
         { let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &[], depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }), stencil_ops: None }), ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_scissor_rect(1, 1, 2, 2); pass.draw(0..3, 0..1); }
         ctx.queue.submit([encoder.finish()]).unwrap();
         let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions();
-        assert!(after > before, "depth-only pass did not enter Metal 4");
+        assert!(!metal4_available(&ctx.queue) || after > before, "depth-only pass did not enter Metal 4");
         let mut load = ctx.device.create_command_encoder(&Default::default());
         { let mut pass = load.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &[], depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }), stencil_ops: None }), ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_scissor_rect(1, 1, 2, 2); pass.draw(0..3, 0..1); }
         ctx.queue.submit([load.finish()]).unwrap();
         let after_load = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions();
-        assert!(after_load > after, "depth-only load pass did not enter Metal 4");
+        assert!(!metal4_available(&ctx.queue) || after_load > after, "depth-only load pass did not enter Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default());
         copy.copy_texture_to_buffer(depth.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size);
@@ -2104,7 +2163,7 @@ static METAL_RUST_QUEUE_RENDER_DEPTH: GpuTestConfiguration = GpuTestConfiguratio
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &depth_view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }), stencil_ops: None }), ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_viewport(0.0, 0.0, 4.0, 4.0, 0.0, 1.0); pass.set_scissor_rect(1, 1, 2, 2); pass.draw(0..3, 0..1); pass.draw(0..3, 1..2); }
         ctx.queue.submit([encoder.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after > before, "ordinary wgpu render did not use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after > before, "ordinary wgpu render did not use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -2128,7 +2187,7 @@ static METAL_RUST_QUEUE_RENDER_MSAA_DEPTH: GpuTestConfiguration = GpuTestConfigu
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &multisampled_view, resolve_target: Some(&view), depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Discard } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &depth_view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }), stencil_ops: None }), ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_viewport(0.0, 0.0, 4.0, 4.0, 0.0, 1.0); pass.set_scissor_rect(1, 1, 2, 2); pass.draw(0..3, 0..1); pass.draw(0..3, 1..2); }
         ctx.queue.submit([encoder.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after > before, "ordinary wgpu render did not use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after > before, "ordinary wgpu render did not use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -2153,7 +2212,7 @@ static METAL_RUST_QUEUE_RENDER_DEPTH_LOAD: GpuTestConfiguration = GpuTestConfigu
         let mut encoder2 = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder2.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &depth_view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }), stencil_ops: None }), ..Default::default() }); pass.set_pipeline(&pipeline); pass.draw(0..3, 1..2); }
         ctx.queue.submit([encoder2.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after >= before + 2, "both depth passes must use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after >= before + 2, "both depth passes must use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -2180,7 +2239,7 @@ static METAL_RUST_QUEUE_RENDER_MSAA_DEPTH_LOAD: GpuTestConfiguration = GpuTestCo
         let mut encoder2 = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &multisampled_view, resolve_target: Some(&view), depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Discard } })]; let mut pass = encoder2.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &depth_view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }), stencil_ops: None }), ..Default::default() }); pass.set_pipeline(&pipeline); pass.draw(0..3, 1..2); }
         ctx.queue.submit([encoder2.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after >= before + 2, "both depth passes must use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after >= before + 2, "both depth passes must use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -2206,7 +2265,7 @@ static METAL_RUST_QUEUE_RENDER_BINDINGS: GpuTestConfiguration = GpuTestConfigura
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_viewport(0.0, 0.0, 4.0, 4.0, 0.0, 1.0); pass.set_bind_group(0, &red, &[]); pass.set_scissor_rect(1, 1, 1, 2); pass.draw(0..3, 0..1); pass.set_bind_group(0, &green, &[]); pass.set_scissor_rect(2, 1, 1, 2); pass.draw(0..3, 0..1); }
         ctx.queue.submit([encoder.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after > before, "ordinary wgpu render did not use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after > before, "ordinary wgpu render did not use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -2236,7 +2295,7 @@ static METAL_RUST_QUEUE_RENDER_TEXTURE_BINDINGS: GpuTestConfiguration = GpuTestC
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_viewport(0.0, 0.0, 4.0, 4.0, 0.0, 1.0); pass.set_bind_group(0, &red, &[]); pass.set_scissor_rect(1, 1, 1, 2); pass.draw(0..3, 0..1); pass.set_bind_group(0, &green, &[]); pass.set_scissor_rect(2, 1, 1, 2); pass.draw(0..3, 0..1); }
         ctx.queue.submit([encoder.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after > before, "ordinary wgpu render did not use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after > before, "ordinary wgpu render did not use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -2261,7 +2320,7 @@ static METAL_RUST_QUEUE_RENDER_RUNTIME_LENGTH: GpuTestConfiguration = GpuTestCon
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_viewport(0.0, 0.0, 4.0, 4.0, 0.0, 1.0); pass.set_bind_group(0, &red, &[]); pass.set_scissor_rect(1, 1, 1, 2); pass.draw(0..3, 0..1); pass.set_bind_group(0, &green, &[]); pass.set_scissor_rect(2, 1, 1, 2); pass.draw(0..3, 0..1); }
         ctx.queue.submit([encoder.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after > before, "ordinary wgpu render did not use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after > before, "ordinary wgpu render did not use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -2289,7 +2348,7 @@ static METAL_RUST_QUEUE_RENDER_RUNTIME_VERTEX_LENGTH: GpuTestConfiguration = Gpu
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_vertex_buffer(0, vertex.slice(..)); pass.set_viewport(0.0, 0.0, 4.0, 4.0, 0.0, 1.0); pass.set_bind_group(0, &red, &[]); pass.set_scissor_rect(1, 1, 1, 2); pass.draw(0..3, 0..1); pass.set_bind_group(0, &green, &[]); pass.set_scissor_rect(2, 1, 1, 2); pass.draw(0..3, 0..1); }
         ctx.queue.submit([encoder.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after > before, "ordinary wgpu render did not use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after > before, "ordinary wgpu render did not use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -2318,7 +2377,7 @@ static METAL_RUST_QUEUE_RENDER_COLOR_LOAD: GpuTestConfiguration = GpuTestConfigu
         let mut second = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })]; let mut pass = second.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &green, &[]); pass.set_scissor_rect(2, 1, 1, 2); pass.draw(0..3, 0..1); }
         ctx.queue.submit([second.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after >= before + 2, "both render passes must use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after >= before + 2, "both render passes must use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -2347,7 +2406,7 @@ static METAL_RUST_QUEUE_RENDER_BATCH: GpuTestConfiguration = GpuTestConfiguratio
         let mut second = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })]; let mut pass = second.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &green, &[]); pass.set_scissor_rect(2, 1, 1, 2); pass.draw(0..3, 0..1); }
         ctx.queue.submit([first, second.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after >= before + 2, "both render passes must use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after >= before + 2, "both render passes must use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1024, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -2369,7 +2428,7 @@ static METAL_RUST_QUEUE_RENDER_MRT: GpuTestConfiguration = GpuTestConfiguration:
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } }), None, Some(wgpu::RenderPassColorAttachment { view: &view2, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_viewport(0.0, 0.0, 4.0, 4.0, 0.0, 1.0); pass.set_scissor_rect(1, 1, 2, 2); pass.draw(0..3, 2..3); }
         ctx.queue.submit([encoder.finish()]).unwrap();
-        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after > before, "ordinary wgpu render did not use Metal 4");
+        let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after > before, "ordinary wgpu render did not use Metal 4");
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 2048, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); copy.copy_texture_to_buffer(texture2.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 1024, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -2397,7 +2456,7 @@ static METAL_RUST_QUEUE_COMPUTE_THREADS: GpuTestConfiguration = GpuTestConfigura
             for command in commands { let queue = &ctx.queue; scope.spawn(move || { queue.submit([command]).unwrap(); }); }
         });
         let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_compute_submissions();
-        assert!(after >= before + 2, "both thread submissions must enter Metal 4");
+        assert!(!metal4_available(&ctx.queue) || after >= before + 2, "both thread submissions must enter Metal 4");
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         encoder.copy_buffer_to_buffer(&buffer, 0, &readback, 0, 4); ctx.queue.submit([encoder.finish()]).unwrap();
         readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap()); ctx.async_poll(wgpu::PollType::wait_indefinitely()).await.unwrap();
@@ -2429,7 +2488,7 @@ static METAL_RUST_QUEUE_RENDER_INDIRECT: GpuTestConfiguration = GpuTestConfigura
             { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); if indexed { pass.set_index_buffer(index.slice(2..10), wgpu::IndexFormat::Uint16); pass.draw_indexed_indirect(&arguments, if visible { 64 } else { 96 }); } else { pass.draw_indirect(&arguments, if visible { 32 } else { 96 }); } }
             ctx.queue.submit([encoder.finish()]).unwrap();
             let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions();
-            assert!(after > before, "indirect render did not use Metal 4 (indexed={indexed})");
+            assert!(!metal4_available(&ctx.queue) || after > before, "indirect render did not use Metal 4 (indexed={indexed})");
             let mut copy = ctx.device.create_command_encoder(&Default::default());
             copy.copy_texture_to_buffer(target.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: case * 1024, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size);
             ctx.queue.submit([copy.finish()]).unwrap();
@@ -2474,7 +2533,7 @@ static METAL_RUST_QUEUE_RENDER_MULTI_INDIRECT: GpuTestConfiguration = GpuTestCon
             { let attachments = [Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })]; let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &attachments, ..Default::default() }); pass.set_pipeline(&pipeline); pass.set_bind_group(0, &tint_group, &[]); if indexed { pass.set_index_buffer(index.slice(2..14), wgpu::IndexFormat::Uint16); pass.multi_draw_indexed_indirect(&arguments, 64, 3); } else if count > 3 { pass.multi_draw_indirect(&arguments, 8192, count); } else { pass.multi_draw_indirect(&arguments, 16, 3); if case == 4 { pass.set_bind_group(0, &tint_group2, &[]); pass.multi_draw_indirect(&arguments, 16, 3); } } }
             ctx.queue.submit([encoder.finish()]).unwrap();
             let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions();
-            if count < 512 { assert!(after > before, "multi indirect render did not use Metal 4 (indexed={indexed})"); } else { assert_eq!(after, before, "ICB threshold unexpectedly used the Metal 4 candidate"); }
+            if count < 512 { assert!(!metal4_available(&ctx.queue) || after > before, "multi indirect render did not use Metal 4 (indexed={indexed})"); } else { assert_eq!(after, before, "ICB threshold unexpectedly used the Metal 4 candidate"); }
             let mut copy = ctx.device.create_command_encoder(&Default::default());
             copy.copy_texture_to_buffer(target.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: case * 1024, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size);
             ctx.queue.submit([copy.finish()]).unwrap();
@@ -2509,7 +2568,7 @@ static METAL_RUST_QUEUE_RENDER_STENCIL: GpuTestConfiguration = GpuTestConfigurat
                   if pass_index == 0 { pass.set_pipeline(&writer); pass.set_stencil_reference(9); pass.set_scissor_rect(0, 0, 2, 4); pass.draw(0..3, 0..1); pass.set_pipeline(&pipeline); pass.set_stencil_reference(9); pass.draw(0..3, 0..1); pass.set_stencil_reference(8); pass.set_scissor_rect(2, 0, 2, 4); pass.draw(0..3, 1..2); } else { pass.set_pipeline(&pipeline); pass.set_stencil_reference(9); pass.set_scissor_rect(0, 0, 2, 4); pass.draw(0..3, 1..2); pass.set_stencil_reference(7); pass.set_scissor_rect(2, 0, 2, 4); pass.draw(0..3, 1..2); }
                 }
                 ctx.queue.submit([encoder.finish()]).unwrap();
-                let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(after > before, "stencil pass did not use Metal 4 ({format:?}, pass {pass_index})");
+                let after = unsafe { ctx.queue.as_hal::<wgpu::hal::api::Metal>() }.unwrap().metal4_render_submissions(); assert!(!metal4_available(&ctx.queue) || after > before, "stencil pass did not use Metal 4 ({format:?}, pass {pass_index})");
                 let mut copy = ctx.device.create_command_encoder(&Default::default()); copy.copy_texture_to_buffer(color.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: (case * 2048 + pass_index * 1024) as u64, bytes_per_row: Some(256), rows_per_image: Some(4) } }, size); ctx.queue.submit([copy.finish()]).unwrap();
             }
         }

@@ -554,6 +554,12 @@ pub struct Queue {
 #[cfg(send_sync)]
 static_assertions::assert_impl_all!(Queue: Send, Sync);
 
+#[cfg(feature = "metal-rust")]
+fn supports_metal4(device: &ProtocolObject<dyn MTLDevice>) -> bool {
+    available!(macos = 26.0, ios = 26.0, tvos = 26.0, visionos = 26.0)
+        && device.supportsFamily(MTLGPUFamily::Metal4)
+}
+
 impl Queue {
     #[cfg(feature = "metal-rust")]
     unsafe fn submit_metal4_timeline(
@@ -918,6 +924,18 @@ impl Queue {
         &self.shared.raw
     }
 
+    /// Whether the OS and device support Metal 4, independent of queue initialization.
+    #[cfg(feature = "metal-rust")]
+    pub fn metal4_supported(&self) -> bool {
+        supports_metal4(&self.shared.raw.device())
+    }
+
+    /// Whether this queue initialized its native Metal 4 submission timeline.
+    #[cfg(feature = "metal-rust")]
+    pub fn metal4_available(&self) -> bool {
+        self.shared.metal4_timeline.lock().is_some()
+    }
+
     /// Number of transfer batches submitted through the Metal 4 queue.
     #[cfg(feature = "metal-rust")]
     pub fn metal4_transfer_submissions(&self) -> u64 {
@@ -1175,8 +1193,7 @@ impl QueueShared {
         #[cfg(feature = "metal-rust")]
         let metal4_timeline = {
             let device = raw.device();
-            let supported = available!(macos = 26.0, ios = 26.0, tvos = 26.0, visionos = 26.0)
-                && device.supportsFamily(MTLGPUFamily::Metal4);
+            let supported = supports_metal4(&device);
             let event = if supported {
                 device.newSharedEvent()
             } else {
@@ -1402,10 +1419,12 @@ impl crate::Queue for Queue {
                     .iter()
                     .any(|cb| cb.submission_gate.is_some());
                 if has_gates || !waits.is_empty() {
+                    // Draining pending waits can release the caller's last event reference.
+                    // Have this small synchronization buffer retain its events until completion.
                     let wait_cb = self
                         .shared
                         .raw
-                        .commandBufferWithUnretainedReferences()
+                        .commandBuffer()
                         .ok_or(crate::DeviceError::Lost)?;
                     wait_cb.setLabel(Some(ns_string!("(wgpu internal) Wait")));
                     for (event, value) in waits.drain(..) {
@@ -1422,13 +1441,6 @@ impl crate::Queue for Queue {
 
             let extra_command_buffer = {
                 let fence_sync = Arc::clone(&signal_fence.sync);
-                let block = block2::RcBlock::new(move |_cmd_buf| {
-                    let mut value = fence_sync.0.lock();
-                    *value = (*value).max(signal_value);
-                    drop(value);
-                    fence_sync.1.notify_all();
-                });
-
                 let raw = match command_buffers.last() {
                     Some(&cmd_buf) => cmd_buf.raw.clone(),
                     None => {
@@ -1441,20 +1453,24 @@ impl crate::Queue for Queue {
                     }
                 };
                 raw.setLabel(Some(ns_string!("(wgpu internal) Signal")));
-                unsafe { raw.addCompletedHandler(block2::RcBlock::as_ptr(&block)) };
-
-                if let Some(shared_event) = &signal_fence.shared_event {
+                // The last user command buffer may use unretained references.
+                let signals = core::mem::take(&mut *self.shared.pending_signals.lock());
+                let signal_event = signal_fence.shared_event.clone();
+                if let Some(shared_event) = &signal_event {
                     raw.encodeSignalEvent_value(shared_event.as_ref(), signal_value);
                 }
-
-                // Drain caller-staged signals after our own signal so each
-                // additional event value publishes once the submit completes.
-                {
-                    let mut signals = self.shared.pending_signals.lock();
-                    for (event, value) in signals.drain(..) {
-                        raw.encodeSignalEvent_value(event.as_ref(), value);
-                    }
+                for (event, value) in &signals {
+                    raw.encodeSignalEvent_value(event.as_ref(), *value);
                 }
+                let block = block2::RcBlock::new(move |_cmd_buf| {
+                    let _keep_alive = (&signals, &signal_event);
+                    let mut value = fence_sync.0.lock();
+                    *value = (*value).max(signal_value);
+                    drop(value);
+                    fence_sync.1.notify_all();
+                });
+
+                unsafe { raw.addCompletedHandler(block2::RcBlock::as_ptr(&block)) };
 
                 // only return an extra one if it's extra
                 match command_buffers.last() {
