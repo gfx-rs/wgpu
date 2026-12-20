@@ -733,9 +733,18 @@ impl PhysicalDeviceFeatures {
             cooperative_matrix: if enabled_extensions.contains(&khr::cooperative_matrix::NAME) {
                 let needed =
                     requested_features.contains(wgt::Features::EXPERIMENTAL_COOPERATIVE_MATRIX);
+                // Vulkan's `robustBufferAccess` and `robustBufferAccess2` only
+                // bounds-check `OpCooperativeMatrixLoadKHR`/`StoreKHR` when
+                // `cooperativeMatrixRobustBufferAccess` is also enabled.
+                let robust = needed
+                    && private_caps.robust_buffer_access
+                    && phd_features
+                        .cooperative_matrix
+                        .is_some_and(|f| f.cooperative_matrix_robust_buffer_access == vk::TRUE);
                 Some(
                     vk::PhysicalDeviceCooperativeMatrixFeaturesKHR::default()
-                        .cooperative_matrix(needed),
+                        .cooperative_matrix(needed)
+                        .cooperative_matrix_robust_buffer_access(robust),
                 )
             } else {
                 None
@@ -1220,13 +1229,24 @@ impl PhysicalDeviceFeatures {
                 .unwrap_or(true),
         );
 
-        // Enable cooperative matrix if any configuration is supported. The SPIR-V
+        // Enable cooperative matrix when compute support and a usable configuration
+        // are available (see `cooperative_matrix_compute_is_supported`). The SPIR-V
         // we emit for it uses `Device`-scope atomics under the Vulkan memory model,
         // so the device must also support `vulkanMemoryModelDeviceScope`, otherwise
         // those shaders trip `VUID-RuntimeSpirv-vulkanMemoryModel-06265`.
         features.set(
             F::EXPERIMENTAL_COOPERATIVE_MATRIX,
-            !caps.cooperative_matrix_properties.is_empty()
+            self.cooperative_matrix
+                .zip(caps.cooperative_matrix)
+                .is_some_and(|(coop_features, coop_props)| {
+                    cooperative_matrix_compute_is_supported(
+                        caps.device_api_version,
+                        coop_features,
+                        coop_props,
+                        &caps.cooperative_matrix_properties,
+                        features.contains(F::SHADER_F16),
+                    )
+                })
                 && self.vulkan_memory_model.is_some_and(|m| {
                     m.vulkan_memory_model == vk::TRUE
                         && m.vulkan_memory_model_device_scope == vk::TRUE
@@ -1349,6 +1369,9 @@ pub struct PhysicalDeviceProperties {
     ///
     /// This is determined by querying `vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR`.
     cooperative_matrix_properties: Vec<wgt::CooperativeMatrixProperties>,
+
+    /// Stage-support properties from `VK_KHR_cooperative_matrix`.
+    cooperative_matrix: Option<vk::PhysicalDeviceCooperativeMatrixPropertiesKHR<'static>>,
 }
 
 impl PhysicalDeviceProperties {
@@ -2104,6 +2127,8 @@ impl super::InstanceShared {
                     capabilities.supports_extension(ray_tracing_invocation_reorder::NAME);
 
                 let supports_mesh_shader = capabilities.supports_extension(ext::mesh_shader::NAME);
+                let supports_cooperative_matrix =
+                    capabilities.supports_extension(khr::cooperative_matrix::NAME);
 
                 let mut properties2 = vk::PhysicalDeviceProperties2KHR::default();
                 if supports_maintenance3 {
@@ -2197,6 +2222,13 @@ impl super::InstanceShared {
                     properties2 = properties2.push_next(next);
                 }
 
+                if supports_cooperative_matrix {
+                    let next = capabilities
+                        .cooperative_matrix
+                        .insert(vk::PhysicalDeviceCooperativeMatrixPropertiesKHR::default());
+                    properties2 = properties2.push_next(next);
+                }
+
                 if supports_multiview {
                     let next = capabilities
                         .multiview
@@ -2216,7 +2248,7 @@ impl super::InstanceShared {
                 };
 
                 // Query cooperative matrix properties
-                if capabilities.supports_extension(khr::cooperative_matrix::NAME) {
+                if supports_cooperative_matrix {
                     let coop_matrix =
                         khr::cooperative_matrix::Instance::new(&self.entry, &self.raw);
                     capabilities.cooperative_matrix_properties =
@@ -2777,7 +2809,10 @@ impl super::Instance {
                 limits: wgt::DownlevelLimits {},
                 shader_model: wgt::ShaderModel::Sm5, //TODO?
             },
-            cooperative_matrix_properties: phd_capabilities.cooperative_matrix_properties.clone(),
+            cooperative_matrix_properties: exposed_cooperative_matrix_properties(
+                available_features,
+                &phd_capabilities.cooperative_matrix_properties,
+            ),
             ray_tracing_invocation_reorder_mode: match phd_capabilities
                 .ray_tracing_invocation_reorder
             {
@@ -3964,9 +3999,80 @@ fn query_cooperative_matrix_properties(
     result
 }
 
+/// Check whether the Vulkan device can support Naga-compiled compute shaders
+/// using `Features::EXPERIMENTAL_COOPERATIVE_MATRIX`.
+///
+/// - Vulkan 1.3+ is required because `wgpu-hal` targets SPIR-V 1.6 on
+///   Vulkan 1.3+ (`spv::Options::lang_version`), satisfying
+///   `VUID-RuntimeSpirv-OpTypeCooperativeMatrixKHR-10770` without an explicit
+///   `VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT`.
+/// - `VK_SHADER_STAGE_COMPUTE_BIT` must be in `cooperativeMatrixSupportedStages`
+///   (`VUID-RuntimeSpirv-cooperativeMatrixSupportedStages-08985`), and at
+///   least one reported configuration must be non-saturating (`f32`, or `f16`
+///   when `SHADER_F16` is available) so Naga shaders can actually run.
+///
+/// Keep the Naga-supported scalar/saturation rule aligned with `wgpu-core`'s
+/// shader configuration filter, and the `SHADER_F16` gate aligned with
+/// `exposed_cooperative_matrix_properties`.
+fn cooperative_matrix_compute_is_supported(
+    api_version: u32,
+    coop_features: vk::PhysicalDeviceCooperativeMatrixFeaturesKHR<'_>,
+    coop_props: vk::PhysicalDeviceCooperativeMatrixPropertiesKHR<'_>,
+    configs: &[wgt::CooperativeMatrixProperties],
+    supports_f16: bool,
+) -> bool {
+    let scalar_supported = |ty| match ty {
+        wgt::CooperativeScalarType::F32 => true,
+        wgt::CooperativeScalarType::F16 => supports_f16,
+        wgt::CooperativeScalarType::I32 | wgt::CooperativeScalarType::U32 => false,
+    };
+    api_version >= vk::API_VERSION_1_3
+        && coop_features.cooperative_matrix == vk::TRUE
+        && coop_props
+            .cooperative_matrix_supported_stages
+            .contains(vk::ShaderStageFlags::COMPUTE)
+        && configs.iter().any(|p| {
+            !p.saturating_accumulation && scalar_supported(p.ab_type) && scalar_supported(p.cr_type)
+        })
+}
+
+/// Filter queried Vulkan cooperative matrix configurations for exposure on the
+/// adapter (paired with `cooperative_matrix_compute_is_supported`).
+///
+/// Without `SHADER_F16`, no `VkDevice` created through `wgpu` from this adapter
+/// enables `shaderFloat16`, making `f16` configurations invalid even for
+/// passthrough SPIR-V (`VUID-VkShaderModuleCreateInfo-pCode-08740`). Other
+/// queried saturating and `i32`/`u32` configurations remain valid in
+/// passthrough SPIR-V, so they stay exposed whenever
+/// `EXPERIMENTAL_COOPERATIVE_MATRIX` is supported.
+fn exposed_cooperative_matrix_properties(
+    available_features: wgt::Features,
+    properties: &[wgt::CooperativeMatrixProperties],
+) -> Vec<wgt::CooperativeMatrixProperties> {
+    if !available_features.contains(wgt::Features::EXPERIMENTAL_COOPERATIVE_MATRIX) {
+        return Vec::new();
+    }
+    if available_features.contains(wgt::Features::SHADER_F16) {
+        return properties.to_vec();
+    }
+    properties
+        .iter()
+        .copied()
+        .filter(|p| {
+            p.ab_type != wgt::CooperativeScalarType::F16
+                && p.cr_type != wgt::CooperativeScalarType::F16
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::arm_driver_leaks_timeline_semaphores as leaks;
+    use ash::vk;
+
+    use super::{
+        arm_driver_leaks_timeline_semaphores as leaks, cooperative_matrix_compute_is_supported,
+        exposed_cooperative_matrix_properties,
+    };
 
     #[test]
     fn arm_timeline_semaphore_driver_versions() {
@@ -3979,5 +4085,165 @@ mod tests {
         assert!(leaks("?"));
         assert!(leaks("v1.x50p0"));
         assert!(leaks("v1.r50"));
+    }
+
+    #[test]
+    fn cooperative_matrix_compute_support_checks_version_feature_stage_and_configs() {
+        let feature_on =
+            vk::PhysicalDeviceCooperativeMatrixFeaturesKHR::default().cooperative_matrix(true);
+        let robust_only = vk::PhysicalDeviceCooperativeMatrixFeaturesKHR::default()
+            .cooperative_matrix_robust_buffer_access(true);
+        let compute_stage = vk::PhysicalDeviceCooperativeMatrixPropertiesKHR::default()
+            .cooperative_matrix_supported_stages(vk::ShaderStageFlags::COMPUTE);
+        let f16_ab = wgt::CooperativeMatrixProperties {
+            m_size: 16,
+            n_size: 16,
+            k_size: 16,
+            ab_type: wgt::CooperativeScalarType::F16,
+            cr_type: wgt::CooperativeScalarType::F32,
+            saturating_accumulation: false,
+        };
+        let f16_cr = wgt::CooperativeMatrixProperties {
+            ab_type: wgt::CooperativeScalarType::F32,
+            cr_type: wgt::CooperativeScalarType::F16,
+            ..f16_ab
+        };
+        let f32_non_sat = wgt::CooperativeMatrixProperties {
+            ab_type: wgt::CooperativeScalarType::F32,
+            cr_type: wgt::CooperativeScalarType::F32,
+            ..f16_ab
+        };
+        let f32_sat = wgt::CooperativeMatrixProperties {
+            saturating_accumulation: true,
+            ..f32_non_sat
+        };
+        let i32_non_sat = wgt::CooperativeMatrixProperties {
+            ab_type: wgt::CooperativeScalarType::I32,
+            cr_type: wgt::CooperativeScalarType::I32,
+            ..f16_ab
+        };
+        let u32_non_sat = wgt::CooperativeMatrixProperties {
+            ab_type: wgt::CooperativeScalarType::U32,
+            cr_type: wgt::CooperativeScalarType::U32,
+            ..f16_ab
+        };
+
+        #[derive(Clone, Copy)]
+        struct Case<'a> {
+            expected: bool,
+            api_version: u32,
+            coop_features: vk::PhysicalDeviceCooperativeMatrixFeaturesKHR<'a>,
+            coop_props: vk::PhysicalDeviceCooperativeMatrixPropertiesKHR<'a>,
+            configs: &'a [wgt::CooperativeMatrixProperties],
+            supports_f16: bool,
+        }
+
+        let base = Case {
+            expected: true,
+            api_version: vk::API_VERSION_1_3,
+            coop_features: feature_on,
+            coop_props: compute_stage,
+            configs: &[f32_non_sat],
+            supports_f16: true,
+        };
+        let cases = [
+            Case {
+                configs: &[f16_ab],
+                ..base
+            },
+            Case {
+                configs: &[f16_cr],
+                ..base
+            },
+            Case {
+                api_version: vk::make_api_version(0, 1, 4, 0),
+                configs: &[f32_sat, f16_ab, f32_non_sat],
+                supports_f16: false,
+                ..base
+            },
+            Case {
+                expected: false,
+                api_version: vk::make_api_version(0, 1, 2, 1),
+                ..base
+            },
+            Case {
+                expected: false,
+                coop_features: robust_only,
+                ..base
+            },
+            Case {
+                expected: false,
+                coop_props: vk::PhysicalDeviceCooperativeMatrixPropertiesKHR::default(),
+                ..base
+            },
+            Case {
+                expected: false,
+                configs: &[f32_sat],
+                ..base
+            },
+            Case {
+                expected: false,
+                configs: &[f16_ab, f16_cr],
+                supports_f16: false,
+                ..base
+            },
+            Case {
+                expected: false,
+                configs: &[i32_non_sat, u32_non_sat],
+                ..base
+            },
+        ];
+        for (i, case) in cases.iter().enumerate() {
+            assert_eq!(
+                cooperative_matrix_compute_is_supported(
+                    case.api_version,
+                    case.coop_features,
+                    case.coop_props,
+                    case.configs,
+                    case.supports_f16,
+                ),
+                case.expected,
+                "case {i}",
+            );
+        }
+    }
+
+    #[test]
+    fn exposed_cooperative_matrix_properties_gates_feature_and_f16() {
+        let base = wgt::CooperativeMatrixProperties {
+            m_size: 16,
+            n_size: 16,
+            k_size: 16,
+            ab_type: wgt::CooperativeScalarType::F32,
+            cr_type: wgt::CooperativeScalarType::F32,
+            saturating_accumulation: false,
+        };
+        let f32_sat = wgt::CooperativeMatrixProperties {
+            saturating_accumulation: true,
+            ..base
+        };
+        let f16_ab = wgt::CooperativeMatrixProperties {
+            ab_type: wgt::CooperativeScalarType::F16,
+            ..base
+        };
+        let f16_cr = wgt::CooperativeMatrixProperties {
+            cr_type: wgt::CooperativeScalarType::F16,
+            ..base
+        };
+        let int_entry = wgt::CooperativeMatrixProperties {
+            ab_type: wgt::CooperativeScalarType::I32,
+            cr_type: wgt::CooperativeScalarType::U32,
+            ..base
+        };
+        let all = [base, f32_sat, f16_ab, f16_cr, int_entry];
+        let coop = wgt::Features::EXPERIMENTAL_COOPERATIVE_MATRIX;
+        let f16 = wgt::Features::SHADER_F16;
+
+        assert_eq!(exposed_cooperative_matrix_properties(f16, &all), []);
+        assert_eq!(
+            exposed_cooperative_matrix_properties(coop, &all),
+            [base, f32_sat, int_entry]
+        );
+        assert_eq!(exposed_cooperative_matrix_properties(coop | f16, &all), all);
     }
 }

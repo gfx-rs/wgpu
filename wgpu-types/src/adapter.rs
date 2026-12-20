@@ -393,9 +393,12 @@ pub struct CooperativeMatrixProperties {
     pub ab_type: CooperativeScalarType,
     /// Element type for accumulator matrix C and the result
     pub cr_type: CooperativeScalarType,
-    /// Whether saturating accumulation is supported.
+    /// Whether saturating accumulation is required for this configuration.
     ///
-    /// When true, the multiply-add operation clamps the result to prevent overflow.
+    /// When true, the multiply-add operation requires saturating accumulation
+    /// (clamping to prevent overflow). WGSL/Naga shader validation currently
+    /// rejects `saturating_accumulation: true` configurations because Naga
+    /// always emits non-saturating multiply-add instructions.
     pub saturating_accumulation: bool,
 }
 
