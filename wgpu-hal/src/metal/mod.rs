@@ -555,6 +555,14 @@ pub struct Queue {
 static_assertions::assert_impl_all!(Queue: Send, Sync);
 
 #[cfg(feature = "metal-rust")]
+fn import_metal_rust_device(device: &ProtocolObject<dyn MTLDevice>) -> metal_rust::Device {
+    // SAFETY: HAL callers borrow a live device from the owning queue or device.
+    // The wrapper remains thread-bound; encoders and resources use that same device.
+    let native = unsafe { metal_rust_ffi::Device::from_mtl_device(device) };
+    metal_rust::Device::from_ffi_device(native)
+}
+
+#[cfg(feature = "metal-rust")]
 fn supports_metal4(device: &ProtocolObject<dyn MTLDevice>) -> bool {
     available!(macos = 26.0, ios = 26.0, tvos = 26.0, visionos = 26.0)
         && device.supportsFamily(MTLGPUFamily::Metal4)
@@ -675,10 +683,7 @@ impl Queue {
                     .as_ref(),
                 1,
             );
-            // SAFETY: this queue owns the live native device.
-            let native = metal_rust::Device::from_ffi_device(unsafe {
-                metal_rust_ffi::Device::from_mtl_device(&raw_device)
-            });
+            let native = import_metal_rust_device(&raw_device);
             let (Ok(done), Ok(progress)) = (native.new_shared_event(), native.new_shared_event())
             else {
                 plans.push(None);
@@ -1200,10 +1205,7 @@ impl QueueShared {
                 None
             };
             let native_queue = if supported {
-                // SAFETY: this live native device owns the legacy queue and its Metal 4 queue.
-                let native = metal_rust::Device::from_ffi_device(unsafe {
-                    metal_rust_ffi::Device::from_mtl_device(&device)
-                });
+                let native = import_metal_rust_device(&device);
                 native.new_mtl4_command_queue().ok().map(|queue| {
                     // SAFETY: the wrapper remains on this thread; retain the thread-safe native queue.
                     unsafe { queue.as_ffi_command_queue().as_mtl4_command_queue() }.retain()
@@ -1562,10 +1564,7 @@ impl crate::Queue for Queue {
                             // Keep the drawable, queue and progress event alive until
                             // all earlier presentation operations have left the queue.
                             let raw_device = self.shared.raw.device();
-                            // SAFETY: this is the same device that created the queue.
-                            let device = metal_rust::Device::from_ffi_device(unsafe {
-                                metal_rust_ffi::Device::from_mtl_device(&raw_device)
-                            });
+                            let device = import_metal_rust_device(&raw_device);
                             let allocator = device.new_mtl4_command_allocator().map_err(|_| {
                                 crate::SurfaceError::Device(crate::DeviceError::Lost)
                             })?;
@@ -1668,10 +1667,7 @@ impl crate::Queue for Queue {
                     )
                 });
                 let raw = self.shared.raw.device();
-                // SAFETY: raw is the live device belonging to this queue.
-                let device = metal_rust::Device::from_ffi_device(unsafe {
-                    metal_rust_ffi::Device::from_mtl_device(&raw)
-                });
+                let device = import_metal_rust_device(&raw);
                 let allocator = device
                     .new_mtl4_command_allocator()
                     .map_err(|_| crate::DeviceError::Lost)?;
@@ -3316,10 +3312,7 @@ impl RenderCandidate {
         raw_device: &ProtocolObject<dyn MTLDevice>,
     ) -> Result<metal_rust::metal4::EndedCommandBuffer, String> {
         use metal_rust::metal::{ClearColor, ResidencyAllocation, ResidencySetDescriptor};
-        // SAFETY: queue and candidates retain the native device and enforce GPU ordering.
-        let device = metal_rust::Device::from_ffi_device(unsafe {
-            metal_rust_ffi::Device::from_mtl_device(raw_device)
-        });
+        let device = import_metal_rust_device(raw_device);
         let residency = device
             .new_residency_set(&ResidencySetDescriptor::new().map_err(|e| alloc::format!("{e:?}"))?)
             .map_err(|e| alloc::format!("{e:?}"))?;
@@ -3988,10 +3981,7 @@ impl ComputeCandidate {
         if !core::ptr::eq(&*raw_pipeline.device(), raw_device) {
             return Err("compute pipeline belongs to another device".into());
         }
-        // SAFETY: device and pipeline are retained and GPU synchronization is managed by the queue.
-        let device = metal_rust::Device::from_ffi_device(unsafe {
-            metal_rust_ffi::Device::from_mtl_device(raw_device)
-        });
+        let device = import_metal_rust_device(raw_device);
         let pipeline = metal_rust::ComputePipelineState::from_ffi_compute_pipeline_state(unsafe {
             metal_rust_ffi::ComputePipelineState::from_mtl_compute_pipeline_state(raw_pipeline)
         });
@@ -4095,10 +4085,7 @@ impl CommandBuffer {
         if self.deferred_transfers.is_empty() {
             return Ok(None);
         }
-        // SAFETY: the queue retains this live native device.
-        let native = metal_rust::Device::from_ffi_device(unsafe {
-            metal_rust_ffi::Device::from_mtl_device(raw_device)
-        });
+        let native = import_metal_rust_device(raw_device);
         let import = |buffer: &Buffer| -> Result<metal_rust::Buffer, String> {
             if !core::ptr::eq(&*buffer.raw.device(), raw_device) {
                 return Err("buffer belongs to another Metal device".into());

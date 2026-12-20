@@ -511,9 +511,7 @@ impl super::Device {
     /// Retains this device for Metal-Rust interoperation.
     #[cfg(feature = "metal-rust")]
     pub fn metal_rust_device(&self) -> metal_rust::Device {
-        // SAFETY: the HAL retains this native device throughout this call.
-        let native = unsafe { metal_rust_ffi::Device::from_mtl_device(&self.shared.device) };
-        metal_rust::Device::from_ffi_device(native)
+        super::import_metal_rust_device(&self.shared.device)
     }
 
     /// Returns whether this buffer belongs to the same native Metal device.
