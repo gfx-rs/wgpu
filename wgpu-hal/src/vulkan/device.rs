@@ -1102,6 +1102,21 @@ impl crate::Device for super::Device {
 
         if desc
             .usage
+            .contains(wgt::BufferUses::BOTTOM_LEVEL_ACCELERATION_STRUCTURE_INPUT)
+        {
+            // A BLAS input can hold triangle transforms.
+            requirements.alignment = requirements.alignment.max(wgt::TRANSFORM_BUFFER_ALIGNMENT);
+        }
+
+        if desc
+            .usage
+            .contains(wgt::BufferUses::TOP_LEVEL_ACCELERATION_STRUCTURE_INPUT)
+        {
+            requirements.alignment = requirements.alignment.max(wgt::INSTANCE_BUFFER_ALIGNMENT);
+        }
+
+        if desc
+            .usage
             .contains(wgt::BufferUses::ACCELERATION_STRUCTURE_SCRATCH)
         {
             // There is no way to specify this usage to Vulkan so we must make sure the alignment requirement is large enough.
