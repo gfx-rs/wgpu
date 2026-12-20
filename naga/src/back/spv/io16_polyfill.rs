@@ -16,14 +16,14 @@ use alloc::vec::Vec;
 
 /// Manages 16-bit I/O polyfill state and operations.
 #[derive(Default)]
-pub(in crate::back::spv) struct F16IoPolyfill {
+pub(in crate::back::spv) struct Io16Polyfill {
     use_native: bool,
     /// For each polyfilled I/O variable, the id of the 32-bit type it is declared
     /// with, and the instruction that converts between that type and the 16-bit one.
     io_var_to_wide_type: crate::FastHashMap<Word, (Word, spirv::Op)>,
 }
 
-impl F16IoPolyfill {
+impl Io16Polyfill {
     pub fn new(use_storage_input_output_16: bool) -> Self {
         Self {
             use_native: use_storage_input_output_16,
@@ -106,7 +106,7 @@ impl F16IoPolyfill {
     }
 }
 
-impl crate::back::spv::reclaimable::Reclaimable for F16IoPolyfill {
+impl crate::back::spv::reclaimable::Reclaimable for Io16Polyfill {
     fn reclaim(mut self) -> Self {
         self.io_var_to_wide_type = self.io_var_to_wide_type.reclaim();
         self

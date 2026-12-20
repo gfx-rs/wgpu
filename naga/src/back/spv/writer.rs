@@ -120,7 +120,7 @@ impl Writer {
             ray_tracing_functions: crate::FastHashMap::default(),
             has_ray_tracing_pipeline: false,
             hit_object_attribute_var: None,
-            io_f16_polyfills: super::f16_polyfill::F16IoPolyfill::new(
+            io_16bit_polyfills: super::io16_polyfill::Io16Polyfill::new(
                 options.use_storage_input_output_16,
             ),
             debug_printf: None,
@@ -142,8 +142,8 @@ impl Writer {
         self.force_loop_bounding = options.force_loop_bounding;
         self.use_storage_input_output_16 = options.use_storage_input_output_16;
         self.binding_map = options.binding_map.clone();
-        self.io_f16_polyfills =
-            super::f16_polyfill::F16IoPolyfill::new(options.use_storage_input_output_16);
+        self.io_16bit_polyfills =
+            super::io16_polyfill::Io16Polyfill::new(options.use_storage_input_output_16);
         self.task_dispatch_limits = options.task_dispatch_limits;
         self.mesh_shader_primitive_indices_clamp = options.mesh_shader_primitive_indices_clamp;
         Ok(())
@@ -218,7 +218,7 @@ impl Writer {
             ray_tracing_functions: take(&mut self.ray_tracing_functions).reclaim(),
             has_ray_tracing_pipeline: false,
             hit_object_attribute_var: None,
-            io_f16_polyfills: take(&mut self.io_f16_polyfills).reclaim(),
+            io_16bit_polyfills: take(&mut self.io_16bit_polyfills).reclaim(),
             debug_printf: None,
         };
 
@@ -1525,7 +1525,7 @@ impl Writer {
                         binding,
                     )?;
                     iface.varying_ids.push(varying_id);
-                    let id = self.load_io_with_f16_polyfill(
+                    let id = self.load_io_with_16bit_polyfill(
                         &mut prelude.body,
                         varying_id,
                         argument_type_id,
@@ -1554,8 +1554,11 @@ impl Writer {
                             binding,
                         )?;
                         iface.varying_ids.push(varying_id);
-                        let id =
-                            self.load_io_with_f16_polyfill(&mut prelude.body, varying_id, type_id);
+                        let id = self.load_io_with_16bit_polyfill(
+                            &mut prelude.body,
+                            varying_id,
+                            type_id,
+                        );
                         constituent_ids.push(id);
                         if binding == &crate::Binding::BuiltIn(crate::BuiltIn::LocalInvocationIndex)
                         {
@@ -3331,16 +3334,16 @@ impl Writer {
 
         let id = self.id_gen.next();
         let ty_inner = &ir_module.types[ty].inner;
-        let needs_polyfill = self.needs_f16_polyfill(ty_inner);
+        let needs_polyfill = self.needs_16bit_polyfill(ty_inner);
 
         let pointer_type_id = if needs_polyfill {
             let (wide_value_local, convert_op) =
-                super::f16_polyfill::F16IoPolyfill::create_polyfill_type(ty_inner)
+                super::io16_polyfill::Io16Polyfill::create_polyfill_type(ty_inner)
                     .expect("needs_polyfill returned true but create_polyfill_type returned None");
 
             let wide_type_id = self.get_localtype_id(wide_value_local);
             let ptr_id = self.get_pointer_type_id(wide_type_id, class);
-            self.io_f16_polyfills
+            self.io_16bit_polyfills
                 .register_io_var(id, wide_type_id, convert_op);
 
             ptr_id
@@ -3740,17 +3743,17 @@ impl Writer {
     /// Load an IO variable, converting from the 32-bit type to the 16-bit one
     /// (e.g. `f32` to `f16`) if polyfill is active.
     /// Returns the id of the loaded value matching `target_type_id`.
-    pub(super) fn load_io_with_f16_polyfill(
+    pub(super) fn load_io_with_16bit_polyfill(
         &mut self,
         body: &mut Vec<Instruction>,
         varying_id: Word,
         target_type_id: Word,
     ) -> Word {
         let tmp = self.id_gen.next();
-        if let Some((wide_ty, convert_op)) = self.io_f16_polyfills.get_wide_io_type(varying_id) {
+        if let Some((wide_ty, convert_op)) = self.io_16bit_polyfills.get_wide_io_type(varying_id) {
             body.push(Instruction::load(wide_ty, tmp, varying_id, None));
             let converted = self.id_gen.next();
-            super::f16_polyfill::F16IoPolyfill::emit_conversion(
+            super::io16_polyfill::Io16Polyfill::emit_conversion(
                 convert_op,
                 tmp,
                 target_type_id,
@@ -3766,15 +3769,15 @@ impl Writer {
 
     /// Store an IO variable, converting from the 16-bit type to the 32-bit one
     /// (e.g. `f16` to `f32`) if polyfill is active.
-    pub(super) fn store_io_with_f16_polyfill(
+    pub(super) fn store_io_with_16bit_polyfill(
         &mut self,
         body: &mut Vec<Instruction>,
         varying_id: Word,
         value_id: Word,
     ) {
-        if let Some((wide_ty, convert_op)) = self.io_f16_polyfills.get_wide_io_type(varying_id) {
+        if let Some((wide_ty, convert_op)) = self.io_16bit_polyfills.get_wide_io_type(varying_id) {
             let converted = self.id_gen.next();
-            super::f16_polyfill::F16IoPolyfill::emit_conversion(
+            super::io16_polyfill::Io16Polyfill::emit_conversion(
                 convert_op, value_id, wide_ty, converted, body,
             );
             body.push(Instruction::store(varying_id, converted, None));
@@ -4441,8 +4444,8 @@ impl Writer {
         Ok(())
     }
 
-    pub(super) const fn needs_f16_polyfill(&self, ty_inner: &crate::TypeInner) -> bool {
-        self.io_f16_polyfills.needs_polyfill(ty_inner)
+    pub(super) const fn needs_16bit_polyfill(&self, ty_inner: &crate::TypeInner) -> bool {
+        self.io_16bit_polyfills.needs_polyfill(ty_inner)
     }
 
     pub(super) fn write_debug_printf(
