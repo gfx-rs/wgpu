@@ -984,10 +984,6 @@ pub trait Device: WasmNotSendSync {
     /// Note that backends are allowed to allocate GPU memory for buffers from
     /// allocation pools, and this call is permitted to simply return `buffer`'s
     /// storage to that pool, without making it available to other applications.
-    ///
-    /// # Safety
-    ///
-    /// - The given `buffer` must not currently be mapped.
     unsafe fn destroy_buffer(&self, buffer: <Self::A as Api>::Buffer);
 
     /// A hook for when a wgpu-core buffer is created from a raw wgpu-hal buffer.
