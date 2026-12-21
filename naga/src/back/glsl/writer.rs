@@ -2639,7 +2639,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                 offset,
                 level,
                 depth_ref,
-                clamp_to_edge: _,
+                clamp_to_edge,
             } => {
                 let (dim, class, arrayed) = match *ctx.resolve_type(image, &self.module.types) {
                     TypeInner::Image {
@@ -2698,9 +2698,6 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                 // The space here isn't required but it helps with readability
                 write!(self.out, ", ")?;
 
-                // TODO: handle clamp_to_edge
-                // https://github.com/gfx-rs/wgpu/issues/7791
-
                 // We need to get the coordinates vector size to later build a vector that's `size + 1`
                 // if `depth_ref` is some, if it isn't a vector we panic as that's not a valid expression
                 let mut coord_dim = match *ctx.resolve_type(coordinate, &self.module.types) {
@@ -2723,7 +2720,18 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                 if is_vec {
                     write!(self.out, "vec{}(", coord_dim + tex_1d_hack as u8)?;
                 }
-                self.write_expr(coordinate, ctx)?;
+                if clamp_to_edge {
+                    // Keep the coordinates half a texel away from the edges of mip level 0.
+                    write!(self.out, "clamp(")?;
+                    self.write_expr(coordinate, ctx)?;
+                    write!(self.out, ", vec2(0.5) / vec2(textureSize(")?;
+                    self.write_expr(image, ctx)?;
+                    write!(self.out, ", 0)), vec2(1.0) - vec2(0.5) / vec2(textureSize(")?;
+                    self.write_expr(image, ctx)?;
+                    write!(self.out, ", 0)))")?;
+                } else {
+                    self.write_expr(coordinate, ctx)?;
+                }
                 if tex_1d_hack {
                     write!(self.out, ", 0.0")?;
                 }
