@@ -1,14 +1,14 @@
 ; SPIR-V
 ; Version: 1.1
 ; Generator: rspirv
-; Bound: 127
+; Bound: 130
 OpCapability Shader
 %1 = OpExtInstImport "GLSL.std.450"
 OpMemoryModel Logical GLSL450
-OpEntryPoint GLCompute %112 "main" %115
-OpExecutionMode %112 LocalSize 1 1 1
+OpEntryPoint GLCompute %115 "main" %118
+OpExecutionMode %115 LocalSize 1 1 1
 OpDecorate %6 ArrayStride 4
-OpDecorate %115 BuiltIn LocalInvocationIndex
+OpDecorate %118 BuiltIn LocalInvocationIndex
 %2 = OpTypeVoid
 %3 = OpTypeFloat 32
 %4 = OpTypeInt 32 1
@@ -52,14 +52,15 @@ OpDecorate %115 BuiltIn LocalInvocationIndex
 %64 = OpConstantNull  %5
 %66 = OpConstantNull  %4
 %68 = OpConstantNull  %4
-%101 = OpConstant  %3  5
-%102 = OpConstant  %3  7
-%108 = OpTypePointer Workgroup %5
-%114 = OpConstantNull  %6
-%116 = OpTypePointer Input %5
-%115 = OpVariable  %116  Input
-%119 = OpTypeBool
-%122 = OpConstant  %5  264
+%97 = OpConstant  %5  31
+%104 = OpConstant  %3  5
+%105 = OpConstant  %3  7
+%111 = OpTypePointer Workgroup %5
+%117 = OpConstantNull  %6
+%119 = OpTypePointer Input %5
+%118 = OpVariable  %119  Input
+%122 = OpTypeBool
+%125 = OpConstant  %5  264
 %20 = OpFunction  %2  None %21
 %19 = OpLabel
 %63 = OpVariable  %36  Function %64
@@ -123,45 +124,47 @@ OpStore %61 %91
 %94 = OpIAdd  %5  %92 %93
 OpStore %63 %94
 %95 = OpLoad  %5  %35
-%96 = OpShiftLeftLogical  %4  %27 %95
+%98 = OpBitwiseAnd  %5  %95 %97
+%96 = OpShiftLeftLogical  %4  %27 %98
 OpStore %65 %96
-%97 = OpLoad  %5  %35
-%98 = OpShiftLeftLogical  %4  %27 %97
-OpStore %67 %98
+%99 = OpLoad  %5  %35
+%101 = OpBitwiseAnd  %5  %99 %97
+%100 = OpShiftLeftLogical  %4  %27 %101
+OpStore %67 %100
 OpReturn
 OpFunctionEnd
-%100 = OpFunction  %2  None %21
-%99 = OpLabel
-OpBranch %103
-%103 = OpLabel
-OpReturn
-OpFunctionEnd
-%105 = OpFunction  %2  None %21
-%104 = OpLabel
+%103 = OpFunction  %2  None %21
+%102 = OpLabel
 OpBranch %106
 %106 = OpLabel
-%107 = OpISub  %4  %27 %27
-%109 = OpAccessChain  %108  %17 %107
-%110 = OpLoad  %5  %109
 OpReturn
 OpFunctionEnd
-%112 = OpFunction  %2  None %21
-%111 = OpLabel
-OpBranch %113
-%113 = OpLabel
-%117 = OpLoad  %5  %115
-%118 = OpIEqual  %119  %117 %11
-OpSelectionMerge %120 None
-OpBranchConditional %118 %121 %120
-%121 = OpLabel
-OpStore %17 %114
-OpBranch %120
-%120 = OpLabel
-OpControlBarrier %30 %30 %122
+%108 = OpFunction  %2  None %21
+%107 = OpLabel
+OpBranch %109
+%109 = OpLabel
+%110 = OpISub  %4  %27 %27
+%112 = OpAccessChain  %111  %17 %110
+%113 = OpLoad  %5  %112
+OpReturn
+OpFunctionEnd
+%115 = OpFunction  %2  None %21
+%114 = OpLabel
+OpBranch %116
+%116 = OpLabel
+%120 = OpLoad  %5  %118
+%121 = OpIEqual  %122  %120 %11
+OpSelectionMerge %123 None
+OpBranchConditional %121 %124 %123
+%124 = OpLabel
+OpStore %17 %117
 OpBranch %123
 %123 = OpLabel
-%124 = OpFunctionCall  %2  %20
-%125 = OpFunctionCall  %2  %100
-%126 = OpFunctionCall  %2  %105
+OpControlBarrier %30 %30 %125
+OpBranch %126
+%126 = OpLabel
+%127 = OpFunctionCall  %2  %20
+%128 = OpFunctionCall  %2  %103
+%129 = OpFunctionCall  %2  %108
 OpReturn
 OpFunctionEnd
