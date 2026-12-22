@@ -1169,37 +1169,82 @@ pub struct VulkanBackendOptions {
     ///
     /// [`swapchain_kind`]: Self::swapchain_kind
     pub agility_sdk: Option<Dx12AgilitySDK>,
+    /// Minimum Vulkan device API version to use, encoded as by [`VK_MAKE_API_VERSION`].
+    ///
+    /// Vulkan devices with a lower version will be filtered out in adapter enumeration.
+    ///
+    /// Vulkan 1.1+ instances are forwards-compatible, so as long as the instance version is
+    /// at least 1.1, it is not required that it meet this device API minimum. If the
+    /// minimum version is 1.1 or above, Vulkan 1.0 instances will be rejected with an
+    /// error.
+    ///
+    /// `wgpu` does not use device functionality newer than Vulkan 1.3, even if a higher
+    /// minimum version is configured.
+    ///
+    /// When obtaining configuration from the environment, accepts values like `1.1`
+    /// and `1.1.123` from the `WGPU_VULKAN_MINIMUM_VERSION` environment variable.
+    ///
+    /// [`VK_MAKE_API_VERSION`]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_MAKE_API_VERSION.html
+    pub minimum_version: Option<u32>,
 }
 
 impl VulkanBackendOptions {
-    /// Choose Vulkan backend options by calling `from_env` on every field.
+    /// Choose Vulkan backend options from the environment.
     ///
-    /// See those methods for more information.
+    /// This calls `from_env` on every field that has one, and sets [`minimum_version`][mv]
+    /// from `WGPU_VULKAN_MINIMUM_VERSION`.
     #[must_use]
     pub fn from_env_or_default() -> Self {
         let swapchain_kind = VulkanSwapchainKind::from_env().unwrap_or_default();
         let agility_sdk = Dx12AgilitySDK::from_env();
+        let minimum_version = Self::minimum_version_from_env();
         Self {
             swapchain_kind,
             agility_sdk,
+            minimum_version,
         }
     }
 
     /// Takes the given options, modifies them based on the environment variables, and returns the result.
     ///
-    /// This is equivalent to calling `with_env` on every field.
+    /// This calls `with_env` on fields that have it, and sets [`minimum_version`][mv]
+    /// from `WGPU_VULKAN_MINIMUM_VERSION`.
+    ///
+    /// [mv]: Self::minimum_version
     #[must_use]
-    pub fn with_env(self) -> Self {
-        let swapchain_kind = self.swapchain_kind.with_env();
-        let agility_sdk = self
+    pub fn with_env(mut self) -> Self {
+        self.swapchain_kind = self.swapchain_kind.with_env();
+        self.agility_sdk = self
             .agility_sdk
             .map(|sdk| sdk.with_env())
             .or_else(Dx12AgilitySDK::from_env);
-        Self {
-            swapchain_kind,
-            agility_sdk,
-        }
+        self.minimum_version = Self::minimum_version_from_env().or(self.minimum_version);
+        self
     }
+
+    fn minimum_version_from_env() -> Option<u32> {
+        let value = crate::env::var("WGPU_VULKAN_MINIMUM_VERSION")?;
+        let version = parse_vulkan_version(&value);
+        if version.is_none() {
+            log::warn!("WGPU_VULKAN_MINIMUM_VERSION={value:?} is not a recognized Vulkan version");
+        }
+        version
+    }
+}
+
+/// Parses `major.minor[.patch]` into the encoding of `VK_MAKE_API_VERSION` with variant 0.
+fn parse_vulkan_version(value: &str) -> Option<u32> {
+    let mut parts = value.trim().split('.');
+    let major: u32 = parts.next()?.parse().ok()?;
+    let minor: u32 = parts.next()?.parse().ok()?;
+    let patch: u32 = match parts.next() {
+        Some(patch) => patch.parse().ok()?,
+        None => 0,
+    };
+    if parts.next().is_some() || major > 0x7f || minor > 0x3ff || patch > 0xfff {
+        return None;
+    }
+    Some((major << 22) | (minor << 12) | patch)
 }
 
 /// Selects which kind of swapchain to use on Vulkan.
@@ -1578,6 +1623,31 @@ impl GlFenceBehavior {
             fence
         } else {
             self
+        }
+    }
+}
+
+#[cfg(test)]
+mod vulkan_tests {
+    use super::parse_vulkan_version;
+
+    #[test]
+    fn parse_vulkan_versions() {
+        assert_eq!(parse_vulkan_version("1.0"), Some(1 << 22));
+        assert_eq!(parse_vulkan_version(" 1.3\n"), Some((1 << 22) | (3 << 12)));
+        assert_eq!(
+            parse_vulkan_version("1.3.250"),
+            Some((1 << 22) | (3 << 12) | 250)
+        );
+        assert_eq!(
+            parse_vulkan_version("127.1023.4095"),
+            Some((127 << 22) | (1023 << 12) | 4095)
+        );
+        for value in [
+            "", "1", "1.", "1.3.", "1.3.0.0", "v1.3", "1.x", "128.0", "1.1024", "1.0.4096",
+            "4206592",
+        ] {
+            assert_eq!(parse_vulkan_version(value), None, "{value:?}");
         }
     }
 }

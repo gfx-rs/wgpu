@@ -200,6 +200,11 @@ pub struct InstanceShared {
     /// downgraded to `Native` if DXGI is unavailable.
     swapchain_kind: wgt::VulkanSwapchainKind,
 
+    /// The minimum Vulkan device version that the instance will accept.
+    ///
+    /// Populated at instance creation from [`wgt::VulkanBackendOptions::minimum_version`].
+    minimum_vulkan_version: Option<u32>,
+
     /// Instance-wide DXGI state backing the interop swapchain; `Some` only when
     /// [`Self::swapchain_kind`] is a DXGI kind and DXGI is available.
     #[cfg(windows)]
@@ -224,6 +229,7 @@ impl fmt::Debug for InstanceShared {
             android_sdk_version,
             instance_api_version,
             swapchain_kind,
+            minimum_vulkan_version,
             #[cfg(windows)]
                 dxgi_instance: _,
             drop_guard: _,
@@ -236,6 +242,10 @@ impl fmt::Debug for InstanceShared {
             .field("android_sdk_version", android_sdk_version)
             .field("instance_api_version", instance_api_version)
             .field("swapchain_kind", swapchain_kind)
+            .field(
+                "minimum_vulkan_version",
+                &minimum_vulkan_version.map(VkVersion),
+            )
             .finish_non_exhaustive()
     }
 }
