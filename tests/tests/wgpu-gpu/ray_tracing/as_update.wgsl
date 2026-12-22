@@ -10,7 +10,7 @@ var<storage, read_write> out: array<vec2<f32>>;
 // Casts ray `i` along +z from (10 * i, 0, 0).
 fn ray(id: u32) -> RayDesc {
     let origin = vec3f(10.0 * f32(id), 0.0, 0.0);
-    return RayDesc(RAY_FLAG_FORCE_OPAQUE, 0xFFu, 0.001, 1000.0, origin, vec3f(0.0, 0.0, 1.0));
+    return RayDesc(RAY_FLAG_FORCE_OPAQUE, 0xFFu, 0.0, 1000.0, origin, vec3f(0.0, 0.0, 1.0));
 }
 
 @workgroup_size(1)
