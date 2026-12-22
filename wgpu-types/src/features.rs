@@ -823,8 +823,6 @@ features! {
         #[name("wgpu-shader-i16", "shader-i16")]
         const SHADER_I16 = 1 << 34;
 
-        // Bit 35 is available.
-
         /// Allows shaders to use the `early_depth_test` attribute.
         ///
         /// The attribute is applied to the fragment shader entry point. It can be used in two
@@ -1224,6 +1222,21 @@ features! {
         /// [`COPY_BYTES_PER_ROW_ALIGNMENT`]: crate::COPY_BYTES_PER_ROW_ALIGNMENT
         #[name("wgpu-unrestricted-bytes-per-row")]
         const UNRESTRICTED_BYTES_PER_ROW = 1 << 63;
+
+        /// Allows passthrough shader entry points to request a [`SubgroupSize`] other
+        /// than [`SubgroupSize::Auto`].
+        ///
+        /// Supported platforms:
+        /// - Vulkan (with `VK_EXT_subgroup_size_control`, core in 1.3)
+        ///
+        /// WebGPU has a feature of the same name for WGSL's `@subgroup_size`, which `wgpu`
+        /// does not implement yet, so the name omits the `wgpu-` prefix.
+        /// See <https://github.com/gfx-rs/wgpu/issues/10049>.
+        ///
+        /// [`SubgroupSize`]: crate::SubgroupSize
+        /// [`SubgroupSize::Auto`]: crate::SubgroupSize::Auto
+        #[name("subgroup-size-control")]
+        const SUBGROUP_SIZE_CONTROL = 1 << 35;
 
         // Search for "is available" to check for free bits earlier in the list.
     }
@@ -1815,8 +1828,8 @@ mod tests {
                 Features::PASSTHROUGH_SHADERS,
             ];
 
-            if feature == Features::SUBGROUP {
-                // Standard-track feature that does not have `wgpu-` prefix
+            if [Features::SUBGROUP, Features::SUBGROUP_SIZE_CONTROL].contains(&feature) {
+                // Standard-track features that do not have `wgpu-` prefix
                 assert_eq!(name.parse(), Ok(feature));
             } else if feature & Features::all_native_mask() != Features::empty() {
                 let stripped_name = name.strip_prefix("wgpu-").unwrap_or_else(|| {

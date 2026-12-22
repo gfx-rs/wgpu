@@ -1158,6 +1158,7 @@ fn action_to_owned(action: Action<'_, PointerReferences>) -> Action<'static, Poi
                 .map(|ep| wgt::PassthroughShaderEntryPoint {
                     name: Cow::Owned(ep.name.to_string()),
                     workgroup_size: ep.workgroup_size,
+                    subgroup_size: ep.subgroup_size,
                 })
                 .collect(),
         },

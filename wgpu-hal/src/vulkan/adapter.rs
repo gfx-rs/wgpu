@@ -659,7 +659,10 @@ impl PhysicalDeviceFeatures {
             {
                 Some(
                     vk::PhysicalDeviceSubgroupSizeControlFeatures::default()
-                        .subgroup_size_control(true),
+                        .subgroup_size_control(true)
+                        .compute_full_subgroups(
+                            requested_features.contains(wgt::Features::SUBGROUP_SIZE_CONTROL),
+                        ),
                 )
             } else {
                 None
@@ -1052,6 +1055,16 @@ impl PhysicalDeviceFeatures {
                 features.insert(F::SUBGROUP_BARRIER);
             }
         }
+
+        features.set(
+            F::SUBGROUP_SIZE_CONTROL,
+            self.subgroup_size_control
+                .is_some_and(|f| f.subgroup_size_control != 0 && f.compute_full_subgroups != 0)
+                && caps.subgroup_size_control.is_some_and(|p| {
+                    p.required_subgroup_size_stages
+                        .contains(vk::ShaderStageFlags::COMPUTE)
+                }),
+        );
 
         let supports_depth_format = |format| {
             supports_format(
@@ -1472,7 +1485,9 @@ impl PhysicalDeviceProperties {
             }
 
             // Require `VK_EXT_subgroup_size_control` if the associated feature was requested
-            if requested_features.contains(wgt::Features::SUBGROUP) {
+            if requested_features
+                .intersects(wgt::Features::SUBGROUP | wgt::Features::SUBGROUP_SIZE_CONTROL)
+            {
                 extensions.push(ext::subgroup_size_control::NAME);
             }
 

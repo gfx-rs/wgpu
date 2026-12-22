@@ -68,6 +68,7 @@ pub(super) struct CompiledStage<'a> {
     pub entry_point: String,
     constants: Cow<'a, naga::back::PipelineConstants>,
     zero_initialize_workgroup_memory: bool,
+    subgroup_size: wgt::SubgroupSize,
 }
 
 /// A `wgpu_hal` shader module, either owned or borrowed.
@@ -242,12 +243,35 @@ impl<'d> StageCompiler<'d> {
                     // The overrides have already been applied.
                     constants: Cow::Owned(Default::default()),
                     zero_initialize_workgroup_memory: desc.zero_initialize_workgroup_memory,
+                    subgroup_size: wgt::SubgroupSize::Auto,
                 })
             }
-            ShaderModuleState::Passthrough { ref raw, .. } => {
+            ShaderModuleState::Passthrough {
+                ref raw,
+                ref interface,
+            } => {
                 if let validation::BindingLayoutSource::Derived(_) = self.resources.layout {
                     return Err(CreatePipelineError::Implicit(
                         pipeline::ImplicitLayoutError::Passthrough(stage_bit),
+                    ));
+                }
+                let subgroup_size = interface.entry_points[&entry_point];
+                let supported_stages = match subgroup_size {
+                    wgt::SubgroupSize::Auto => wgt::ShaderStages::all(),
+                    wgt::SubgroupSize::Full => {
+                        wgt::ShaderStages::COMPUTE
+                            | wgt::ShaderStages::TASK
+                            | wgt::ShaderStages::MESH
+                    }
+                    // Vulkan drivers may only support a required size in some stages.
+                    wgt::SubgroupSize::Fixed(_) => wgt::ShaderStages::COMPUTE,
+                };
+                if !supported_stages.contains(stage_bit) {
+                    return Err(stage_err(
+                        validation::StageError::SubgroupSizeUnsupportedStage {
+                            subgroup_size,
+                            supported_stages,
+                        },
                     ));
                 }
                 Ok(CompiledStage {
@@ -255,6 +279,7 @@ impl<'d> StageCompiler<'d> {
                     entry_point,
                     constants: Cow::Borrowed(&desc.constants),
                     zero_initialize_workgroup_memory: desc.zero_initialize_workgroup_memory,
+                    subgroup_size,
                 })
             }
         }
@@ -272,6 +297,7 @@ impl CompiledStage<'_> {
             entry_point: &self.entry_point,
             constants: &self.constants,
             zero_initialize_workgroup_memory: self.zero_initialize_workgroup_memory,
+            subgroup_size: self.subgroup_size,
         }
     }
 }
