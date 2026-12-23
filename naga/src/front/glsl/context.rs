@@ -503,7 +503,10 @@ impl<'a> Context<'a> {
                 vector = pointer;
             }
 
-            #[allow(clippy::needless_range_loop)]
+            #[expect(
+                clippy::needless_range_loop,
+                reason = "`index` is also the `AccessIndex` into the source vector"
+            )]
             for index in 0..size {
                 let dst = self.add_expression(
                     Expression::AccessIndex {
@@ -540,7 +543,11 @@ impl<'a> Context<'a> {
     }
 
     /// Internal implementation of [`lower`](Self::lower)
-    #[allow(clippy::large_stack_frames)] // TODO(https://github.com/gfx-rs/wgpu/issues/9456)
+    #[allow(
+        clippy::allow_attributes,
+        clippy::large_stack_frames,
+        reason = "the frame size depends on the target, so the lint only fires on some"
+    )] // TODO(https://github.com/gfx-rs/wgpu/issues/9456)
     fn lower_inner(
         &mut self,
         stmt: &StmtContext,
