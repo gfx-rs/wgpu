@@ -613,6 +613,13 @@ bitflags::bitflags!(
         /// [`Fence`]: super::Fence
         /// [`FencePool`]: super::FencePool
         const DISABLE_TIMELINE_SEMAPHORES = 1 << 4;
+        /// Don't let naga use 8-bit integer vectors for `pack4x{I,U}8` and
+        /// `unpack4x{I,U}8`, even if the device supports `shaderInt8`.
+        ///
+        /// Qualcomm's proprietary driver, seen on an Adreno 740, gets the wrong
+        /// components when bitcasting between a 32-bit integer and a 4-component
+        /// 8-bit vector, so `unpack4xU8(0x04030201)` returns `vec4(1, 3, 3, 3)`.
+        const AVOID_INT8_VECTORS = 1 << 5;
     }
 );
 
