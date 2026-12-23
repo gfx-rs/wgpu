@@ -58,7 +58,8 @@ mod native {
             );
             let display_handle = event_loop.owned_display_handle();
             if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                surface_configure(window, display_handle)
+                surface_configure(window.clone(), display_handle.clone());
+                surface_configure_concurrent(window, display_handle);
             })) {
                 let message = if let Some(s) = e.downcast_ref::<&str>() {
                     (*s).to_owned()
@@ -143,6 +144,89 @@ mod native {
         });
         queue.submit(Some(enc.finish()));
         queue.present(frame);
+    }
+
+    fn surface_configure_concurrent(window: Arc<Window>, display_handle: OwnedDisplayHandle) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let instance = wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(display_handle)),
+        );
+
+        let mut surface = instance.create_surface(window.clone()).unwrap();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        }))
+        .expect("no adapter supports the window surface");
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits:
+                wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
+            ..Default::default()
+        }))
+        .unwrap();
+        let mut config = surface.get_default_config(&adapter, 256, 256).unwrap();
+
+        let done = &AtomicBool::new(false);
+        let (device, queue) = (&device, &queue);
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                while !done.load(Ordering::Acquire) {
+                    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                }
+            });
+            s.spawn(move || {
+                while !done.load(Ordering::Acquire) {
+                    let enc =
+                        device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                    queue.submit(Some(enc.finish()));
+                    device.poll(wgpu::PollType::Poll).unwrap();
+                }
+            });
+
+            for i in 0..30 {
+                if i % 10 == 9 {
+                    surface = instance.create_surface(window.clone()).unwrap();
+                }
+                config.width = 256 + 64 * (i % 4);
+                config.height = config.width;
+                surface.configure(device, &config);
+
+                let wgpu::CurrentSurfaceTexture::Success(frame) = surface.get_current_texture()
+                else {
+                    continue;
+                };
+                let view = frame
+                    .texture
+                    .create_view(&wgpu::TextureViewDescriptor::default());
+                let mut enc =
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::GREEN),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                queue.submit(Some(enc.finish()));
+                queue.present(frame);
+            }
+
+            done.store(true, Ordering::Release);
+        });
+
+        // Vulkan validation reports overlapping queue access as threading errors.
+        let errors = wgpu::hal::VALIDATION_CANARY.get_and_reset();
+        assert!(errors.is_empty(), "validation errors: {errors:#?}");
     }
 
     pub fn main() {
