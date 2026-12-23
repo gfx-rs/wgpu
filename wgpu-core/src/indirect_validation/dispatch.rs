@@ -304,6 +304,7 @@ impl ValidationPipeline {
         let module_label = format!("(wgpu internal) Indirect {name} validation shader module");
         let hal_desc = hal::ShaderModuleDescriptor {
             label: hal_label(Some(module_label.as_str()), instance_flags),
+            // Integer-only, so disabling `preserve_non_finite_floats` is harmless.
             runtime_checks: wgt::ShaderRuntimeChecks::unchecked(),
         };
         let module =

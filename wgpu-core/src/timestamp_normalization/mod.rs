@@ -173,6 +173,7 @@ impl TimestampNormalizer {
                     Some("(wgpu internal) Timestamp normalizer shader module"),
                     device.instance_flags,
                 ),
+                // Integer-only, so disabling `preserve_non_finite_floats` is harmless.
                 runtime_checks: wgt::ShaderRuntimeChecks::unchecked(),
             };
             let module = device
