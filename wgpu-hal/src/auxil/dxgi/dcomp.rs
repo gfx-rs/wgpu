@@ -71,13 +71,16 @@ pub struct DCompState {
 impl DCompState {
     /// This will create a DirectComposition device and a target for the window handle if not already initialized.
     /// If the device is already initialized, it will return the existing state.
+    ///
+    /// With `topmost`, the target goes above the child windows of the window instead of below them.
     pub unsafe fn get_or_init(
         &mut self,
         lib: &Arc<DCompLib>,
         hwnd: &HWND,
+        topmost: bool,
     ) -> Result<&mut InnerState, crate::SurfaceError> {
         if self.inner.is_none() {
-            self.inner = Some(unsafe { InnerState::init(lib, hwnd) }?);
+            self.inner = Some(unsafe { InnerState::init(lib, hwnd, topmost) }?);
         }
         Ok(self.inner.as_mut().unwrap())
     }
@@ -92,14 +95,21 @@ pub struct InnerState {
 
 impl InnerState {
     /// Creates a DirectComposition device and a target for the given window handle.
-    pub unsafe fn init(lib: &Arc<DCompLib>, hwnd: &HWND) -> Result<Self, crate::SurfaceError> {
+    ///
+    /// With `topmost`, the target goes above the child windows of the window instead of below them.
+    pub unsafe fn init(
+        lib: &Arc<DCompLib>,
+        hwnd: &HWND,
+        topmost: bool,
+    ) -> Result<Self, crate::SurfaceError> {
         profiling::scope!("DCompState::init");
         let dcomp_device = lib.create_device()?;
 
-        let target = unsafe { dcomp_device.CreateTargetForHwnd(*hwnd, false) }.map_err(|err| {
-            log::error!("IDCompositionDevice::CreateTargetForHwnd failed: {err}");
-            crate::SurfaceError::Other("IDCompositionDevice::CreateTargetForHwnd")
-        })?;
+        let target =
+            unsafe { dcomp_device.CreateTargetForHwnd(*hwnd, topmost) }.map_err(|err| {
+                log::error!("IDCompositionDevice::CreateTargetForHwnd failed: {err}");
+                crate::SurfaceError::Other("IDCompositionDevice::CreateTargetForHwnd")
+            })?;
 
         let visual = unsafe { dcomp_device.CreateVisual() }.map_err(|err| {
             log::error!("IDCompositionDevice::CreateVisual failed: {err}");

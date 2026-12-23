@@ -720,6 +720,7 @@ impl super::Instance {
                     }
                     _ => crate::auxil::dxgi::swapchain::SurfaceTarget::VisualFromWndHandle {
                         handle: hwnd,
+                        topmost: false,
                         dcomp_state: wgpu_sync::Mutex::new(Default::default()),
                     },
                 };
