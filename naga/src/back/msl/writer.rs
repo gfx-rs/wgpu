@@ -3557,7 +3557,12 @@ impl<W: Write> Writer<W> {
         let mut check_written = false;
 
         // Iterate over the access chain, handling each required bounds check.
-        for item in context.bounds_check_iter(chain) {
+        //
+        // `bounds_check_iter` starts at the outermost access. Check the innermost
+        // index first, so that the `&&` short-circuits before a later check
+        // reads `_buffer_sizes` with an index that is out of bounds.
+        let checks: Vec<_> = context.bounds_check_iter(chain).collect();
+        for item in checks.into_iter().rev() {
             let BoundsCheck {
                 base,
                 index,
@@ -3583,10 +3588,14 @@ impl<W: Write> Writer<W> {
                     let global = context.function.originating_global(base).ok_or_else(|| {
                         Error::GenericValidation("Could not find originating global".into())
                     })?;
-                    if matches!(
-                        context.module.types[context.module.global_variables[global].ty].inner,
-                        crate::TypeInner::BindingArray { .. }
-                    ) {
+                    // Only the index into the binding array itself is checked against the
+                    // binding array. An index into a runtime-sized array inside one of its
+                    // elements is checked against the length of that array.
+                    let mut base_ty = context.resolve_type(base);
+                    if let crate::TypeInner::Pointer { base, space: _ } = *base_ty {
+                        base_ty = &context.module.types[base].inner;
+                    }
+                    if matches!(*base_ty, crate::TypeInner::BindingArray { .. }) {
                         write!(
                             self.out,
                             "{} && _buffer_sizes.{}[",
