@@ -430,6 +430,26 @@ impl super::Device {
         }
     }
 
+    /// Wrap an existing Metal texture for use by this HAL backend.
+    ///
+    /// The returned wrapper owns `raw` and invokes `drop_callback`, if
+    /// provided, when the wrapper is dropped. This constructor does not
+    /// validate the native texture descriptor or synchronize GPU work.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure that `format`, `raw_type`, `array_layers`,
+    /// `mip_levels`, and `copy_size` accurately describe `raw`. The texture
+    /// must be compatible with every HAL operation that will use it, including
+    /// its native usage and storage mode. It must be used only with a HAL
+    /// device wrapping the same `MTLDevice`. The caller must initialize the
+    /// contents before any HAL read and synchronize all external GPU accesses
+    /// with HAL queue accesses; retaining the Objective-C object does not
+    /// provide GPU synchronization. If the HAL resource accounting hooks are
+    /// used, pair `add_raw_texture` with the corresponding destruction path.
+    /// The callback is notified when wgpu is no longer using this resource.
+    /// On native targets it may run on a thread other than the one that
+    /// created the texture, so its captured state must satisfy `Send + Sync`.
     pub unsafe fn texture_from_raw(
         raw: Retained<ProtocolObject<dyn MTLTexture>>,
         format: wgt::TextureFormat,
@@ -451,6 +471,25 @@ impl super::Device {
         }
     }
 
+    /// Wrap two existing Metal plane textures for use by this HAL backend.
+    ///
+    /// The returned wrapper owns both `planes` and invokes `drop_callback`,
+    /// if provided, when the wrapper is dropped. This constructor does not
+    /// validate either native texture descriptor or synchronize GPU work.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure that both planes, `format`, `raw_type`,
+    /// `array_layers`, `mip_levels`, and `copy_size` satisfy the layout
+    /// expected for the planar format. Both textures must belong to the same
+    /// `MTLDevice` wrapped by the HAL device and must be compatible with every
+    /// HAL operation that will use them. The caller must initialize contents
+    /// before HAL reads and synchronize external GPU accesses with HAL queue
+    /// accesses; retained references do not provide GPU synchronization. If
+    /// the HAL resource accounting hooks are used, pair `add_raw_texture`
+    /// with the corresponding destruction path. The callback is notified when
+    /// wgpu is no longer using the resource and may run on another thread; its
+    /// captured state must satisfy `Send + Sync` on native targets.
     pub unsafe fn texture_from_raw_planar(
         planes: [Retained<ProtocolObject<dyn MTLTexture>>; 2],
         format: wgt::TextureFormat,
@@ -473,6 +512,20 @@ impl super::Device {
         }
     }
 
+    /// Create a HAL Metal device around an existing `MTLDevice`.
+    ///
+    /// The returned HAL device owns `raw`. The supplied feature set and limits
+    /// become the HAL device's declared capabilities; this constructor does
+    /// not open an adapter or verify them against the physical device.
+    ///
+    /// # Safety
+    ///
+    /// `features` must be supported by the native device, and `limits` must
+    /// not exceed the device's actual limits. Every queue and resource used
+    /// with the returned HAL device must be created by, or imported from, this
+    /// same native `MTLDevice`. The caller remains responsible for external
+    /// resource lifetime and GPU synchronization when sharing resources with
+    /// other Metal clients.
     pub unsafe fn device_from_raw(
         raw: Retained<ProtocolObject<dyn MTLDevice>>,
         features: wgt::Features,
