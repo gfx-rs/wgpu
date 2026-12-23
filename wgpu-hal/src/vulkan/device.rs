@@ -1,4 +1,6 @@
-use alloc::{borrow::ToOwned as _, collections::BTreeMap, ffi::CString, sync::Arc, vec::Vec};
+use alloc::{
+    borrow::ToOwned as _, boxed::Box, collections::BTreeMap, ffi::CString, sync::Arc, vec::Vec,
+};
 use core::{
     ffi::CStr,
     mem::{self, MaybeUninit},
@@ -350,6 +352,8 @@ impl super::DeviceShared {
 struct CompiledStage {
     create_info: vk::PipelineShaderStageCreateInfo<'static>,
     _entry_point: CString,
+    _required_subgroup_size:
+        Option<Box<vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo<'static>>>,
     temp_raw_module: Option<vk::ShaderModule>,
 }
 
@@ -1475,8 +1479,25 @@ impl super::Device {
         };
 
         let mut flags = vk::PipelineShaderStageCreateFlags::empty();
-        if self.shared.features.contains(wgt::Features::SUBGROUP) {
-            flags |= vk::PipelineShaderStageCreateFlags::ALLOW_VARYING_SUBGROUP_SIZE
+        let mut required_subgroup_size = None;
+        match stage.subgroup_size {
+            wgt::SubgroupSize::Auto => {
+                if self.shared.features.contains(wgt::Features::SUBGROUP) {
+                    flags |= vk::PipelineShaderStageCreateFlags::ALLOW_VARYING_SUBGROUP_SIZE;
+                }
+            }
+            wgt::SubgroupSize::Full => {
+                flags |= vk::PipelineShaderStageCreateFlags::REQUIRE_FULL_SUBGROUPS
+                    | vk::PipelineShaderStageCreateFlags::ALLOW_VARYING_SUBGROUP_SIZE;
+            }
+            // Vulkan forbids a required size beside `ALLOW_VARYING_SUBGROUP_SIZE`.
+            wgt::SubgroupSize::Fixed(size) => {
+                flags |= vk::PipelineShaderStageCreateFlags::REQUIRE_FULL_SUBGROUPS;
+                required_subgroup_size = Some(Box::new(
+                    vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo::default()
+                        .required_subgroup_size(size),
+                ));
+            }
         }
 
         let entry_point = CString::new(stage.entry_point).unwrap();
@@ -1487,10 +1508,14 @@ impl super::Device {
 
         // Circumvent struct lifetime check because of a self-reference inside CompiledStage
         create_info.p_name = entry_point.as_ptr();
+        if let Some(ref info) = required_subgroup_size {
+            create_info.p_next = ptr::from_ref(&**info).cast();
+        }
 
         Ok(CompiledStage {
             create_info,
             _entry_point: entry_point,
+            _required_subgroup_size: required_subgroup_size,
             temp_raw_module: match *stage.module {
                 super::ShaderModule::Raw(_) => None,
                 super::ShaderModule::Intermediate { .. } => Some(vk_module),

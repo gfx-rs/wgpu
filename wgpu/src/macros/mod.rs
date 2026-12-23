@@ -147,8 +147,9 @@ macro_rules! include_spirv_raw {
                 spirv: Some($crate::__macro_helpers::Cow::Borrowed($crate::include_spirv_source!($($token)*))),
                 entry_points: $crate::__macro_helpers::Cow::Borrowed(&[$crate::PassthroughShaderEntryPoint {
                     name: $crate::__macro_helpers::Cow::Borrowed("main"),
-                    // This is unused for SPIR-V
+                    // Only used for SPIR-V when a subgroup size is requested
                     workgroup_size: (0, 0, 0),
+                    subgroup_size: $crate::SubgroupSize::Auto,
                 }]),
                 dxil: None,
                 metallib: None,
