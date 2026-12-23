@@ -4,9 +4,47 @@
 
 using metal::uint;
 
-struct type_1 {
+struct type_2 {
     int inner[4];
 };
+struct _atomic_compare_exchange_result_Uint_4_ {
+    uint old_value;
+    bool exchanged;
+    char _pad2[3];
+};
+struct Pair {
+    int a;
+    char _pad1[4];
+    metal::float2 b;
+};
+struct type_9 {
+    int inner[2];
+};
+
+template <typename A>
+_atomic_compare_exchange_result_Uint_4_ naga_atomic_compare_exchange_weak_explicit(
+    device A *atomic_ptr,
+    uint cmp,
+    uint v
+) {
+    bool swapped = metal::atomic_compare_exchange_weak_explicit(
+        atomic_ptr, &cmp, v,
+        metal::memory_order_relaxed, metal::memory_order_relaxed
+    );
+    return _atomic_compare_exchange_result_Uint_4_{cmp, swapped};
+}
+template <typename A>
+_atomic_compare_exchange_result_Uint_4_ naga_atomic_compare_exchange_weak_explicit(
+    threadgroup A *atomic_ptr,
+    uint cmp,
+    uint v
+) {
+    bool swapped = metal::atomic_compare_exchange_weak_explicit(
+        atomic_ptr, &cmp, v,
+        metal::memory_order_relaxed, metal::memory_order_relaxed
+    );
+    return _atomic_compare_exchange_result_Uint_4_{cmp, swapped};
+}
 
 int f(
     int x
@@ -64,7 +102,7 @@ void call_result(
 
 void through_pointer(
 ) {
-    type_1 arr = type_1 {{0, 1, 2, 3}};
+    type_2 arr = type_2 {{0, 1, 2, 3}};
     int i = 0;
     int _e8 = {};
     uint2 loop_bound_2 = uint2(4294967295u);
@@ -254,11 +292,130 @@ void name_reuse(
     return;
 }
 
+void atomic_result(
+    device metal::atomic_uint& atom
+) {
+    uint old = {};
+    uint2 loop_bound_10 = uint2(4294967295u);
+    bool loop_init_10 = true;
+    while(true) {
+        if (metal::all(loop_bound_10 == uint2(0u))) { break; }
+        loop_bound_10 -= uint2(loop_bound_10.y == 0u, 1u);
+        if (!loop_init_10) {
+            if (old > 3u) {
+                break;
+            }
+        }
+        loop_init_10 = false;
+        old = metal::atomic_fetch_add_explicit(&atom, 1u, metal::memory_order_relaxed);
+    }
+    return;
+}
+
+void atomic_exchange_result(
+    device metal::atomic_uint& atom
+) {
+    _atomic_compare_exchange_result_Uint_4_ res = {};
+    uint2 loop_bound_11 = uint2(4294967295u);
+    bool loop_init_11 = true;
+    while(true) {
+        if (metal::all(loop_bound_11 == uint2(0u))) { break; }
+        loop_bound_11 -= uint2(loop_bound_11.y == 0u, 1u);
+        if (!loop_init_11) {
+            if (res.exchanged) {
+                break;
+            }
+        }
+        loop_init_11 = false;
+        res = naga_atomic_compare_exchange_weak_explicit(&atom, 4u, 0u);
+    }
+    return;
+}
+
+void atomic_load(
+    device metal::atomic_uint& atom
+) {
+    uint seen_1 = {};
+    uint2 loop_bound_12 = uint2(4294967295u);
+    bool loop_init_12 = true;
+    while(true) {
+        if (metal::all(loop_bound_12 == uint2(0u))) { break; }
+        loop_bound_12 -= uint2(loop_bound_12.y == 0u, 1u);
+        if (!loop_init_12) {
+            if (seen_1 > 3u) {
+                break;
+            }
+        }
+        loop_init_12 = false;
+        seen_1 = metal::atomic_load_explicit(&atom, metal::memory_order_relaxed);
+        metal::atomic_store_explicit(&atom, seen_1 + 1u, metal::memory_order_relaxed);
+    }
+    return;
+}
+
+void workgroup_uniform_load(
+    threadgroup uint& wg
+) {
+    uint seen_2 = {};
+    uint2 loop_bound_13 = uint2(4294967295u);
+    bool loop_init_13 = true;
+    while(true) {
+        if (metal::all(loop_bound_13 == uint2(0u))) { break; }
+        loop_bound_13 -= uint2(loop_bound_13.y == 0u, 1u);
+        if (!loop_init_13) {
+            if (seen_2 > 3u) {
+                break;
+            }
+        }
+        loop_init_13 = false;
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        seen_2 = wg;
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        uint _e3 = wg;
+        wg = _e3 + 1u;
+    }
+    return;
+}
+
+void composites(
+) {
+    type_9 arr_1 = type_9 {{0, 1}};
+    Pair pair = Pair {0, {0, 0, 0, 0}, metal::float2 {}};
+    type_9 old_arr = {};
+    Pair old_pair = {};
+    uint2 loop_bound_14 = uint2(4294967295u);
+    bool loop_init_14 = true;
+    while(true) {
+        if (metal::all(loop_bound_14 == uint2(0u))) { break; }
+        loop_bound_14 -= uint2(loop_bound_14.y == 0u, 1u);
+        if (!loop_init_14) {
+            if (as_type<int>(as_type<uint>(old_arr.inner[1]) + as_type<uint>(old_pair.a)) > 4) {
+                break;
+            }
+        }
+        loop_init_14 = false;
+        old_arr = arr_1;
+        old_pair = pair;
+        int _e11 = arr_1.inner[1];
+        arr_1.inner[1] = as_type<int>(as_type<uint>(_e11) + as_type<uint>(1));
+        int _e15 = pair.a;
+        pair.a = as_type<int>(as_type<uint>(_e15) + as_type<uint>(1));
+    }
+    return;
+}
+
 kernel void main_(
-  metal::texture2d<float, metal::access::sample> tex [[user(fake0)]]
+  uint __local_invocation_index [[thread_index_in_threadgroup]]
+, metal::texture2d<float, metal::access::sample> tex [[user(fake0)]]
 , device metal::float2 const& v0_ [[user(fake0)]]
+, device metal::atomic_uint& atom [[user(fake0)]]
+, threadgroup uint& wg
 ) {
     int counter = 0;
+    if (__local_invocation_index == 0u) {
+        wg = {};
+    }
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     named();
     call_result();
     through_pointer();
@@ -268,5 +425,10 @@ kernel void main_(
     call_result_as_index(v0_);
     break_if_uses_continuing(counter);
     name_reuse();
+    atomic_result(atom);
+    atomic_exchange_result(atom);
+    atomic_load(atom);
+    workgroup_uniform_load(wg);
+    composites();
     return;
 }

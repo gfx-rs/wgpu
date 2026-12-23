@@ -774,6 +774,14 @@ pub struct Writer<'a, W> {
     early_depth_test: Option<crate::EarlyDepthTest>,
     /// Set of expressions that have associated temporary variables
     named_expressions: crate::NamedExpressions,
+    /// Expressions whose temporaries are declared ahead of the loop that computes
+    /// them, mapped to the names of those temporaries.
+    ///
+    /// An entry moves to [`Self::named_expressions`] once the loop body assigns
+    /// the temporary.
+    ///
+    /// See [the `hoist` module](back::hoist) for why this is needed.
+    hoisted_loop_expressions: crate::FastHashMap<Handle<crate::Expression>, String>,
     wrapped: Wrapped,
     written_committed_intersection: bool,
     written_candidate_intersection: bool,
