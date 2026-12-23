@@ -2563,6 +2563,12 @@ impl super::Instance {
                 super::Workarounds::POLYFILL_MESH_TASK_WORKGROUP_ZERO_INIT,
                 phd_capabilities.is_driver(vk::DriverId::AMD_PROPRIETARY),
             );
+            // Adreno device IDs hold the GPU generation in the top byte.
+            workarounds.set(
+                super::Workarounds::SPLIT_DEPTH_STENCIL_CLEAR,
+                phd_capabilities.is_driver(vk::DriverId::QUALCOMM_PROPRIETARY)
+                    && phd_capabilities.properties.device_id >> 24 == 5,
+            );
             // Matched by driver ID rather than vendor ID: Mesa's PanVK also reports Arm's
             // vendor ID and is not affected.
             workarounds.set(
