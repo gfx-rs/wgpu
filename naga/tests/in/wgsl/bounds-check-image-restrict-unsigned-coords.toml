@@ -1,0 +1,7 @@
+targets = "SPIRV"
+
+[bounds_check_policies]
+image_load = "Restrict"
+
+[spv]
+version = [1, 1]
