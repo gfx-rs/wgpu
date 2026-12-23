@@ -2383,4 +2383,8 @@ impl crate::Device for super::Device {
 
         Ok(())
     }
+
+    fn has_no_op_transitions(&self) -> bool {
+        true
+    }
 }

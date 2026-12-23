@@ -786,6 +786,10 @@ impl InnerCommandEncoder {
         Ok(self.raw.as_mut())
     }
 
+    pub(crate) fn has_deferred_multi_draws(&self) -> bool {
+        self.raw.has_deferred_multi_draws()
+    }
+
     /// Begin recording a new command buffer for a render or compute pass, with
     /// its own label.
     ///
@@ -1031,6 +1035,19 @@ impl CommandEncoder {
         Self::drain_barriers(raw, base, snatch_guard);
     }
 
+    pub(crate) fn skip_barriers_from_tracker(
+        base: &mut Tracker,
+        head: &Tracker,
+        snatch_guard: &SnatchGuard,
+    ) {
+        profiling::scope!("skip_barriers");
+
+        base.buffers.set_from_tracker(&head.buffers);
+        base.textures.set_from_tracker(&head.textures);
+
+        Self::discard_barriers(base, snatch_guard);
+    }
+
     pub(crate) fn insert_barriers_from_scope(
         raw: &mut dyn hal::DynCommandEncoder,
         base: &mut Tracker,
@@ -1043,6 +1060,24 @@ impl CommandEncoder {
         base.textures.set_from_usage_scope(&head.textures);
 
         Self::drain_barriers(raw, base, snatch_guard);
+    }
+
+    pub(crate) fn skip_barriers_from_scope(
+        base: &mut Tracker,
+        head: &UsageScope,
+        snatch_guard: &SnatchGuard,
+    ) {
+        profiling::scope!("skip_barriers");
+
+        base.buffers.set_from_usage_scope(&head.buffers);
+        base.textures.set_from_usage_scope(&head.textures);
+
+        Self::discard_barriers(base, snatch_guard);
+    }
+
+    fn discard_barriers(base: &mut Tracker, snatch_guard: &SnatchGuard) {
+        base.buffers.drain_transitions(snatch_guard).for_each(drop);
+        let _ = base.textures.drain_transitions(snatch_guard);
     }
 
     pub(crate) fn drain_barriers(

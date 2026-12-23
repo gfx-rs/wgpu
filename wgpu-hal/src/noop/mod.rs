@@ -533,4 +533,8 @@ impl crate::Device for Context {
     fn check_if_oom(&self) -> DeviceResult<()> {
         Ok(())
     }
+
+    fn has_no_op_transitions(&self) -> bool {
+        true
+    }
 }
