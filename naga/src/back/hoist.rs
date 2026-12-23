@@ -61,12 +61,12 @@ pub(super) fn continuing_dependencies(
     // depends on *when* it is evaluated already gets a temporary. Loads,
     // samples and derivatives have a `bake_ref_count` of one, so any use at
     // all bakes them, and statement results have no inline form. What's
-    // left to re-evaluate is arithmetic and address computation.
+    // left to re-evaluate is arithmetic and address computation, including
+    // named elements of binding arrays, which can't be default-initialized.
 
     let mut candidates = HandleSet::for_arena(expressions);
     for handle in definitions(expressions, body).iter() {
-        if bakes_expression(handle) {
-            assert!(fits_in_temporary(module, info, handle));
+        if fits_in_temporary(module, info, handle) && bakes_expression(handle) {
             candidates.insert(handle);
         }
     }
