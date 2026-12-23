@@ -20,7 +20,14 @@ name = "wgpu-examples"
 path = "src/main.rs"
 test = false
 
+[[bin]]
+name = "metal4-window-fixture"
+path = "src/bin/metal4_window_fixture.rs"
+required-features = ["metal4-fixture"]
+test = false
+
 [features]
+metal4-fixture = ["wgpu/metal-rust"]
 default = []
 webgl = ["wgpu/webgl", "wgpu-test/webgl"]
 webgpu = ["wgpu/webgpu"]

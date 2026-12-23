@@ -1,4 +1,6 @@
 use alloc::borrow::ToOwned as _;
+#[cfg(feature = "metal-rust")]
+use alloc::sync::Arc;
 
 use objc2::{
     available,
@@ -38,6 +40,11 @@ impl super::Surface {
             render_layer: Mutex::new(layer),
             swapchain_format: RwLock::new(None),
             extent: RwLock::new(wgt::Extent3d::default()),
+            #[cfg(feature = "metal-rust")]
+            metal4_presentations: Arc::new((
+                wgpu_sync::CondvarMutex::new(0),
+                wgpu_sync::Condvar::new(),
+            )),
             #[cfg(target_os = "macos")]
             has_been_visible: wgpu_sync::atomic::AtomicBool::new(false),
         }
@@ -280,6 +287,19 @@ impl crate::Surface for super::Surface {
         }
 
         let device_raw = &device.shared.device;
+        #[cfg(feature = "metal-rust")]
+        if render_layer
+            .device()
+            .as_ref()
+            .is_some_and(|old| !core::ptr::eq(&**old, &**device_raw))
+        {
+            // A device change invalidates the old layer residency set. Wait
+            // only during reconfiguration, never during ordinary frame submission.
+            let mut pending = self.metal4_presentations.0.lock();
+            self.metal4_presentations
+                .1
+                .wait_while(&mut pending, |count| *count != 0);
+        }
         render_layer.setDevice(Some(device_raw));
         render_layer.setPixelFormat(caps.map_format(config.format));
         render_layer.setFramebufferOnly(framebuffer_only);
@@ -403,6 +423,27 @@ impl crate::Surface for super::Surface {
             None => return Err(crate::SurfaceError::Timeout),
         };
 
+        #[cfg(feature = "metal-rust")]
+        let residency = if !render_layer.presentsWithTransaction()
+            && available!(macos = 26.0, ios = 26.0, tvos = 26.0, visionos = 26.0)
+            && render_layer.respondsToSelector(objc2::sel!(residencySet))
+        {
+            // SAFETY: the checked property returns a nullable layer-owned residency set.
+            let set: Option<Retained<ProtocolObject<dyn objc2_metal::MTLResidencySet>>> =
+                unsafe { objc2::msg_send![&**render_layer, residencySet] };
+            set
+        } else {
+            None
+        };
+        #[cfg(feature = "metal-rust")]
+        let frame = residency.as_ref().map(|set| {
+            Arc::new(Mutex::new(super::Metal4SurfaceFrame {
+                active: true,
+                used: false,
+                drawable: Retained::as_ptr(&drawable) as usize,
+                residency: Retained::as_ptr(set) as usize,
+            }))
+        });
         let swapchain_format = self.swapchain_format.read().unwrap();
         let extent = self.extent.read();
         let suf_texture = super::SurfaceTexture {
@@ -418,10 +459,16 @@ impl crate::Surface for super::Surface {
                     height: extent.height,
                     depth: 1,
                 },
+                #[cfg(feature = "metal-rust")]
+                is_surface: true,
+                #[cfg(feature = "metal-rust")]
+                metal4_frame: frame,
                 _drop_guard: None,
             },
             drawable: ProtocolObject::from_retained(drawable),
             present_with_transaction: render_layer.presentsWithTransaction(),
+            #[cfg(feature = "metal-rust")]
+            _metal4_residency: residency,
         };
 
         Ok(crate::AcquiredSurfaceTexture {

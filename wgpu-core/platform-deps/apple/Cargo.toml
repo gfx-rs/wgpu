@@ -17,6 +17,7 @@ rust-version = "1.87"
 
 [features]
 metal = ["wgpu-hal/metal"]
+metal-rust = ["metal", "wgpu-hal/metal-rust"]
 angle = ["wgpu-hal/gles", "wgpu-hal/renderdoc"]
 vulkan-portability = ["wgpu-hal/vulkan", "wgpu-hal/renderdoc"]
 

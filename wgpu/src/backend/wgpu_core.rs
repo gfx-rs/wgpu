@@ -257,6 +257,12 @@ impl CoreDevice {
         unsafe { self.wgpu_device.clone().as_hal::<A>() }
     }
 
+    pub unsafe fn submission_fence_as_hal<A: hal::Api>(
+        &self,
+    ) -> Option<impl Deref<Target = A::Fence>> {
+        unsafe { self.wgpu_device.clone().submission_fence_as_hal::<A>() }
+    }
+
     pub unsafe fn create_texture_from_hal<A: hal::Api>(
         &self,
         hal_texture: A::Texture,
@@ -458,6 +464,10 @@ pub struct CoreSampler {
 }
 
 impl CoreSampler {
+    pub unsafe fn as_hal<A: hal::Api>(&self) -> Option<impl Deref<Target = A::Sampler>> {
+        unsafe { self.wgpu_sampler.clone().as_hal::<A>() }
+    }
+
     pub(crate) fn from_core(core_sampler: Arc<wgc::resource::Sampler>) -> Self {
         Self {
             wgpu_sampler: core_sampler,
@@ -564,6 +574,24 @@ impl CoreQueue {
         unsafe { self.wgpu_queue.clone().as_hal::<A>() }
     }
 
+    pub(crate) unsafe fn submit_with_hal_prepare(
+        &self,
+        command_buffers: &mut dyn Iterator<Item = dispatch::DispatchCommandBuffer>,
+        prepare: wgc::device::queue::HalSubmissionAction,
+        rollback: wgc::device::queue::HalSubmissionAction,
+    ) -> Option<u64> {
+        let buffers = command_buffers.collect::<SmallVec<[_; 4]>>();
+        let core = buffers
+            .iter()
+            .map(|buffer| buffer.as_core().wgpu_command_buffer.clone())
+            .collect::<SmallVec<[_; 4]>>();
+        // SAFETY: the caller upholds the backend synchronization contract.
+        unsafe {
+            self.wgpu_queue
+                .submit_with_hal_prepare(&core, prepare, rollback)
+        }
+    }
+
     pub(crate) fn from_core(core_queue: Arc<wgc::device::queue::Queue>) -> Self {
         Self {
             wgpu_queue: core_queue,
@@ -592,12 +620,22 @@ impl CoreComputePipeline {
     }
 }
 
+impl CoreComputePipeline {
+    pub unsafe fn as_hal<A: hal::Api>(&self) -> Option<impl Deref<Target = A::ComputePipeline>> {
+        unsafe { self.wgpu_compute_pipeline.clone().as_hal::<A>() }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct CoreRenderPipeline {
     pub(crate) wgpu_render_pipeline: Arc<wgc::pipeline::RenderPipeline>,
 }
 
 impl CoreRenderPipeline {
+    pub unsafe fn as_hal<A: hal::Api>(&self) -> Option<impl Deref<Target = A::RenderPipeline>> {
+        unsafe { self.wgpu_render_pipeline.clone().as_hal::<A>() }
+    }
+
     pub(crate) fn from_core(core_render_pipeline: Arc<wgc::pipeline::RenderPipeline>) -> Self {
         Self {
             wgpu_render_pipeline: core_render_pipeline,

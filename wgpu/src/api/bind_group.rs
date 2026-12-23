@@ -18,6 +18,19 @@ static_assertions::assert_impl_all!(BindGroup: Send, Sync);
 crate::cmp::impl_eq_ord_hash_proxy!(BindGroup => .inner);
 
 impl BindGroup {
+    /// Returns whether this object belongs to the exact wgpu-core logical device.
+    #[cfg(wgpu_core)]
+    pub fn belongs_to_device(&self, device: &Device) -> bool {
+        use wgc::resource::ParentDevice as _;
+        let Some(resource) = self.inner.as_core_opt() else {
+            return false;
+        };
+        let Some(device) = device.inner.as_core_opt() else {
+            return false;
+        };
+        alloc::sync::Arc::ptr_eq(resource.as_core().device(), &device.as_core())
+    }
+
     #[cfg(custom)]
     /// Returns custom implementation of BindGroup (if custom backend and is internally T)
     pub fn as_custom<T: custom::BindGroupInterface>(&self) -> Option<&T> {
@@ -36,6 +49,19 @@ impl BindGroup {
         Self {
             inner: crate::backend::wgpu_core::CoreBindGroup::from_core(core_bind_group).into(),
         }
+    }
+
+    /// Returns the HAL bind group while holding its resources against destruction.
+    ///
+    /// # Safety
+    /// The native handle must not be destroyed. The caller must preserve resource
+    /// initialization, synchronization, compatibility, and GPU lifetimes.
+    pub unsafe fn as_hal<A: hal::Api>(
+        &self,
+    ) -> Option<impl core::ops::Deref<Target = A::BindGroup> + WasmNotSendSync> {
+        let group = self.inner.as_core_opt()?.as_core();
+        // SAFETY: delegated to the caller; the returned guard holds the resource lock.
+        unsafe { group.as_hal::<A>() }
     }
 
     /// Returns the underlying wgpu-core bind group if this `BindGroup` is on the wgpu-core backend, otherwise `None`.

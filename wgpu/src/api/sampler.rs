@@ -19,6 +19,17 @@ static_assertions::assert_impl_all!(Sampler: Send, Sync);
 crate::cmp::impl_eq_ord_hash_proxy!(Sampler => .inner);
 
 impl Sampler {
+    /// Exposes the backend sampler while retaining its owner.
+    ///
+    /// # Safety
+    /// Do not destroy the raw sampler and uphold all HAL requirements.
+    #[cfg(wgpu_core)]
+    pub unsafe fn as_hal<A: hal::Api>(
+        &self,
+    ) -> Option<impl core::ops::Deref<Target = A::Sampler> + WasmNotSendSync> {
+        unsafe { self.inner.as_core_opt()?.as_hal::<A>() }
+    }
+
     #[cfg(custom)]
     /// Returns custom implementation of Sampler (if custom backend and is internally T)
     pub fn as_custom<T: custom::SamplerInterface>(&self) -> Option<&T> {
