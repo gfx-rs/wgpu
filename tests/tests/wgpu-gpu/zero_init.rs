@@ -3379,8 +3379,7 @@ static ZERO_SIZE_INDEX_BINDING_NOT_AT_END: GpuTestConfiguration = GpuTestConfigu
             .features(Features::VERTEX_WRITABLE_STORAGE)
             .downlevel_flags(DownlevelFlags::INDIRECT_EXECUTION)
             .limits(Limits::downlevel_defaults())
-            .remove_instance_flags(InstanceFlags::VALIDATION_INDIRECT_CALL)
-            .expect_fail(FailureCase::backend(Backends::GL)),
+            .remove_instance_flags(InstanceFlags::VALIDATION_INDIRECT_CALL),
     )
     .run_async(|ctx| async move {
         check_zero_size_index_binding_not_at_end(&ctx).await;

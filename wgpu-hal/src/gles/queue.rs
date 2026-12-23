@@ -312,14 +312,79 @@ impl super::Queue {
                 index_type,
                 indirect_buf,
                 indirect_offset,
+                use_index_scratch,
                 ref first_instance_location,
             } => {
                 unsafe { gl.uniform_1_u32(first_instance_location.as_ref(), 0) };
 
+                if use_index_scratch {
+                    // `FillIndexScratch` precedes this draw unless creating the buffer failed.
+                    let Some(scratch) = self.index_scratch.lock().as_ref().map(|s| s.buffer) else {
+                        return;
+                    };
+                    unsafe { gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(scratch)) };
+                }
                 unsafe { gl.bind_buffer(glow::DRAW_INDIRECT_BUFFER, Some(indirect_buf)) };
                 unsafe {
                     gl.draw_elements_indirect_offset(topology, index_type, indirect_offset as i32)
                 };
+                if use_index_scratch {
+                    unsafe {
+                        gl.bind_buffer(
+                            glow::ELEMENT_ARRAY_BUFFER,
+                            *self.current_index_buffer.lock(),
+                        )
+                    };
+                }
+            }
+            C::FillIndexScratch {
+                src,
+                src_offset,
+                size,
+            } => {
+                let mut index_scratch = self.index_scratch.lock();
+                let scratch = match *index_scratch {
+                    Some(ref scratch) if scratch.capacity >= size => scratch.buffer,
+                    ref mut slot => {
+                        let buffer = match slot.take() {
+                            Some(scratch) => scratch.buffer,
+                            None => match unsafe { gl.create_buffer() } {
+                                Ok(buffer) => buffer,
+                                Err(e) => {
+                                    log::error!("Failed to create index scratch buffer: {e}");
+                                    return;
+                                }
+                            },
+                        };
+                        // Never empty, so that a draw using it always has a buffer with storage.
+                        let capacity = size.max(4);
+                        unsafe { gl.bind_buffer(glow::COPY_WRITE_BUFFER, Some(buffer)) };
+                        unsafe {
+                            gl.buffer_data_size(
+                                glow::COPY_WRITE_BUFFER,
+                                capacity as i32,
+                                glow::DYNAMIC_COPY,
+                            )
+                        };
+                        *slot = Some(super::IndexScratch { buffer, capacity });
+                        buffer
+                    }
+                };
+                if size != 0 {
+                    unsafe { gl.bind_buffer(glow::COPY_READ_BUFFER, Some(src)) };
+                    unsafe { gl.bind_buffer(glow::COPY_WRITE_BUFFER, Some(scratch)) };
+                    unsafe {
+                        gl.copy_buffer_sub_data(
+                            glow::COPY_READ_BUFFER,
+                            glow::COPY_WRITE_BUFFER,
+                            src_offset as i32,
+                            0,
+                            size as i32,
+                        )
+                    };
+                    unsafe { gl.bind_buffer(glow::COPY_READ_BUFFER, None) };
+                }
+                unsafe { gl.bind_buffer(glow::COPY_WRITE_BUFFER, None) };
             }
             C::Dispatch(group_counts) => {
                 unsafe { gl.dispatch_compute(group_counts[0], group_counts[1], group_counts[2]) };
