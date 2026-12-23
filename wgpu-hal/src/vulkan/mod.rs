@@ -613,8 +613,22 @@ bitflags::bitflags!(
         /// [`Fence`]: super::Fence
         /// [`FencePool`]: super::FencePool
         const DISABLE_TIMELINE_SEMAPHORES = 1 << 4;
+        /// Adreno 5xx drivers mishandle draws with an empty set before a used set.
+        const NONEMPTY_DESCRIPTOR_SET_LAYOUT = 1 << 5;
     }
 );
+
+impl Workarounds {
+    fn empty_set_placeholder(self) -> Option<vk::DescriptorSetLayoutBinding<'static>> {
+        self.contains(Self::NONEMPTY_DESCRIPTOR_SET_LAYOUT)
+            .then(|| {
+                vk::DescriptorSetLayoutBinding::default()
+                    .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                    .descriptor_count(1)
+                    .stage_flags(vk::ShaderStageFlags::ALL)
+            })
+    }
+}
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct AttachmentKey {
