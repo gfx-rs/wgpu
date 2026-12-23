@@ -948,7 +948,7 @@ static BLAS_SHARED_VERTEX_BUFFER: GpuTestConfiguration = GpuTestConfiguration::n
     )
     .run_sync(blas_shared_vertex_buffer);
 
-/// Use a vertex buffer that has been previously used for a copy as a vertex buffer
+/// Use a buffer as a blas input and then as the source for a copy.
 fn blas_shared_vertex_buffer(ctx: TestingContext) {
     let shared_vertex_buffer = ctx.device.create_buffer(&wgt::BufferDescriptor {
         label: Some("shared vertex buffer"),
