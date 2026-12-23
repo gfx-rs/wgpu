@@ -352,13 +352,6 @@ impl super::Instance {
             // VK_EXT_metal_surface
             extensions.push(ext::metal_surface::NAME);
         }
-        // Non-conformant Vulkan drivers exist on Linux too: WIP Mesa
-        // bring-up drivers (e.g. Honeykrisp) report conformanceVersion
-        // 0.0.0.0, and the loader hides them unless the instance sets
-        // ENUMERATE_PORTABILITY_KHR. desired_extensions() retains only
-        // supported extensions, so this is a no-op where the loader
-        // lacks the extension.
-        extensions.push(khr::portability_enumeration::NAME);
         if cfg!(drm) {
             // VK_EXT_acquire_drm_display -> VK_EXT_direct_mode_display -> VK_KHR_display
             extensions.push(ext::acquire_drm_display::NAME);
@@ -382,6 +375,12 @@ impl super::Instance {
         // so that we don't have to conditionally use the functions provided by the 1.1 instance
         // TODO(https://github.com/gfx-rs/wgpu/issues/11465#issuecomment-7783381728): don't require the extension
         extensions.push(khr::get_physical_device_properties2::NAME);
+
+        // VK_KHR_portability_enumeration
+        // This requests enumeration of non-conformant devices (e.g. MoltenVK, Honeykrisp).
+        // `InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER` must be set for
+        // `expose_adapter` to offer non-conformant adapters other than MoltenVK.
+        extensions.push(khr::portability_enumeration::NAME);
 
         // Only keep available extensions.
         extensions.retain(|&ext| {
