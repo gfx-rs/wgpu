@@ -2597,18 +2597,18 @@ dependencies = [
 
 [[package]]
 name = "nv-flip"
-version = "0.1.2"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ec3c68ac226790270de1d9d0eb5853832d82a34b62199ab2a1a4756df1a1974"
+checksum = "65379cbab89e7796ec084d77c4e0ac435290e7216895880d738cf67cdf1460a7"
 dependencies = [
  "nv-flip-sys",
 ]
 
 [[package]]
 name = "nv-flip-sys"
-version = "0.1.1"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "932e1eed40002ba70fccac6dab3b64be3301607c3ee88bd14989c4d4e1c1c993"
+checksum = "956701f09ac6be87ed3f01c68286ae3210f9354162f585377f07abdc9ed565bd"
 dependencies = [
  "cc",
 ]
