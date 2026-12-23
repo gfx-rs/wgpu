@@ -415,6 +415,7 @@ impl super::Instance {
         memory_budget_thresholds: wgt::MemoryBudgetThresholds,
         has_nv_optimus: bool,
         swapchain_kind: wgt::VulkanSwapchainKind,
+        minimum_vulkan_version: Option<u32>,
         #[cfg_attr(not(windows), allow(unused))] agility_sdk: Option<wgt::Dx12AgilitySDK>,
         drop_callback: Option<crate::DropCallback>,
     ) -> Result<Self, crate::InstanceError> {
@@ -489,6 +490,7 @@ impl super::Instance {
                 instance_api_version,
                 android_sdk_version,
                 swapchain_kind,
+                minimum_vulkan_version,
                 #[cfg(windows)]
                 dxgi_instance,
             }),
@@ -847,6 +849,19 @@ impl super::Instance {
             }
         };
 
+        if let Some(minimum) = desc.backend_options.vulkan.minimum_version {
+            if minimum >= vk::API_VERSION_1_1 && instance_api_version < vk::API_VERSION_1_1 {
+                // We only need to require that the instance version is at least 1.1,
+                // not that the instance version is at least the minimum device version.
+                // See [`super::adapter::PhysicalDeviceProperties::device_api_version`].
+                return Err(crate::InstanceError::new(format!(
+                    "Minimum Vulkan device version of {} is not compatible with pre-1.1 instance version {}",
+                    super::VkVersion(minimum),
+                    super::VkVersion(instance_api_version),
+                )));
+            }
+        }
+
         let app_name = CString::new(desc.name).unwrap();
         let app_info = vk::ApplicationInfo::default()
             .application_name(app_name.as_c_str())
@@ -1108,6 +1123,7 @@ impl super::Instance {
 
         let swapchain_kind = desc.backend_options.vulkan.swapchain_kind;
         let agility_sdk = desc.backend_options.vulkan.agility_sdk.clone();
+        let minimum_vulkan_version = desc.backend_options.vulkan.minimum_version;
 
         unsafe {
             Self::from_raw(
@@ -1121,6 +1137,7 @@ impl super::Instance {
                 desc.memory_budget_thresholds,
                 has_nv_optimus,
                 swapchain_kind,
+                minimum_vulkan_version,
                 agility_sdk,
                 None,
             )

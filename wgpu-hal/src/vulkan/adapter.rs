@@ -2591,6 +2591,19 @@ impl super::Instance {
                 }
             }
         }
+
+        if let Some(minimum) = self.shared.minimum_vulkan_version {
+            if phd_capabilities.device_api_version < minimum {
+                log::debug!(
+                    "Adapter Vulkan version {} is less than configured minimum {}, hiding adapter: {}",
+                    super::VkVersion(phd_capabilities.device_api_version),
+                    super::VkVersion(minimum),
+                    info.name,
+                );
+                return None;
+            }
+        }
+
         if phd_capabilities.device_api_version == vk::API_VERSION_1_0
             && !phd_capabilities.supports_extension(khr::storage_buffer_storage_class::NAME)
         {
