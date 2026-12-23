@@ -133,6 +133,10 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Dxgi_Common",
 ] }
 
+[target.'cfg(all(unix, not(target_vendor = "apple"), not(target_family = "wasm")))'.dev-dependencies]
+glow.workspace = true
+khronos-egl = { workspace = true, features = ["dynamic"] }
+
 [lints.clippy]
 bool_assert_comparison = "allow"
 disallowed_types = "allow"
