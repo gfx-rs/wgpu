@@ -1414,6 +1414,106 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         ))
     }
 
+    /// Convert `operand_expr` to the logically matching type `result_type_id`,
+    /// as `OpCopyLogical` does.
+    ///
+    /// The two SPIR-V types may differ only in their decorations (such as
+    /// `Offset` and `ArrayStride`), which can make them distinct Naga types.
+    /// Structs and arrays are rebuilt element by element; any other operand
+    /// must already have the result's Naga type.
+    fn copy_logical(
+        &self,
+        operand_expr: Handle<crate::Expression>,
+        operand_type_id: spirv::Word,
+        result_type_id: spirv::Word,
+        type_arena: &UniqueArena<crate::Type>,
+        expressions: &mut Arena<crate::Expression>,
+        span: crate::Span,
+    ) -> Result<Handle<crate::Expression>, Error> {
+        let operand_lookup = self.lookup_type.lookup(operand_type_id)?;
+        let result_lookup = self.lookup_type.lookup(result_type_id)?;
+        if operand_lookup.handle == result_lookup.handle {
+            return Ok(operand_expr);
+        }
+
+        let (count, is_struct) = match (
+            &type_arena[operand_lookup.handle].inner,
+            &type_arena[result_lookup.handle].inner,
+        ) {
+            (
+                &crate::TypeInner::Struct {
+                    members: ref operand_members,
+                    ..
+                },
+                &crate::TypeInner::Struct {
+                    members: ref result_members,
+                    ..
+                },
+            ) if operand_members.len() == result_members.len() => {
+                (operand_members.len() as u32, true)
+            }
+            (
+                &crate::TypeInner::Array {
+                    size: crate::ArraySize::Constant(operand_size),
+                    ..
+                },
+                &crate::TypeInner::Array {
+                    size: crate::ArraySize::Constant(result_size),
+                    ..
+                },
+            ) if operand_size == result_size => (operand_size.get(), false),
+            _ => return Err(Error::InvalidParameter(spirv::Op::CopyLogical)),
+        };
+
+        let mut components = Vec::with_capacity(count as usize);
+        for index in 0..count {
+            let (operand_child_id, result_child_id) = if is_struct {
+                let member_type_id = |lookup: &LookupType, type_id| {
+                    self.lookup_member
+                        .get(&(lookup.handle, index))
+                        .map(|member| member.type_id)
+                        .ok_or(Error::InvalidAccessType(type_id))
+                };
+                (
+                    member_type_id(operand_lookup, operand_type_id)?,
+                    member_type_id(result_lookup, result_type_id)?,
+                )
+            } else {
+                (
+                    operand_lookup
+                        .base_id
+                        .ok_or(Error::InvalidAccessType(operand_type_id))?,
+                    result_lookup
+                        .base_id
+                        .ok_or(Error::InvalidAccessType(result_type_id))?,
+                )
+            };
+            let child_expr = expressions.append(
+                crate::Expression::AccessIndex {
+                    base: operand_expr,
+                    index,
+                },
+                span,
+            );
+            components.push(self.copy_logical(
+                child_expr,
+                operand_child_id,
+                result_child_id,
+                type_arena,
+                expressions,
+                span,
+            )?);
+        }
+
+        Ok(expressions.append(
+            crate::Expression::Compose {
+                ty: result_lookup.handle,
+                components,
+            },
+            span,
+        ))
+    }
+
     /// Return the Naga [`Expression`] for `pointer_id`, and its referent [`Type`].
     ///
     /// Return a [`Handle`] for a Naga [`Expression`] that holds the value of
