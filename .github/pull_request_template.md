@@ -15,7 +15,8 @@ _Describe what problem this is solving, and how it's solved._
 
 _Explain what you have done to ensure this change is adequately tested
 (e.g. adding test cases, running tests on an unusual platform, or
-manually checking visual results)._
+manually checking visual results). Do not include routine `cargo test`,
+`cargo clippy`, or other testing already handled by CI._
 
 ## Squash or Rebase?
 
@@ -41,7 +42,8 @@ person(s) who reviewed your changes. This will make sure it gets re-added to the
 
 ## Checklist
 
-<!-- Note that checking all the boxes is not necessary to open a PR. -->
+<!-- Note that checking all the boxes is not necessary to open a PR.
+     You may also ~~strike out~~ ones that do not apply at all. -->
 
 - [ ] I self-reviewed and fully understand this PR.
 - [ ] Changelog fragment(s) for the user-facing effects of this change are present in `changelog.d/`.
