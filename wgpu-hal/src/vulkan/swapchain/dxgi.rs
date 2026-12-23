@@ -639,6 +639,7 @@ impl Surface for DxgiSurface {
         &self,
         device: &crate::vulkan::Device,
         config: &crate::SurfaceConfiguration,
+        backend_config: wgt::BackendSurfaceConfiguration,
         provided_old_swapchain: Option<Box<dyn Swapchain>>,
     ) -> Result<Box<dyn Swapchain>, crate::SurfaceError> {
         profiling::scope!("DxgiSurface::create_swapchain");

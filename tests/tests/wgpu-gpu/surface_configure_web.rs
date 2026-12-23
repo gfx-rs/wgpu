@@ -69,13 +69,13 @@ static SURFACE_CONFIGURE: GpuTestConfiguration = GpuTestConfiguration::new()
             let mut config = surface
                 .get_default_config(&adapter, 256, 256)
                 .expect("surface is not supported by the adapter");
-            surface.configure(&device, &config);
+            surface.configure(&device, &config, Default::default());
 
             // Reconfiguring an already-configured surface tears down the previous
             // swapchain, which is a distinct path from the first configure.
             config.width = 512;
             config.height = 512;
-            surface.configure(&device, &config);
+            surface.configure(&device, &config, Default::default());
 
             let wgpu::CurrentSurfaceTexture::Success(frame) = surface.get_current_texture() else {
                 panic!("could not acquire a surface texture");

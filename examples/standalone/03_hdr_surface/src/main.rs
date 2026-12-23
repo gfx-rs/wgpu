@@ -315,7 +315,7 @@ impl State {
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
             view_formats: vec![],
         };
-        surface.configure(&device, &config);
+        surface.configure(&device, &config, Default::default());
 
         let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
 
@@ -399,7 +399,8 @@ impl State {
     fn resize(&mut self, size: winit::dpi::PhysicalSize<u32>) {
         self.config.width = size.width.max(1);
         self.config.height = size.height.max(1);
-        self.surface.configure(&self.device, &self.config);
+        self.surface
+            .configure(&self.device, &self.config, Default::default());
     }
 
     /// Re-query the display HDR info and log it if it changed.
@@ -430,7 +431,8 @@ impl State {
             wgpu::CurrentSurfaceTexture::Success(t)
             | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             wgpu::CurrentSurfaceTexture::Outdated => {
-                self.surface.configure(&self.device, &self.config);
+                self.surface
+                    .configure(&self.device, &self.config, Default::default());
                 return;
             }
             _ => return,

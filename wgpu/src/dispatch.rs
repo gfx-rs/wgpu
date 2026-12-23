@@ -692,7 +692,13 @@ pub trait SurfaceInterface: CommonTraits {
         crate::DisplayHdrInfo::default()
     }
 
-    fn configure(&self, device: &DispatchDevice, config: &crate::SurfaceConfiguration);
+    fn configure(
+        &self,
+        device: &DispatchDevice,
+        config: &crate::SurfaceConfiguration,
+        backend_config: wgt::BackendSurfaceConfiguration,
+    );
+
     fn get_current_texture(
         &self,
         desc: Option<crate::TextureDescriptor<'static>>,

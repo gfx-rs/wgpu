@@ -1134,6 +1134,7 @@ impl crate::Surface for Surface {
         &self,
         device: &Device,
         config: &crate::SurfaceConfiguration,
+        _backend_config: wgt::BackendSurfaceConfiguration,
     ) -> Result<(), crate::SurfaceError> {
         let mut flags = Dxgi::DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
         // We always set ALLOW_TEARING on the swapchain no matter

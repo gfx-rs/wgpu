@@ -309,7 +309,7 @@ use bitflags::bitflags;
 use raw_window_handle::DisplayHandle;
 use thiserror::Error;
 use wgpu_sync::Arc;
-use wgt::{backend_map_type, WasmNotSendSync};
+use wgt::{backend_map_type, backend_type, WasmNotSendSync};
 
 // - Vertex + Fragment
 // - Compute
@@ -723,6 +723,10 @@ pub trait Surface: WasmNotSendSync {
 
     /// Configure `self` to use `device`.
     ///
+    /// Normally, this method would take a concrete type for `backend_config`, but surfaces
+    /// are special because Vulkan has an additional layer to dispatch to either a native
+    /// or DXGI swapchain, so we defer downcasting to within the backend.
+    ///
     /// # Safety
     ///
     /// - All GPU work using `self` must have been completed.
@@ -736,6 +740,7 @@ pub trait Surface: WasmNotSendSync {
         &self,
         device: &<Self::A as Api>::Device,
         config: &SurfaceConfiguration,
+        backend_config: wgt::BackendSurfaceConfiguration,
     ) -> Result<(), SurfaceError>;
 
     /// Unconfigure `self` on `device`.
@@ -2934,7 +2939,7 @@ pub struct RayTracingPipelineDescriptor<
     pub cache: Option<&'a Pc>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone, Debug)]
 pub struct SurfaceConfiguration {
     /// Maximum number of queued frames. Must be in
     /// `SurfaceCapabilities::maximum_frame_latency` range.
@@ -2960,6 +2965,13 @@ pub struct SurfaceConfiguration {
     /// than the texture does.
     pub view_formats: Vec<wgt::TextureFormat>,
 }
+
+backend_type!(
+    surface_configuration,
+    dyn wgt::DynBackendSurfaceConfiguration,
+    SurfaceConfigurationType,
+    SurfaceConfigurationTypeAssignment,
+);
 
 #[derive(Debug, Clone)]
 pub struct Rect<T> {
