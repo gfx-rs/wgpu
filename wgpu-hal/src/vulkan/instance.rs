@@ -820,13 +820,29 @@ impl super::Instance {
 
         let entry = unsafe {
             profiling::scope!("Load vk library");
-            // ohos support is already fixed on ash main, but it's unclear when
-            // a new release can happen.
-            #[cfg(target_env = "ohos")]
-            let loaded = ash::Entry::load_from("libvulkan.so");
-            #[cfg(not(target_env = "ohos"))]
-            let loaded = ash::Entry::load();
-            loaded
+            // WGPU_VULKAN_LIBRARY names the Vulkan library to load instead of
+            // the platform loader. Some Android builds ship a working driver
+            // behind a loader that cannot find it: the loader resolves the HAL
+            // through hw_get_module("vulkan"), reports a miss at ALOGV --
+            // compiled out of a release build -- and then hands back an
+            // instance with zero physical devices. That is indistinguishable
+            // from a device with no GPU and cannot be worked around from
+            // inside wgpu. Observed on a Redmi 9 (MT6768, Mali-G52, MIUI 11),
+            // where /vendor/lib64/egl/libGLES_mali.so exports
+            // vkGetInstanceProcAddr itself. Loading the driver directly leaves
+            // no WSI, so it suits headless and compute work such as a CTS run.
+            match std::env::var_os("WGPU_VULKAN_LIBRARY") {
+                Some(path) => ash::Entry::load_from(&path),
+                None => {
+                    // ohos support is already fixed on ash main, but it's
+                    // unclear when a new release can happen.
+                    #[cfg(target_env = "ohos")]
+                    let loaded = ash::Entry::load_from("libvulkan.so");
+                    #[cfg(not(target_env = "ohos"))]
+                    let loaded = ash::Entry::load();
+                    loaded
+                }
+            }
         }
         .map_err(|err| {
             crate::InstanceError::with_source(String::from("missing Vulkan entry points"), err)
