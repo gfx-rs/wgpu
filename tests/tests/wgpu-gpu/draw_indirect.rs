@@ -35,6 +35,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         MULTI_DRAW_INDIRECT_GPU_GENERATED_ARGS,
         MULTI_DRAW_INDEXED_INDIRECT_GPU_GENERATED_ARGS,
         MULTI_DRAW_INDIRECT_OVER_ICB_WORKGROUP,
+        MULTI_DRAW_INDIRECT_WITHOUT_INDIRECT_VALIDATION,
         MULTI_DRAW_INDIRECT_OVER_ICB_MEMORY_LIMIT,
         MULTI_DRAW_INDIRECT_ICB_MEMORY,
         MULTI_DRAW_INDIRECT_AFTER_DISCARDED_3D_ATTACHMENT,
@@ -664,6 +665,121 @@ async fn run_multi_draw_indirect_over_icb_workgroup(ctx: TestingContext) {
     }
 
     assert_all_white(&ctx, encoder, &out_texture).await;
+}
+
+/// Multi-draw of `ICB_MULTI_DRAW_TEST_COUNT` draws with indirect validation
+/// disabled, preceded by another pass in the same command encoder. Even
+/// without indirect validation, the multi-draw pass must not be appended onto
+/// the previous command buffer, because Metal's deferred ICB generation
+/// (`encode_deferred_multi_draws`) must execute before the render pass.
+async fn run_multi_draw_indirect_without_indirect_validation(ctx: TestingContext) {
+    let (pipeline, vertex_buffer, _) = create_indirect_render_pipeline(&ctx, false);
+    let (indexed_pipeline, indexed_vertex_buffer, index_buffer) =
+        create_indirect_render_pipeline(&ctx, true);
+    let (out_texture, out_texture_view) = create_rgba8_render_target(&ctx, 16, 16);
+    let (indexed_out_texture, indexed_out_texture_view) = create_rgba8_render_target(&ctx, 16, 16);
+
+    let draw_args = vec![
+        wgpu::util::DrawIndirectArgs {
+            vertex_count: 6,
+            instance_count: 1,
+            first_vertex: 0,
+            first_instance: 0,
+        };
+        ICB_MULTI_DRAW_TEST_COUNT
+    ];
+    let indirect_buffer = create_draw_indirect_buffer(&ctx, &draw_args);
+
+    let indexed_args = vec![
+        wgpu::util::DrawIndexedIndirectArgs {
+            index_count: 6,
+            instance_count: 1,
+            first_index: 0,
+            base_vertex: 0,
+            first_instance: 0,
+        };
+        ICB_MULTI_DRAW_TEST_COUNT
+    ];
+    let indexed_indirect_buffer = create_draw_indexed_indirect_buffer(&ctx, &indexed_args);
+
+    let mut encoder = ctx
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    // Preceding pass so the encoder already has an open command buffer when
+    // the multi-draw passes begin.
+    {
+        let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+                resolve_target: None,
+                view: &out_texture_view,
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+    }
+    {
+        let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+                resolve_target: None,
+                view: &out_texture_view,
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rpass.set_pipeline(&pipeline);
+        rpass.set_vertex_buffer(0, vertex_buffer.slice(..));
+        rpass.multi_draw_indirect(&indirect_buffer, 0, draw_args.len() as u32);
+    }
+    {
+        let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+                resolve_target: None,
+                view: &indexed_out_texture_view,
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rpass.set_pipeline(&indexed_pipeline);
+        rpass.set_vertex_buffer(0, indexed_vertex_buffer.slice(..));
+        rpass.set_index_buffer(index_buffer.unwrap().slice(..), wgpu::IndexFormat::Uint32);
+        rpass.multi_draw_indexed_indirect(&indexed_indirect_buffer, 0, indexed_args.len() as u32);
+    }
+
+    let readback_non_indexed = ReadbackBuffers::new(&ctx.device, &out_texture);
+    let readback_indexed = ReadbackBuffers::new(&ctx.device, &indexed_out_texture);
+    readback_non_indexed.copy_from(&ctx.device, &mut encoder, &out_texture);
+    readback_indexed.copy_from(&ctx.device, &mut encoder, &indexed_out_texture);
+    ctx.queue.submit([encoder.finish()]);
+    readback_non_indexed
+        .assert_buffer_contents(&ctx, &[255u8; 16 * 16 * 4])
+        .await;
+    readback_indexed
+        .assert_buffer_contents(&ctx, &[255u8; 16 * 16 * 4])
+        .await;
 }
 
 /// A discarded 3D attachment that the next pass loads is re-initialized by a
@@ -1533,6 +1649,17 @@ static MULTI_DRAW_INDIRECT_OVER_ICB_WORKGROUP: GpuTestConfiguration = GpuTestCon
             .expect_fail(FailureCase::kosmic_krisp().panic("assertion failed: result_buffer")),
     )
     .run_async(run_multi_draw_indirect_over_icb_workgroup);
+
+#[apply(gpu_test!)]
+static MULTI_DRAW_INDIRECT_WITHOUT_INDIRECT_VALIDATION: GpuTestConfiguration =
+    GpuTestConfiguration::new()
+        .parameters(
+            TestParameters::default()
+                .downlevel_flags(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
+                .limits(wgpu::Limits::downlevel_defaults())
+                .remove_instance_flags(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL),
+        )
+        .run_async(run_multi_draw_indirect_without_indirect_validation);
 
 #[apply(gpu_test!)]
 static MULTI_DRAW_INDIRECT_AFTER_DISCARDED_3D_ATTACHMENT: GpuTestConfiguration =
