@@ -33,9 +33,40 @@ void switchNoLastBreak(int a) {
     return;
 }
 
+int switchScopedCases(int a) {
+    switch (a) {
+        case 0: {
+            int b = a + 1;
+            break;
+        }
+        case 1: {
+            int b = a + 2;
+            return b;
+        }
+        default: {
+            break;
+        }
+    }
+
+    return 0;
+}
+
+int switchReturnCase(int a) {
+    switch (a) {
+        case 0:
+            return 1;
+        default:
+            break;
+    }
+
+    return 0;
+}
+
 void main() {
     switchEmpty(1);
     switchNoDefault(2);
     switchCaseImplConv(3);
     switchNoLastBreak(4);
+    switchScopedCases(5);
+    switchReturnCase(6);
 }
