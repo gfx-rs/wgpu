@@ -171,3 +171,48 @@ fn reject_vertex_buffers_over_max_vertex_buffers() {
         Some("The number of vertex buffers 17 exceeds the limit 8"),
     );
 }
+
+/// The asynchronous call reports the same error through its future instead of
+/// the error scope.
+#[test]
+fn reject_vertex_buffers_over_max_vertex_buffers_async() {
+    let (device, _queue) = wgpu::Device::noop(&Default::default());
+
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(
+            "@vertex fn vert() -> @builtin(position) vec4f { return vec4f(); }".into(),
+        ),
+    });
+
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let pipeline = device.create_render_pipeline_async(&wgpu::RenderPipelineDescriptor {
+        layout: None,
+        label: None,
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: None,
+            compilation_options: Default::default(),
+            buffers: &[const { None }; 17],
+        },
+        fragment: None,
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    let from_scope = pollster::block_on(scope.pop());
+
+    match pollster::block_on(pipeline) {
+        Err(wgpu::Error::Validation { description, .. }) => assert!(
+            description.contains("The number of vertex buffers 17 exceeds the limit 8"),
+            "unexpected validation error: {description}"
+        ),
+        other => panic!("expected a validation error from the future, got {other:?}"),
+    }
+    assert!(
+        from_scope.is_none(),
+        "expected the error scope to stay empty, got {from_scope:?}"
+    );
+}
