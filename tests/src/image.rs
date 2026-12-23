@@ -446,19 +446,16 @@ fn copy_via_compute(
         contents: &vec![POISON; buffer.size() as usize],
     });
 
-    // A view of a single mip level rebases mip level 0 onto it, so the shader reads the
-    // right level without knowing which one it is.
+    // One view of the whole texture, with the mip level as a pipeline constant. Metal
+    // views of part of a depth array texture read the wrong layer on Intel GPUs.
+    let view = texture.create_view(&TextureViewDescriptor {
+        aspect,
+        dimension: Some(TextureViewDimension::D2Array),
+        ..Default::default()
+    });
     let bind_groups: Vec<BindGroup> = layouts
         .iter()
-        .enumerate()
-        .map(|(mip_level, layout)| {
-            let view = texture.create_view(&TextureViewDescriptor {
-                aspect,
-                dimension: Some(TextureViewDimension::D2Array),
-                base_mip_level: mip_level as u32,
-                mip_level_count: Some(1),
-                ..Default::default()
-            });
+        .map(|layout| {
             device.create_bind_group(&BindGroupDescriptor {
                 label: None,
                 layout: &bgl,
@@ -502,20 +499,27 @@ fn copy_via_compute(
         source: ShaderSource::Wgsl(Cow::Borrowed(&processed_source)),
     });
 
-    let pipeline_copy = device.create_compute_pipeline(&ComputePipelineDescriptor {
-        label: Some("pipeline read"),
-        layout: Some(&pll),
-        module: &sm,
-        entry_point: Some("copy_texture_to_buffer"),
-        compilation_options: Default::default(),
-        cache: None,
-    });
+    let pipelines: Vec<ComputePipeline> = (0..layouts.len())
+        .map(|mip_level| {
+            device.create_compute_pipeline(&ComputePipelineDescriptor {
+                label: Some("pipeline read"),
+                layout: Some(&pll),
+                module: &sm,
+                entry_point: Some("copy_texture_to_buffer"),
+                compilation_options: PipelineCompilationOptions {
+                    constants: &[("mip_level", mip_level as f64)],
+                    ..Default::default()
+                },
+                cache: None,
+            })
+        })
+        .collect();
 
     {
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor::default());
 
-        pass.set_pipeline(&pipeline_copy);
-        for bind_group in &bind_groups {
+        for (pipeline, bind_group) in pipelines.iter().zip(&bind_groups) {
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, bind_group, &[]);
             pass.dispatch_workgroups(1, 1, 1);
         }
