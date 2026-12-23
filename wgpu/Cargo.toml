@@ -162,6 +162,7 @@ counters = ["wgpu-core?/counters"]
 ## This is technically *very* unsafe in a multithreaded environment,
 ## but on a wasm binary compiled without atomics is a definitionally single-threaded environment.
 fragile-send-sync-non-atomic-wasm = [
+    "wgpu-sync/std", # Required for send/sync
     "wgpu-core?/fragile-send-sync-non-atomic-wasm",
     "wgpu-types/fragile-send-sync-non-atomic-wasm",
 ]
