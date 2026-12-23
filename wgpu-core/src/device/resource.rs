@@ -1021,8 +1021,7 @@ impl Device {
         &self,
         poll_type: wgt::PollType<crate::SubmissionIndex>,
     ) -> (UserClosures, Result<wgt::PollStatus, WaitIdleError>) {
-        let snatch_guard = self.snatchable_lock.read();
-        let maintain_result = self.maintain(poll_type, snatch_guard);
+        let maintain_result = self.maintain(poll_type, None);
 
         self.lose_if_oom();
 
@@ -1045,12 +1044,18 @@ impl Device {
     /// The returned [`UserClosures`] contains callbacks that need to be invoked informing
     /// the user about various things occurring. These happen and should be handled even
     /// if this function returns an error, hence they are outside of the result.
+    ///
+    /// To avoid blocking presents and resource destruction, this function takes
+    /// the snatch lock after waiting if it is not already held. It accepts an already
+    /// held snatch lock via `snatch_guard`, but only with [`wgt::PollType::Poll`].
     pub(crate) fn maintain<'this>(
         &'this self,
         poll_type: wgt::PollType<crate::SubmissionIndex>,
-        snatch_guard: SnatchGuard,
+        snatch_guard: Option<SnatchGuard<'this>>,
     ) -> (UserClosures, Result<wgt::PollStatus, WaitIdleError>) {
         profiling::scope!("Device::maintain");
+
+        debug_assert!(snatch_guard.is_none() || matches!(poll_type, wgt::PollType::Poll));
 
         let mut user_closures = UserClosures::default();
 
@@ -1116,6 +1121,8 @@ impl Device {
         } else {
             None
         };
+
+        let snatch_guard = snatch_guard.unwrap_or_else(|| self.snatchable_lock.read());
 
         // Get the currently finished submission index. This may be higher than the requested
         // wait, or it may be less than the requested wait if the wait failed.
