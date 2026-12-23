@@ -46,6 +46,54 @@ fn create_numeric_builtin_test() -> Vec<ShaderTest> {
         tests.push(test);
     }
 
+    #[rustfmt::skip]
+    let int_div_mod_values: &[(i32, i32, i32, i32)] = &[
+        // dividend - divisor - quotient - remainder
+        (        7,   2,        3,  1),
+        (       -7,   2,       -3, -1),
+        (        5,   0,        5,  0),
+        (       -5,   0,       -5,  0),
+        ( i32::MIN,  -1, i32::MIN,  0),
+    ];
+
+    for &(lhs, rhs, div, rem) in int_div_mod_values {
+        tests.push(ShaderTest::new(
+            format!("i32: {lhs} / {rhs} == {div}, {lhs} % {rhs} == {rem}"),
+            String::from("lhs: i32, rhs: i32"),
+            String::from(
+                "
+                output[0] = bitcast<u32>(input.lhs / input.rhs);
+                output[1] = bitcast<u32>(input.lhs % input.rhs);
+                output[2] = bitcast<u32>((vec2(1, input.lhs) / vec2(1, input.rhs)).y);
+                output[3] = bitcast<u32>((vec2(1, input.lhs) % vec2(1, input.rhs)).y);
+                ",
+            ),
+            &[lhs, rhs],
+            &[div, rem, div, rem],
+        ));
+    }
+
+    for (lhs, rhs, div, rem) in [
+        (7u32, 2u32, 3u32, 1u32),
+        (5, 0, 5, 0),
+        (u32::MAX, 0, u32::MAX, 0),
+    ] {
+        tests.push(ShaderTest::new(
+            format!("u32: {lhs} / {rhs} == {div}, {lhs} % {rhs} == {rem}"),
+            String::from("lhs: u32, rhs: u32"),
+            String::from(
+                "
+                output[0] = input.lhs / input.rhs;
+                output[1] = input.lhs % input.rhs;
+                output[2] = (vec2(1, input.lhs) / vec2(1, input.rhs)).y;
+                output[3] = (vec2(1, input.lhs) % vec2(1, input.rhs)).y;
+                ",
+            ),
+            &[lhs, rhs],
+            &[div, rem, div, rem],
+        ));
+    }
+
     tests
 }
 

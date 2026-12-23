@@ -91,6 +91,12 @@ pub(super) struct ModuleWriter<'a, W> {
     named_expressions: crate::NamedExpressions,
     /// Set of expressions that need to be baked to avoid unnecessary repetition in output
     need_bake_expressions: back::NeedBakeExpressions,
+    /// Overloads of [`DIV_FUNCTION`] and [`MOD_FUNCTION`] that are already written.
+    int_div_mod_functions: crate::FastHashSet<(
+        crate::BinaryOperator,
+        Option<crate::VectorSize>,
+        crate::Scalar,
+    )>,
     /// Information about nesting of loops and switches.
     ///
     /// Used for forwarding continue statements in switches that have been
@@ -162,6 +168,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
             block_id: IdGenerator::default(),
             named_expressions: Default::default(),
             need_bake_expressions: Default::default(),
+            int_div_mod_functions: Default::default(),
             continue_ctx: back::continue_forward::ContinueCtx::default(),
             varying: Default::default(),
             clip_distance_count: 0,
@@ -480,12 +487,15 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                 continue;
             }
 
+            self.write_int_div_mod_functions(function, fun_info)?;
+
             // Write the function
             self.write_function(back::FunctionType::Function(handle), function, fun_info)?;
 
             writeln!(self.out)?;
         }
 
+        self.write_int_div_mod_functions(&self.entry_point.function, ep_info)?;
         self.write_function(
             back::FunctionType::EntryPoint(self.entry_point_idx),
             &self.entry_point.function,
@@ -524,6 +534,76 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
         } = self.module.types[base].inner
         {
             self.write_array_size(next_base, next_size)?;
+        }
+
+        Ok(())
+    }
+
+    /// Writes the [`DIV_FUNCTION`] and [`MOD_FUNCTION`] overloads used by `function`.
+    ///
+    /// The divisor is replaced by 1 where WGSL defines a result but GLSL does not:
+    /// when it is 0, or when it is -1 and the dividend is the minimum value.
+    fn write_int_div_mod_functions(
+        &mut self,
+        function: &crate::Function,
+        info: &valid::FunctionInfo,
+    ) -> BackendResult {
+        use crate::{BinaryOperator as Bo, ScalarKind as Sk};
+
+        for (handle, expr) in function.expressions.iter() {
+            let (op, name) = match *expr {
+                crate::Expression::Binary { op, .. } => match op {
+                    Bo::Divide => (op, DIV_FUNCTION),
+                    Bo::Modulo => (op, MOD_FUNCTION),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            let inner = info[handle].ty.inner_with(&self.module.types);
+            let Some((size, scalar)) = inner.vector_size_and_scalar() else {
+                continue;
+            };
+            if !matches!(scalar.kind, Sk::Sint | Sk::Uint) {
+                continue;
+            }
+
+            let strings = glsl_scalar(scalar)?;
+            if self.int_div_mod_functions.insert((op, None, scalar)) {
+                let ty = strings.full;
+                writeln!(self.out, "{ty} {name}({ty} lhs, {ty} rhs) {{")?;
+                write!(self.out, "    {ty} divisor = (rhs == {ty}(0)")?;
+                if scalar.kind == Sk::Sint {
+                    let min = -1i64 << (scalar.width * 8 - 1);
+                    write!(self.out, " || (lhs == {ty}({min}) && rhs == {ty}(-1))")?;
+                }
+                writeln!(self.out, ") ? {ty}(1) : rhs;")?;
+                // GLSL's `%` is also undefined when either operand is negative.
+                let result = match op {
+                    Bo::Divide => "lhs / divisor",
+                    _ => "lhs - (lhs / divisor) * divisor",
+                };
+                writeln!(self.out, "    return {result};")?;
+                writeln!(self.out, "}}")?;
+                writeln!(self.out)?;
+            }
+
+            let Some(size) = size else {
+                continue;
+            };
+            if self.int_div_mod_functions.insert((op, Some(size), scalar)) {
+                let ty = format!("{}vec{}", strings.prefix, size as u8);
+                writeln!(self.out, "{ty} {name}({ty} lhs, {ty} rhs) {{")?;
+                write!(self.out, "    return {ty}(")?;
+                for (i, component) in back::COMPONENTS[..size as usize].iter().enumerate() {
+                    if i != 0 {
+                        write!(self.out, ", ")?;
+                    }
+                    write!(self.out, "{name}(lhs.{component}, rhs.{component})")?;
+                }
+                writeln!(self.out, ");")?;
+                writeln!(self.out, "}}")?;
+                writeln!(self.out)?;
+            }
         }
 
         Ok(())
@@ -973,22 +1053,6 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                         }
                     }
                     _ => {}
-                }
-            }
-
-            if let Expression::Binary {
-                op: crate::BinaryOperator::Modulo,
-                left,
-                right,
-            } = *expr
-            {
-                // Integer `%` is lowered to `left - right * (left / right)` in
-                // write_expr (`BinaryOperation::ModuloInt`), which references each
-                // operand twice, so bake both to avoid re-evaluating them.
-                if let Some(crate::ScalarKind::Sint | crate::ScalarKind::Uint) = inner.scalar_kind()
-                {
-                    self.need_bake_expressions.insert(left);
-                    self.need_bake_expressions.insert(right);
                 }
             }
 
@@ -2956,8 +3020,11 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                         | Bo::Equal
                         | Bo::NotEqual => BinaryOperation::VectorCompare,
                         Bo::Modulo if scalar.kind == Sk::Float => BinaryOperation::Modulo,
-                        Bo::Modulo if scalar.kind == Sk::Sint || scalar.kind == Sk::Uint => {
-                            BinaryOperation::ModuloInt
+                        Bo::Divide if matches!(scalar.kind, Sk::Sint | Sk::Uint) => {
+                            BinaryOperation::IntDivMod(DIV_FUNCTION)
+                        }
+                        Bo::Modulo if matches!(scalar.kind, Sk::Sint | Sk::Uint) => {
+                            BinaryOperation::IntDivMod(MOD_FUNCTION)
                         }
                         Bo::And if scalar.kind == Sk::Bool => {
                             op = crate::BinaryOperator::LogicalAnd;
@@ -2974,11 +3041,11 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                             Bo::Modulo => BinaryOperation::Modulo,
                             _ => BinaryOperation::Other,
                         },
-                        (Some(Sk::Sint | Sk::Uint), _) | (_, Some(Sk::Sint | Sk::Uint))
-                            if op == Bo::Modulo =>
-                        {
-                            BinaryOperation::ModuloInt
-                        }
+                        (Some(Sk::Sint | Sk::Uint), Some(Sk::Sint | Sk::Uint)) => match op {
+                            Bo::Divide => BinaryOperation::IntDivMod(DIV_FUNCTION),
+                            Bo::Modulo => BinaryOperation::IntDivMod(MOD_FUNCTION),
+                            _ => BinaryOperation::Other,
+                        },
                         (Some(Sk::Bool), Some(Sk::Bool)) => match op {
                             Bo::InclusiveOr => {
                                 op = crate::BinaryOperator::LogicalOr;
@@ -3036,10 +3103,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
 
                         write!(self.out, ")")?;
                     }
-                    // Signed/unsigned integer `%` with a negative operand is handled by
-                    // `BinaryOperation::ModuloInt` below. Remaining TODO: the degenerate
-                    // div-by-zero / `INT_MIN % -1` cases (this backend also leaves integer
-                    // `/` unguarded), and float `% 0` (see
+                    // TODO: handle float `% 0` (see
                     // https://github.com/gpuweb/gpuweb/issues/2798).
                     BinaryOperation::Modulo => {
                         write!(self.out, "(")?;
@@ -3057,22 +3121,12 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
 
                         write!(self.out, ")")?;
                     }
-                    BinaryOperation::ModuloInt => {
-                        // GLSL's `%` is undefined when either operand is negative.
-                        // Integer division truncates toward zero (which is well
-                        // defined), so reconstruct the remainder as `e1 - e2 * (e1 / e2)`.
-                        // This matches WGSL's truncated `%` for all operands; the
-                        // degenerate `x % 0` / `INT_MIN % -1` cases stay consistent
-                        // with this backend's unguarded integer `/`.
-                        write!(self.out, "(")?;
+                    BinaryOperation::IntDivMod(function) => {
+                        write!(self.out, "{function}(")?;
                         self.write_expr(left, ctx)?;
-                        write!(self.out, " - ")?;
+                        write!(self.out, ", ")?;
                         self.write_expr(right, ctx)?;
-                        write!(self.out, " * (")?;
-                        self.write_expr(left, ctx)?;
-                        write!(self.out, " / ")?;
-                        self.write_expr(right, ctx)?;
-                        write!(self.out, "))")?;
+                        write!(self.out, ")")?;
                     }
                     BinaryOperation::Other => {
                         write!(self.out, "(")?;
