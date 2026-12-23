@@ -2267,17 +2267,17 @@ impl crate::Device for super::Device {
                 let mut stream = stream_desc.to_stream();
                 unsafe {
                     profiling::scope!("ID3D12Device2::CreatePipelineState");
-                    stream.create_pipeline_state(&device).map_err(|err| {
-                        crate::PipelineError::Linkage(shader_stages, err.to_string())
-                    })?
+                    stream
+                        .create_pipeline_state(&device)
+                        .into_pipeline_result("CreatePipelineState", shader_stages)?
                 }
             } else {
                 unsafe {
                     // Safety: `stream_desc` entirely outlives the `desc`.
                     let desc = stream_desc.to_graphics_pipeline_descriptor();
-                    self.raw.CreateGraphicsPipelineState(&desc).map_err(|err| {
-                        crate::PipelineError::Linkage(shader_stages, err.to_string())
-                    })?
+                    self.raw
+                        .CreateGraphicsPipelineState(&desc)
+                        .into_pipeline_result("CreateGraphicsPipelineState", shader_stages)?
                 }
             };
 
@@ -2332,9 +2332,8 @@ impl crate::Device for super::Device {
             }
         };
 
-        let raw: Direct3D12::ID3D12PipelineState = pair.map_err(|err| {
-            crate::PipelineError::Linkage(wgt::ShaderStages::COMPUTE, err.to_string())
-        })?;
+        let raw: Direct3D12::ID3D12PipelineState =
+            pair.into_pipeline_result("CreateComputePipelineState", wgt::ShaderStages::COMPUTE)?;
 
         if let Some(label) = desc.label {
             raw.set_name(label)?;
