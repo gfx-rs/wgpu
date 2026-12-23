@@ -171,3 +171,110 @@ fn reject_vertex_buffers_over_max_vertex_buffers() {
         Some("The number of vertex buffers 17 exceeds the limit 8"),
     );
 }
+
+/// Creates a render pipeline with a single vertex buffer, for testing vertex
+/// buffer layout validation.
+fn create_pipeline_with_vertex_buffer(
+    device: &wgpu::Device,
+    layout: wgpu::VertexBufferLayout<'_>,
+) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(
+            "\
+@vertex
+fn vert(@location(0) pos: vec2f) -> @builtin(position) vec4f {
+    return vec4f(pos, 0.0, 1.0);
+}
+"
+            .into(),
+        ),
+    });
+
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        layout: None,
+        label: None,
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: None,
+            compilation_options: Default::default(),
+            buffers: &[Some(layout)],
+        },
+        fragment: None,
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// A vertex attribute whose `offset + format.size()` overflows `u64` must be
+/// reported as a validation error, not panic.
+#[test]
+fn reject_vertex_attribute_offset_overflow() {
+    let (device, _queue) = wgpu::Device::noop(&Default::default());
+
+    fail(
+        &device,
+        || {
+            create_pipeline_with_vertex_buffer(
+                &device,
+                wgpu::VertexBufferLayout {
+                    array_stride: 8,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &[wgpu::VertexAttribute {
+                        format: wgpu::VertexFormat::Float32x2,
+                        offset: u64::MAX,
+                        shader_location: 0,
+                    }],
+                },
+            )
+        },
+        Some("Vertex attribute at location 0 has invalid offset 18446744073709551615"),
+    );
+}
+
+/// Strides that don't fit in `u32` must be reported in full.
+#[test]
+fn reject_vertex_strides_over_u32_max() {
+    let (device, _queue) = wgpu::Device::noop(&Default::default());
+
+    fail(
+        &device,
+        || {
+            create_pipeline_with_vertex_buffer(
+                &device,
+                wgpu::VertexBufferLayout {
+                    array_stride: 8,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &[wgpu::VertexAttribute {
+                        format: wgpu::VertexFormat::Float32x2,
+                        offset: 1 << 32,
+                        shader_location: 0,
+                    }],
+                },
+            )
+        },
+        Some("Vertex attribute at location 0 stride 4294967304 exceeds the limit 8"),
+    );
+
+    fail(
+        &device,
+        || {
+            create_pipeline_with_vertex_buffer(
+                &device,
+                wgpu::VertexBufferLayout {
+                    array_stride: 1 << 32,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &[wgpu::VertexAttribute {
+                        format: wgpu::VertexFormat::Float32x2,
+                        offset: 0,
+                        shader_location: 0,
+                    }],
+                },
+            )
+        },
+        Some("Vertex buffer 0 stride 4294967296 exceeds the limit 2048"),
+    );
+}
