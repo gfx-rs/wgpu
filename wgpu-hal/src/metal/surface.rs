@@ -222,7 +222,7 @@ static COLOR_SPACES: Lazy<Result<ColorSpaces, crate::SurfaceError>> = Lazy::new(
     // these dynamically.
     let lib = unsafe {
         libloading::Library::new("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-            .map_err(|_| crate::SurfaceError::Other("error loading CoreGraphics"))?
+            .map_err(|_| crate::SurfaceError::Other("error loading CoreGraphics".into()))?
     };
     fn lookup(
         lib: &libloading::Library,
@@ -231,7 +231,9 @@ static COLOR_SPACES: Lazy<Result<ColorSpaces, crate::SurfaceError>> = Lazy::new(
         // The symbol is the address of the global holding the `CFString`
         // pointer, so an extra dereference is needed to read it.
         let sym = unsafe { lib.get::<*const &'static CFString>(name.to_bytes_with_nul()) }
-            .map_err(|_| crate::SurfaceError::Other("error resolving symbol in CoreGraphics"))?;
+            .map_err(|_| {
+                crate::SurfaceError::Other("error resolving symbol in CoreGraphics".into())
+            })?;
         Ok(unsafe { **sym })
     }
     let extended_display_p3 = lookup(&lib, c"kCGColorSpaceExtendedDisplayP3")?;

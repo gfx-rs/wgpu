@@ -381,7 +381,7 @@ impl InteropDevice {
 fn create_interop_device(device: &DeviceShared) -> Result<InteropDevice, crate::SurfaceError> {
     let luid = device.private_caps.device_luid.ok_or_else(|| {
         log::error!("DXGI swapchain on Vulkan: the Vulkan device does not report a LUID");
-        crate::SurfaceError::Other("no Vulkan device LUID")
+        crate::SurfaceError::Other("no Vulkan device LUID".into())
     })?;
 
     let dxgi_instance = device
@@ -399,7 +399,7 @@ fn create_interop_device(device: &DeviceShared) -> Result<InteropDevice, crate::
             log::error!(
                 "DXGI swapchain on Vulkan: no DXGI adapter has the Vulkan device LUID: {err}"
             );
-            crate::SurfaceError::Other("no DXGI adapter matches the Vulkan device LUID")
+            crate::SurfaceError::Other("no DXGI adapter matches the Vulkan device LUID".into())
         })?;
     let adapter = dxgi::factory::DxgiAdapter::new(adapter);
 
@@ -409,7 +409,7 @@ fn create_interop_device(device: &DeviceShared) -> Result<InteropDevice, crate::
         .create_device(&dxgi_instance.d3d12_lib, &adapter, D3D_FEATURE_LEVEL_11_0)
         .map_err(|err| {
             log::error!("DXGI swapchain on Vulkan: interop D3D12 device creation failed: {err}");
-            crate::SurfaceError::Other("interop D3D12 device creation")
+            crate::SurfaceError::Other("interop D3D12 device creation".into())
         })?;
 
     // The sync lists draw with DXIL (Shader Model 6) shaders, so the interop
@@ -420,7 +420,7 @@ fn create_interop_device(device: &DeviceShared) -> Result<InteropDevice, crate::
             "DXGI swapchain on Vulkan: the interop D3D12 device does not support Shader Model 6.0"
         );
         return Err(crate::SurfaceError::Other(
-            "interop D3D12 device does not support Shader Model 6.0",
+            "interop D3D12 device does not support Shader Model 6.0".into(),
         ));
     }
 
@@ -670,7 +670,7 @@ impl Surface for DxgiSurface {
         }
         .map_err(|err| {
             log::error!("DXGI swapchain on Vulkan: IDXGISwapChain3::SetColorSpace1 failed: {err}");
-            crate::SurfaceError::Other("IDXGISwapChain3::SetColorSpace1")
+            crate::SurfaceError::Other("IDXGISwapChain3::SetColorSpace1".into())
         })?;
 
         unsafe { swapchain.SetMaximumFrameLatency(config.maximum_frame_latency) }.map_err(
@@ -678,7 +678,7 @@ impl Surface for DxgiSurface {
                 log::error!(
                     "DXGI swapchain on Vulkan: IDXGISwapChain2::SetMaximumFrameLatency failed: {err}"
                 );
-                crate::SurfaceError::Other("IDXGISwapChain2::SetMaximumFrameLatency")
+                crate::SurfaceError::Other("IDXGISwapChain2::SetMaximumFrameLatency".into())
             },
         )?;
         let waitable = OwnedHandle(unsafe { swapchain.GetFrameLatencyWaitableObject() });
@@ -903,13 +903,13 @@ impl DxgiSurface {
             | SurfaceTarget::SurfaceHandle(_)
             | SurfaceTarget::SwapChainPanel(_) => {
                 return Err(crate::SurfaceError::Other(
-                    "unsupported DXGI surface target",
+                    "unsupported DXGI surface target".into(),
                 ))
             }
         }
         .map_err(|err| {
             log::error!("DXGI swapchain on Vulkan: swapchain creation failed: {err}");
-            crate::SurfaceError::Other("swapchain creation")
+            crate::SurfaceError::Other("swapchain creation".into())
         })?;
 
         match &self.target {
@@ -926,7 +926,7 @@ impl DxgiSurface {
                         "DXGI swapchain on Vulkan: IDXGIFactory::MakeWindowAssociation failed: \
                          {err}"
                     );
-                    crate::SurfaceError::Other("IDXGIFactory::MakeWindowAssociation")
+                    crate::SurfaceError::Other("IDXGIFactory::MakeWindowAssociation".into())
                 })?;
             }
             SurfaceTarget::VisualFromWndHandle {
@@ -940,13 +940,13 @@ impl DxgiSurface {
                     log::error!(
                         "DXGI swapchain on Vulkan: IDCompositionVisual::SetContent failed: {err}"
                     );
-                    crate::SurfaceError::Other("IDCompositionVisual::SetContent")
+                    crate::SurfaceError::Other("IDCompositionVisual::SetContent".into())
                 })?;
                 unsafe { dcomp_state.device.Commit() }.map_err(|err| {
                     log::error!(
                         "DXGI swapchain on Vulkan: IDCompositionDevice::Commit failed: {err}"
                     );
-                    crate::SurfaceError::Other("IDCompositionDevice::Commit")
+                    crate::SurfaceError::Other("IDCompositionDevice::Commit".into())
                 })?;
             }
             #[cfg(dx12)]
@@ -957,7 +957,7 @@ impl DxgiSurface {
 
         swapchain1.cast::<IDXGISwapChain3>().map_err(|err| {
             log::error!("DXGI swapchain on Vulkan: the cast to IDXGISwapChain3 failed: {err}");
-            crate::SurfaceError::Other("swapchain cast to version 3")
+            crate::SurfaceError::Other("swapchain cast to version 3".into())
         })
     }
 }

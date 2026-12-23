@@ -769,7 +769,7 @@ impl Surface {
                 Error::from_thread()
             );
             return Err(crate::SurfaceError::Other(
-                "unable to get the device context from window",
+                "unable to get the device context from window".into(),
             ));
         }
         let dc = DeviceContextHandle {
@@ -779,7 +779,9 @@ impl Surface {
 
         let gl = context.lock_with_dc(dc.device).map_err(|e| {
             log::error!("unable to make the OpenGL context current for surface: {e}",);
-            crate::SurfaceError::Other("unable to make the OpenGL context current for surface")
+            crate::SurfaceError::Other(
+                "unable to make the OpenGL context current for surface".into(),
+            )
         })?;
 
         unsafe { gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, None) };
@@ -818,7 +820,7 @@ impl Surface {
 
         if let Err(e) = unsafe { OpenGL::SwapBuffers(dc.device) } {
             log::error!("unable to swap buffers: {e}");
-            return Err(crate::SurfaceError::Other("unable to swap buffers"));
+            return Err(crate::SurfaceError::Other("unable to swap buffers".into()));
         }
 
         Ok(())
@@ -847,7 +849,7 @@ impl crate::Surface for Surface {
                 Error::from_thread()
             );
             return Err(crate::SurfaceError::Other(
-                "unable to get the device context from window",
+                "unable to get the device context from window".into(),
             ));
         }
         let dc = DeviceContextHandle {
@@ -858,14 +860,16 @@ impl crate::Surface for Surface {
         if let Err(e) = unsafe { setup_pixel_format(dc.device) } {
             log::error!("unable to setup surface pixel format: {e}",);
             return Err(crate::SurfaceError::Other(
-                "unable to setup surface pixel format",
+                "unable to setup surface pixel format".into(),
             ));
         }
 
         let format_desc = device.shared.describe_texture_format(config.format);
         let gl = &device.shared.context.lock_with_dc(dc.device).map_err(|e| {
             log::error!("unable to make the OpenGL context current for surface: {e}",);
-            crate::SurfaceError::Other("unable to make the OpenGL context current for surface")
+            crate::SurfaceError::Other(
+                "unable to make the OpenGL context current for surface".into(),
+            )
         })?;
 
         let renderbuffer = unsafe { gl.create_renderbuffer() }.map_err(|error| {
@@ -904,7 +908,7 @@ impl crate::Surface for Surface {
         if !(extensions.contains("WGL_EXT_swap_control") && extra.SwapIntervalEXT.is_loaded()) {
             log::error!("WGL_EXT_swap_control is unsupported");
             return Err(crate::SurfaceError::Other(
-                "WGL_EXT_swap_control is unsupported",
+                "WGL_EXT_swap_control is unsupported".into(),
             ));
         }
 
@@ -913,13 +917,17 @@ impl crate::Surface for Surface {
             wgt::PresentMode::Fifo => true,
             _ => {
                 log::error!("unsupported present mode: {:?}", config.present_mode);
-                return Err(crate::SurfaceError::Other("unsupported present mode"));
+                return Err(crate::SurfaceError::Other(
+                    "unsupported present mode".into(),
+                ));
             }
         };
 
         if unsafe { extra.SwapIntervalEXT(if vsync { 1 } else { 0 }) } == Foundation::FALSE.0 {
             log::error!("unable to set swap interval: {}", Error::from_thread());
-            return Err(crate::SurfaceError::Other("unable to set swap interval"));
+            return Err(crate::SurfaceError::Other(
+                "unable to set swap interval".into(),
+            ));
         }
 
         self.swapchain.write().replace(Swapchain {

@@ -576,7 +576,7 @@ pub enum SurfaceError {
     #[error(transparent)]
     Device(#[from] DeviceError),
     #[error("Other reason: {0}")]
-    Other(&'static str),
+    Other(String),
 }
 
 /// Error occurring while trying to create an instance, or create a surface from an instance;
