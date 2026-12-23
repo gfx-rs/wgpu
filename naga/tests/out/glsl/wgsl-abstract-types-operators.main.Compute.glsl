@@ -88,9 +88,9 @@ void runtime_values() {
     uint _e53 = u;
     plus_u_u_u = (_e52 + _e53);
     uint _e56 = u;
-    shl_iai_u = (1 << _e56);
+    shl_iai_u = (1 << (_e56 & 31u));
     uint _e60 = u;
-    shr_iai_u = (1 << _e60);
+    shr_iai_u = (1 << (_e60 & 31u));
     return;
 }
 

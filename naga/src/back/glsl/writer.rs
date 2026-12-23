@@ -3079,7 +3079,16 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
 
                         self.write_expr(left, ctx)?;
                         write!(self.out, " {} ", back::binary_operation_str(op))?;
-                        self.write_expr(right, ctx)?;
+                        if let (Bo::ShiftLeft | Bo::ShiftRight, Some(width)) =
+                            (op, left_inner.scalar_width())
+                        {
+                            let mask = u32::from(width) * 8 - 1;
+                            write!(self.out, "(")?;
+                            self.write_expr(right, ctx)?;
+                            write!(self.out, " & {mask}u)")?;
+                        } else {
+                            self.write_expr(right, ctx)?;
+                        }
 
                         write!(self.out, ")")?;
                     }
