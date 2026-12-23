@@ -1,0 +1,137 @@
+; SPIR-V
+; Version: 1.1
+; Generator: rspirv
+; Bound: 101
+OpCapability Shader
+OpExtension "SPV_KHR_storage_buffer_storage_class"
+%1 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %16 "main"
+OpExecutionMode %16 LocalSize 1 1 1
+OpMemberDecorate %10 0 Offset 0
+OpMemberDecorate %10 0 ColMajor
+OpMemberDecorate %10 0 MatrixStride 16
+OpMemberDecorate %10 1 Offset 32
+OpMemberDecorate %10 1 ColMajor
+OpMemberDecorate %10 1 MatrixStride 8
+OpMemberDecorate %10 2 Offset 64
+OpMemberDecorate %10 2 ColMajor
+OpMemberDecorate %10 2 MatrixStride 16
+OpMemberDecorate %10 3 Offset 112
+OpMemberDecorate %10 3 ColMajor
+OpMemberDecorate %10 3 MatrixStride 16
+OpMemberDecorate %10 4 Offset 176
+OpDecorate %12 DescriptorSet 0
+OpDecorate %12 Binding 0
+OpDecorate %13 Block
+OpMemberDecorate %13 0 Offset 0
+%2 = OpTypeVoid
+%5 = OpTypeFloat 32
+%4 = OpTypeVector %5 3
+%3 = OpTypeMatrix %4 2
+%7 = OpTypeVector %5 2
+%6 = OpTypeMatrix %7 3
+%8 = OpTypeMatrix %4 3
+%9 = OpTypeMatrix %4 4
+%10 = OpTypeStruct %3 %6 %8 %9 %4
+%11 = OpTypeVector %5 4
+%13 = OpTypeStruct %10
+%14 = OpTypePointer StorageBuffer %13
+%12 = OpVariable  %14  StorageBuffer
+%17 = OpTypeFunction %2
+%18 = OpTypePointer StorageBuffer %10
+%20 = OpTypeInt 32 0
+%19 = OpConstant  %20  0
+%22 = OpConstant  %5  1
+%23 = OpConstant  %5  2
+%25 = OpTypePointer StorageBuffer %8
+%26 = OpConstant  %20  2
+%33 = OpTypePointer StorageBuffer %4
+%34 = OpTypePointer StorageBuffer %9
+%35 = OpConstant  %20  3
+%38 = OpConstant  %20  4
+%44 = OpTypePointer StorageBuffer %3
+%51 = OpTypePointer StorageBuffer %6
+%52 = OpConstant  %20  1
+%16 = OpFunction  %2  None %17
+%15 = OpLabel
+%21 = OpAccessChain  %18  %12 %19
+OpBranch %24
+%24 = OpLabel
+%27 = OpAccessChain  %25  %21 %26
+%28 = OpLoad  %8  %27
+%29 = OpAccessChain  %25  %21 %26
+%30 = OpLoad  %8  %29
+%31 = OpMatrixTimesMatrix  %8  %28 %30
+%32 = OpAccessChain  %25  %21 %26
+OpStore %32 %31
+%36 = OpAccessChain  %34  %21 %35
+%37 = OpLoad  %9  %36
+%39 = OpAccessChain  %33  %21 %38
+%40 = OpLoad  %4  %39
+%41 = OpCompositeConstruct  %11  %40 %22
+%42 = OpMatrixTimesVector  %4  %37 %41
+%43 = OpAccessChain  %33  %21 %38
+OpStore %43 %42
+%45 = OpAccessChain  %44  %21 %19
+%46 = OpLoad  %3  %45
+%47 = OpMatrixTimesScalar  %3  %46 %23
+%48 = OpAccessChain  %44  %21 %19
+OpStore %48 %47
+%49 = OpAccessChain  %44  %21 %19
+%50 = OpLoad  %3  %49
+%53 = OpAccessChain  %51  %21 %52
+%54 = OpLoad  %6  %53
+%56 = OpCompositeExtract  %4  %50 0
+%57 = OpCompositeExtract  %4  %50 1
+%58 = OpCompositeConstruct  %3  %56 %57
+%55 = OpMatrixTimesMatrix  %8  %58 %54
+%59 = OpAccessChain  %25  %21 %26
+OpStore %59 %55
+%60 = OpAccessChain  %25  %21 %26
+%61 = OpLoad  %8  %60
+%62 = OpAccessChain  %44  %21 %19
+%63 = OpLoad  %3  %62
+%65 = OpCompositeExtract  %4  %61 0
+%66 = OpCompositeExtract  %4  %61 1
+%67 = OpCompositeExtract  %4  %61 2
+%68 = OpCompositeConstruct  %8  %65 %66 %67
+%64 = OpMatrixTimesMatrix  %3  %68 %63
+%69 = OpAccessChain  %44  %21 %19
+OpStore %69 %64
+%70 = OpAccessChain  %51  %21 %52
+%71 = OpLoad  %6  %70
+%72 = OpAccessChain  %25  %21 %26
+%73 = OpLoad  %8  %72
+%75 = OpCompositeExtract  %7  %71 0
+%76 = OpCompositeExtract  %7  %71 1
+%77 = OpCompositeExtract  %7  %71 2
+%78 = OpCompositeConstruct  %6  %75 %76 %77
+%74 = OpMatrixTimesMatrix  %6  %78 %73
+%79 = OpAccessChain  %51  %21 %52
+OpStore %79 %74
+%80 = OpAccessChain  %25  %21 %26
+%81 = OpLoad  %8  %80
+%82 = OpAccessChain  %34  %21 %35
+%83 = OpLoad  %9  %82
+%85 = OpCompositeExtract  %4  %81 0
+%86 = OpCompositeExtract  %4  %81 1
+%87 = OpCompositeExtract  %4  %81 2
+%88 = OpCompositeConstruct  %8  %85 %86 %87
+%84 = OpMatrixTimesMatrix  %9  %88 %83
+%89 = OpAccessChain  %34  %21 %35
+OpStore %89 %84
+%90 = OpAccessChain  %51  %21 %52
+%91 = OpLoad  %6  %90
+%92 = OpTranspose  %3  %91
+%93 = OpAccessChain  %44  %21 %19
+%94 = OpLoad  %3  %93
+%95 = OpTranspose  %6  %94
+%97 = OpCompositeExtract  %4  %92 0
+%98 = OpCompositeExtract  %4  %92 1
+%99 = OpCompositeConstruct  %3  %97 %98
+%96 = OpMatrixTimesMatrix  %8  %99 %95
+%100 = OpAccessChain  %25  %21 %26
+OpStore %100 %96
+OpReturn
+OpFunctionEnd

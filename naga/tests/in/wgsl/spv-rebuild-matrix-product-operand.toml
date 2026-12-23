@@ -1,0 +1,4 @@
+targets = "SPIRV"
+
+[spv]
+rebuild_matrix_product_operand = true
