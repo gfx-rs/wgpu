@@ -38,6 +38,7 @@ mod semaphore_list;
 mod swapchain;
 
 pub use adapter::PhysicalDeviceFeatures;
+pub use device::ImportTextureError;
 pub use instance::VulkanAdapterOptions;
 pub(crate) use pnext_chain::PnextChain;
 
@@ -130,6 +131,27 @@ crate::impl_dyn_resource!(
     Texture,
     TextureView
 );
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct VkVersion(pub u32);
+
+impl fmt::Display for VkVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}.{}.{}",
+            vk::api_version_major(self.0),
+            vk::api_version_minor(self.0),
+            vk::api_version_patch(self.0)
+        )
+    }
+}
+
+impl fmt::Debug for VkVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
 
 struct DebugUtils {
     extension: ext::debug_utils::Instance,
@@ -234,7 +256,7 @@ impl fmt::Debug for InstanceShared {
             .field("memory_budget_thresholds", memory_budget_thresholds)
             .field("has_nv_optimus", has_nv_optimus)
             .field("android_sdk_version", android_sdk_version)
-            .field("instance_api_version", instance_api_version)
+            .field("instance_api_version", &VkVersion(*instance_api_version))
             .field("swapchain_kind", swapchain_kind)
             .finish_non_exhaustive()
     }
@@ -559,6 +581,10 @@ struct PrivateCapabilities {
 
     /// True if `VK_KHR_incremental_present` is enabled on the device.
     incremental_present: bool,
+
+    /// Whether dmabuf imports are supported on the device.
+    #[cfg(unix)]
+    dmabuf_import: Result<(), ImportTextureError>,
 }
 
 bitflags::bitflags!(
@@ -1005,8 +1031,8 @@ pub enum TextureMemory {
     // shared memory in GPU allocator (owned by wgpu-hal)
     Allocation(MemoryAllocation),
 
-    // dedicated memory (owned by wgpu-hal)
-    Dedicated(vk::DeviceMemory),
+    // memory used only by this texture, freed with vkFreeMemory (owned by wgpu-hal)
+    DeviceMemory(Vec<vk::DeviceMemory>),
 
     // memory not owned by wgpu
     External,
@@ -1019,6 +1045,30 @@ enum PresentTransition {
     PresentSrc,
     /// Releases to `VK_QUEUE_FAMILY_EXTERNAL` in `GENERAL`; the transition back acquires it.
     ReleaseToExternal,
+}
+
+/// Layout of one DRM memory plane of a DMA-buf, for
+/// [`Device::texture_from_dmabuf_fd`].
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+pub struct DmaBufPlaneLayout {
+    /// Offset of the plane from the start of the DMA-buf, in bytes.
+    pub offset: u64,
+    /// Row pitch of the plane, in bytes.
+    pub stride: u64,
+}
+
+/// One memory plane of a texture imported with
+/// [`Device::texture_from_dmabuf_fds`]. The memory for each
+/// DMA-buf file descriptor may contain one or more image planes.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+pub struct DmaBufPlane {
+    /// Index of the DMA-buf object containing this plane.
+    pub fd_index: usize,
+    /// Layout of the plane, with offset relative to the start of the DMA-buf
+    /// object at `fd_index`.
+    pub layout: DmaBufPlaneLayout,
 }
 
 #[derive(Debug)]
