@@ -394,6 +394,7 @@ pub(crate) enum Error<'a> {
     },
 
     InvalidAddrOfOperand(Span),
+    IndexStruct(Span),
     InvalidAtomicPointer(Span),
     InvalidAtomicOperandType(Span),
     InvalidAtomicAccess(Span),
@@ -721,6 +722,7 @@ impl<'a> Error<'a> {
                 | Error::InconsistentBinding(span)
                 | Error::TypeNotInferable(span)
                 | Error::InvalidAddrOfOperand(span)
+                | Error::IndexStruct(span)
                 | Error::InvalidAtomicPointer(span)
                 | Error::InvalidAtomicOperandType(span)
                 | Error::InvalidAtomicAccess(span)
@@ -788,6 +790,10 @@ impl<'a> Error<'a> {
                     Error::InvalidAddrOfOperand(_) => (
                         "cannot take the address of a vector component",
                         "invalid operand for address-of"
+                    ),
+                    Error::IndexStruct(_) => (
+                        "a struct cannot be indexed; use a member access instead",
+                        "this has a struct type"
                     ),
                     Error::InvalidAtomicPointer(_) => (
                         "atomic operation is done on a pointer to a non-atomic",
