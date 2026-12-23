@@ -406,6 +406,15 @@ struct PrivateDisabilities {
     /// Multi-target clears don't appear to work properly on Intel GPUs.
     #[allow(dead_code)]
     broken_layered_clear_image: bool,
+    /// The compiler reads the wrong floats for a dynamically indexed column
+    /// of a `matCx3<f32>` value that was copied into a local.
+    broken_dynamic_matrix_column_read: bool,
+    /// The compiler writes garbage when `primitive_id` reaches a color
+    /// output unchanged.
+    broken_primitive_id_passthrough: bool,
+    /// The compiler loses stores to a dynamically indexed component of a
+    /// bool vector, or fails on them.
+    broken_bool_vector_dynamic_store: bool,
 }
 
 #[derive(Debug)]
