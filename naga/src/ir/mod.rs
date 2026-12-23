@@ -1098,6 +1098,9 @@ pub struct Override {
     ///
     /// This [`Handle`] refers to [`Module::global_expressions`], not
     /// any [`Function::expressions`] arena.
+    ///
+    /// If this is [`None`], then the constant has no default value and a value must be
+    /// given at pipeline creation.
     pub init: Option<Handle<Expression>>,
 }
 
@@ -1185,9 +1188,28 @@ pub struct GlobalVariable {
     pub binding: Option<ResourceBinding>,
     /// The type of this variable.
     pub ty: Handle<Type>,
-    /// Initial value for this variable.
+    /// Initializer expression, giving the initial value for this variable.
     ///
     /// This refers to an [`Expression`] in [`Module::global_expressions`].
+    ///
+    /// The interpretation of this [`Option`], and the variable’s initial value if [`None`],
+    /// depends on `self.space`:
+    ///
+    /// | `self.space`                         | `self.init`   | Value used when `None` |
+    /// | ------------------------------------ | ------------- | ---------------------- |
+    /// | [`AddressSpace::Function`]           | Optional      | If [`None`], the zero value of the type is used instead. |         
+    /// | [`AddressSpace::Private`]            | Optional      | If [`None`], the zero value of the type is used instead. |         
+    /// | [`AddressSpace::WorkGroup`]          | Only [`None`] | The zero value of the type is always used. |
+    /// | [`AddressSpace::Uniform`]            | Only [`None`] | Value provided externally. |
+    /// | [`AddressSpace::Storage`]            | Only [`None`] | Value provided externally. |
+    /// | [`AddressSpace::Handle`]             | Only [`None`] | Value provided externally. |
+    /// | [`AddressSpace::Immediate`]          | Only [`None`] | Value provided externally. |
+    /// | [`AddressSpace::TaskPayload`]        | Only [`None`] | |
+    /// | [`AddressSpace::RayPayload`]         | Only [`None`] | |
+    /// | [`AddressSpace::IncomingRayPayload`] | Only [`None`] | |
+    ///
+    /// Naga’s validator checks that `init` is [`None`] when required,
+    /// so backends do not need to handle those cases.
     pub init: Option<Handle<Expression>>,
     /// Memory decorations for this variable.
     ///
