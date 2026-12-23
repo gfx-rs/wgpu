@@ -121,6 +121,7 @@ web-sys = { workspace = true, features = [
 
 # Non-Webassembly Dev Dependencies
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+ash.workspace = true
 # Cargo-metadata doesn't compile on wasm due to old cargo-util-schemas dependency.
 cargo_metadata.workspace = true
 
