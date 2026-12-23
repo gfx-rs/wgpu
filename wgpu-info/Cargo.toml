@@ -9,6 +9,9 @@ keywords.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+metal-rust = ["wgpu/metal-rust"]
+
 [dependencies]
 anyhow.workspace = true
 bitflags.workspace = true

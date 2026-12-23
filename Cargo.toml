@@ -226,7 +226,7 @@ xshell = "0.2.6"
 
 # Metal dependencies
 block2 = "0.6.2"
-objc2 = "0.6.3"
+objc2 = "0.6.4"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
     "CFCGTypes",

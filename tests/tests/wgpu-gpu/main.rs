@@ -50,6 +50,8 @@ mod immediates;
 mod instance;
 mod life_cycle;
 mod mesh_shader;
+#[cfg(all(feature = "metal-rust", target_vendor = "apple"))]
+mod metal_rust_backend;
 mod multiview;
 mod naga_capabilities;
 mod occlusion_query;
@@ -131,6 +133,8 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     image_atomics::all_tests(&mut tests);
     instance::all_tests(&mut tests);
     life_cycle::all_tests(&mut tests);
+    #[cfg(all(feature = "metal-rust", target_vendor = "apple"))]
+    metal_rust_backend::all_tests(&mut tests);
     mesh_shader::all_tests(&mut tests);
     multiview::all_tests(&mut tests);
     occlusion_query::all_tests(&mut tests);
