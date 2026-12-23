@@ -3338,9 +3338,9 @@ impl fmt::Debug for SamplerFilterErrorType {
 pub enum CreateSamplerError {
     #[error(transparent)]
     Device(#[from] DeviceError),
-    #[error("Invalid lodMinClamp: {0}. Must be greater or equal to 0.0")]
+    #[error("Invalid lodMinClamp: {0}. Must be finite and greater or equal to 0.0")]
     InvalidLodMinClamp(f32),
-    #[error("Invalid lodMaxClamp: {lod_max_clamp}. Must be greater or equal to lodMinClamp (which is {lod_min_clamp}).")]
+    #[error("Invalid lodMaxClamp: {lod_max_clamp}. Must be finite and greater or equal to lodMinClamp (which is {lod_min_clamp}).")]
     InvalidLodMaxClamp {
         lod_min_clamp: f32,
         lod_max_clamp: f32,

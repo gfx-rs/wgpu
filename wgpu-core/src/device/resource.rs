@@ -2496,12 +2496,12 @@ impl Device {
             self.require_features(wgt::Features::ADDRESS_MODE_CLAMP_TO_ZERO)?;
         }
 
-        if desc.lod_min_clamp < 0.0 {
+        if !desc.lod_min_clamp.is_finite() || desc.lod_min_clamp < 0.0 {
             return Err(resource::CreateSamplerError::InvalidLodMinClamp(
                 desc.lod_min_clamp,
             ));
         }
-        if desc.lod_max_clamp < desc.lod_min_clamp {
+        if !desc.lod_max_clamp.is_finite() || desc.lod_max_clamp < desc.lod_min_clamp {
             return Err(resource::CreateSamplerError::InvalidLodMaxClamp {
                 lod_min_clamp: desc.lod_min_clamp,
                 lod_max_clamp: desc.lod_max_clamp,
