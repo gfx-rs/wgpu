@@ -1,13 +1,13 @@
 //! Overload sets for [`ir::MathFunction`].
 
 use crate::proc::overloads::any_overload_set::AnyOverloadSet;
-use crate::proc::overloads::list::List;
+use crate::proc::overloads::list::{List, RuleType, StaticRule};
 use crate::proc::overloads::regular::regular;
 use crate::proc::overloads::utils::{
-    float_scalars, float_scalars_unimplemented_abstract, list, pairs, rule, scalar_or_vecn, triples,
+    RuleBuilder, FLOAT_SCALARS, FLOAT_SCALARS_UNIMPLEMENTED_ABSTRACT, SCALAR_OR_VECN,
 };
 use crate::proc::overloads::OverloadSet;
-use crate::proc::type_methods::{concrete_int_scalars, vector_sizes};
+use crate::proc::type_methods::{CONCRETE_INT_SCALARS, VECTOR_SIZES};
 
 use crate::ir;
 
@@ -96,8 +96,8 @@ impl ir::MathFunction {
             Mf::Dot => regular!(2, VECN of NUMERIC -> Scalar).into(),
             Mf::Modf => regular!(1, SCALAR|VECN of FLOAT_ABSTRACT_UNIMPLEMENTED -> Modf).into(),
             Mf::Frexp => regular!(1, SCALAR|VECN of FLOAT_ABSTRACT_UNIMPLEMENTED -> Frexp).into(),
-            Mf::Ldexp => ldexp().into(),
-            Mf::Outer => outer().into(),
+            Mf::Ldexp => LDEXP.into(),
+            Mf::Outer => OUTER.into(),
             Mf::Cross => regular!(2, VEC3 of FLOAT).into(),
             Mf::Distance => {
                 regular!(2, SCALAR|VECN of FLOAT_ABSTRACT_UNIMPLEMENTED -> Scalar).into()
@@ -106,127 +106,297 @@ impl ir::MathFunction {
             Mf::Normalize => regular!(1, VECN of FLOAT).into(),
             Mf::FaceForward => regular!(3, VECN of FLOAT_ABSTRACT_UNIMPLEMENTED).into(),
             Mf::Reflect => regular!(2, VECN of FLOAT_ABSTRACT_UNIMPLEMENTED).into(),
-            Mf::Refract => refract().into(),
-            Mf::Mix => mix().into(),
+            Mf::Refract => REFRACT.into(),
+            Mf::Mix => MIX.into(),
             Mf::Inverse => regular!(1, MAT2X2|MAT3X3|MAT4X4 of FLOAT).into(),
-            Mf::Transpose => transpose().into(),
+            Mf::Transpose => TRANSPOSE.into(),
             Mf::Determinant => regular!(1, MAT2X2|MAT3X3|MAT4X4 of FLOAT -> Scalar).into(),
             Mf::QuantizeToF16 => regular!(1, SCALAR|VECN of F32).into(),
-            Mf::ExtractBits => extract_bits().into(),
-            Mf::InsertBits => insert_bits().into(),
+            Mf::ExtractBits => EXTRACT_BITS.into(),
+            Mf::InsertBits => INSERT_BITS.into(),
         };
 
         set
     }
 }
 
-fn ldexp() -> List {
-    /// Construct the exponent scalar given the mantissa's inner.
-    fn exponent_from_mantissa(mantissa: ir::Scalar) -> ir::Scalar {
-        match mantissa.kind {
-            ir::ScalarKind::AbstractFloat => ir::Scalar::ABSTRACT_INT,
-            ir::ScalarKind::Float => ir::Scalar::I32,
-            _ => unreachable!("not a float scalar"),
+const LDEXP: List = List::from_rules(
+    &const {
+        const fn exponent_from_mantissa(mantissa: ir::Scalar) -> ir::Scalar {
+            match mantissa.kind {
+                ir::ScalarKind::AbstractFloat => ir::Scalar::ABSTRACT_INT,
+                ir::ScalarKind::Float => ir::Scalar::I32,
+                _ => unreachable!(),
+            }
+        }
+
+        const N: usize = FLOAT_SCALARS_UNIMPLEMENTED_ABSTRACT.len() * SCALAR_OR_VECN.len();
+        let mut b = RuleBuilder::<N>::new();
+        let mut s = 0;
+        while s < FLOAT_SCALARS_UNIMPLEMENTED_ABSTRACT.len() {
+            let mantissa_scalar = FLOAT_SCALARS_UNIMPLEMENTED_ABSTRACT[s];
+            let exponent_scalar = exponent_from_mantissa(mantissa_scalar);
+            let mut sz = 0;
+            while sz < SCALAR_OR_VECN.len() {
+                let size = SCALAR_OR_VECN[sz];
+                let mantissa = RuleType::new(size, mantissa_scalar);
+                let exponent = RuleType::new(size, exponent_scalar);
+                b.push(StaticRule::new([mantissa, exponent], mantissa));
+                sz += 1;
+            }
+            s += 1;
+        }
+        b.finish()
+    },
+);
+
+const OUTER: List = List::from_rules(
+    &const {
+        const N: usize =
+            VECTOR_SIZES.len() * VECTOR_SIZES.len() * FLOAT_SCALARS_UNIMPLEMENTED_ABSTRACT.len();
+        let mut b = RuleBuilder::<N>::new();
+        let mut c = 0;
+        while c < VECTOR_SIZES.len() {
+            let cols = VECTOR_SIZES[c];
+            let mut r = 0;
+            while r < VECTOR_SIZES.len() {
+                let rows = VECTOR_SIZES[r];
+                let mut s = 0;
+                while s < FLOAT_SCALARS_UNIMPLEMENTED_ABSTRACT.len() {
+                    let scalar = FLOAT_SCALARS_UNIMPLEMENTED_ABSTRACT[s];
+                    b.push(StaticRule::new(
+                        [
+                            RuleType::vector(cols, scalar),
+                            RuleType::vector(rows, scalar),
+                        ],
+                        RuleType::matrix(cols, rows, scalar),
+                    ));
+                    s += 1;
+                }
+                r += 1;
+            }
+            c += 1;
+        }
+        b.finish()
+    },
+);
+
+const REFRACT: List = List::from_rules(
+    &const {
+        const N: usize = VECTOR_SIZES.len() * FLOAT_SCALARS_UNIMPLEMENTED_ABSTRACT.len();
+        let mut b = RuleBuilder::<N>::new();
+        let mut sz = 0;
+        while sz < VECTOR_SIZES.len() {
+            let size = VECTOR_SIZES[sz];
+            let mut s = 0;
+            while s < FLOAT_SCALARS_UNIMPLEMENTED_ABSTRACT.len() {
+                let scalar = FLOAT_SCALARS_UNIMPLEMENTED_ABSTRACT[s];
+                let incident = RuleType::vector(size, scalar);
+                let ratio = RuleType::scalar(scalar);
+                b.push(StaticRule::new([incident, incident, ratio], incident));
+                s += 1;
+            }
+            sz += 1;
+        }
+        b.finish()
+    },
+);
+
+const TRANSPOSE: List = List::from_rules(
+    &const {
+        const N: usize = VECTOR_SIZES.len() * VECTOR_SIZES.len() * FLOAT_SCALARS.len();
+        let mut b = RuleBuilder::<N>::new();
+        let mut a_idx = 0;
+        while a_idx < VECTOR_SIZES.len() {
+            let a = VECTOR_SIZES[a_idx];
+            let mut b_idx = 0;
+            while b_idx < VECTOR_SIZES.len() {
+                let rows = VECTOR_SIZES[b_idx];
+                let mut s = 0;
+                while s < FLOAT_SCALARS.len() {
+                    let scalar = FLOAT_SCALARS[s];
+                    b.push(StaticRule::new(
+                        [RuleType::matrix(a, rows, scalar)],
+                        RuleType::matrix(rows, a, scalar),
+                    ));
+                    s += 1;
+                }
+                b_idx += 1;
+            }
+            a_idx += 1;
+        }
+        b.finish()
+    },
+);
+
+const EXTRACT_BITS: List = List::from_rules(
+    &const {
+        const N: usize = CONCRETE_INT_SCALARS.len() * SCALAR_OR_VECN.len();
+        let mut b = RuleBuilder::<N>::new();
+        let u32_ty = RuleType::scalar(ir::Scalar::U32);
+        let mut s = 0;
+        while s < CONCRETE_INT_SCALARS.len() {
+            let scalar = CONCRETE_INT_SCALARS[s];
+            let mut sz = 0;
+            while sz < SCALAR_OR_VECN.len() {
+                let input = RuleType::new(SCALAR_OR_VECN[sz], scalar);
+                b.push(StaticRule::new([input, u32_ty, u32_ty], input));
+                sz += 1;
+            }
+            s += 1;
+        }
+        b.finish()
+    },
+);
+
+const INSERT_BITS: List = List::from_rules(
+    &const {
+        const N: usize = CONCRETE_INT_SCALARS.len() * SCALAR_OR_VECN.len();
+        let mut b = RuleBuilder::<N>::new();
+        let u32_ty = RuleType::scalar(ir::Scalar::U32);
+        let mut s = 0;
+        while s < CONCRETE_INT_SCALARS.len() {
+            let scalar = CONCRETE_INT_SCALARS[s];
+            let mut sz = 0;
+            while sz < SCALAR_OR_VECN.len() {
+                let input = RuleType::new(SCALAR_OR_VECN[sz], scalar);
+                b.push(StaticRule::new([input, input, u32_ty, u32_ty], input));
+                sz += 1;
+            }
+            s += 1;
+        }
+        b.finish()
+    },
+);
+
+const MIX: List = List::from_rules(
+    &const {
+        const N: usize = FLOAT_SCALARS.len() * SCALAR_OR_VECN.len() * 2;
+        let mut b = RuleBuilder::<N>::new();
+        let mut s = 0;
+        while s < FLOAT_SCALARS.len() {
+            let scalar = FLOAT_SCALARS[s];
+            let scalar_ratio = RuleType::scalar(scalar);
+            let mut sz = 0;
+            while sz < SCALAR_OR_VECN.len() {
+                let input = RuleType::new(SCALAR_OR_VECN[sz], scalar);
+                b.push(StaticRule::new([input, input, input], input));
+                b.push(StaticRule::new([input, input, scalar_ratio], input));
+                sz += 1;
+            }
+            s += 1;
+        }
+        b.finish()
+    },
+);
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::ir::{MathFunction as Mf, Scalar as Sc, TypeInner as Ti, VectorSize as Vs};
+    use crate::proc::{Conclusion, TypeResolution};
+
+    fn ret_inner(rule: &crate::proc::Rule) -> &Ti {
+        match rule.conclusion {
+            Conclusion::Value(ref ti) => ti,
+            Conclusion::Predeclared(_) => unreachable!(),
         }
     }
 
-    list(
-        // The ldexp mantissa argument can be any floating-point type.
-        float_scalars_unimplemented_abstract().flat_map(|mantissa_scalar| {
-            // The exponent type is the integer counterpart of the mantissa type.
-            let exponent_scalar = exponent_from_mantissa(mantissa_scalar);
-            // There are scalar and vector component-wise overloads.
-            scalar_or_vecn(mantissa_scalar)
-                .zip(scalar_or_vecn(exponent_scalar))
-                .map(move |(mantissa, exponent)| {
-                    let result = mantissa.clone();
-                    rule([mantissa, exponent], result)
-                })
-        }),
-    )
-}
+    #[test]
+    fn static_list_overloads_order_and_resolution() {
+        let module = crate::Module::default();
+        let gctx = module.to_ctx();
 
-fn outer() -> List {
-    list(
-        triples(
-            vector_sizes(),
-            vector_sizes(),
-            float_scalars_unimplemented_abstract(),
-        )
-        .map(|(cols, rows, scalar)| {
-            let left = ir::TypeInner::Vector { size: cols, scalar };
-            let right = ir::TypeInner::Vector { size: rows, scalar };
-            let result = ir::TypeInner::Matrix {
-                columns: cols,
-                rows,
-                scalar,
-            };
-            rule([left, right], result)
-        }),
-    )
-}
+        let vec = |size, scalar| Ti::Vector { size, scalar };
+        let mat = |columns, rows, scalar| Ti::Matrix {
+            columns,
+            rows,
+            scalar,
+        };
+        let cases = [
+            (
+                Mf::Ldexp,
+                12,
+                2,
+                Ti::Scalar(Sc::F32),
+                vec(Vs::Quad, Sc::F64),
+            ),
+            (
+                Mf::Outer,
+                27,
+                2,
+                mat(Vs::Bi, Vs::Bi, Sc::F32),
+                mat(Vs::Quad, Vs::Quad, Sc::F64),
+            ),
+            (
+                Mf::Refract,
+                9,
+                3,
+                vec(Vs::Bi, Sc::F32),
+                vec(Vs::Quad, Sc::F64),
+            ),
+            (
+                Mf::Transpose,
+                36,
+                1,
+                mat(Vs::Bi, Vs::Bi, Sc::ABSTRACT_FLOAT),
+                mat(Vs::Quad, Vs::Quad, Sc::F64),
+            ),
+            (
+                Mf::ExtractBits,
+                24,
+                3,
+                Ti::Scalar(Sc::I32),
+                vec(Vs::Quad, Sc::U64),
+            ),
+            (
+                Mf::InsertBits,
+                24,
+                4,
+                Ti::Scalar(Sc::I32),
+                vec(Vs::Quad, Sc::U64),
+            ),
+            (
+                Mf::Mix,
+                32,
+                3,
+                Ti::Scalar(Sc::ABSTRACT_FLOAT),
+                vec(Vs::Quad, Sc::F64),
+            ),
+        ];
 
-fn refract() -> List {
-    list(
-        pairs(vector_sizes(), float_scalars_unimplemented_abstract()).map(|(size, scalar)| {
-            let incident = ir::TypeInner::Vector { size, scalar };
-            let normal = incident.clone();
-            let ratio = ir::TypeInner::Scalar(scalar);
-            let result = incident.clone();
-            rule([incident, normal, ratio], result)
-        }),
-    )
-}
+        for (fun, len, arity, first, last) in cases {
+            let set = fun.overloads();
+            assert_eq!((set.min_arguments(), set.max_arguments()), (arity, arity));
+            let rules = set.overload_list(&gctx);
+            assert_eq!(rules.len(), len);
+            assert_eq!(ret_inner(&rules[0]), &first);
+            assert_eq!(ret_inner(rules.last().unwrap()), &last);
+        }
 
-fn transpose() -> List {
-    list(
-        triples(vector_sizes(), vector_sizes(), float_scalars()).map(|(a, b, scalar)| {
-            let input = ir::TypeInner::Matrix {
-                columns: a,
-                rows: b,
-                scalar,
-            };
-            let output = ir::TypeInner::Matrix {
-                columns: b,
-                rows: a,
-                scalar,
-            };
-            rule([input], output)
-        }),
-    )
-}
+        let concrete_mix = Mf::Mix.overloads().concrete_only(&module.types);
+        assert_eq!(concrete_mix.overload_list(&gctx).len(), 24);
+        assert_eq!(
+            ret_inner(&concrete_mix.most_preferred()),
+            &Ti::Scalar(Sc::F32)
+        );
 
-fn extract_bits() -> List {
-    list(concrete_int_scalars().flat_map(|scalar| {
-        scalar_or_vecn(scalar).map(|input| {
-            let offset = ir::TypeInner::Scalar(ir::Scalar::U32);
-            let count = ir::TypeInner::Scalar(ir::Scalar::U32);
-            let output = input.clone();
-            rule([input, offset, count], output)
-        })
-    }))
-}
-
-fn insert_bits() -> List {
-    list(concrete_int_scalars().flat_map(|scalar| {
-        scalar_or_vecn(scalar).map(|input| {
-            let newbits = input.clone();
-            let offset = ir::TypeInner::Scalar(ir::Scalar::U32);
-            let count = ir::TypeInner::Scalar(ir::Scalar::U32);
-            let output = input.clone();
-            rule([input, newbits, offset, count], output)
-        })
-    }))
-}
-
-fn mix() -> List {
-    list(float_scalars().flat_map(|scalar| {
-        scalar_or_vecn(scalar).flat_map(move |input| {
-            let scalar_ratio = ir::TypeInner::Scalar(scalar);
+        let v3f = vec(Vs::Tri, Sc::F32);
+        let pref = Mf::Mix
+            .overloads()
+            .arg(0, &v3f, &module.types)
+            .arg(1, &v3f, &module.types)
+            .arg(2, &Ti::Scalar(Sc::ABSTRACT_FLOAT), &module.types)
+            .most_preferred();
+        assert_eq!(
+            pref.arguments,
             [
-                rule([input.clone(), input.clone(), input.clone()], input.clone()),
-                rule([input.clone(), input.clone(), scalar_ratio], input),
-            ]
-        })
-    }))
+                TypeResolution::Value(v3f.clone()),
+                TypeResolution::Value(v3f.clone()),
+                TypeResolution::Value(Ti::Scalar(Sc::F32)),
+            ],
+        );
+        assert_eq!(ret_inner(&pref), &v3f);
+    }
 }
