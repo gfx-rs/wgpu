@@ -20,6 +20,7 @@ mod pipeline_layout;
 mod ray_tracing_invocation_reorder;
 mod ray_tracing_pipeline;
 mod render_bundle;
+mod render_pass;
 mod render_pipeline;
 mod texture;
 mod trace_rays_indirect;
