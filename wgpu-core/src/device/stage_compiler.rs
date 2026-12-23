@@ -76,7 +76,7 @@ pub(super) struct CompiledStage<'a> {
 /// for that stage. For passthrough modules, this borrows a reference to the
 /// provided hal module.
 enum StageModule<'a> {
-    Generated(GeneratedModule<'a>),
+    Generated(Arc<GeneratedModule<'a>>),
     Passthrough(&'a dyn hal::DynShaderModule),
 }
 
@@ -234,10 +234,10 @@ impl<'d> StageCompiler<'d> {
                 })?;
 
                 Ok(CompiledStage {
-                    module: StageModule::Generated(GeneratedModule {
+                    module: StageModule::Generated(Arc::new(GeneratedModule {
                         device: self.device,
                         raw: ManuallyDrop::new(raw),
-                    }),
+                    })),
                     entry_point,
                     // The overrides have already been applied.
                     constants: Cow::Owned(Default::default()),
@@ -258,6 +258,143 @@ impl<'d> StageCompiler<'d> {
                 })
             }
         }
+    }
+
+    /// Validate and compile a vertex + fragment stage pair together, sharing a single
+    /// `wgpu_hal` shader module when both stages use the same override-free two-entry-point
+    /// Naga module.
+    pub fn compile_vertex_and_fragment<'a>(
+        &mut self,
+        vertex_desc: &'a pipeline::ProgrammableStageDescriptor<'_>,
+        vertex_stage: validation::ShaderStageForValidation,
+        fragment_desc: &'a pipeline::ProgrammableStageDescriptor<'_>,
+        fragment_stage: validation::ShaderStageForValidation,
+    ) -> Result<(CompiledStage<'a>, CompiledStage<'a>), CreatePipelineError>
+    where
+        'd: 'a,
+    {
+        if Arc::ptr_eq(&vertex_desc.module, &fragment_desc.module)
+            && vertex_desc.constants.is_empty()
+            && fragment_desc.constants.is_empty()
+            && vertex_desc.zero_initialize_workgroup_memory
+                == fragment_desc.zero_initialize_workgroup_memory
+        {
+            let shader_module = &vertex_desc.module;
+            let vs_err = |error| CreatePipelineError::Stage {
+                stage: wgt::ShaderStages::VERTEX,
+                error,
+            };
+            let fs_err = |error| CreatePipelineError::Stage {
+                stage: wgt::ShaderStages::FRAGMENT,
+                error,
+            };
+            let state = shader_module.state().map_err(Into::into).map_err(vs_err)?;
+            shader_module.same_device(self.device)?;
+
+            if let ShaderModuleState::NagaModule {
+                ref shader,
+                runtime_checks,
+            } = *state
+            {
+                if shader.module.overrides.is_empty() && shader.module.entry_points.len() == 2 {
+                    let vs_ep = shader_module
+                        .finalize_entry_point_name(
+                            naga::ShaderStage::Vertex,
+                            vertex_desc.entry_point.as_deref(),
+                        )
+                        .map_err(vs_err)?;
+                    let fs_ep = shader_module
+                        .finalize_entry_point_name(
+                            naga::ShaderStage::Fragment,
+                            fragment_desc.entry_point.as_deref(),
+                        )
+                        .map_err(fs_err)?;
+                    if vs_ep != fs_ep {
+                        let interface = validation::Interface::new(
+                            &shader.module,
+                            &shader.info,
+                            self.device.limits.clone(),
+                        );
+                        self.io = interface
+                            .check_stage(
+                                &mut self.resources,
+                                &vs_ep,
+                                vertex_stage,
+                                core::mem::take(&mut self.io),
+                                self.primitive_topology,
+                            )
+                            .map_err(vs_err)?;
+                        self.validated |= wgt::ShaderStages::VERTEX;
+
+                        self.io = interface
+                            .check_stage(
+                                &mut self.resources,
+                                &fs_ep,
+                                fragment_stage,
+                                core::mem::take(&mut self.io),
+                                self.primitive_topology,
+                            )
+                            .map_err(fs_err)?;
+                        self.validated |= wgt::ShaderStages::FRAGMENT;
+
+                        let hal_shader = hal::ShaderInput::Naga(hal::NagaShader {
+                            module: shader.module.clone(),
+                            info: shader.info.clone(),
+                            debug_source: shader.debug_source.clone(),
+                        });
+                        let hal_desc = hal::ShaderModuleDescriptor {
+                            label: hal_label(
+                                Some(shader_module.label.as_str())
+                                    .filter(|label| !label.is_empty()),
+                                self.device.instance_flags,
+                            ),
+                            runtime_checks,
+                        };
+                        let raw = unsafe {
+                            self.device
+                                .raw()
+                                .create_shader_module(&hal_desc, hal_shader)
+                        }
+                        .map_err(|error| match error {
+                            hal::ShaderError::Device(error) => {
+                                CreatePipelineError::Device(self.device.handle_hal_error(error))
+                            }
+                            hal::ShaderError::Compilation(message) => {
+                                CreatePipelineError::Internal {
+                                    stage: wgt::ShaderStages::VERTEX | wgt::ShaderStages::FRAGMENT,
+                                    message,
+                                }
+                            }
+                        })?;
+
+                        let shared_module = Arc::new(GeneratedModule {
+                            device: self.device,
+                            raw: ManuallyDrop::new(raw),
+                        });
+                        return Ok((
+                            CompiledStage {
+                                module: StageModule::Generated(Arc::clone(&shared_module)),
+                                entry_point: vs_ep,
+                                constants: Cow::Owned(Default::default()),
+                                zero_initialize_workgroup_memory: vertex_desc
+                                    .zero_initialize_workgroup_memory,
+                            },
+                            CompiledStage {
+                                module: StageModule::Generated(shared_module),
+                                entry_point: fs_ep,
+                                constants: Cow::Owned(Default::default()),
+                                zero_initialize_workgroup_memory: fragment_desc
+                                    .zero_initialize_workgroup_memory,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+
+        let vs = self.compile(vertex_desc, vertex_stage)?;
+        let fs = self.compile(fragment_desc, fragment_stage)?;
+        Ok((vs, fs))
     }
 }
 
