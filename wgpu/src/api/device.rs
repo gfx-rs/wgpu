@@ -101,17 +101,22 @@ impl Device {
 
     /// Check the status of pending operations.
     ///
-    /// On the `wgpu-core` backend, `poll_type` may be [`PollType::Wait`] to block until
-    /// some submission has completed, or [`PollType::Poll`] to check status without
+    /// On backends other than [WebGPU], `poll_type` may be [`PollType::Wait`] to block
+    /// until some submission has completed, or [`PollType::Poll`] to check status without
     /// blocking. Polling frees resources associated with completed submissions and invokes
-    /// mapping and device lost callbacks. The returned [`PollStatus`] indicates the outcome
+    /// previously registered callbacks. The returned [`PollStatus`] indicates the outcome
     /// of the poll. Unless access to the [`Queue`] is coordinated somehow, the returned
     /// [`PollStatus`] could be out of date by the time the caller receives it, because
     /// other threads can submit new work at any time.
     ///
-    /// The WebGPU backend does not support explicit status checks. Calling this function
-    /// with [`PollType::Poll`] is a no-op, and calling it with [`PollType::Wait`] always
-    /// returns [`crate::PollError::CantWait`].
+    /// The [WebGPU backend][WebGPU] does not support explicit status checks. Calling this
+    /// function with [`PollType::Poll`] is a no-op, and calling it with [`PollType::Wait`]
+    /// always returns [`CantWait`].
+    ///
+    /// The behavior on custom backends is implementation-defined.
+    ///
+    /// [WebGPU]: `crate::Backend::BrowserWebGpu`
+    /// [`CantWait`]: `crate::PollError::CantWait`
     pub fn poll(&self, poll_type: PollType) -> Result<crate::PollStatus, crate::PollError> {
         self.inner.poll(poll_type.map_index(|s| s.index))
     }
@@ -867,8 +872,10 @@ impl Device {
     /// Panics if there is any [`BufferView`] or [`BufferViewMut`] alive.
     ///
     /// If a [device lost callback](Device::set_device_lost_callback) is registered,
-    /// it will be called with [`DeviceLostReason::Destroyed`]. On the `wgpu-core`
-    /// backend, the callback is flushed by [`Device::poll`].
+    /// it will be called with [`DeviceLostReason::Destroyed`]. On backends other
+    /// than [WebGPU], the callback is flushed by [`Device::poll`].
+    ///
+    /// [WebGPU]: `crate::Backend::BrowserWebGpu`
     pub fn destroy(&self) {
         for buffer in self.buffers.lock().drain() {
             buffer.unmap();
@@ -880,8 +887,10 @@ impl Device {
     ///
     /// If a callback was set previously, it is dropped.
     ///
-    /// On the `wgpu-core` backend, the callback is flushed by [`Device::poll`],
+    /// On backends other than [WebGPU], the callback is flushed by [`Device::poll`],
     /// i.e., the callback may not occur if [`Device::poll`] is not called.
+    ///
+    /// [WebGPU]: `crate::Backend::BrowserWebGpu`
     pub fn set_device_lost_callback(
         &self,
         callback: impl Fn(DeviceLostReason, String) + Send + 'static,
