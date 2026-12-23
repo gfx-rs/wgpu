@@ -48,6 +48,7 @@ mod framebuffer_reuse;
 mod image_atomics;
 mod immediates;
 mod instance;
+mod large_buffer_clear;
 mod life_cycle;
 mod mesh_shader;
 mod multiview;
@@ -130,6 +131,7 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     framebuffer_reuse::all_tests(&mut tests);
     image_atomics::all_tests(&mut tests);
     instance::all_tests(&mut tests);
+    large_buffer_clear::all_tests(&mut tests);
     life_cycle::all_tests(&mut tests);
     mesh_shader::all_tests(&mut tests);
     multiview::all_tests(&mut tests);
