@@ -85,6 +85,10 @@ mod writer;
 /// of detail for bounds checking in `ImageLoad`
 const CLAMPED_LOD_SUFFIX: &str = "_clamped_lod";
 
+/// The suffix of the variable that holds the result of `bitCount`, `findLSB` or
+/// `findMSB` at `highp` precision in GLSL ES
+const HIGHP_SUFFIX: &str = "_highp";
+
 pub(crate) const MODF_FUNCTION: &str = "naga_modf";
 pub(crate) const FREXP_FUNCTION: &str = "naga_frexp";
 
