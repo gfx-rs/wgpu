@@ -113,11 +113,15 @@ pub struct BoundsCheckPolicies {
     /// This controls the behavior of [`ImageLoad`] expressions when a coordinate,
     /// texture array index, level of detail, or multisampled sample number is out of range.
     ///
+    /// On the Metal back end, it also controls the behavior of [`ImageQuery::Size`]
+    /// expressions when the level of detail is out of range.
+    ///
     /// There is no corresponding policy for [`ImageStore`] statements. All the
     /// platforms we support already discard out-of-bounds image stores,
     /// effectively implementing the "skip write" part of [`ReadZeroSkipWrite`].
     ///
     /// [`ImageLoad`]: crate::Expression::ImageLoad
+    /// [`ImageQuery::Size`]: crate::ImageQuery::Size
     /// [`ImageStore`]: crate::Statement::ImageStore
     /// [`ReadZeroSkipWrite`]: BoundsCheckPolicy::ReadZeroSkipWrite
     pub image_load: BoundsCheckPolicy,
