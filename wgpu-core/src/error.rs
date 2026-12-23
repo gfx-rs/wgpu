@@ -10,58 +10,71 @@ use core::error;
 use hashbrown::HashMap;
 use wgpu_sync::Mutex;
 use wgt::error::{Error, ErrorFilter, ErrorSource, ErrorType, UncapturedErrorHandler, WebGpuError};
-use wgt::WasmNotSendSync;
+use wgt::{InstanceFlags, WasmNotSendSync};
 
 use crate::device::Device;
-
-/// Implementation of thread IDs for error scope tracking.
-///
-/// Supports both std and no_std environments, though
-/// the no_std implementation is a stub that does not
-/// actually distinguish between threads.
-mod thread_id {
-    #[cfg(feature = "std")]
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub struct ThreadId(std::thread::ThreadId);
-
-    #[cfg(feature = "std")]
-    impl ThreadId {
-        pub fn current() -> Self {
-            ThreadId(std::thread::current().id())
-        }
-    }
-
-    #[cfg(not(feature = "std"))]
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub struct ThreadId(());
-
-    #[cfg(not(feature = "std"))]
-    impl ThreadId {
-        pub fn current() -> Self {
-            // A simple stub implementation for non-std environments. On
-            // no_std but multithreaded platforms, this will work, but
-            // make error scope global rather than thread-local.
-            ThreadId(())
-        }
-    }
-}
 
 struct ErrorScope {
     pub error: Option<Error>,
     pub filter: ErrorFilter,
 }
 
+/// A device's stacks of error scopes.
+enum ErrorScopes {
+    /// One stack per thread. Without `std` threads can't be told apart, so this isn't available.
+    #[cfg(feature = "std")]
+    PerThread(HashMap<std::thread::ThreadId, Vec<ErrorScope>>),
+    /// One stack shared by all threads.
+    PerDevice(Vec<ErrorScope>),
+}
+
+impl ErrorScopes {
+    fn new(instance_flags: InstanceFlags) -> Self {
+        #[cfg(feature = "std")]
+        if !instance_flags.contains(InstanceFlags::PER_DEVICE_ERROR_SCOPES) {
+            return Self::PerThread(HashMap::new());
+        }
+        #[cfg(not(feature = "std"))]
+        let _ = instance_flags;
+        Self::PerDevice(Vec::new())
+    }
+
+    /// The stack of error scopes for the current call.
+    fn current(&mut self) -> &mut Vec<ErrorScope> {
+        match self {
+            #[cfg(feature = "std")]
+            Self::PerThread(stacks) => stacks.entry(std::thread::current().id()).or_default(),
+            Self::PerDevice(stack) => stack,
+        }
+    }
+
+    /// The panic message for popping from an empty stack.
+    fn empty_stack_message(&self) -> &'static str {
+        match self {
+            #[cfg(feature = "std")]
+            Self::PerThread(_) => "Mismatched pop_error_scope call: no error scope for this thread. Error scopes are thread-local.",
+            Self::PerDevice(_) => "Mismatched pop_error_scope call: no error scope to pop on this device.",
+        }
+    }
+}
+
 struct InternalErrorSink {
-    scopes: HashMap<thread_id::ThreadId, Vec<ErrorScope>>,
+    scopes: ErrorScopes,
     uncaptured_handler: Option<Arc<dyn UncapturedErrorHandler>>,
 }
 
 pub struct ErrorSink(Mutex<InternalErrorSink>);
 
 impl ErrorSink {
+    /// Creates a sink with thread-local error scopes (or a single stack without `std`).
     pub fn new() -> ErrorSink {
+        Self::with_instance_flags(InstanceFlags::empty())
+    }
+
+    /// Creates a sink whose error scopes follow [`InstanceFlags::PER_DEVICE_ERROR_SCOPES`].
+    pub(crate) fn with_instance_flags(instance_flags: InstanceFlags) -> ErrorSink {
         // The mutex is unranked as it's shortlived
-        ErrorSink(Mutex::new(InternalErrorSink::new()))
+        ErrorSink(Mutex::new(InternalErrorSink::new(instance_flags)))
     }
 
     #[cold]
@@ -135,9 +148,9 @@ impl ErrorSink {
 }
 
 impl InternalErrorSink {
-    fn new() -> InternalErrorSink {
+    fn new(instance_flags: InstanceFlags) -> InternalErrorSink {
         InternalErrorSink {
-            scopes: HashMap::new(),
+            scopes: ErrorScopes::new(instance_flags),
             uncaptured_handler: None,
         }
     }
@@ -159,8 +172,7 @@ impl InternalErrorSink {
             Error::Validation { .. } => ErrorFilter::Validation,
             Error::Internal { .. } => ErrorFilter::Internal,
         };
-        let thread_id = thread_id::ThreadId::current();
-        let scopes = self.scopes.entry(thread_id).or_default();
+        let scopes = self.scopes.current();
         match scopes.iter_mut().rev().find(|scope| scope.filter == filter) {
             Some(scope) => {
                 if scope.error.is_none() {
@@ -206,8 +218,7 @@ impl Device {
     /// <https://gpuweb.github.io/gpuweb/#dom-gpudevice-pusherrorscope>
     pub fn push_error_scope(&self, filter: ErrorFilter) {
         let mut error_sink = self.error_sink.0.lock();
-        let thread_id = thread_id::ThreadId::current();
-        let scopes = error_sink.scopes.entry(thread_id).or_default();
+        let scopes = error_sink.scopes.current();
         scopes.push(ErrorScope {
             error: None,
             filter,
@@ -223,8 +234,7 @@ impl Device {
         }
         let mut error_sink = self.error_sink.0.lock();
 
-        let thread_id = thread_id::ThreadId::current();
-        let scopes = error_sink.scopes.entry(thread_id).or_default();
+        let scopes = error_sink.scopes.current();
         // 2. this.[[errorScopeStack]].size must be > 0.
         match scopes.pop() {
             // 3. Let scope be the result of popping an item off of this.[[errorScopeStack]].
@@ -359,9 +369,9 @@ impl Device {
     pub fn push_error_scope_with_index(&self, filter: ErrorFilter) -> u32 {
         let index = {
             let mut error_sink = self.error_sink.0.lock();
-            let thread_id = thread_id::ThreadId::current();
-            let scopes = error_sink.scopes.entry(thread_id).or_default();
-            scopes
+            error_sink
+                .scopes
+                .current()
                 .len()
                 .try_into()
                 .expect("Greater than 2^32 nested error scopes")
@@ -386,20 +396,13 @@ impl Device {
         // We go out of our way to avoid panicking while unwinding, because that would abort the process,
         // and we are supposed to just drop the error scope on the floor.
         let is_panicking = is_panicking();
-        let thread_id = thread_id::ThreadId::current();
-        let err = "Mismatched pop_error_scope call: no error scope for this thread. Error scopes are thread-local.";
-        let scopes = match error_sink.scopes.get_mut(&thread_id) {
-            Some(s) => s,
-            None => {
-                if !is_panicking {
-                    panic!("{err}");
-                } else {
-                    return None;
-                }
+        let scopes = error_sink.scopes.current();
+        if scopes.is_empty() {
+            if !is_panicking {
+                panic!("{}", error_sink.scopes.empty_stack_message());
+            } else {
+                return None;
             }
-        };
-        if scopes.is_empty() && !is_panicking {
-            panic!("{err}");
         }
         if index as usize != scopes.len() - 1 && !is_panicking {
             panic!(
