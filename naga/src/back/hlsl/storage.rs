@@ -94,6 +94,20 @@ pub(super) enum SubAccess {
         value: Handle<crate::Expression>,
         stride: u32,
     },
+
+    /// Select one buffer out of a `binding_array` of storage buffers.
+    /// This contributes no byte offset; it is written as `name[index]`
+    /// by [`Writer::write_storage_var`].
+    ///
+    /// [`Writer::write_storage_var`]: super::Writer::write_storage_var
+    BindingArrayIndex(BindingArrayIndex),
+}
+
+/// The index used to pick a buffer out of a storage `binding_array`.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum BindingArrayIndex {
+    Expression(Handle<crate::Expression>),
+    Constant(u32),
 }
 
 pub(super) enum StoreValue {
@@ -124,14 +138,17 @@ impl<W: fmt::Write> super::Writer<'_, W> {
         chain: &[SubAccess],
         func_ctx: &FunctionCtx,
     ) -> BackendResult {
-        if chain.is_empty() {
-            write!(self.out, "0")?;
-        }
-        for (i, access) in chain.iter().enumerate() {
-            if i != 0 {
+        let mut wrote_any = false;
+        for access in chain.iter() {
+            if let SubAccess::BindingArrayIndex(_) = *access {
+                continue;
+            }
+            if wrote_any {
                 write!(self.out, "+")?;
             }
+            wrote_any = true;
             match *access {
+                SubAccess::BindingArrayIndex(_) => unreachable!(),
                 SubAccess::BufferOffset { group, offset } => {
                     write!(self.out, "__dynamic_buffer_offsets{group}._{offset}")?;
                 }
@@ -142,6 +159,43 @@ impl<W: fmt::Write> super::Writer<'_, W> {
                     self.write_expr(module, value, func_ctx)?;
                     write!(self.out, "*{stride}")?;
                 }
+            }
+        }
+        if !wrote_any {
+            write!(self.out, "0")?;
+        }
+        Ok(())
+    }
+
+    /// Write the name of storage global `var_handle`, followed by
+    /// `[index]` when `chain` selects one buffer of a `binding_array`.
+    pub(super) fn write_storage_var(
+        &mut self,
+        module: &crate::Module,
+        var_handle: Handle<crate::GlobalVariable>,
+        chain: &[SubAccess],
+        func_ctx: &FunctionCtx,
+    ) -> BackendResult {
+        let var_name = &self.names[&NameKey::GlobalVariable(var_handle)];
+        write!(self.out, "{var_name}")?;
+        let index = chain.iter().find_map(|access| match *access {
+            SubAccess::BindingArrayIndex(index) => Some(index),
+            _ => None,
+        });
+        match index {
+            None => {}
+            Some(BindingArrayIndex::Constant(index)) => write!(self.out, "[{index}]")?,
+            Some(BindingArrayIndex::Expression(index)) => {
+                let non_uniform = func_ctx.info[index].uniformity.non_uniform_result.is_some();
+                write!(self.out, "[")?;
+                if non_uniform {
+                    write!(self.out, "NonUniformResourceIndex(")?;
+                }
+                self.write_expr(module, index, func_ctx)?;
+                if non_uniform {
+                    write!(self.out, ")")?;
+                }
+                write!(self.out, "]")?;
             }
         }
         Ok(())
@@ -187,14 +241,16 @@ impl<W: fmt::Write> super::Writer<'_, W> {
             crate::TypeInner::Scalar(scalar) => {
                 // working around the borrow checker in `self.write_expr`
                 let chain = mem::take(&mut self.temp_access_chain);
-                let var_name = &self.names[&NameKey::GlobalVariable(var_handle)];
                 // See note about DXC and Load/Store in the module's documentation.
                 if scalar.width == 4 {
                     let cast = scalar.kind.to_hlsl_cast();
-                    write!(self.out, "{cast}({var_name}.Load(")?;
+                    write!(self.out, "{cast}(")?;
+                    self.write_storage_var(module, var_handle, &chain, func_ctx)?;
+                    write!(self.out, ".Load(")?;
                 } else {
                     let ty = scalar.to_hlsl_str()?;
-                    write!(self.out, "{var_name}.Load<{ty}>(")?;
+                    self.write_storage_var(module, var_handle, &chain, func_ctx)?;
+                    write!(self.out, ".Load<{ty}>(")?;
                 };
                 self.write_storage_address(module, &chain, func_ctx)?;
                 write!(self.out, ")")?;
@@ -206,15 +262,17 @@ impl<W: fmt::Write> super::Writer<'_, W> {
             crate::TypeInner::Vector { size, scalar } => {
                 // working around the borrow checker in `self.write_expr`
                 let chain = mem::take(&mut self.temp_access_chain);
-                let var_name = &self.names[&NameKey::GlobalVariable(var_handle)];
                 let size = size as u8;
                 // See note about DXC and Load/Store in the module's documentation.
                 if scalar.width == 4 {
                     let cast = scalar.kind.to_hlsl_cast();
-                    write!(self.out, "{cast}({var_name}.Load{size}(")?;
+                    write!(self.out, "{cast}(")?;
+                    self.write_storage_var(module, var_handle, &chain, func_ctx)?;
+                    write!(self.out, ".Load{size}(")?;
                 } else {
                     let ty = scalar.to_hlsl_str()?;
-                    write!(self.out, "{var_name}.Load<{ty}{size}>(")?;
+                    self.write_storage_var(module, var_handle, &chain, func_ctx)?;
+                    write!(self.out, ".Load<{ty}{size}>(")?;
                 };
                 self.write_storage_address(module, &chain, func_ctx)?;
                 write!(self.out, ")")?;
@@ -350,16 +408,19 @@ impl<W: fmt::Write> super::Writer<'_, W> {
             crate::TypeInner::Scalar(scalar) => {
                 // working around the borrow checker in `self.write_expr`
                 let chain = mem::take(&mut self.temp_access_chain);
-                let var_name = &self.names[&NameKey::GlobalVariable(var_handle)];
                 // See note about DXC and Load/Store in the module's documentation.
                 if scalar.width == 4 {
-                    write!(self.out, "{level}{var_name}.Store(")?;
+                    write!(self.out, "{level}")?;
+                    self.write_storage_var(module, var_handle, &chain, func_ctx)?;
+                    write!(self.out, ".Store(")?;
                     self.write_storage_address(module, &chain, func_ctx)?;
                     write!(self.out, ", asuint(")?;
                     self.write_store_value(module, &value, func_ctx)?;
                     writeln!(self.out, "));")?;
                 } else {
-                    write!(self.out, "{level}{var_name}.Store(")?;
+                    write!(self.out, "{level}")?;
+                    self.write_storage_var(module, var_handle, &chain, func_ctx)?;
+                    write!(self.out, ".Store(")?;
                     self.write_storage_address(module, &chain, func_ctx)?;
                     write!(self.out, ", ")?;
                     self.write_store_value(module, &value, func_ctx)?;
@@ -370,16 +431,19 @@ impl<W: fmt::Write> super::Writer<'_, W> {
             crate::TypeInner::Vector { size, scalar } => {
                 // working around the borrow checker in `self.write_expr`
                 let chain = mem::take(&mut self.temp_access_chain);
-                let var_name = &self.names[&NameKey::GlobalVariable(var_handle)];
                 // See note about DXC and Load/Store in the module's documentation.
                 if scalar.width == 4 {
-                    write!(self.out, "{}{}.Store{}(", level, var_name, size as u8)?;
+                    write!(self.out, "{level}")?;
+                    self.write_storage_var(module, var_handle, &chain, func_ctx)?;
+                    write!(self.out, ".Store{}(", size as u8)?;
                     self.write_storage_address(module, &chain, func_ctx)?;
                     write!(self.out, ", asuint(")?;
                     self.write_store_value(module, &value, func_ctx)?;
                     writeln!(self.out, "));")?;
                 } else {
-                    write!(self.out, "{level}{var_name}.Store(")?;
+                    write!(self.out, "{level}")?;
+                    self.write_storage_var(module, var_handle, &chain, func_ctx)?;
+                    write!(self.out, ".Store(")?;
                     self.write_storage_address(module, &chain, func_ctx)?;
                     write!(self.out, ", ")?;
                     self.write_store_value(module, &value, func_ctx)?;
@@ -405,7 +469,6 @@ impl<W: fmt::Write> super::Writer<'_, W> {
                         for i in 0..columns as u32 {
                             chain.push(SubAccess::Offset(i * row_stride));
                             // working around the borrow checker in `self.write_expr`
-                            let var_name = &self.names[&NameKey::GlobalVariable(var_handle)];
                             let StoreValue::TempAccess { member_index, .. } = value else {
                                 unreachable!(
                                     "write_storage_store within_struct but not TempAccess"
@@ -419,19 +482,17 @@ impl<W: fmt::Write> super::Writer<'_, W> {
                             };
                             // See note about DXC and Load/Store in the module's documentation.
                             if scalar.width == 4 {
-                                write!(
-                                    self.out,
-                                    "{}{}.Store{}(",
-                                    level.next(),
-                                    var_name,
-                                    rows as u8
-                                )?;
+                                write!(self.out, "{}", level.next())?;
+                                self.write_storage_var(module, var_handle, &chain, func_ctx)?;
+                                write!(self.out, ".Store{}(", rows as u8)?;
                                 self.write_storage_address(module, &chain, func_ctx)?;
                                 write!(self.out, ", asuint(")?;
                                 self.write_store_value(module, &column_value, func_ctx)?;
                                 writeln!(self.out, "));")?;
                             } else {
-                                write!(self.out, "{}{var_name}.Store(", level.next())?;
+                                write!(self.out, "{}", level.next())?;
+                                self.write_storage_var(module, var_handle, &chain, func_ctx)?;
+                                write!(self.out, ".Store(")?;
                                 self.write_storage_address(module, &chain, func_ctx)?;
                                 write!(self.out, ", ")?;
                                 self.write_store_value(module, &column_value, func_ctx)?;
@@ -578,6 +639,7 @@ impl<W: fmt::Write> super::Writer<'_, W> {
         enum Parent<'a> {
             Array { stride: u32 },
             Struct(&'a [crate::StructMember]),
+            BindingArray,
         }
         self.temp_access_chain.clear();
 
@@ -610,6 +672,7 @@ impl<W: fmt::Write> super::Writer<'_, W> {
             let parent = match *func_ctx.resolve_type(next_expr, &module.types) {
                 crate::TypeInner::Pointer { base, .. } => match module.types[base].inner {
                     crate::TypeInner::Struct { ref members, .. } => Parent::Struct(members),
+                    crate::TypeInner::BindingArray { .. } => Parent::BindingArray,
                     crate::TypeInner::Array { stride, .. } => Parent::Array { stride },
                     crate::TypeInner::Vector { scalar, .. } => Parent::Array {
                         stride: scalar.width as u32,
@@ -638,6 +701,12 @@ impl<W: fmt::Write> super::Writer<'_, W> {
                     SubAccess::Offset(members[index as usize].offset)
                 }
                 (Parent::Struct(_), AccessIndex::Expression(_)) => unreachable!(),
+                (Parent::BindingArray, AccessIndex::Expression(value)) => {
+                    SubAccess::BindingArrayIndex(BindingArrayIndex::Expression(value))
+                }
+                (Parent::BindingArray, AccessIndex::Constant(index)) => {
+                    SubAccess::BindingArrayIndex(BindingArrayIndex::Constant(index))
+                }
             };
 
             self.temp_access_chain.push(sub);

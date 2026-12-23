@@ -1234,9 +1234,16 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                 ""
             }
             crate::AddressSpace::Uniform => {
-                // constant buffer declarations are expected to be inlined, e.g.
-                // `cbuffer foo: register(b0) { field1: type1; }`
-                write!(self.out, "cbuffer")?;
+                if let TypeInner::BindingArray { base, .. } = module.types[global.ty].inner {
+                    // An array of uniform buffers: `ConstantBuffer<T> foo[N] : register(b0)`.
+                    write!(self.out, "ConstantBuffer<")?;
+                    self.write_global_type(module, base)?;
+                    write!(self.out, ">")?;
+                } else {
+                    // constant buffer declarations are expected to be inlined, e.g.
+                    // `cbuffer foo: register(b0) { field1: type1; }`
+                    write!(self.out, "cbuffer")?;
+                }
                 "b"
             }
             crate::AddressSpace::Storage { access } => {
@@ -1313,7 +1320,12 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
             }
         }
 
-        if global.space == crate::AddressSpace::Uniform {
+        if global.space == crate::AddressSpace::Uniform
+            && !matches!(
+                module.types[global.ty].inner,
+                TypeInner::BindingArray { .. }
+            )
+        {
             write!(self.out, " {{ ")?;
 
             self.write_global_type(module, global.ty)?;
@@ -2611,9 +2623,9 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                         }
                         crate::AddressSpace::Storage { .. } => {
                             let var_handle = self.fill_access_chain(module, pointer, func_ctx)?;
-                            let var_name = &self.names[&NameKey::GlobalVariable(var_handle)];
-                            write!(self.out, "{var_name}.InterlockedExchange(")?;
                             let chain = mem::take(&mut self.temp_access_chain);
+                            self.write_storage_var(module, var_handle, &chain, func_ctx)?;
+                            write!(self.out, ".InterlockedExchange(")?;
                             self.write_storage_address(module, &chain, func_ctx)?;
                             self.temp_access_chain = chain;
                         }
@@ -3032,13 +3044,13 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     }
                     crate::AddressSpace::Storage { .. } => {
                         let var_handle = self.fill_access_chain(module, pointer, func_ctx)?;
-                        let var_name = &self.names[&NameKey::GlobalVariable(var_handle)];
                         let width = match func_ctx.resolve_type(value, &module.types) {
                             &TypeInner::Scalar(Scalar { width: 8, .. }) => "64",
                             _ => "",
                         };
-                        write!(self.out, "{var_name}.Interlocked{fun_str}{width}(")?;
                         let chain = mem::take(&mut self.temp_access_chain);
+                        self.write_storage_var(module, var_handle, &chain, func_ctx)?;
+                        write!(self.out, ".Interlocked{fun_str}{width}(")?;
                         self.write_storage_address(module, &chain, func_ctx)?;
                         self.temp_access_chain = chain;
                         self.emit_hlsl_atomic_tail(
@@ -4278,6 +4290,17 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
 
                             (true, uniformity.non_uniform_result.is_some())
                         }
+                        // A `binding_array` of uniform buffers is reached through a pointer.
+                        TypeInner::Pointer { base: pointee, .. }
+                            if matches!(
+                                module.types[pointee].inner,
+                                TypeInner::BindingArray { .. }
+                            ) =>
+                        {
+                            let uniformity = &func_ctx.info[index].uniformity;
+
+                            (true, uniformity.non_uniform_result.is_some())
+                        }
                         _ => (false, false),
                     };
 
@@ -4890,19 +4913,43 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                 }
             }
             Expression::ArrayLength(expr) => {
-                let var_handle = match func_ctx.expressions[expr] {
-                    Expression::AccessIndex { base, index: _ } => {
-                        match func_ctx.expressions[base] {
-                            Expression::GlobalVariable(handle) => handle,
-                            _ => unreachable!(),
+                // `expr` is `&global`, `&global.member`, or the same through one
+                // element of a storage `binding_array` (`&global[i]`, `&global[i].member`).
+                let mut cur = expr;
+                if let Expression::AccessIndex { base, index: _ } = func_ctx.expressions[cur] {
+                    let base_is_binding_array = match *func_ctx.resolve_type(base, &module.types) {
+                        TypeInner::Pointer { base: pointee, .. } => {
+                            matches!(module.types[pointee].inner, TypeInner::BindingArray { .. })
                         }
+                        _ => false,
+                    };
+                    if !base_is_binding_array {
+                        cur = base;
                     }
+                }
+                let mut array_index = None;
+                match func_ctx.expressions[cur] {
+                    Expression::Access { base, index } => {
+                        array_index = Some(super::storage::BindingArrayIndex::Expression(index));
+                        cur = base;
+                    }
+                    Expression::AccessIndex { base, index } => {
+                        array_index = Some(super::storage::BindingArrayIndex::Constant(index));
+                        cur = base;
+                    }
+                    _ => {}
+                }
+                let var_handle = match func_ctx.expressions[cur] {
                     Expression::GlobalVariable(handle) => handle,
                     _ => unreachable!(),
                 };
 
                 let var = &module.global_variables[var_handle];
-                let (offset, stride) = match module.types[var.ty].inner {
+                let var_ty = match module.types[var.ty].inner {
+                    TypeInner::BindingArray { base, .. } => base,
+                    _ => var.ty,
+                };
+                let (offset, stride) = match module.types[var_ty].inner {
                     TypeInner::Array { stride, .. } => (0, stride),
                     TypeInner::Struct { ref members, .. } => {
                         let last = members.last().unwrap();
@@ -4925,8 +4972,13 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
 
                 write!(self.out, "((")?;
                 self.write_wrapped_array_length_function_name(wrapped_array_length)?;
-                let var_name = &self.names[&NameKey::GlobalVariable(var_handle)];
-                write!(self.out, "({var_name}) - {offset}) / {stride})")?
+                write!(self.out, "(")?;
+                let chain: Vec<super::storage::SubAccess> = array_index
+                    .into_iter()
+                    .map(super::storage::SubAccess::BindingArrayIndex)
+                    .collect();
+                self.write_storage_var(module, var_handle, &chain, func_ctx)?;
+                write!(self.out, ") - {offset}) / {stride})")?
             }
             Expression::Derivative { axis, ctrl, expr } => {
                 use crate::{DerivativeAxis as Axis, DerivativeControl as Ctrl};
@@ -5172,9 +5224,9 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     }
                     crate::AddressSpace::Storage { .. } => {
                         let var_handle = self.fill_access_chain(module, pointer, func_ctx)?;
-                        let var_name = &self.names[&NameKey::GlobalVariable(var_handle)];
-                        write!(self.out, "{var_name}.InterlockedOr(")?;
                         let chain = mem::take(&mut self.temp_access_chain);
+                        self.write_storage_var(module, var_handle, &chain, func_ctx)?;
+                        write!(self.out, ".InterlockedOr(")?;
                         self.write_storage_address(module, &chain, func_ctx)?;
                         self.temp_access_chain = chain;
                     }

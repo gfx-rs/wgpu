@@ -1,0 +1,29 @@
+# SPIR-V and MSL do not support `BUFFER_BINDING_ARRAY_NON_UNIFORM_INDEXING`.
+targets = "WGSL | HLSL"
+capabilities = """
+  BUFFER_BINDING_ARRAY
+  | STORAGE_BUFFER_BINDING_ARRAY
+  | BUFFER_BINDING_ARRAY_NON_UNIFORM_INDEXING
+  | STORAGE_BUFFER_BINDING_ARRAY_NON_UNIFORM_INDEXING
+"""
+
+[hlsl]
+fake_missing_bindings = true
+zero_initialize_workgroup_memory = true
+
+[[hlsl.binding_map]]
+bind_target = { register = 0, space = 0 }
+resource_binding = { group = 0, binding = 0 }
+
+[[hlsl.binding_map]]
+bind_target = { register = 0, space = 0 }
+resource_binding = { group = 0, binding = 1 }
+
+[[hlsl.binding_map]]
+bind_target = { register = 0, space = 0 }
+resource_binding = { group = 0, binding = 2 }
+
+# `params` occupies b0..b3, so move `uni` to its own space.
+[[hlsl.binding_map]]
+bind_target = { register = 0, space = 1 }
+resource_binding = { group = 0, binding = 3 }

@@ -606,6 +606,7 @@ impl super::Adapter {
 
         features.set(
             wgt::Features::TEXTURE_BINDING_ARRAY
+                | wgt::Features::BUFFER_BINDING_ARRAY
                 | wgt::Features::STORAGE_RESOURCE_BINDING_ARRAY
                 | wgt::Features::STORAGE_TEXTURE_ARRAY_NON_UNIFORM_INDEXING
                 | wgt::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING
@@ -1053,8 +1054,10 @@ impl super::Adapter {
                 //
                 max_non_sampler_bindings: 1_000_000,
                 max_binding_array_elements_per_shader_stage: full_heap_count,
-                max_binding_array_sampler_elements_per_shader_stage:
-                    Direct3D12::D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE,
+                // A sampler binding array is a buffer of u32 indices into the one
+                // shared sampler heap (see `SamplerIndexBuffer`), so its length is not
+                // bounded by the heap size; only the count of distinct samplers is.
+                max_binding_array_sampler_elements_per_shader_stage: full_heap_count,
 
                 max_task_workgroup_total_count: max_task_mesh_workgroup_total_count,
                 max_task_workgroups_per_dimension: max_task_mesh_workgroups_per_dimension,
