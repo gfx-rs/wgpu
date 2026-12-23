@@ -105,6 +105,10 @@ impl Surface<'_> {
     /// If the surface is already configured, this will wait for the GPU to come idle
     /// before recreating the swapchain to prevent race conditions.
     ///
+    /// If the platform fails to create the swapchain, [`Surface::get_current_texture`]
+    /// returns [`CurrentSurfaceTexture::Outdated`] or [`CurrentSurfaceTexture::Lost`]
+    /// until the surface is configured again.
+    ///
     /// # Validation Errors
     /// - Submissions that happen _during_ the configure may cause the
     ///   internal wait-for-idle to fail, raising a validation error.
