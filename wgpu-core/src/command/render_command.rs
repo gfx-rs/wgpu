@@ -112,6 +112,7 @@ pub enum RenderCommand<R: ReferenceType> {
     },
     EndPipelineStatisticsQuery,
     ExecuteBundle(R::RenderBundle),
+    ResetBundleState,
 }
 
 /// Equivalent to `RenderCommand` with the Ids resolved into resource Arcs.
