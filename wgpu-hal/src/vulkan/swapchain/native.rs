@@ -268,6 +268,8 @@ impl Surface for NativeSurface {
                     vk::Result::ERROR_NATIVE_WINDOW_IN_USE_KHR => {
                         crate::SurfaceError::Other("Native window is in use")
                     }
+                    // Not allowed by the Vulkan spec, but some drivers return it.
+                    vk::Result::SUBOPTIMAL_KHR => crate::SurfaceError::Outdated,
                     // We don't use VK_EXT_image_compression_control
                     // VK_ERROR_COMPRESSION_EXHAUSTED_EXT
                     other => map_host_device_oom_and_lost_err(other).into(),
