@@ -43,7 +43,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
 # TODO(https://github.com/gfx-rs/wgpu/issues/6826): "std" is a default feature for
 # compatibility with prior behavior only, and should be removed once we know how
 # wgpu-core’s dependents want to handle no_std.
-default = ["std"]
+default = ["std", "wayland-dlopen"]
 
 #! ### Logging Configuration
 # --------------------------------------------------------------------
@@ -125,6 +125,9 @@ static-dxc = ["wgpu-hal/static-dxc"]
 
 ## Enable portable atomics on platforms that do not support 64bit atomics.
 portable-atomic = ["wgpu-sync/portable-atomic", "wgpu-hal/portable-atomic"]
+
+## Enable using `dlopen` for `libwayland` instead of compile time linking.
+wayland-dlopen = ["wgpu-hal/wayland-dlopen"]
 
 #! ### Target Conditional Features
 # --------------------------------------------------------------------
