@@ -1,6 +1,9 @@
 // Copyright 2018-2025 the Deno authors. MIT license.
 
-#![allow(clippy::nonminimal_bool)]
+#![allow(
+  clippy::nonminimal_bool,
+  reason = "range checks are written as negated conditions, like the spec"
+)]
 
 use std::cell::RefCell;
 use std::fmt::Display;

@@ -157,7 +157,10 @@ fn encoder_operations_fail_while_pass_alive(ctx: TestingContext) {
     let target_tex = ctx.device.create_texture(&target_desc);
     let color_attachment_view = target_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the boxed closure type is only spelled out here"
+    )]
     let recording_ops: Vec<(_, Box<dyn Fn(&mut CommandEncoder)>)> = vec![
         (
             "begin_compute_pass",

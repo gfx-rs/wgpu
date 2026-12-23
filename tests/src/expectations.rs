@@ -359,7 +359,6 @@ impl FailureReason {
     ///
     /// These are errors from platform debug/validation layers, _not_
     /// WebGPU validation errors.
-    #[allow(dead_code, reason = "Not constructed on wasm")]
     pub fn validation_error() -> Self {
         Self {
             kind: Some(FailureResultKind::ValidationError),
@@ -407,7 +406,6 @@ pub enum FailureBehavior {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum FailureResultKind {
-    #[allow(dead_code, reason = "Not constructed on wasm")]
     ValidationError,
     Panic,
 }
@@ -437,7 +435,16 @@ impl FailureResult {
     }
 
     /// Failure result is a validation error.
-    #[allow(dead_code, reason = "Not constructed on wasm")]
+    #[cfg_attr(
+        all(
+            target_arch = "wasm32",
+            not(any(target_os = "emscripten", feature = "webgl", test))
+        ),
+        expect(
+            dead_code,
+            reason = "validation errors are only collected on native, Emscripten and WebGL"
+        )
+    )]
     pub(super) fn validation_error() -> Self {
         Self {
             kind: FailureResultKind::ValidationError,

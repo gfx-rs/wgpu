@@ -129,11 +129,20 @@ pub async fn initialize_adapter(
         .unwrap_or_default();
 
     let instance = initialize_instance(backends, params);
-    #[allow(unused_variables)]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            unused_variables,
+            reason = "`surface` is only used to request an adapter on wasm"
+        )
+    )]
     let surface: Option<wgpu::Surface>;
     let surface_guard: Option<SurfaceGuard>;
 
-    #[allow(unused_assignments)]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(unused_assignments, reason = "`surface` is never read on native")
+    )]
     // Create a canvas if we need a WebGL2RenderingContext to have a working device.
     #[cfg(not(all(
         target_arch = "wasm32",
@@ -248,7 +257,10 @@ pub fn initialize_html_canvas() -> web_sys::HtmlCanvasElement {
 
 pub struct SurfaceGuard {
     #[cfg(target_arch = "wasm32")]
-    #[allow(unused)]
+    #[cfg_attr(
+        not(any(target_os = "emscripten", feature = "webgl")),
+        expect(dead_code, reason = "only read when checking for WebGL errors")
+    )]
     canvas: web_sys::HtmlCanvasElement,
 }
 

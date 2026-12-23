@@ -67,7 +67,13 @@ async fn write_png(
     writer.write_image_data(data).unwrap();
 }
 
-#[cfg_attr(any(target_arch = "wasm32", miri), allow(unused))]
+#[cfg_attr(
+    any(target_arch = "wasm32", miri),
+    expect(
+        dead_code,
+        reason = "only used by image comparison, which is disabled on wasm and miri"
+    )
+)]
 fn add_alpha(input: &[u8]) -> Vec<u8> {
     input
         .as_chunks::<3>()
@@ -77,7 +83,13 @@ fn add_alpha(input: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-#[cfg_attr(any(target_arch = "wasm32", miri), allow(unused))]
+#[cfg_attr(
+    any(target_arch = "wasm32", miri),
+    expect(
+        dead_code,
+        reason = "only used by image comparison, which is disabled on wasm and miri"
+    )
+)]
 fn remove_alpha(input: &[u8]) -> Vec<u8> {
     input
         .as_chunks::<4>()
@@ -271,7 +283,13 @@ pub async fn compare_image_output(
     }
 }
 
-#[cfg_attr(any(target_arch = "wasm32", miri), allow(unused))]
+#[cfg_attr(
+    any(target_arch = "wasm32", miri),
+    expect(
+        dead_code,
+        reason = "only used by image comparison, which is disabled on wasm and miri"
+    )
+)]
 fn sanitize_for_path(s: &str) -> String {
     s.chars()
         .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })

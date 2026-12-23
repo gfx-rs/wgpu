@@ -134,7 +134,6 @@ fn mesh_pipeline_build(ctx: &TestingContext, info: MeshPipelineTestInfo) {
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub enum DrawType {
-    #[allow(dead_code)]
     Standard,
     Indirect,
     MultiIndirect,
