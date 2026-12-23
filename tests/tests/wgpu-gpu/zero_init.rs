@@ -77,6 +77,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         WRITE_TEXTURE_STENCIL_LEAVES_DEPTH_UNINIT_DEPTH24PLUS_STENCIL8,
         WRITE_TEXTURE_STENCIL_LEAVES_DEPTH_UNINIT_DEPTH32FLOAT_STENCIL8,
         DYNAMIC_OFFSET_BUFFER_BINDING_INIT,
+        BUFFER_INIT_AFTER_RECORDING_PRESERVES_WRITE,
         ZERO_INIT_MULTIPLANAR_TEXTURE,
         ZERO_INIT_MULTIPLANAR_RENDER_ATTACHMENT,
         COPY_TEXTURE_TO_BUFFER_3D_SOURCE_ORIGIN_Z_UNINIT,
@@ -99,6 +100,40 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         ZERO_SIZE_INDEX_BINDING_UNALIGNED_BUFFER_SIZE,
     ]);
 }
+
+#[apply(gpu_test!)]
+static BUFFER_INIT_AFTER_RECORDING_PRESERVES_WRITE: GpuTestConfiguration =
+    GpuTestConfiguration::new().run_async(|ctx| async move {
+        let source = ctx.device.create_buffer(&BufferDescriptor {
+            label: Some("source"),
+            size: 8,
+            usage: BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let readback = ctx.device.create_buffer(&BufferDescriptor {
+            label: Some("readback"),
+            size: 8,
+            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = ctx
+            .device
+            .create_command_encoder(&CommandEncoderDescriptor::default());
+        encoder.copy_buffer_to_buffer(&source, 0, &readback, 0, 4);
+        encoder.copy_buffer_to_buffer(&source, 4, &readback, 4, 4);
+        let command_buffer = encoder.finish();
+
+        // The first init action is stale at submit time; the second still needs a clear.
+        ctx.queue.write_buffer(&source, 0, &[1, 2, 3, 4]);
+        ctx.queue.submit(Some(command_buffer));
+        let slice = readback.slice(..);
+        slice.map_async(MapMode::Read, |result| result.unwrap());
+        ctx.async_poll(PollType::wait_indefinitely()).await.unwrap();
+        assert_eq!(
+            &*slice.get_mapped_range().unwrap(),
+            &[1, 2, 3, 4, 0, 0, 0, 0]
+        );
+    });
 
 // Checks if discarding a color target resets its init state, causing a zero read of this texture
 // when copied in the same encoder as the discarding pass, or in a later one.
