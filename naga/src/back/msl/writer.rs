@@ -585,6 +585,10 @@ pub struct Writer<W> {
     /// and index). An index equal to the member count denotes trailing padding.
     struct_member_pads: FastHashMap<(Handle<crate::Type>, u32), u32>,
     needs_object_memory_barriers: bool,
+    /// Names of the `volatile` pointers to the workgroup variables of the
+    /// function being written. See
+    /// [`Options::reload_workgroup_variables_through_pointers`].
+    workgroup_pointers: FastHashMap<Handle<crate::GlobalVariable>, String>,
 }
 
 impl crate::Scalar {
@@ -1037,6 +1041,7 @@ impl<W: Write> Writer<W> {
             emit_int_div_checks: true,
             struct_member_pads: FastHashMap::default(),
             needs_object_memory_barriers: false,
+            workgroup_pointers: FastHashMap::default(),
         }
     }
 
@@ -2443,8 +2448,12 @@ impl<W: Write> Writer<W> {
                 write!(self.out, "{name}")?;
             }
             crate::Expression::GlobalVariable(handle) => {
-                let name = &self.names[&NameKey::GlobalVariable(handle)];
-                write!(self.out, "{name}")?;
+                if let Some(pointer) = self.workgroup_pointers.get(&handle) {
+                    write!(self.out, "(*{pointer})")?;
+                } else {
+                    let name = &self.names[&NameKey::GlobalVariable(handle)];
+                    write!(self.out, "{name}")?;
+                }
             }
             crate::Expression::LocalVariable(handle) => {
                 let name_key = NameKey::local(context.origin, handle);
@@ -7230,6 +7239,42 @@ template <typename A>
     }
 
     // Returns the array of mapped entry point names.
+    /// Declares the pointers of
+    /// [`Options::reload_workgroup_variables_through_pointers`] for the
+    /// workgroup variables `fun_info` uses.
+    fn put_workgroup_pointers(
+        &mut self,
+        module: &crate::Module,
+        fun_info: &valid::FunctionInfo,
+        options: &Options,
+    ) -> BackendResult {
+        self.workgroup_pointers.clear();
+        if !options.reload_workgroup_variables_through_pointers {
+            return Ok(());
+        }
+        for (handle, var) in module.global_variables.iter() {
+            if var.space != crate::AddressSpace::WorkGroup || fun_info[handle].is_empty() {
+                continue;
+            }
+            let var_name = &self.names[&NameKey::GlobalVariable(handle)];
+            let pointer = self.namer.call(&format!("{var_name}_ptr"));
+            let ty_name = TypeContext {
+                handle: var.ty,
+                gctx: module.to_ctx(),
+                names: &self.names,
+                access: crate::StorageAccess::empty(),
+                first_time: false,
+            };
+            writeln!(
+                self.out,
+                "{}threadgroup {ty_name}* volatile {pointer} = &{var_name};",
+                back::INDENT
+            )?;
+            self.workgroup_pointers.insert(handle, pointer);
+        }
+        Ok(())
+    }
+
     fn write_functions(
         &mut self,
         module: &crate::Module,
@@ -7443,6 +7488,7 @@ template <typename A>
             }
 
             writeln!(self.out, ") {{")?;
+            self.put_workgroup_pointers(module, fun_info, options)?;
 
             let guarded_indices =
                 index::find_checked_indexes(module, fun, fun_info, options.bounds_check_policies);
@@ -8342,6 +8388,7 @@ template <typename A>
 
             // end of the entry point argument list
             writeln!(self.out, ") {{")?;
+            self.put_workgroup_pointers(module, fun_info, options)?;
 
             // Starting the function body.
             if do_vertex_pulling {
