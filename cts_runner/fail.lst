@@ -124,7 +124,7 @@ webgpu:shader,validation,parse,attribute:* // 93%, group index validation at sha
 webgpu:shader,validation,parse,blankspace:* // 95%, null in comments, https://github.com/gfx-rs/wgpu/issues/8877
 webgpu:shader,validation,parse,comments:* // 93%, unterminated block comments, https://github.com/gfx-rs/wgpu/issues/8877
 webgpu:shader,validation,parse,diagnostic:* // 50%, https://github.com/gfx-rs/wgpu/issues/6458
-webgpu:shader,validation,parse,literal:* // 96%, https://github.com/gfx-rs/wgpu/issues/7046
+webgpu:shader,validation,parse,literal:* // 99%, out-of-range abstract int in `var` declaration accepted
 webgpu:shader,validation,parse,requires:have_all_language_features:feature="buffer_view"
 webgpu:shader,validation,parse,requires:have_all_language_features:feature="fragment_depth"
 webgpu:shader,validation,parse,requires:have_all_language_features:feature="linear_indexing" // https://github.com/gfx-rs/wgpu/issues/9296
