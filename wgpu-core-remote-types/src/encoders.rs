@@ -225,6 +225,11 @@ pub enum CommandEncoderCommand<'a> {
         desc: CommandBufferDescriptor<'a>,
         command_buffer_id: id::CommandBufferId,
     },
+    #[cfg(feature = "experimental-ray-queries")]
+    BuildAccelerationStructures {
+        blases: Vec<crate::ray_tracing::BlasBuild>,
+        tlases: Vec<crate::ray_tracing::TlasBuild>,
+    },
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
