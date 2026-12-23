@@ -46,7 +46,7 @@ pub enum CreateBlasError {
     #[error(
         "Limit `max_blas_primitive_count` is {0}, but the BLAS had a maximum of {1} primitives"
     )]
-    TooManyPrimitives(u32, u32),
+    TooManyPrimitives(u32, u64),
 }
 
 impl WebGpuError for CreateBlasError {
