@@ -5,9 +5,9 @@
 use alloc::{format, vec, vec::Vec};
 
 use crate::front::spv::{
-    convert::{map_binary_operator, map_relational_fun},
-    image, resolve_constant, BlockContext, Body, BodyFragment, Error, Frontend, LookupExpression,
-    LookupHelper as _, LookupLoadOverride, MergeBlockInformation, PhiExpression, SignAnchor,
+    clone_global_expr_dag, convert::map_relational_fun, image, resolve_constant, BlockContext,
+    Body, BodyFragment, Constant, Error, ExprContext, Frontend, LookupExpression,
+    LookupHelper as _, LookupLoadOverride, MergeBlockInformation, PhiExpression,
 };
 use crate::Handle;
 
@@ -67,22 +67,18 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         // `LoopMerge`s because otherwise `Continue`s wouldn't be allowed
         let mut selection_merge_block = None;
 
-        macro_rules! get_expr_handle {
-            ($id:expr, $lexp:expr) => {
-                self.get_expr_handle($id, $lexp, ctx, &mut emitter, &mut block, body_idx)
+        macro_rules! lookup_expr {
+            ($id:expr) => {
+                self.lookup_expression_in_ctx($id, ctx, Some(&mut emitter), Some(&mut block))?
             };
         }
+        macro_rules! get_expr_handle {
+            ($id:expr, $lexp:expr) => {{
+                let lexp = $lexp;
+                self.get_expr_handle($id, &lexp, ctx, &mut emitter, &mut block, body_idx)
+            }};
+        }
         macro_rules! parse_expr_op {
-            ($op:expr, BINARY) => {
-                self.parse_expr_binary_op(ctx, &mut emitter, &mut block, block_id, body_idx, $op)
-            };
-
-            ($op:expr, SHIFT) => {
-                self.parse_expr_shift_op(ctx, &mut emitter, &mut block, block_id, body_idx, $op)
-            };
-            ($op:expr, UNARY) => {
-                self.parse_expr_unary_op(ctx, &mut emitter, &mut block, block_id, body_idx, $op)
-            };
             ($axis:expr, $ctrl:expr, DERIVATIVE) => {
                 self.parse_expr_derivative(
                     ctx,
@@ -139,7 +135,20 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         inst.expect(5)?;
                         let init_id = self.next()?;
                         let lconst = self.lookup_constant.lookup(init_id)?;
-                        Some(ctx.expressions.append(lconst.inner.to_expr(), span))
+                        let handle = match lconst.inner {
+                            Constant::Constant(c) => {
+                                ctx.expressions.append(crate::Expression::Constant(c), span)
+                            }
+                            Constant::Override(o) => {
+                                ctx.expressions.append(crate::Expression::Override(o), span)
+                            }
+                            Constant::OverrideExpression(h) => clone_global_expr_dag(
+                                &ctx.module.global_expressions,
+                                h,
+                                ctx.expressions,
+                            ),
+                        };
+                        Some(handle)
                     } else {
                         None
                     };
@@ -238,7 +247,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     log::trace!("\t\t\tlooking up expr {base_id:?}");
 
                     let mut acex = {
-                        let lexp = self.lookup_expression.lookup(base_id)?;
+                        let lexp = lookup_expr!(base_id);
                         let lty = self.lookup_type.lookup(lexp.type_id)?;
 
                         // HACK `OpAccessChain` and `OpInBoundsAccessChain`
@@ -271,7 +280,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     for _ in 4..inst.wc {
                         let access_id = self.next()?;
                         log::trace!("\t\t\tlooking up index expr {access_id:?}");
-                        let index_expr = self.lookup_expression.lookup(access_id)?.clone();
+                        let index_expr = lookup_expr!(access_id);
                         let index_expr_handle = get_expr_handle!(access_id, &index_expr);
                         let index_expr_data = &ctx.expressions[index_expr.handle];
                         let index_maybe = match *index_expr_data {
@@ -463,11 +472,11 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     let composite_id = self.next()?;
                     let index_id = self.next()?;
 
-                    let root_lexp = self.lookup_expression.lookup(composite_id)?;
+                    let root_lexp = lookup_expr!(composite_id);
                     let root_handle = get_expr_handle!(composite_id, root_lexp);
-                    let root_type_lookup = self.lookup_type.lookup(root_lexp.type_id)?;
-                    let index_lexp = self.lookup_expression.lookup(index_id)?;
+                    let index_lexp = lookup_expr!(index_id);
                     let index_handle = get_expr_handle!(index_id, index_lexp);
+                    let root_type_lookup = self.lookup_type.lookup(root_lexp.type_id)?;
                     let index_type = self.lookup_type.lookup(index_lexp.type_id)?.handle;
 
                     let num_components = match ctx.module.types[root_type_lookup.handle].inner {
@@ -540,13 +549,13 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     let object_id = self.next()?;
                     let index_id = self.next()?;
 
-                    let object_lexp = self.lookup_expression.lookup(object_id)?;
+                    let object_lexp = lookup_expr!(object_id);
                     let object_handle = get_expr_handle!(object_id, object_lexp);
-                    let root_lexp = self.lookup_expression.lookup(composite_id)?;
+                    let root_lexp = lookup_expr!(composite_id);
                     let root_handle = get_expr_handle!(composite_id, root_lexp);
-                    let root_type_lookup = self.lookup_type.lookup(root_lexp.type_id)?;
-                    let index_lexp = self.lookup_expression.lookup(index_id)?;
+                    let index_lexp = lookup_expr!(index_id);
                     let index_handle = get_expr_handle!(index_id, index_lexp);
+                    let root_type_lookup = self.lookup_type.lookup(root_lexp.type_id)?;
                     let index_type = self.lookup_type.lookup(index_lexp.type_id)?.handle;
 
                     let num_components = match ctx.module.types[root_type_lookup.handle].inner {
@@ -607,86 +616,91 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         },
                     );
                 }
-                Op::CompositeExtract => {
-                    inst.expect_at_least(4)?;
-
+                Op::CompositeExtract
+                | Op::CompositeInsert
+                | Op::SNegate
+                | Op::FNegate
+                | Op::IAdd
+                | Op::ISub
+                | Op::IMul
+                | Op::BitwiseOr
+                | Op::BitwiseXor
+                | Op::BitwiseAnd
+                | Op::SDiv
+                | Op::SRem
+                | Op::IEqual
+                | Op::INotEqual
+                | Op::FAdd
+                | Op::FSub
+                | Op::FMul
+                | Op::UDiv
+                | Op::FDiv
+                | Op::UMod
+                | Op::FRem
+                | Op::SMod
+                | Op::VectorTimesScalar
+                | Op::VectorTimesMatrix
+                | Op::MatrixTimesScalar
+                | Op::MatrixTimesVector
+                | Op::MatrixTimesMatrix
+                | Op::Not
+                | Op::ShiftRightLogical
+                | Op::ShiftRightArithmetic
+                | Op::ShiftLeftLogical
+                | Op::Select
+                | Op::VectorShuffle
+                | Op::Bitcast
+                | Op::ConvertSToF
+                | Op::ConvertUToF
+                | Op::ConvertFToU
+                | Op::ConvertFToS
+                | Op::FConvert
+                | Op::UConvert
+                | Op::SConvert
+                | Op::LogicalNot
+                | Op::LogicalOr
+                | Op::LogicalAnd
+                | Op::SGreaterThan
+                | Op::SGreaterThanEqual
+                | Op::SLessThan
+                | Op::SLessThanEqual
+                | Op::UGreaterThan
+                | Op::UGreaterThanEqual
+                | Op::ULessThan
+                | Op::ULessThanEqual
+                | Op::FOrdEqual
+                | Op::FUnordEqual
+                | Op::FOrdNotEqual
+                | Op::FUnordNotEqual
+                | Op::FOrdLessThan
+                | Op::FUnordLessThan
+                | Op::FOrdGreaterThan
+                | Op::FUnordGreaterThan
+                | Op::FOrdLessThanEqual
+                | Op::FUnordLessThanEqual
+                | Op::FOrdGreaterThanEqual
+                | Op::FUnordGreaterThanEqual
+                | Op::LogicalEqual
+                | Op::LogicalNotEqual => {
+                    let operand_count = inst.expect_at_least(3)?;
                     let result_type_id = self.next()?;
                     let result_id = self.next()?;
-                    let base_id = self.next()?;
-                    log::trace!("\t\t\tlooking up expr {base_id:?}");
-                    let mut lexp = self.lookup_expression.lookup(base_id)?.clone();
-                    lexp.handle = get_expr_handle!(base_id, &lexp);
-                    for _ in 4..inst.wc {
-                        let index = self.next()?;
-                        log::trace!("\t\t\tlooking up type {:?}", lexp.type_id);
-                        let type_lookup = self.lookup_type.lookup(lexp.type_id)?;
-                        let type_id = match ctx.module.types[type_lookup.handle].inner {
-                            crate::TypeInner::Struct { .. } => {
-                                self.lookup_member
-                                    .get(&(type_lookup.handle, index))
-                                    .ok_or(Error::InvalidAccessType(lexp.type_id))?
-                                    .type_id
-                            }
-                            crate::TypeInner::Array { .. }
-                            | crate::TypeInner::Vector { .. }
-                            | crate::TypeInner::Matrix { .. } => type_lookup
-                                .base_id
-                                .ok_or(Error::InvalidAccessType(lexp.type_id))?,
-                            ref other => {
-                                log::warn!("composite type {other:?}");
-                                return Err(Error::UnsupportedType(type_lookup.handle));
-                            }
-                        };
-                        lexp = LookupExpression {
-                            handle: ctx.expressions.append(
-                                crate::Expression::AccessIndex {
-                                    base: lexp.handle,
-                                    index,
-                                },
-                                span,
-                            ),
-                            type_id,
-                            block_id,
-                        };
-                    }
-
-                    self.lookup_expression.insert(
-                        result_id,
-                        LookupExpression {
-                            handle: lexp.handle,
-                            type_id: result_type_id,
-                            block_id,
-                        },
-                    );
-                }
-                Op::CompositeInsert => {
-                    inst.expect_at_least(5)?;
-
-                    let result_type_id = self.next()?;
-                    let id = self.next()?;
-                    let object_id = self.next()?;
-                    let composite_id = self.next()?;
-                    let mut selections = Vec::with_capacity(inst.wc as usize - 5);
-                    for _ in 5..inst.wc {
-                        selections.push(self.next()?);
-                    }
-
-                    let object_lexp = self.lookup_expression.lookup(object_id)?.clone();
-                    let object_handle = get_expr_handle!(object_id, &object_lexp);
-                    let root_lexp = self.lookup_expression.lookup(composite_id)?.clone();
-                    let root_handle = get_expr_handle!(composite_id, &root_lexp);
-                    let handle = self.insert_composite(
-                        root_handle,
+                    let mut ectx = ExprContext::Function {
+                        ctx,
+                        emitter: &mut emitter,
+                        block: &mut block,
+                        body_idx,
+                    };
+                    let handle = self.parse_shared_expr_op(
+                        &mut ectx,
+                        inst.op,
+                        inst,
+                        operand_count,
                         result_type_id,
-                        object_handle,
-                        &selections,
-                        &ctx.module.types,
-                        ctx.expressions,
                         span,
                     )?;
-
                     self.lookup_expression.insert(
-                        id,
+                        result_id,
                         LookupExpression {
                             handle,
                             type_id: result_type_id,
@@ -703,7 +717,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     for _ in 3..inst.wc {
                         let comp_id = self.next()?;
                         log::trace!("\t\t\tlooking up expr {comp_id:?}");
-                        let lexp = self.lookup_expression.lookup(comp_id)?;
+                        let lexp = lookup_expr!(comp_id);
                         let handle = get_expr_handle!(comp_id, lexp);
                         components.push(handle);
                     }
@@ -739,7 +753,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         let _memory_access = self.next()?;
                     }
 
-                    let base_lexp = self.lookup_expression.lookup(pointer_id)?;
+                    let base_lexp = lookup_expr!(pointer_id);
                     let base_handle = get_expr_handle!(pointer_id, base_lexp);
                     let type_lookup = self.lookup_type.lookup(base_lexp.type_id)?;
                     let handle = match ctx.module.types[type_lookup.handle].inner {
@@ -776,9 +790,9 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         inst.expect(4)?;
                         let _memory_access = self.next()?;
                     }
-                    let base_expr = self.lookup_expression.lookup(pointer_id)?;
+                    let base_expr = lookup_expr!(pointer_id);
                     let base_handle = get_expr_handle!(pointer_id, base_expr);
-                    let value_expr = self.lookup_expression.lookup(value_id)?;
+                    let value_expr = lookup_expr!(value_id);
                     let value_handle = get_expr_handle!(value_id, value_expr);
 
                     block.extend(emitter.finish(ctx.expressions));
@@ -790,177 +804,6 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         span,
                     );
                     emitter.start(ctx.expressions);
-                }
-                // Arithmetic Instructions +, -, *, /, %
-                Op::SNegate | Op::FNegate => {
-                    inst.expect(4)?;
-                    self.parse_expr_unary_op_sign_adjusted(
-                        ctx,
-                        &mut emitter,
-                        &mut block,
-                        block_id,
-                        body_idx,
-                        crate::UnaryOperator::Negate,
-                    )?;
-                }
-                Op::IAdd
-                | Op::ISub
-                | Op::IMul
-                | Op::BitwiseOr
-                | Op::BitwiseXor
-                | Op::BitwiseAnd
-                | Op::SDiv
-                | Op::SRem => {
-                    inst.expect(5)?;
-                    let operator = map_binary_operator(inst.op)?;
-                    self.parse_expr_binary_op_sign_adjusted(
-                        ctx,
-                        &mut emitter,
-                        &mut block,
-                        block_id,
-                        body_idx,
-                        operator,
-                        SignAnchor::Result,
-                    )?;
-                }
-                Op::IEqual | Op::INotEqual => {
-                    inst.expect(5)?;
-                    let operator = map_binary_operator(inst.op)?;
-                    self.parse_expr_binary_op_sign_adjusted(
-                        ctx,
-                        &mut emitter,
-                        &mut block,
-                        block_id,
-                        body_idx,
-                        operator,
-                        SignAnchor::Operand,
-                    )?;
-                }
-                Op::FAdd => {
-                    inst.expect(5)?;
-                    parse_expr_op!(crate::BinaryOperator::Add, BINARY)?;
-                }
-                Op::FSub => {
-                    inst.expect(5)?;
-                    parse_expr_op!(crate::BinaryOperator::Subtract, BINARY)?;
-                }
-                Op::FMul => {
-                    inst.expect(5)?;
-                    parse_expr_op!(crate::BinaryOperator::Multiply, BINARY)?;
-                }
-                Op::UDiv | Op::FDiv => {
-                    inst.expect(5)?;
-                    parse_expr_op!(crate::BinaryOperator::Divide, BINARY)?;
-                }
-                Op::UMod | Op::FRem => {
-                    inst.expect(5)?;
-                    parse_expr_op!(crate::BinaryOperator::Modulo, BINARY)?;
-                }
-                Op::SMod => {
-                    inst.expect(5)?;
-
-                    // x - y * int(floor(float(x) / float(y)))
-
-                    let start = self.data_offset;
-                    let result_type_id = self.next()?;
-                    let result_id = self.next()?;
-                    let p1_id = self.next()?;
-                    let p2_id = self.next()?;
-                    let span = self.span_from_with_op(start);
-
-                    let p1_lexp = self.lookup_expression.lookup(p1_id)?;
-                    let left = self.get_expr_handle(
-                        p1_id,
-                        p1_lexp,
-                        ctx,
-                        &mut emitter,
-                        &mut block,
-                        body_idx,
-                    );
-                    let p2_lexp = self.lookup_expression.lookup(p2_id)?;
-                    let right = self.get_expr_handle(
-                        p2_id,
-                        p2_lexp,
-                        ctx,
-                        &mut emitter,
-                        &mut block,
-                        body_idx,
-                    );
-
-                    let result_ty = self.lookup_type.lookup(result_type_id)?;
-                    let inner = &ctx.module.types[result_ty.handle].inner;
-                    let kind = inner.scalar_kind().unwrap();
-                    let size = inner.size(ctx.gctx()) as u8;
-
-                    let left_cast = ctx.expressions.append(
-                        crate::Expression::As {
-                            expr: left,
-                            target: crate::Scalar {
-                                kind: crate::ScalarKind::Float,
-                                width: size,
-                            },
-                        },
-                        span,
-                    );
-                    let right_cast = ctx.expressions.append(
-                        crate::Expression::As {
-                            expr: right,
-                            target: crate::Scalar {
-                                kind: crate::ScalarKind::Float,
-                                width: size,
-                            },
-                        },
-                        span,
-                    );
-                    let div = ctx.expressions.append(
-                        crate::Expression::Binary {
-                            op: crate::BinaryOperator::Divide,
-                            left: left_cast,
-                            right: right_cast,
-                        },
-                        span,
-                    );
-                    let floor = ctx.expressions.append(
-                        crate::Expression::Math {
-                            fun: crate::MathFunction::Floor,
-                            arg: div,
-                            arg1: None,
-                            arg2: None,
-                            arg3: None,
-                        },
-                        span,
-                    );
-                    let cast = ctx.expressions.append(
-                        crate::Expression::As {
-                            expr: floor,
-                            target: crate::Scalar { kind, width: size },
-                        },
-                        span,
-                    );
-                    let mult = ctx.expressions.append(
-                        crate::Expression::Binary {
-                            op: crate::BinaryOperator::Multiply,
-                            left: cast,
-                            right,
-                        },
-                        span,
-                    );
-                    let sub = ctx.expressions.append(
-                        crate::Expression::Binary {
-                            op: crate::BinaryOperator::Subtract,
-                            left,
-                            right: mult,
-                        },
-                        span,
-                    );
-                    self.lookup_expression.insert(
-                        result_id,
-                        LookupExpression {
-                            handle: sub,
-                            type_id: result_type_id,
-                            block_id,
-                        },
-                    );
                 }
                 Op::FMod => {
                     inst.expect(5)?;
@@ -975,19 +818,19 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     let p1_id = self.next()?;
                     let p2_id = self.next()?;
 
-                    let p1_lexp = self.lookup_expression.lookup(p1_id)?;
+                    let p1_lexp = lookup_expr!(p1_id);
                     let left = self.get_expr_handle(
                         p1_id,
-                        p1_lexp,
+                        &p1_lexp,
                         ctx,
                         &mut emitter,
                         &mut block,
                         body_idx,
                     );
-                    let p2_lexp = self.lookup_expression.lookup(p2_id)?;
+                    let p2_lexp = lookup_expr!(p2_id);
                     let right = self.get_expr_handle(
                         p2_id,
-                        p2_lexp,
+                        &p2_lexp,
                         ctx,
                         &mut emitter,
                         &mut block,
@@ -1037,21 +880,13 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         },
                     );
                 }
-                Op::VectorTimesScalar
-                | Op::VectorTimesMatrix
-                | Op::MatrixTimesScalar
-                | Op::MatrixTimesVector
-                | Op::MatrixTimesMatrix => {
-                    inst.expect(5)?;
-                    parse_expr_op!(crate::BinaryOperator::Multiply, BINARY)?;
-                }
                 Op::Transpose => {
                     inst.expect(4)?;
 
                     let result_type_id = self.next()?;
                     let result_id = self.next()?;
                     let matrix_id = self.next()?;
-                    let matrix_lexp = self.lookup_expression.lookup(matrix_id)?;
+                    let matrix_lexp = lookup_expr!(matrix_id);
                     let matrix_handle = get_expr_handle!(matrix_id, matrix_lexp);
                     let expr = crate::Expression::Math {
                         fun: crate::MathFunction::Transpose,
@@ -1076,9 +911,9 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     let result_id = self.next()?;
                     let left_id = self.next()?;
                     let right_id = self.next()?;
-                    let left_lexp = self.lookup_expression.lookup(left_id)?;
+                    let left_lexp = lookup_expr!(left_id);
                     let left_handle = get_expr_handle!(left_id, left_lexp);
-                    let right_lexp = self.lookup_expression.lookup(right_id)?;
+                    let right_lexp = lookup_expr!(right_id);
                     let right_handle = get_expr_handle!(right_id, right_lexp);
                     let expr = crate::Expression::Math {
                         fun: crate::MathFunction::Dot,
@@ -1108,15 +943,15 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     let insert_id = self.next()?;
                     let offset_id = self.next()?;
                     let count_id = self.next()?;
-                    let base_lexp = self.lookup_expression.lookup(base_id)?;
+                    let base_lexp = lookup_expr!(base_id);
                     let base_handle = get_expr_handle!(base_id, base_lexp);
-                    let insert_lexp = self.lookup_expression.lookup(insert_id)?;
+                    let insert_lexp = lookup_expr!(insert_id);
                     let insert_handle = get_expr_handle!(insert_id, insert_lexp);
-                    let offset_lexp = self.lookup_expression.lookup(offset_id)?;
+                    let offset_lexp = lookup_expr!(offset_id);
                     let offset_handle = get_expr_handle!(offset_id, offset_lexp);
-                    let offset_lookup_ty = self.lookup_type.lookup(offset_lexp.type_id)?;
-                    let count_lexp = self.lookup_expression.lookup(count_id)?;
+                    let count_lexp = lookup_expr!(count_id);
                     let count_handle = get_expr_handle!(count_id, count_lexp);
+                    let offset_lookup_ty = self.lookup_type.lookup(offset_lexp.type_id)?;
                     let count_lookup_ty = self.lookup_type.lookup(count_lexp.type_id)?;
 
                     let offset_kind = ctx.module.types[offset_lookup_ty.handle]
@@ -1176,13 +1011,13 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     let base_id = self.next()?;
                     let offset_id = self.next()?;
                     let count_id = self.next()?;
-                    let base_lexp = self.lookup_expression.lookup(base_id)?;
+                    let base_lexp = lookup_expr!(base_id);
                     let base_handle = get_expr_handle!(base_id, base_lexp);
-                    let offset_lexp = self.lookup_expression.lookup(offset_id)?;
+                    let offset_lexp = lookup_expr!(offset_id);
                     let offset_handle = get_expr_handle!(offset_id, offset_lexp);
-                    let offset_lookup_ty = self.lookup_type.lookup(offset_lexp.type_id)?;
-                    let count_lexp = self.lookup_expression.lookup(count_id)?;
+                    let count_lexp = lookup_expr!(count_id);
                     let count_handle = get_expr_handle!(count_id, count_lexp);
+                    let offset_lookup_ty = self.lookup_type.lookup(offset_lexp.type_id)?;
                     let count_lookup_ty = self.lookup_type.lookup(count_lexp.type_id)?;
 
                     let offset_kind = ctx.module.types[offset_lookup_ty.handle]
@@ -1240,7 +1075,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     let result_type_id = self.next()?;
                     let result_id = self.next()?;
                     let base_id = self.next()?;
-                    let base_lexp = self.lookup_expression.lookup(base_id)?;
+                    let base_lexp = lookup_expr!(base_id);
                     let base_handle = get_expr_handle!(base_id, base_lexp);
                     let expr = crate::Expression::Math {
                         fun: match inst.op {
@@ -1269,9 +1104,9 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     let result_id = self.next()?;
                     let left_id = self.next()?;
                     let right_id = self.next()?;
-                    let left_lexp = self.lookup_expression.lookup(left_id)?;
+                    let left_lexp = lookup_expr!(left_id);
                     let left_handle = get_expr_handle!(left_id, left_lexp);
-                    let right_lexp = self.lookup_expression.lookup(right_id)?;
+                    let right_lexp = lookup_expr!(right_id);
                     let right_handle = get_expr_handle!(right_id, right_lexp);
                     let expr = crate::Expression::Math {
                         fun: crate::MathFunction::Outer,
@@ -1288,32 +1123,6 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                             block_id,
                         },
                     );
-                }
-                // Bitwise instructions
-                Op::Not => {
-                    inst.expect(4)?;
-                    self.parse_expr_unary_op_sign_adjusted(
-                        ctx,
-                        &mut emitter,
-                        &mut block,
-                        block_id,
-                        body_idx,
-                        crate::UnaryOperator::BitwiseNot,
-                    )?;
-                }
-                Op::ShiftRightLogical => {
-                    inst.expect(5)?;
-                    //TODO: convert input and result to unsigned
-                    parse_expr_op!(crate::BinaryOperator::ShiftRight, SHIFT)?;
-                }
-                Op::ShiftRightArithmetic => {
-                    inst.expect(5)?;
-                    //TODO: convert input and result to signed
-                    parse_expr_op!(crate::BinaryOperator::ShiftRight, SHIFT)?;
-                }
-                Op::ShiftLeftLogical => {
-                    inst.expect(5)?;
-                    parse_expr_op!(crate::BinaryOperator::ShiftLeft, SHIFT)?;
                 }
                 // Sampling
                 Op::Image => {
@@ -1475,168 +1284,6 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     inst.expect(4)?;
                     self.parse_image_query_other(crate::ImageQuery::NumSamples, ctx, block_id)?;
                 }
-                // other ops
-                Op::Select => {
-                    inst.expect(6)?;
-                    let result_type_id = self.next()?;
-                    let result_id = self.next()?;
-                    let condition = self.next()?;
-                    let o1_id = self.next()?;
-                    let o2_id = self.next()?;
-
-                    let cond_lexp = self.lookup_expression.lookup(condition)?;
-                    let cond_handle = get_expr_handle!(condition, cond_lexp);
-                    let o1_lexp = self.lookup_expression.lookup(o1_id)?;
-                    let o1_handle = get_expr_handle!(o1_id, o1_lexp);
-                    let o2_lexp = self.lookup_expression.lookup(o2_id)?;
-                    let o2_handle = get_expr_handle!(o2_id, o2_lexp);
-
-                    let expr = crate::Expression::Select {
-                        condition: cond_handle,
-                        accept: o1_handle,
-                        reject: o2_handle,
-                    };
-                    self.lookup_expression.insert(
-                        result_id,
-                        LookupExpression {
-                            handle: ctx.expressions.append(expr, span),
-                            type_id: result_type_id,
-                            block_id,
-                        },
-                    );
-                }
-                Op::VectorShuffle => {
-                    inst.expect_at_least(5)?;
-                    let result_type_id = self.next()?;
-                    let result_id = self.next()?;
-                    let v1_id = self.next()?;
-                    let v2_id = self.next()?;
-
-                    let v1_lexp = self.lookup_expression.lookup(v1_id)?;
-                    let v1_lty = self.lookup_type.lookup(v1_lexp.type_id)?;
-                    let v1_handle = get_expr_handle!(v1_id, v1_lexp);
-                    let n1 = match ctx.module.types[v1_lty.handle].inner {
-                        crate::TypeInner::Vector { size, .. } => size as u32,
-                        _ => return Err(Error::InvalidInnerType(v1_lexp.type_id)),
-                    };
-                    let v2_lexp = self.lookup_expression.lookup(v2_id)?;
-                    let v2_lty = self.lookup_type.lookup(v2_lexp.type_id)?;
-                    let v2_handle = get_expr_handle!(v2_id, v2_lexp);
-                    let n2 = match ctx.module.types[v2_lty.handle].inner {
-                        crate::TypeInner::Vector { size, .. } => size as u32,
-                        _ => return Err(Error::InvalidInnerType(v2_lexp.type_id)),
-                    };
-
-                    self.temp_bytes.clear();
-                    let mut max_component = 0;
-                    for _ in 5..inst.wc as usize {
-                        let mut index = self.next()?;
-                        if index == u32::MAX {
-                            // treat Undefined as X
-                            index = 0;
-                        }
-                        max_component = max_component.max(index);
-                        self.temp_bytes.push(index as u8);
-                    }
-
-                    // Check for swizzle first.
-                    let expr = if max_component < n1 {
-                        use crate::SwizzleComponent as Sc;
-                        let size = match self.temp_bytes.len() {
-                            2 => crate::VectorSize::Bi,
-                            3 => crate::VectorSize::Tri,
-                            _ => crate::VectorSize::Quad,
-                        };
-                        let mut pattern = [Sc::X; 4];
-                        for (pat, index) in pattern.iter_mut().zip(self.temp_bytes.drain(..)) {
-                            *pat = match index {
-                                0 => Sc::X,
-                                1 => Sc::Y,
-                                2 => Sc::Z,
-                                _ => Sc::W,
-                            };
-                        }
-                        crate::Expression::Swizzle {
-                            size,
-                            vector: v1_handle,
-                            pattern,
-                        }
-                    } else {
-                        // Fall back to access + compose
-                        let mut components = Vec::with_capacity(self.temp_bytes.len());
-                        for index in self.temp_bytes.drain(..).map(|i| i as u32) {
-                            let expr = if index < n1 {
-                                crate::Expression::AccessIndex {
-                                    base: v1_handle,
-                                    index,
-                                }
-                            } else if index < n1 + n2 {
-                                crate::Expression::AccessIndex {
-                                    base: v2_handle,
-                                    index: index - n1,
-                                }
-                            } else {
-                                return Err(Error::InvalidAccessIndex(index));
-                            };
-                            components.push(ctx.expressions.append(expr, span));
-                        }
-                        crate::Expression::Compose {
-                            ty: self.lookup_type.lookup(result_type_id)?.handle,
-                            components,
-                        }
-                    };
-
-                    self.lookup_expression.insert(
-                        result_id,
-                        LookupExpression {
-                            handle: ctx.expressions.append(expr, span),
-                            type_id: result_type_id,
-                            block_id,
-                        },
-                    );
-                }
-                Op::Bitcast
-                | Op::ConvertSToF
-                | Op::ConvertUToF
-                | Op::ConvertFToU
-                | Op::ConvertFToS
-                | Op::FConvert
-                | Op::UConvert
-                | Op::SConvert => {
-                    inst.expect(4)?;
-                    let result_type_id = self.next()?;
-                    let result_id = self.next()?;
-                    let value_id = self.next()?;
-
-                    let value_lexp = self.lookup_expression.lookup(value_id)?;
-                    let ty_lookup = self.lookup_type.lookup(result_type_id)?;
-                    let scalar = match ctx.module.types[ty_lookup.handle].inner {
-                        crate::TypeInner::Scalar(scalar)
-                        | crate::TypeInner::Vector { scalar, .. }
-                        | crate::TypeInner::Matrix { scalar, .. } => scalar,
-                        _ => return Err(Error::InvalidAsType(ty_lookup.handle)),
-                    };
-
-                    let expr = if inst.op == Op::Bitcast {
-                        crate::Expression::Bitcast {
-                            expr: get_expr_handle!(value_id, value_lexp),
-                            ty: ty_lookup.handle,
-                        }
-                    } else {
-                        crate::Expression::As {
-                            expr: get_expr_handle!(value_id, value_lexp),
-                            target: scalar,
-                        }
-                    };
-                    self.lookup_expression.insert(
-                        result_id,
-                        LookupExpression {
-                            handle: ctx.expressions.append(expr, span),
-                            type_id: result_type_id,
-                            block_id,
-                        },
-                    );
-                }
                 Op::FunctionCall => {
                     inst.expect_at_least(4)?;
 
@@ -1647,7 +1294,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     let mut arguments = Vec::with_capacity(inst.wc as usize - 4);
                     for _ in 0..arguments.capacity() {
                         let arg_id = self.next()?;
-                        let lexp = self.lookup_expression.lookup(arg_id)?;
+                        let lexp = lookup_expr!(arg_id);
                         arguments.push(get_expr_handle!(arg_id, lexp));
                     }
 
@@ -1783,26 +1430,26 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         inst.expect(base_wc + arg_count as u16)?;
                         let arg = {
                             let arg_id = self.next()?;
-                            let lexp = self.lookup_expression.lookup(arg_id)?;
+                            let lexp = lookup_expr!(arg_id);
                             get_expr_handle!(arg_id, lexp)
                         };
                         let arg1 = if arg_count > 1 {
                             let arg_id = self.next()?;
-                            let lexp = self.lookup_expression.lookup(arg_id)?;
+                            let lexp = lookup_expr!(arg_id);
                             Some(get_expr_handle!(arg_id, lexp))
                         } else {
                             None
                         };
                         let arg2 = if arg_count > 2 {
                             let arg_id = self.next()?;
-                            let lexp = self.lookup_expression.lookup(arg_id)?;
+                            let lexp = lookup_expr!(arg_id);
                             Some(get_expr_handle!(arg_id, lexp))
                         } else {
                             None
                         };
                         let arg3 = if arg_count > 3 {
                             let arg_id = self.next()?;
-                            let lexp = self.lookup_expression.lookup(arg_id)?;
+                            let lexp = lookup_expr!(arg_id);
                             Some(get_expr_handle!(arg_id, lexp))
                         } else {
                             None
@@ -1839,7 +1486,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         let mut arguments = Vec::new();
                         for _ in 0..argument_count {
                             let arg_id = self.next()?;
-                            let lexp = self.lookup_expression.lookup(arg_id)?;
+                            let lexp = lookup_expr!(arg_id);
                             arguments.push(get_expr_handle!(arg_id, lexp))
                         }
 
@@ -1853,67 +1500,13 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     }
                 }
                 // Relational and Logical Instructions
-                Op::LogicalNot => {
-                    inst.expect(4)?;
-                    parse_expr_op!(crate::UnaryOperator::LogicalNot, UNARY)?;
-                }
-                Op::LogicalOr => {
-                    inst.expect(5)?;
-                    parse_expr_op!(crate::BinaryOperator::LogicalOr, BINARY)?;
-                }
-                Op::LogicalAnd => {
-                    inst.expect(5)?;
-                    parse_expr_op!(crate::BinaryOperator::LogicalAnd, BINARY)?;
-                }
-                Op::SGreaterThan | Op::SGreaterThanEqual | Op::SLessThan | Op::SLessThanEqual => {
-                    inst.expect(5)?;
-                    self.parse_expr_int_comparison(
-                        ctx,
-                        &mut emitter,
-                        &mut block,
-                        block_id,
-                        body_idx,
-                        map_binary_operator(inst.op)?,
-                        crate::ScalarKind::Sint,
-                    )?;
-                }
-                Op::UGreaterThan | Op::UGreaterThanEqual | Op::ULessThan | Op::ULessThanEqual => {
-                    inst.expect(5)?;
-                    self.parse_expr_int_comparison(
-                        ctx,
-                        &mut emitter,
-                        &mut block,
-                        block_id,
-                        body_idx,
-                        map_binary_operator(inst.op)?,
-                        crate::ScalarKind::Uint,
-                    )?;
-                }
-                Op::FOrdEqual
-                | Op::FUnordEqual
-                | Op::FOrdNotEqual
-                | Op::FUnordNotEqual
-                | Op::FOrdLessThan
-                | Op::FUnordLessThan
-                | Op::FOrdGreaterThan
-                | Op::FUnordGreaterThan
-                | Op::FOrdLessThanEqual
-                | Op::FUnordLessThanEqual
-                | Op::FOrdGreaterThanEqual
-                | Op::FUnordGreaterThanEqual
-                | Op::LogicalEqual
-                | Op::LogicalNotEqual => {
-                    inst.expect(5)?;
-                    let operator = map_binary_operator(inst.op)?;
-                    parse_expr_op!(operator, BINARY)?;
-                }
                 Op::Any | Op::All | Op::IsNan | Op::IsInf | Op::IsFinite | Op::IsNormal => {
                     inst.expect(4)?;
                     let result_type_id = self.next()?;
                     let result_id = self.next()?;
                     let arg_id = self.next()?;
 
-                    let arg_lexp = self.lookup_expression.lookup(arg_id)?;
+                    let arg_lexp = lookup_expr!(arg_id);
                     let arg_handle = get_expr_handle!(arg_id, arg_lexp);
 
                     let expr = crate::Expression::Relational {
@@ -1944,7 +1537,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                 Op::ReturnValue => {
                     inst.expect(2)?;
                     let value_id = self.next()?;
-                    let value_lexp = self.lookup_expression.lookup(value_id)?;
+                    let value_lexp = lookup_expr!(value_id);
                     let value_handle = get_expr_handle!(value_id, value_lexp);
                     break Some(crate::Statement::Return {
                         value: Some(value_handle),
@@ -1998,7 +1591,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
 
                     let condition = {
                         let condition_id = self.next()?;
-                        let lexp = self.lookup_expression.lookup(condition_id)?;
+                        let lexp = lookup_expr!(condition_id);
                         get_expr_handle!(condition_id, lexp)
                     };
 
@@ -2169,7 +1762,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     ctx.bodies.push(Body::with_parent(body_idx));
                     ctx.body_for_label.entry(default_id).or_insert(default);
 
-                    let selector_lexp = &self.lookup_expression[&selector];
+                    let selector_lexp = lookup_expr!(selector);
                     let selector_lty = self.lookup_type.lookup(selector_lexp.type_id)?;
                     let selector_handle = get_expr_handle!(selector, selector_lexp);
                     let selector = match ctx.module.types[selector_lty.handle].inner {
@@ -2396,7 +1989,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     // We're assuming that the validation pass, if it's run, will catch if the
                     // wrong types or parameters are supplied here.
 
-                    let structure_ptr = self.lookup_expression.lookup(structure_id)?;
+                    let structure_ptr = lookup_expr!(structure_id);
                     let structure_handle = get_expr_handle!(structure_id, structure_ptr);
 
                     let member_ptr = ctx.expressions.append(
@@ -2433,9 +2026,9 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     };
 
                     // TODO: check if the source and target types are the same?
-                    let target = self.lookup_expression.lookup(target_id)?;
+                    let target = lookup_expr!(target_id);
                     let target_handle = get_expr_handle!(target_id, target);
-                    let source = self.lookup_expression.lookup(source_id)?;
+                    let source = lookup_expr!(source_id);
                     let source_handle = get_expr_handle!(source_id, source);
 
                     // This operation is practically the same as loading and then storing, I think.
@@ -2546,7 +2139,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     let result_id = self.next()?;
                     let operand_id = self.next()?;
 
-                    let lookup = self.lookup_expression.lookup(operand_id)?;
+                    let lookup = lookup_expr!(operand_id);
                     let handle = get_expr_handle!(operand_id, lookup);
 
                     self.lookup_expression.insert(
@@ -2570,7 +2163,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         .filter(|exec_scope| *exec_scope == spirv::Scope::Subgroup as u32)
                         .ok_or(Error::InvalidBarrierScope(exec_scope_id))?;
 
-                    let predicate_lookup = self.lookup_expression.lookup(predicate_id)?;
+                    let predicate_lookup = lookup_expr!(predicate_id);
                     let predicate = get_expr_handle!(predicate_id, predicate_lookup);
 
                     block.extend(emitter.finish(ctx.expressions));
@@ -2645,7 +2238,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     };
                     let argument_id = self.next()?;
 
-                    let argument_lookup = self.lookup_expression.lookup(argument_id)?;
+                    let argument_lookup = lookup_expr!(argument_id);
                     let argument_handle = get_expr_handle!(argument_id, argument_lookup);
 
                     block.extend(emitter.finish(ctx.expressions));
@@ -2727,7 +2320,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     let exec_scope_id = self.next()?;
                     let argument_id = self.next()?;
 
-                    let argument_lookup = self.lookup_expression.lookup(argument_id)?;
+                    let argument_lookup = lookup_expr!(argument_id);
                     let argument_handle = get_expr_handle!(argument_id, argument_lookup);
 
                     let exec_scope_const = self.lookup_constant.lookup(exec_scope_id)?;
@@ -2739,7 +2332,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         crate::GatherMode::BroadcastFirst
                     } else {
                         let index_id = self.next()?;
-                        let index_lookup = self.lookup_expression.lookup(index_id)?;
+                        let index_lookup = lookup_expr!(index_id);
                         let index_handle = get_expr_handle!(index_id, index_lookup);
                         match inst.op {
                             Op::GroupNonUniformBroadcast => {
@@ -2798,7 +2391,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     let argument_id = self.next()?;
                     let direction_id = self.next()?;
 
-                    let argument_lookup = self.lookup_expression.lookup(argument_id)?;
+                    let argument_lookup = lookup_expr!(argument_id);
                     let argument_handle = get_expr_handle!(argument_id, argument_lookup);
 
                     block.extend(emitter.finish(ctx.expressions));
@@ -2853,7 +2446,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     let exec_scope_id = self.next()?;
                     let argument_id = self.next()?;
 
-                    let argument_lookup = self.lookup_expression.lookup(argument_id)?;
+                    let argument_lookup = lookup_expr!(argument_id);
                     let argument_handle = get_expr_handle!(argument_id, argument_lookup);
 
                     let exec_scope_const = self.lookup_constant.lookup(exec_scope_id)?;
@@ -2905,8 +2498,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     let span = self.span_from_with_op(start);
 
                     log::trace!("\t\t\tlooking up expr {pointer_id:?}");
-                    let p_lexp_handle =
-                        get_expr_handle!(pointer_id, self.lookup_expression.lookup(pointer_id)?);
+                    let p_lexp_handle = get_expr_handle!(pointer_id, lookup_expr!(pointer_id));
 
                     // Create an expression for our result
                     let expr = crate::Expression::Load {
@@ -2935,12 +2527,10 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     let span = self.span_from_with_op(start);
 
                     log::trace!("\t\t\tlooking up pointer expr {pointer_id:?}");
-                    let p_lexp_handle =
-                        get_expr_handle!(pointer_id, self.lookup_expression.lookup(pointer_id)?);
+                    let p_lexp_handle = get_expr_handle!(pointer_id, lookup_expr!(pointer_id));
 
                     log::trace!("\t\t\tlooking up value expr {pointer_id:?}");
-                    let v_lexp_handle =
-                        get_expr_handle!(value_id, self.lookup_expression.lookup(value_id)?);
+                    let v_lexp_handle = get_expr_handle!(value_id, lookup_expr!(value_id));
 
                     block.extend(emitter.finish(ctx.expressions));
                     // Create a statement for the op itself
@@ -3041,14 +2631,11 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     )?;
 
                     log::trace!("\t\t\tlooking up value expr {value_id:?}");
-                    let v_lexp_handle =
-                        get_expr_handle!(value_id, self.lookup_expression.lookup(value_id)?);
+                    let v_lexp_handle = get_expr_handle!(value_id, lookup_expr!(value_id));
 
                     log::trace!("\t\t\tlooking up comparator expr {value_id:?}");
-                    let c_lexp_handle = get_expr_handle!(
-                        comparator_id,
-                        self.lookup_expression.lookup(comparator_id)?
-                    );
+                    let c_lexp_handle =
+                        get_expr_handle!(comparator_id, lookup_expr!(comparator_id));
 
                     // We know from the SPIR-V spec that the result type must be an integer
                     // scalar, and we'll need the type itself to get a handle to the atomic

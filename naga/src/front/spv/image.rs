@@ -237,7 +237,7 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
         let result_id = self.next()?;
         let image_id = self.next()?;
         let sampler_id = self.next()?;
-        let image_lexp = self.lookup_expression.lookup(image_id)?;
+        let image_lexp = *self.lookup_expression.lookup(image_id)?;
         let sampler_lexp = self.lookup_expression.lookup(sampler_id)?;
         self.lookup_sampled_image.insert(
             result_id,
@@ -286,12 +286,13 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
             }
         }
 
-        let image_lexp = self.lookup_expression.lookup(image_id)?;
+        let image_lexp = *self.lookup_expression.lookup(image_id)?;
         let image_ty = ctx.get_image_expr_ty(image_lexp.handle)?;
 
-        let coord_lexp = self.lookup_expression.lookup(coordinate_id)?;
+        let coord_lexp =
+            self.lookup_expression_in_ctx(coordinate_id, ctx, Some(emitter), Some(block))?;
         let coord_handle =
-            self.get_expr_handle(coordinate_id, coord_lexp, ctx, emitter, block, body_idx);
+            self.get_expr_handle(coordinate_id, &coord_lexp, ctx, emitter, block, body_idx);
         let coord_type_handle = self.lookup_type.lookup(coord_lexp.type_id)?.handle;
         let (coordinate, array_index) = match ctx.module.types[image_ty].inner {
             crate::TypeInner::Image {
@@ -312,8 +313,9 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
             _ => return Err(Error::InvalidImage(image_ty)),
         };
 
-        let value_lexp = self.lookup_expression.lookup(value_id)?;
-        let value = self.get_expr_handle(value_id, value_lexp, ctx, emitter, block, body_idx);
+        let value_lexp =
+            self.lookup_expression_in_ctx(value_id, ctx, Some(emitter), Some(block))?;
+        let value = self.get_expr_handle(value_id, &value_lexp, ctx, emitter, block, body_idx);
         let value_type = self.lookup_type.lookup(value_lexp.type_id)?.handle;
 
         // In hlsl etc, the write value may not be the vector 4.
@@ -391,15 +393,18 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
             match spirv::ImageOperands::from_bits_truncate(bit) {
                 spirv::ImageOperands::LOD => {
                     let lod_expr = self.next()?;
-                    let lod_lexp = self.lookup_expression.lookup(lod_expr)?;
+                    let lod_lexp =
+                        self.lookup_expression_in_ctx(lod_expr, ctx, Some(emitter), Some(block))?;
                     let lod_handle =
-                        self.get_expr_handle(lod_expr, lod_lexp, ctx, emitter, block, body_idx);
+                        self.get_expr_handle(lod_expr, &lod_lexp, ctx, emitter, block, body_idx);
                     level = Some(lod_handle);
                     words_left -= 1;
                 }
                 spirv::ImageOperands::SAMPLE => {
                     let sample_expr = self.next()?;
-                    let sample_handle = self.lookup_expression.lookup(sample_expr)?.handle;
+                    let sample_handle = self
+                        .lookup_expression_in_ctx(sample_expr, ctx, Some(emitter), Some(block))?
+                        .handle;
                     sample = Some(sample_handle);
                     words_left -= 1;
                 }
@@ -416,12 +421,13 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
 
         // No need to call get_expr_handle here since only globals/arguments are
         // allowed as images and they are always in the root scope
-        let image_lexp = self.lookup_expression.lookup(image_id)?;
+        let image_lexp = *self.lookup_expression.lookup(image_id)?;
         let image_ty = ctx.get_image_expr_ty(image_lexp.handle)?;
 
-        let coord_lexp = self.lookup_expression.lookup(coordinate_id)?;
+        let coord_lexp =
+            self.lookup_expression_in_ctx(coordinate_id, ctx, Some(emitter), Some(block))?;
         let coord_handle =
-            self.get_expr_handle(coordinate_id, coord_lexp, ctx, emitter, block, body_idx);
+            self.get_expr_handle(coordinate_id, &coord_lexp, ctx, emitter, block, body_idx);
         let coord_type_handle = self.lookup_type.lookup(coord_lexp.type_id)?.handle;
         let (coordinate, array_index, is_depth) = match ctx.module.types[image_ty].inner {
             crate::TypeInner::Image {
@@ -522,17 +528,19 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
             match spirv::ImageOperands::from_bits_truncate(bit) {
                 spirv::ImageOperands::BIAS => {
                     let bias_expr = self.next()?;
-                    let bias_lexp = self.lookup_expression.lookup(bias_expr)?;
+                    let bias_lexp =
+                        self.lookup_expression_in_ctx(bias_expr, ctx, Some(emitter), Some(block))?;
                     let bias_handle =
-                        self.get_expr_handle(bias_expr, bias_lexp, ctx, emitter, block, body_idx);
+                        self.get_expr_handle(bias_expr, &bias_lexp, ctx, emitter, block, body_idx);
                     level = crate::SampleLevel::Bias(bias_handle);
                     words_left -= 1;
                 }
                 spirv::ImageOperands::LOD => {
                     let lod_expr = self.next()?;
-                    let lod_lexp = self.lookup_expression.lookup(lod_expr)?;
+                    let lod_lexp =
+                        self.lookup_expression_in_ctx(lod_expr, ctx, Some(emitter), Some(block))?;
                     let lod_handle =
-                        self.get_expr_handle(lod_expr, lod_lexp, ctx, emitter, block, body_idx);
+                        self.get_expr_handle(lod_expr, &lod_lexp, ctx, emitter, block, body_idx);
 
                     let is_depth_image = {
                         let image_lexp = self.lookup_sampled_image.lookup(sampled_image_id)?;
@@ -566,20 +574,30 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
                 }
                 spirv::ImageOperands::GRAD => {
                     let grad_x_expr = self.next()?;
-                    let grad_x_lexp = self.lookup_expression.lookup(grad_x_expr)?;
+                    let grad_x_lexp = self.lookup_expression_in_ctx(
+                        grad_x_expr,
+                        ctx,
+                        Some(emitter),
+                        Some(block),
+                    )?;
                     let grad_x_handle = self.get_expr_handle(
                         grad_x_expr,
-                        grad_x_lexp,
+                        &grad_x_lexp,
                         ctx,
                         emitter,
                         block,
                         body_idx,
                     );
                     let grad_y_expr = self.next()?;
-                    let grad_y_lexp = self.lookup_expression.lookup(grad_y_expr)?;
+                    let grad_y_lexp = self.lookup_expression_in_ctx(
+                        grad_y_expr,
+                        ctx,
+                        Some(emitter),
+                        Some(block),
+                    )?;
                     let grad_y_handle = self.get_expr_handle(
                         grad_y_expr,
-                        grad_y_lexp,
+                        &grad_y_lexp,
                         ctx,
                         emitter,
                         block,
@@ -600,10 +618,15 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
                 }
                 spirv::ImageOperands::CONST_OFFSET => {
                     let offset_expr = self.next()?;
-                    let offset_lexp = self.lookup_expression.lookup(offset_expr)?;
+                    let offset_lexp = self.lookup_expression_in_ctx(
+                        offset_expr,
+                        ctx,
+                        Some(emitter),
+                        Some(block),
+                    )?;
                     let offset_handle = self.get_expr_handle(
                         offset_expr,
-                        offset_lexp,
+                        &offset_lexp,
                         ctx,
                         emitter,
                         block,
@@ -623,15 +646,17 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
             image_ops ^= bit;
         }
 
-        let si_lexp = self.lookup_sampled_image.lookup(sampled_image_id)?;
-        let coord_lexp = self.lookup_expression.lookup(coordinate_id)?;
+        let si_lexp = self.lookup_sampled_image.lookup(sampled_image_id)?.clone();
+        let coord_lexp =
+            self.lookup_expression_in_ctx(coordinate_id, ctx, Some(emitter), Some(block))?;
         let coord_handle =
-            self.get_expr_handle(coordinate_id, coord_lexp, ctx, emitter, block, body_idx);
+            self.get_expr_handle(coordinate_id, &coord_lexp, ctx, emitter, block, body_idx);
         let coord_type_handle = self.lookup_type.lookup(coord_lexp.type_id)?.handle;
 
         let gather = match (options.gather, component_id) {
             (true, Some(component_id)) => {
-                let component_lexp = self.lookup_expression.lookup(component_id)?;
+                let component_lexp =
+                    self.lookup_expression_in_ctx(component_id, ctx, Some(emitter), Some(block))?;
 
                 let component_value = match ctx.expressions[component_lexp.handle] {
                     // VUID-StandaloneSpirv-OpImageGather-04664:
@@ -739,60 +764,62 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
             ref other => return Err(Error::InvalidGlobalVar(other.clone())),
         }
 
-        let ((coordinate, array_index), depth_ref, is_depth) =
-            match ctx.module.types[image_ty].inner {
-                crate::TypeInner::Image {
+        let ((coordinate, array_index), depth_ref, is_depth) = match ctx.module.types[image_ty]
+            .inner
+        {
+            crate::TypeInner::Image {
+                dim,
+                arrayed,
+                class,
+            } => (
+                extract_image_coordinates(
                     dim,
-                    arrayed,
-                    class,
-                } => (
-                    extract_image_coordinates(
-                        dim,
-                        if options.project {
-                            ExtraCoordinate::Projection
-                        } else if arrayed {
-                            ExtraCoordinate::ArrayLayer
-                        } else {
-                            ExtraCoordinate::Garbage
-                        },
-                        coord_handle,
-                        coord_type_handle,
-                        ctx,
-                    ),
-                    {
-                        match dref_id {
-                            Some(id) => {
-                                let expr_lexp = self.lookup_expression.lookup(id)?;
-                                let mut expr = self
-                                    .get_expr_handle(id, expr_lexp, ctx, emitter, block, body_idx);
-
-                                if options.project {
-                                    let required_size = dim.required_coordinate_size();
-                                    let right = ctx.expressions.append(
-                                        crate::Expression::AccessIndex {
-                                            base: coord_handle,
-                                            index: required_size.map_or(1, |size| size as u32),
-                                        },
-                                        crate::Span::default(),
-                                    );
-                                    expr = ctx.expressions.append(
-                                        crate::Expression::Binary {
-                                            op: crate::BinaryOperator::Divide,
-                                            left: expr,
-                                            right,
-                                        },
-                                        crate::Span::default(),
-                                    )
-                                };
-                                Some(expr)
-                            }
-                            None => None,
-                        }
+                    if options.project {
+                        ExtraCoordinate::Projection
+                    } else if arrayed {
+                        ExtraCoordinate::ArrayLayer
+                    } else {
+                        ExtraCoordinate::Garbage
                     },
-                    class.is_depth(),
+                    coord_handle,
+                    coord_type_handle,
+                    ctx,
                 ),
-                _ => return Err(Error::InvalidImage(image_ty)),
-            };
+                {
+                    match dref_id {
+                        Some(id) => {
+                            let expr_lexp =
+                                self.lookup_expression_in_ctx(id, ctx, Some(emitter), Some(block))?;
+                            let mut expr =
+                                self.get_expr_handle(id, &expr_lexp, ctx, emitter, block, body_idx);
+
+                            if options.project {
+                                let required_size = dim.required_coordinate_size();
+                                let right = ctx.expressions.append(
+                                    crate::Expression::AccessIndex {
+                                        base: coord_handle,
+                                        index: required_size.map_or(1, |size| size as u32),
+                                    },
+                                    crate::Span::default(),
+                                );
+                                expr = ctx.expressions.append(
+                                    crate::Expression::Binary {
+                                        op: crate::BinaryOperator::Divide,
+                                        left: expr,
+                                        right,
+                                    },
+                                    crate::Span::default(),
+                                )
+                            };
+                            Some(expr)
+                        }
+                        None => None,
+                    }
+                },
+                class.is_depth(),
+            ),
+            _ => return Err(Error::InvalidImage(image_ty)),
+        };
 
         let expr = crate::Expression::ImageSample {
             image: si_lexp.image,
@@ -842,8 +869,9 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
         let image_id = self.next()?;
         let level = if at_level {
             let level_id = self.next()?;
-            let level_lexp = self.lookup_expression.lookup(level_id)?;
-            Some(self.get_expr_handle(level_id, level_lexp, ctx, emitter, block, body_idx))
+            let level_lexp =
+                self.lookup_expression_in_ctx(level_id, ctx, Some(emitter), Some(block))?;
+            Some(self.get_expr_handle(level_id, &level_lexp, ctx, emitter, block, body_idx))
         } else {
             None
         };
@@ -851,7 +879,7 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
         // No need to call get_expr_handle here since only globals/arguments are
         // allowed as images and they are always in the root scope
         //TODO: handle arrays and cubes
-        let image_lexp = self.lookup_expression.lookup(image_id)?;
+        let image_lexp = *self.lookup_expression.lookup(image_id)?;
 
         let expr = crate::Expression::ImageQuery {
             image: image_lexp.handle,
@@ -895,7 +923,7 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
 
         // No need to call get_expr_handle here since only globals/arguments are
         // allowed as images and they are always in the root scope
-        let image_lexp = self.lookup_expression.lookup(image_id)?.clone();
+        let image_lexp = *self.lookup_expression.lookup(image_id)?;
 
         let expr = crate::Expression::ImageQuery {
             image: image_lexp.handle,

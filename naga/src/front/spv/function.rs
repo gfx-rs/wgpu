@@ -36,6 +36,12 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
         let _fun_control = self.next()?;
         let fun_type_id = self.next()?;
 
+        let expressions = self.make_expression_storage(
+            &module.global_variables,
+            &module.constants,
+            &module.overrides,
+        );
+
         let mut fun = {
             let ft = self.lookup_function_type.lookup(fun_type_id)?;
             if ft.return_type_id != result_type_id {
@@ -54,11 +60,7 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
                     })
                 },
                 local_variables: Arena::new(),
-                expressions: self.make_expression_storage(
-                    &module.global_variables,
-                    &module.constants,
-                    &module.overrides,
-                ),
+                expressions,
                 named_expressions: crate::NamedExpressions::default(),
                 body: crate::Block::new(),
                 diagnostic_filter_leaf: None,
@@ -132,6 +134,8 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
             local_arena: &mut fun.local_variables,
             arguments: &fun.arguments,
             parameter_sampling: &mut parameters_sampling,
+            override_expr_map: Vec::new(),
+            override_expr_emits: Vec::new(),
         };
         // Insert the main body whose parent is also himself
         block_ctx.bodies.push(super::Body::with_parent(0));
@@ -201,7 +205,8 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
         //
         // Note that get_expr_handle also contributes slightly odd entries to this table,
         // to get the spill.
-        for phi in block_ctx.phis.iter() {
+        let phis = core::mem::take(&mut block_ctx.phis);
+        for phi in phis.iter() {
             // Get a pointer to the local variable for the phi's value.
             let phi_pointer: Handle<crate::Expression> = block_ctx.expressions.append(
                 crate::Expression::LocalVariable(phi.local),
@@ -211,7 +216,8 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
             // At the end of each of `phi`'s predecessor blocks, store the corresponding
             // source value in the phi's local variable.
             for &(source, predecessor) in phi.expressions.iter() {
-                let source_lexp = &self.lookup_expression[&source];
+                let source_lexp =
+                    self.lookup_expression_in_ctx(source, &mut block_ctx, None, None)?;
                 let predecessor_body_idx = block_ctx.body_for_label[&predecessor];
                 // If the expression is a global/argument it will have a 0 block
                 // id so we must use a default value instead of panicking
@@ -298,7 +304,16 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
             }
         }
 
+        let override_expr_emits = core::mem::take(&mut block_ctx.override_expr_emits);
         fun.body = block_ctx.lower();
+        if !override_expr_emits.is_empty() && !fun.body.is_empty() {
+            let mut body = crate::Block::with_capacity(fun.body.len() + override_expr_emits.len());
+            for range in override_expr_emits {
+                body.push(crate::Statement::Emit(range), crate::Span::default());
+            }
+            body.append(&mut fun.body);
+            fun.body = body;
+        }
 
         // done
         let fun_handle = module.functions.append(fun, self.span_from_with_op(start));
