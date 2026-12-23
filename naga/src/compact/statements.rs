@@ -16,9 +16,9 @@ impl FunctionTracer<'_> {
     /// Compaction only keeps values something actually needs, so
     /// `trace_block` ignores `Emit` statements. A consumer that has to account
     /// for every expression the generated code *mentions*, rather than every
-    /// expression it needs, wants this instead: the MSL backend does no dead
-    /// code elimination, so it writes out a definition for each expression it
-    /// bakes whether or not anything reads it, and that definition refers to
+    /// expression it needs, wants this instead: the textual backends do no dead
+    /// code elimination, so they write out a definition for each expression they
+    /// bake whether or not anything reads it, and that definition refers to
     /// the expression's operands.
     ///
     /// [`Emit`]: crate::Statement::Emit
