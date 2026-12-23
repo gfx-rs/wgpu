@@ -19,6 +19,8 @@ jobs:
   naga-validate-windows:
     if: &not-scheduled-in-fork github.event_name != 'schedule' || github.repository_owner == 'gfx-rs'
     name: "Validate: HLSL"
+    # runtime is normally 1-2 minutes
+    timeout-minutes: 15
     runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-windows-2025' || 'windows-2025' }}
     permissions: {}
     steps:
@@ -70,6 +72,8 @@ jobs:
   naga-validate-macos:
     if: *not-scheduled-in-fork
     name: "Validate: MSL"
+    # runtime is normally 1-2 minutes
+    timeout-minutes: 15
     runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-6vcpu-macos-26' || 'macos-26' }}
     permissions: {}
     steps:
@@ -104,6 +108,8 @@ jobs:
   naga-validate-linux:
     if: *not-scheduled-in-fork
     name: "Validate: SPIR-V/GLSL/DOT/WGSL"
+    # runtime is normally 1-2 minutes
+    timeout-minutes: 15
     runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-26.04' }}
     permissions: {}
     steps:
