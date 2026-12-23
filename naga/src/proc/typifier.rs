@@ -599,20 +599,6 @@ impl<'a> ResolveContext<'a> {
                         (&Ti::Scalar { .. }, _) => res_right.clone(),
                         (_, &Ti::Scalar { .. }) => res_left.clone(),
                         (&Ti::Vector { .. }, &Ti::Vector { .. }) => res_left.clone(),
-                        (
-                            &Ti::CooperativeMatrix {
-                                columns: _,
-                                rows,
-                                scalar,
-                                role,
-                            },
-                            &Ti::CooperativeMatrix { columns, .. },
-                        ) => TypeResolution::Value(Ti::CooperativeMatrix {
-                            columns,
-                            rows,
-                            scalar,
-                            role,
-                        }),
                         (tl, tr) => {
                             return Err(ResolveError::IncompatibleOperands(format!(
                                 "{tl:?} * {tr:?}"
@@ -805,7 +791,8 @@ impl<'a> ResolveContext<'a> {
                 let scalar = past(data.pointer)?
                     .inner_with(types)
                     .pointer_base_type()
-                    .and_then(|tr| tr.inner_with(types).scalar())
+                    .and_then(|tr| tr.inner_with(types).vector_size_and_scalar())
+                    .map(|(_, scalar)| scalar)
                     .ok_or(ResolveError::InvalidPointer(data.pointer))?;
                 TypeResolution::Value(Ti::CooperativeMatrix {
                     columns,
