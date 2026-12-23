@@ -256,7 +256,9 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         };
 
                         let type_id = if dereference {
-                            lty.base_id.ok_or(Error::InvalidAccessType(lexp.type_id))?
+                            lty.data
+                                .base_id()
+                                .ok_or(Error::InvalidAccessType(lexp.type_id))?
                         } else {
                             lexp.type_id
                         };
@@ -264,7 +266,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         AccessExpression {
                             base_handle: get_expr_handle!(base_id, lexp),
                             type_id,
-                            load_override: self.lookup_load_override.get(&base_id).cloned(),
+                            load_override: self.lookup_load_override.get(&base_id).copied(),
                         }
                     };
 
@@ -288,7 +290,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         };
 
                         log::trace!("\t\t\tlooking up type {:?}", acex.type_id);
-                        let type_lookup = self.lookup_type.lookup(acex.type_id)?;
+                        let type_lookup = *self.lookup_type.lookup(acex.type_id)?;
                         let ty = &ctx.module.types[type_lookup.handle];
                         acex = match ty.inner {
                             // can only index a struct with a constant
@@ -297,8 +299,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                                     .ok_or_else(|| Error::InvalidAccess(index_expr_data.clone()))?;
 
                                 let lookup_member = self
-                                    .lookup_member
-                                    .get(&(type_lookup.handle, index))
+                                    .lookup_member(type_lookup, index)
                                     .ok_or(Error::InvalidAccessType(acex.type_id))?;
                                 let base_handle = ctx.expressions.append(
                                     crate::Expression::AccessIndex {
@@ -318,7 +319,9 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                                     base_handle,
                                     type_id: lookup_member.type_id,
                                     load_override: if lookup_member.row_major {
-                                        debug_assert!(acex.load_override.is_none());
+                                        if acex.load_override.is_some() {
+                                            return Err(Error::InvalidAccessType(acex.type_id));
+                                        }
                                         let sub_type_lookup =
                                             self.lookup_type.lookup(lookup_member.type_id)?;
                                         Some(match ctx.module.types[sub_type_lookup.handle].inner {
@@ -380,7 +383,8 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                                 AccessExpression {
                                     base_handle: ctx.expressions.append(sub_expr, span),
                                     type_id: type_lookup
-                                        .base_id
+                                        .data
+                                        .base_id()
                                         .ok_or(Error::InvalidAccessType(acex.type_id))?,
                                     load_override,
                                 }
@@ -437,7 +441,8 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                                 AccessExpression {
                                     base_handle,
                                     type_id: type_lookup
-                                        .base_id
+                                        .data
+                                        .base_id()
                                         .ok_or(Error::InvalidAccessType(acex.type_id))?,
                                     load_override,
                                 }
@@ -619,18 +624,18 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     for _ in 4..inst.wc {
                         let index = self.next()?;
                         log::trace!("\t\t\tlooking up type {:?}", lexp.type_id);
-                        let type_lookup = self.lookup_type.lookup(lexp.type_id)?;
+                        let type_lookup = *self.lookup_type.lookup(lexp.type_id)?;
                         let type_id = match ctx.module.types[type_lookup.handle].inner {
                             crate::TypeInner::Struct { .. } => {
-                                self.lookup_member
-                                    .get(&(type_lookup.handle, index))
+                                self.lookup_member(type_lookup, index)
                                     .ok_or(Error::InvalidAccessType(lexp.type_id))?
                                     .type_id
                             }
                             crate::TypeInner::Array { .. }
                             | crate::TypeInner::Vector { .. }
                             | crate::TypeInner::Matrix { .. } => type_lookup
-                                .base_id
+                                .data
+                                .base_id()
                                 .ok_or(Error::InvalidAccessType(lexp.type_id))?,
                             ref other => {
                                 log::warn!("composite type {other:?}");
