@@ -1,0 +1,96 @@
+; SPIR-V
+; Version: 1.1
+; Generator: rspirv
+; Bound: 64
+OpCapability Shader
+OpCapability Float16
+OpCapability StorageBuffer16BitAccess
+OpCapability UniformAndStorageBuffer16BitAccess
+OpCapability StorageInputOutput16
+OpExtension "SPV_KHR_storage_buffer_storage_class"
+OpExtension "SPV_KHR_16bit_storage"
+%1 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %16 "main"
+OpExecutionMode %16 LocalSize 1 1 1
+OpMemberDecorate %8 0 Offset 0
+OpMemberDecorate %8 1 Offset 8
+OpMemberDecorate %8 2 Offset 12
+OpMemberDecorate %8 3 Offset 16
+OpDecorate %9 DescriptorSet 0
+OpDecorate %9 Binding 0
+OpDecorate %10 Block
+OpMemberDecorate %10 0 Offset 0
+OpDecorate %12 DescriptorSet 0
+OpDecorate %12 Binding 1
+OpDecorate %13 Block
+OpMemberDecorate %13 0 Offset 0
+%2 = OpTypeVoid
+%3 = OpTypeFloat 16
+%4 = OpTypeVector %3 4
+%5 = OpTypeVector %3 2
+%7 = OpTypeFloat 32
+%6 = OpTypeVector %7 4
+%8 = OpTypeStruct %4 %5 %3 %6
+%10 = OpTypeStruct %8
+%11 = OpTypePointer Uniform %10
+%9 = OpVariable  %11  Uniform
+%13 = OpTypeStruct %8
+%14 = OpTypePointer StorageBuffer %13
+%12 = OpVariable  %14  StorageBuffer
+%17 = OpTypeFunction %2
+%18 = OpTypePointer Uniform %8
+%20 = OpTypeInt 32 0
+%19 = OpConstant  %20  0
+%22 = OpTypePointer StorageBuffer %8
+%25 = OpTypePointer StorageBuffer %4
+%26 = OpTypePointer Uniform %4
+%30 = OpConstant  %3  0
+%31 = OpConstant  %3  0.000000000000000000000000000000000000000021524
+%32 = OpConstantComposite  %4  %30 %30 %30 %30
+%33 = OpConstantComposite  %4  %31 %31 %31 %31
+%36 = OpTypePointer StorageBuffer %5
+%37 = OpTypePointer Uniform %5
+%38 = OpConstant  %20  1
+%42 = OpConstantComposite  %5  %30 %30
+%43 = OpConstantComposite  %5  %31 %31
+%46 = OpTypePointer StorageBuffer %3
+%47 = OpTypePointer Uniform %3
+%48 = OpConstant  %20  2
+%53 = OpTypePointer StorageBuffer %6
+%54 = OpTypePointer Uniform %6
+%55 = OpConstant  %20  3
+%59 = OpConstant  %7  0
+%60 = OpConstant  %7  1
+%61 = OpConstantComposite  %6  %59 %59 %59 %59
+%62 = OpConstantComposite  %6  %60 %60 %60 %60
+%16 = OpFunction  %2  None %17
+%15 = OpLabel
+%21 = OpAccessChain  %18  %9 %19
+%23 = OpAccessChain  %22  %12 %19
+OpBranch %24
+%24 = OpLabel
+%27 = OpAccessChain  %26  %21 %19
+%28 = OpLoad  %4  %27
+%34 = OpExtInst  %4  %1 NMin %28 %33
+%29 = OpExtInst  %4  %1 NMax %34 %32
+%35 = OpAccessChain  %25  %23 %19
+OpStore %35 %29
+%39 = OpAccessChain  %37  %21 %38
+%40 = OpLoad  %5  %39
+%44 = OpExtInst  %5  %1 NMin %40 %43
+%41 = OpExtInst  %5  %1 NMax %44 %42
+%45 = OpAccessChain  %36  %23 %38
+OpStore %45 %41
+%49 = OpAccessChain  %47  %21 %48
+%50 = OpLoad  %3  %49
+%51 = OpExtInst  %3  %1 FClamp %50 %30 %31
+%52 = OpAccessChain  %46  %23 %48
+OpStore %52 %51
+%56 = OpAccessChain  %54  %21 %55
+%57 = OpLoad  %6  %56
+%58 = OpExtInst  %6  %1 FClamp %57 %61 %62
+%63 = OpAccessChain  %53  %23 %55
+OpStore %63 %58
+OpReturn
+OpFunctionEnd
