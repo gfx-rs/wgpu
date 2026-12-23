@@ -530,7 +530,7 @@ pub struct QuerySetDescriptor<L> {
     pub label: L,
     /// Kind of query that this query set should contain.
     pub ty: QueryType,
-    /// Total number of query result slots the set contains. Must not be zero.
+    /// Total number of query result slots the set contains.
     /// Must not be greater than [`QUERY_SET_MAX_QUERIES`].
     pub count: u32,
 }
