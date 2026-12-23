@@ -22,7 +22,9 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-26.04
+    # Forks cannot deploy, so they only build pull requests.
+    if: github.event_name == 'pull_request' || github.repository_owner == 'gfx-rs'
+    runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-26.04' }}
 
     permissions: {}
 

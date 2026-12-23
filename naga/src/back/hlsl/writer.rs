@@ -125,7 +125,11 @@ pub(super) struct NestedEntryPointArgs {
     /// Arguments literally declared by the user
     pub user_args: Vec<String>,
     pub task_payload: Option<String>,
+    /// An expression for the local invocation index.
     pub local_invocation_index: String,
+    /// Whether `local_invocation_index` is an argument of its own, rather than
+    /// one of `user_args` or a member of one.
+    pub extra_local_invocation_index: bool,
 }
 
 const fn is_subgroup_builtin_binding(binding: &Option<crate::Binding>) -> bool {
@@ -174,6 +178,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
             wrapped: super::Wrapped::default(),
             written_committed_intersection: false,
             written_candidate_intersection: false,
+            written_current_t_max: false,
             continue_ctx: back::continue_forward::ContinueCtx::default(),
             temp_access_chain: Vec::new(),
             need_bake_expressions: Default::default(),
@@ -197,6 +202,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
         self.wrapped.clear();
         self.written_committed_intersection = false;
         self.written_candidate_intersection = false;
+        self.written_current_t_max = false;
         self.continue_ctx.clear();
         self.need_bake_expressions.clear();
         self.function_task_payload_var.clear();
@@ -931,6 +937,35 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
         self.write_interface_struct(module, (stage, Io::Output), struct_name, None, fake_members)
     }
 
+    /// Whether a vertex entry point declares a `vertex_index` or `instance_index` input, which
+    /// must be offset by the draw's first vertex or instance.
+    fn has_offset_builtin(
+        &self,
+        module: &Module,
+        func: &crate::Function,
+        stage: ShaderStage,
+    ) -> bool {
+        let is_offset = |binding: &Option<crate::Binding>| {
+            matches!(
+                binding,
+                Some(crate::Binding::BuiltIn(
+                    crate::BuiltIn::VertexIndex | crate::BuiltIn::InstanceIndex
+                ))
+            )
+        };
+        self.options.special_constants_binding.is_some()
+            && stage == ShaderStage::Vertex
+            && func
+                .arguments
+                .iter()
+                .any(|arg| match module.types[arg.ty].inner {
+                    TypeInner::Struct { ref members, .. } => {
+                        members.iter().any(|member| is_offset(&member.binding))
+                    }
+                    _ => is_offset(&arg.binding),
+                })
+    }
+
     /// Writes special interface structures for an entry point. The special structures have
     /// all the fields flattened into them and sorted by binding. They are needed to emulate
     /// subgroup built-ins and to make the interfaces between VS outputs and FS inputs match.
@@ -949,7 +984,8 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     || func
                         .arguments
                         .iter()
-                        .any(|arg| is_subgroup_builtin_binding(&arg.binding)))
+                        .any(|arg| is_subgroup_builtin_binding(&arg.binding))
+                    || self.has_offset_builtin(module, func, stage))
             {
                 Some(self.with_early_depth_test(ep.early_depth_test, |this| {
                     this.write_ep_input_struct(module, func, stage, ep_name)
@@ -1011,6 +1047,26 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     ep_input.arg_name,
                     // When writing SubgroupId, we always guarantee that local_invocation_index_name is written
                     ep_input.local_invocation_index_name.as_ref().unwrap()
+                )?;
+            }
+            Some(crate::Binding::BuiltIn(crate::BuiltIn::VertexIndex))
+                if ep.stage == ShaderStage::Vertex
+                    && self.options.special_constants_binding.is_some() =>
+            {
+                write!(
+                    self.out,
+                    "({SPECIAL_CBUF_VAR}.{SPECIAL_FIRST_VERTEX} + {}.{})",
+                    ep_input.arg_name, fake_member.name
+                )?;
+            }
+            Some(crate::Binding::BuiltIn(crate::BuiltIn::InstanceIndex))
+                if ep.stage == ShaderStage::Vertex
+                    && self.options.special_constants_binding.is_some() =>
+            {
+                write!(
+                    self.out,
+                    "({SPECIAL_CBUF_VAR}.{SPECIAL_FIRST_INSTANCE} + {}.{})",
+                    ep_input.arg_name, fake_member.name
                 )?;
             }
             // WGSL's fragment `position.w` is 1/w of the clip position, D3D's `SV_Position.w` is w.
@@ -1108,6 +1164,12 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
             }
         }
         assert!(fake_iter.next().is_none());
+        // The wrapper of a nested entry point is written after its body, and
+        // needs the input struct too.
+        self.entry_point_io
+            .get_mut(&(ep_index as usize))
+            .unwrap()
+            .input = Some(ep_input);
         Ok(())
     }
 
@@ -1783,6 +1845,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
 
         let needs_local_invocation_index_name = need_workgroup_variables_initialization || nested;
         let mut local_invocation_index_name = None;
+        let mut extra_local_invocation_index = false;
         // For nested entry points, collect arg names as we write them so that
         // write_nested_function_outer can pass the exact same names to the call site.
         let mut nested_wgsl_args: Vec<String> = Vec::new();
@@ -1819,6 +1882,10 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     write!(self.out, "{} {}", ep_input.ty_name, ep_input.arg_name)?;
                     separator();
                     nested_wgsl_args.push(ep_input.arg_name.clone());
+                    local_invocation_index_name = ep_input
+                        .local_invocation_index_name
+                        .as_ref()
+                        .map(|member| format!("{}.{member}", ep_input.arg_name));
                 } else {
                     let stage = ep.stage;
                     for (index, arg) in func.arguments.iter().enumerate() {
@@ -1863,6 +1930,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     write!(self.out, "{}uint {name}", separator())?;
                     write!(self.out, " : SV_GroupIndex")?;
                     local_invocation_index_name = Some(name);
+                    extra_local_invocation_index = true;
                 }
             }
         }
@@ -1970,6 +2038,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     task_payload: nested_task_payload_name,
                     // guaranteed to be set for nested functions (task/mesh shaders)
                     local_invocation_index: local_invocation_index_name.unwrap(),
+                    extra_local_invocation_index,
                 },
             )?;
         }
@@ -3121,10 +3190,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                 self.named_expressions.insert(result, name);
 
                 write!(self.out, "WaveActiveBallot(")?;
-                match predicate {
-                    Some(predicate) => self.write_expr(module, predicate, func_ctx)?,
-                    None => write!(self.out, "true")?,
-                }
+                self.write_expr(module, predicate, func_ctx)?;
                 writeln!(self.out, ");")?;
             }
             Statement::SubgroupCollectiveOperation {
@@ -4040,36 +4106,26 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
     ) -> BackendResult {
         use crate::Expression;
 
-        // Handle the special semantics of vertex_index/instance_index
+        // `first_vertex` and `first_instance` are added once, where the entry point's arguments
+        // are initialized (see `write_ep_argument_initialization`), not at each use.
         let ff_input = if self.options.special_constants_binding.is_some() {
             func_ctx.is_fixed_function_input(expr, module)
         } else {
             None
         };
-        let closing_bracket = match ff_input {
-            Some(crate::BuiltIn::VertexIndex) => {
-                write!(self.out, "({SPECIAL_CBUF_VAR}.{SPECIAL_FIRST_VERTEX} + ")?;
-                ")"
-            }
-            Some(crate::BuiltIn::InstanceIndex) => {
-                write!(self.out, "({SPECIAL_CBUF_VAR}.{SPECIAL_FIRST_INSTANCE} + ",)?;
-                ")"
-            }
-            Some(crate::BuiltIn::NumWorkGroups) => {
-                // Note: despite their names (`FIRST_VERTEX` and `FIRST_INSTANCE`),
-                // in compute shaders the special constants contain the number
-                // of workgroups, which we are using here.
-                write!(
-                    self.out,
-                    "uint3({SPECIAL_CBUF_VAR}.{SPECIAL_FIRST_VERTEX}, {SPECIAL_CBUF_VAR}.{SPECIAL_FIRST_INSTANCE}, {SPECIAL_CBUF_VAR}.{SPECIAL_OTHER})",
-                )?;
-                return Ok(());
-            }
-            _ => "",
-        };
+        if let Some(crate::BuiltIn::NumWorkGroups) = ff_input {
+            // Note: despite their names (`FIRST_VERTEX` and `FIRST_INSTANCE`),
+            // in compute shaders the special constants contain the number
+            // of workgroups, which we are using here.
+            write!(
+                self.out,
+                "uint3({SPECIAL_CBUF_VAR}.{SPECIAL_FIRST_VERTEX}, {SPECIAL_CBUF_VAR}.{SPECIAL_FIRST_INSTANCE}, {SPECIAL_CBUF_VAR}.{SPECIAL_OTHER})",
+            )?;
+            return Ok(());
+        }
 
         if let Some(name) = self.named_expressions.get(&expr) {
-            write!(self.out, "{name}{closing_bracket}")?;
+            write!(self.out, "{name}")?;
             return Ok(());
         }
 
@@ -4572,12 +4628,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     class,
                 } = *func_ctx.resolve_type(image, &module.types)
                 {
-                    let wrapped_image_query = WrappedImageQuery {
-                        dim,
-                        arrayed,
-                        class,
-                        query: query.into(),
-                    };
+                    let wrapped_image_query = WrappedImageQuery::new(dim, arrayed, class, query);
 
                     self.write_wrapped_image_query_function_name(wrapped_image_query)?;
                     write!(self.out, "(")?;
@@ -4953,6 +5004,20 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     write!(self.out, ", {tracker_expr_name})")?;
                 }
             }
+            Expression::RayQueryGetCurrentTMax { query } => {
+                let Expression::LocalVariable(query_var) = func_ctx.expressions[query] else {
+                    unreachable!()
+                };
+
+                let tracker_expr_name = format!(
+                    "{RAY_QUERY_TRACKER_VARIABLE_PREFIX}{}",
+                    self.names[&func_ctx.name_key(query_var)]
+                );
+
+                write!(self.out, "GetCurrentTMax(")?;
+                self.write_expr(module, query, func_ctx)?;
+                write!(self.out, ", {tracker_expr_name})")?;
+            }
             // Not supported yet
             Expression::RayQueryVertexPositions { .. }
             | Expression::HitObjectQuery { .. }
@@ -4969,9 +5034,6 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
             | Expression::SubgroupOperationResult { .. } => {}
         }
 
-        if !closing_bracket.is_empty() {
-            write!(self.out, "{closing_bracket}")?;
-        }
         Ok(())
     }
 

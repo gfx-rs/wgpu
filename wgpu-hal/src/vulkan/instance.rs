@@ -184,7 +184,7 @@ unsafe extern "system" fn debug_utils_messenger_callback(
     // <https://github.com/gfx-rs/wgpu/issues/9187>.
     #[cfg(all(
         debug_assertions,
-        feature = "internal_error_panic",
+        feature = "unexpected_error_panic",
         not(target_vendor = "apple")
     ))]
     if level == log::Level::Error
@@ -204,7 +204,7 @@ unsafe extern "system" fn debug_utils_messenger_callback(
 /// is set in `xtask/src/cts.rs`.
 #[cfg(all(
     debug_assertions,
-    feature = "internal_error_panic",
+    feature = "unexpected_error_panic",
     not(target_vendor = "apple")
 ))]
 fn cts_error_is_waived(message_id_number: i32) -> bool {
@@ -364,8 +364,8 @@ impl super::Instance {
             extensions.push(ext::acquire_drm_display::NAME);
             extensions.push(ext::direct_mode_display::NAME);
             extensions.push(khr::display::NAME);
-            extensions.push(khr::get_physical_device_properties2::NAME);
             extensions.push(khr::get_display_properties2::NAME);
+            // VK_KHR_get_physical_device_properties2 is requested unconditionally below
         }
 
         if flags.intersects(wgt::InstanceFlags::DEBUG | wgt::InstanceFlags::DEBUG_PRINTF) {
@@ -380,6 +380,7 @@ impl super::Instance {
         // VK_KHR_get_physical_device_properties2
         // Even though the extension was promoted to Vulkan 1.1, we still require the extension
         // so that we don't have to conditionally use the functions provided by the 1.1 instance
+        // TODO(https://github.com/gfx-rs/wgpu/issues/11465#issuecomment-7783381728): don't require the extension
         extensions.push(khr::get_physical_device_properties2::NAME);
 
         // Only keep available extensions.
@@ -424,7 +425,10 @@ impl super::Instance {
         #[cfg_attr(not(windows), allow(unused))] agility_sdk: Option<wgt::Dx12AgilitySDK>,
         drop_callback: Option<crate::DropCallback>,
     ) -> Result<Self, crate::InstanceError> {
-        log::debug!("Instance version: 0x{instance_api_version:x}");
+        log::debug!(
+            "Instance Vulkan version: {}",
+            super::VkVersion(instance_api_version)
+        );
 
         let debug_utils = if let Some(debug_utils_create_info) = debug_utils_create_info {
             if extensions.contains(&ext::debug_utils::NAME) {
@@ -1149,6 +1153,13 @@ impl Drop for super::InstanceShared {
     }
 }
 
+crate::adapter_options! {
+    /// Options for enumerating Vulkan adapters.
+    #[backend(wgt::Backend::Vulkan)]
+    #[derive(Clone, Debug)]
+    pub struct VulkanAdapterOptions;
+}
+
 impl crate::Instance for super::Instance {
     type A = super::Api;
 
@@ -1217,6 +1228,7 @@ impl crate::Instance for super::Instance {
     unsafe fn enumerate_adapters(
         &self,
         _surface_hint: Option<&super::Surface>,
+        _options: Option<&VulkanAdapterOptions>,
     ) -> Vec<crate::ExposedAdapter<super::Api>> {
         use crate::auxil::db;
 

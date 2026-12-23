@@ -38,6 +38,8 @@ mod semaphore_list;
 mod swapchain;
 
 pub use adapter::PhysicalDeviceFeatures;
+pub use device::ImportTextureError;
+pub use instance::VulkanAdapterOptions;
 pub(crate) use pnext_chain::PnextChain;
 
 use alloc::{boxed::Box, ffi::CString, sync::Arc, vec::Vec};
@@ -100,6 +102,8 @@ impl crate::Api for Api {
     type RenderPipeline = RenderPipeline;
     type ComputePipeline = ComputePipeline;
     type RayTracingPipeline = RayTracingPipeline;
+
+    type AdapterOptions = VulkanAdapterOptions;
 }
 
 crate::impl_dyn_resource!(
@@ -127,6 +131,27 @@ crate::impl_dyn_resource!(
     Texture,
     TextureView
 );
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct VkVersion(pub u32);
+
+impl fmt::Display for VkVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}.{}.{}",
+            vk::api_version_major(self.0),
+            vk::api_version_minor(self.0),
+            vk::api_version_patch(self.0)
+        )
+    }
+}
+
+impl fmt::Debug for VkVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
 
 struct DebugUtils {
     extension: ext::debug_utils::Instance,
@@ -231,7 +256,7 @@ impl fmt::Debug for InstanceShared {
             .field("memory_budget_thresholds", memory_budget_thresholds)
             .field("has_nv_optimus", has_nv_optimus)
             .field("android_sdk_version", android_sdk_version)
-            .field("instance_api_version", instance_api_version)
+            .field("instance_api_version", &VkVersion(*instance_api_version))
             .field("swapchain_kind", swapchain_kind)
             .finish_non_exhaustive()
     }
@@ -405,7 +430,6 @@ impl Borrow<dyn crate::DynTexture> for SurfaceTexture {
 pub struct Adapter {
     raw: vk::PhysicalDevice,
     instance: Arc<InstanceShared>,
-    //queue_families: Vec<vk::QueueFamilyProperties>,
     known_memory_flags: vk::MemoryPropertyFlags,
     phd_capabilities: adapter::PhysicalDeviceProperties,
     phd_features: PhysicalDeviceFeatures,
@@ -557,6 +581,10 @@ struct PrivateCapabilities {
 
     /// True if `VK_KHR_incremental_present` is enabled on the device.
     incremental_present: bool,
+
+    /// Whether dmabuf imports are supported on the device.
+    #[cfg(unix)]
+    dmabuf_import: Result<(), ImportTextureError>,
 }
 
 bitflags::bitflags!(
@@ -904,6 +932,8 @@ impl Buffer {
     ///
     /// - `vk_buffer`'s memory must be managed by the caller
     /// - Externally imported buffers can't be mapped by `wgpu`
+    /// - If `vk_buffer` is used for an indirect trace rays call, it must have been created with
+    ///   `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`.
     pub unsafe fn from_raw(vk_buffer: vk::Buffer) -> Self {
         Self {
             raw: vk_buffer,
@@ -916,6 +946,8 @@ impl Buffer {
     /// - wgpu-hal will NOT call `vkDestroyBuffer`; the caller remains responsible for the buffer handle's destruction.
     ///   The `drop_callback` runs when the `Buffer` drops and may be used to release caller-side bookkeeping.
     /// - Externally imported buffers can't be mapped by `wgpu`.
+    /// - If `vk_buffer` is used for an indirect trace rays call, it must have been created with
+    ///   `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`.
     pub unsafe fn from_raw_externally_owned(
         vk_buffer: vk::Buffer,
         drop_callback: crate::DropCallback,
@@ -930,6 +962,8 @@ impl Buffer {
     /// - We will use this buffer and the buffer's backing memory range as if we have exclusive ownership over it, until the wgpu resource is dropped and the wgpu-hal object is cleaned up
     /// - Externally imported buffers can't be mapped by `wgpu`
     /// - `offset` and `size` must be valid with the allocation of `memory`
+    /// - If `vk_buffer` is used for an indirect trace rays call, it must have been created with
+    ///   `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`.
     pub unsafe fn from_raw_managed(
         vk_buffer: vk::Buffer,
         memory: vk::DeviceMemory,
@@ -997,8 +1031,8 @@ pub enum TextureMemory {
     // shared memory in GPU allocator (owned by wgpu-hal)
     Allocation(MemoryAllocation),
 
-    // dedicated memory (owned by wgpu-hal)
-    Dedicated(vk::DeviceMemory),
+    // memory used only by this texture, freed with vkFreeMemory (owned by wgpu-hal)
+    DeviceMemory(Vec<vk::DeviceMemory>),
 
     // memory not owned by wgpu
     External,
@@ -1011,6 +1045,30 @@ enum PresentTransition {
     PresentSrc,
     /// Releases to `VK_QUEUE_FAMILY_EXTERNAL` in `GENERAL`; the transition back acquires it.
     ReleaseToExternal,
+}
+
+/// Layout of one DRM memory plane of a DMA-buf, for
+/// [`Device::texture_from_dmabuf_fd`].
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+pub struct DmaBufPlaneLayout {
+    /// Offset of the plane from the start of the DMA-buf, in bytes.
+    pub offset: u64,
+    /// Row pitch of the plane, in bytes.
+    pub stride: u64,
+}
+
+/// One memory plane of a texture imported with
+/// [`Device::texture_from_dmabuf_fds`]. The memory for each
+/// DMA-buf file descriptor may contain one or more image planes.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+pub struct DmaBufPlane {
+    /// Index of the DMA-buf object containing this plane.
+    pub fd_index: usize,
+    /// Layout of the plane, with offset relative to the start of the DMA-buf
+    /// object at `fd_index`.
+    pub layout: DmaBufPlaneLayout,
 }
 
 #[derive(Debug)]
@@ -1370,7 +1428,11 @@ pub struct ComputePipeline {
     raw: vk::Pipeline,
 }
 
-impl crate::DynComputePipeline for ComputePipeline {}
+impl crate::ComputePipeline for ComputePipeline {
+    fn get_subgroup_size(&self) -> Option<u32> {
+        None
+    }
+}
 
 #[derive(Debug)]
 pub struct RayTracingPipeline {
@@ -1912,14 +1974,18 @@ fn map_pipeline_err(err: vk::Result) -> crate::DeviceError {
     map_host_device_oom_err(err)
 }
 
-/// Returns [`crate::DeviceError::Unexpected`] or panics if the `internal_error_panic`
-/// feature flag is enabled.
-fn get_unexpected_err(_err: vk::Result) -> crate::DeviceError {
-    #[cfg(feature = "internal_error_panic")]
-    panic!("Unexpected Vulkan error: {_err:?}");
+/// Returns [`crate::DeviceError::Unexpected`], or panics if the
+/// `unexpected_error_panic` feature flag is enabled.
+fn get_unexpected_err(err: vk::Result) -> crate::DeviceError {
+    #[cfg(feature = "unexpected_error_panic")]
+    panic!("Unexpected Vulkan error: {err:?}");
 
+    // `DeviceError::Unexpected` cannot carry the result, so log it here.
     #[allow(unreachable_code)]
-    crate::DeviceError::Unexpected
+    {
+        log::error!("Unexpected Vulkan error: {err:?}");
+        crate::DeviceError::Unexpected
+    }
 }
 
 /// Returns [`crate::DeviceError::OutOfMemory`].

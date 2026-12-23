@@ -23,7 +23,7 @@ use crate::{
     DOWNLEVEL_WARNING_MESSAGE,
 };
 
-use wgt::{Backend, Backends, InstanceFlags, PowerPreference};
+use wgt::{Backend, BackendAdapterOptionsMap, Backends, InstanceFlags, PowerPreference};
 
 #[derive(Debug)]
 pub(crate) struct InstanceDevices(Mutex<WeakVec<Device>>);
@@ -432,6 +432,7 @@ impl Instance {
                 apply_limit_buckets,
             },
             backends,
+            BackendAdapterOptionsMap::default(),
         )
         .unwrap_or_default()
     }
@@ -439,11 +440,24 @@ impl Instance {
     /// Returns a list of adapters that match the given request options and are compatible with the specified backends.
     ///
     /// On success at least one compatible adapter will be returned in the resulting vector.
+    ///
+    /// `backend_options` may contain options for any number of backends.
+    /// The available options structs depend on the enabled backends, and
+    /// can be found by looking for implementors of the parameterized trait
+    /// [`BackendMapValue<dyn BackendAdapterOptions>`][`wgt::BackendMapValue`].
+    ///
+    /// Note that while this function is safe, backend extensions passed in
+    /// `backend_options` may be unsafe. Passing extensions requires calling
+    /// [`wgt::BackendMap::set`], which is unsafe.
     pub fn request_adapters(
         self: &Arc<Self>,
         desc: &wgt::RequestAdapterOptions<&Surface>,
         backends: Backends,
+        backend_options: BackendAdapterOptionsMap,
     ) -> Result<Vec<Arc<Adapter>>, wgt::RequestAdapterError> {
+        profiling::scope!("Instance::request_adapter");
+        api_log!("Instance::request_adapter");
+
         let mut adapters = Vec::new();
         let mut incompatible_surface_backends = Backends::empty();
         let mut no_fallback_backends = Backends::empty();
@@ -461,7 +475,7 @@ impl Instance {
                 .and_then(|surface| surface.raw(backend));
 
             let mut backend_adapters =
-                unsafe { instance.enumerate_adapters(compatible_hal_surface) };
+                unsafe { instance.enumerate_adapters(compatible_hal_surface, &backend_options) };
             if backend_adapters.is_empty() {
                 log::debug!("enabled backend `{backend:?}` has no adapters");
                 no_adapter_backends |= Backends::from(backend);
@@ -599,7 +613,7 @@ impl Instance {
         api_log!("Instance::request_adapter");
 
         let adapter = self
-            .request_adapters(desc, backends)?
+            .request_adapters(desc, backends, BackendAdapterOptionsMap::default())?
             .into_iter()
             .next()
             .expect(
@@ -685,13 +699,18 @@ impl InstanceBuilder {
         mut desc: wgt::InstanceDescriptor,
         telemetry: Option<hal::Telemetry>,
     ) -> Self {
+        let mut flags = desc.flags;
+        if flags.contains(InstanceFlags::STRICT_WEBGPU_COMPLIANCE) {
+            flags |= InstanceFlags::AUTOMATIC_TIMESTAMP_NORMALIZATION;
+        }
+
         Self {
             instance: Instance {
                 _name: name.to_owned(),
                 instance_per_backend: Vec::new(),
                 requested_backends: desc.backends,
                 supported_backends: Backends::empty(),
-                flags: desc.flags,
+                flags,
                 // HACK: We must take ownership of the field here, without being able to pass it into
                 // try_add_hal(). Remove it from the mutable descriptor instead, while try_add_hal()
                 // borrows the handle from `this.display` instead.
@@ -1295,6 +1314,33 @@ impl Adapter {
         Ok((device, queue))
     }
 
+    /// Implements the part of <https://gpuweb.github.io/gpuweb/#a-new-device>
+    /// for applying the [default feature level](https://gpuweb.github.io/gpuweb/#feature-level-string)
+    /// to the requested features and limits of a device descriptor.
+    fn apply_default_feature_level(&self, features: &mut wgt::Features, limits: &mut wgt::Limits) {
+        if self
+            .raw
+            .features
+            .contains(wgt::Features::CORE_FEATURES_AND_LIMITS)
+        {
+            *features |= wgt::Features::CORE_FEATURES_AND_LIMITS;
+            // Apply default limits if strict WebGPU compliance is enabled.
+            // Sometimes it is useful to have lower limits than the default ones for testing.
+            if self
+                .instance
+                .flags
+                .contains(InstanceFlags::STRICT_WEBGPU_COMPLIANCE)
+            {
+                let mut default_limits = wgt::Limits::defaults();
+                default_limits.zero_native_only();
+                *limits = default_limits.or_better_values_from(limits);
+            }
+        } else {
+            // here we should apply compatibility mode default limits
+            // but we do not implement compatibility yet: https://github.com/gfx-rs/wgpu/issues/8124
+        }
+    }
+
     /// Validate a device descriptor.
     ///
     /// This validates the provided device descriptor as if it were passed to
@@ -1358,6 +1404,8 @@ impl Adapter {
             return Err(RequestDeviceError::LimitsExceeded(failed));
         }
 
+        self.apply_default_feature_level(&mut desc.required_features, &mut desc.required_limits);
+
         normalize_max_resource_per_shader_stage_limits(&mut desc.required_limits);
 
         Ok(())
@@ -1378,6 +1426,7 @@ impl Adapter {
                 desc.required_features,
                 &desc.required_limits,
                 &desc.memory_hints,
+                0,
             )
         }
         .map_err(DeviceError::from_hal)?;

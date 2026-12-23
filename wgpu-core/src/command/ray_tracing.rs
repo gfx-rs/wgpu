@@ -260,6 +260,15 @@ pub(crate) fn build_acceleration_structures(
 
             *max_intersection_idx = (*max_intersection_idx).max(instance.intersection_index);
 
+            if instance.flags.contains(
+                wgt::AccelerationStructureInstanceFlags::FORCE_NO_OPAQUE
+                    | wgt::AccelerationStructureInstanceFlags::FORCE_OPAQUE,
+            ) {
+                return Err(BuildAccelerationStructureError::TlasInstanceFlagsInvalid(
+                    instance.flags,
+                ));
+            }
+
             let blas = instance.blas;
             let is_new_dependency = seen_dependencies.insert(blas.tracker_index());
 
@@ -288,6 +297,7 @@ pub(crate) fn build_acceleration_structures(
                     mask: instance.mask,
                     blas_address: blas.handle,
                     pipeline_intersection_data_offset: instance.intersection_index,
+                    flags: instance.flags,
                 },
                 &mut instance_buffer_staging_source,
             );
@@ -664,7 +674,9 @@ impl CommandBufferMutable {
         for action in &self.as_actions {
             match action {
                 AsAction::Build(build) => {
-                    dependencies.extend(build.blas_s_built.iter().map(Arc::clone));
+                    for tlas_build in build.tlas_s_built.iter() {
+                        dependencies.extend(tlas_build.dependencies.iter().map(Arc::clone));
+                    }
                 }
                 AsAction::BindTlas(tlas) => {
                     dependencies.extend(tlas.dependencies.read().iter().map(Arc::clone));

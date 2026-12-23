@@ -16,6 +16,7 @@ mod regression {
     pub mod issue_9316;
 
     pub mod issue_10038;
+    pub mod issue_11068;
 }
 
 mod adapter;
@@ -35,6 +36,8 @@ mod compute_pass_transition_resources;
 mod create_surface_error;
 mod device;
 mod dispatch_workgroups_indirect;
+#[cfg(all(target_os = "linux", not(wasm_test)))]
+mod dmabuf;
 mod draw_index;
 mod draw_indirect;
 mod dual_source_blending;
@@ -43,6 +46,7 @@ mod encoder;
 mod external_image_copy;
 mod external_texture;
 mod float32_filterable;
+mod framebuffer_reuse;
 mod image_atomics;
 mod immediates;
 mod instance;
@@ -118,6 +122,8 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
 
     device::all_tests(&mut tests);
     dispatch_workgroups_indirect::all_tests(&mut tests);
+    #[cfg(all(target_os = "linux", not(wasm_test)))]
+    dmabuf::all_tests(&mut tests);
     draw_index::all_tests(&mut tests);
     draw_indirect::all_tests(&mut tests);
     dual_source_blending::all_tests(&mut tests);
@@ -125,6 +131,7 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     encoder::all_tests(&mut tests);
     external_texture::all_tests(&mut tests);
     float32_filterable::all_tests(&mut tests);
+    framebuffer_reuse::all_tests(&mut tests);
     image_atomics::all_tests(&mut tests);
     instance::all_tests(&mut tests);
     life_cycle::all_tests(&mut tests);
@@ -162,6 +169,7 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     regression::issue_9115::all_tests(&mut tests);
     regression::issue_9316::all_tests(&mut tests);
     regression::issue_10038::all_tests(&mut tests);
+    regression::issue_11068::all_tests(&mut tests);
     render_pass_ownership::all_tests(&mut tests);
     render_target::all_tests(&mut tests);
     resource_descriptor_accessor::all_tests(&mut tests);
