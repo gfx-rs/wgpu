@@ -80,7 +80,7 @@ webgpu:shader,validation,expression,call,builtin,fma:* // 85%, const eval issues
 webgpu:shader,validation,expression,call,builtin,frexp:* // 39%, const/override eval not supported
 webgpu:shader,validation,expression,call,builtin,insertBits:count_offset:* // 67%, `offset` + `count` out of range is not a pipeline creation error when they are override expressions
 webgpu:shader,validation,expression,call,builtin,inverseSqrt:* // 61%, const eval overflow for abstract/f16
-webgpu:shader,validation,expression,call,builtin,ldexp:* // 43%, const eval not implemented
+webgpu:shader,validation,expression,call,builtin,ldexp:* // 68%, abstract operands are concretized to f32, https://github.com/gfx-rs/wgpu/issues/7405; `e2 > bias + 1` not rejected when only `e2` is const or override, https://github.com/gfx-rs/wgpu/issues/9152
 webgpu:shader,validation,expression,call,builtin,mix:* // 66%, const eval issues
 webgpu:shader,validation,expression,call,builtin,modf:* // 52%, const eval not fully implemented
 webgpu:shader,validation,expression,call,builtin,pack2x16float:* // 80%, missing const eval (#4507)
