@@ -2751,7 +2751,16 @@ impl BlockContext<'_> {
                 }
                 crate::Expression::GlobalVariable(handle) => {
                     let gv = &self.writer.global_variables[handle];
-                    break gv.access_id;
+                    let (var_id, access_id) = (gv.var_id, gv.access_id);
+                    // Index a wrapped global through its wrapper variable, so that the
+                    // access is a single `OpAccessChain`. Qualcomm's Adreno drivers misread
+                    // matrix columns accessed through a chain whose base is another chain.
+                    if !self.temp_list.is_empty() && gv.handle_id == 0 && access_id != var_id {
+                        let zero_id = self.writer.get_index_constant(0);
+                        self.temp_list.push(zero_id);
+                        break var_id;
+                    }
+                    break access_id;
                 }
                 crate::Expression::LocalVariable(variable) => {
                     let local_var = &self.function.variables[&variable];
