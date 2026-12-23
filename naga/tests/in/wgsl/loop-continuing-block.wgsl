@@ -149,6 +149,71 @@ fn name_reuse() {
     var b = cos(a);
 }
 
+// Atomic statements write their results through an out parameter in HLSL, so
+// they declare the temporary in their own way.
+@group(0) @binding(2) var<storage, read_write> atom: atomic<u32>;
+
+fn atomic_result() {
+    loop {
+        let old = atomicAdd(&atom, 1u);
+        continuing {
+            break if old > 3u;
+        }
+    }
+}
+
+fn atomic_exchange_result() {
+    loop {
+        let res = atomicCompareExchangeWeak(&atom, 4u, 0u);
+        continuing {
+            break if res.exchanged;
+        }
+    }
+}
+
+fn atomic_load() {
+    loop {
+        let seen = atomicLoad(&atom);
+        atomicStore(&atom, seen + 1u);
+        continuing {
+            break if seen > 3u;
+        }
+    }
+}
+
+var<workgroup> wg: u32;
+
+fn workgroup_uniform_load() {
+    loop {
+        let seen = workgroupUniformLoad(&wg);
+        wg += 1u;
+        continuing {
+            break if seen > 3u;
+        }
+    }
+}
+
+// Arrays and structs, whose declarations and zero values are written
+// differently from those of scalars.
+struct Pair {
+    a: i32,
+    b: vec2<f32>,
+}
+
+fn composites() {
+    var arr = array<i32, 2>(0, 1);
+    var pair = Pair(0, vec2<f32>());
+    loop {
+        let old_arr = arr;
+        let old_pair = pair;
+        arr[1] += 1;
+        pair.a += 1;
+        continuing {
+            break if old_arr[1] + old_pair.a > 4;
+        }
+    }
+}
+
 @compute @workgroup_size(1)
 fn main() {
     named();
@@ -160,4 +225,9 @@ fn main() {
     call_result_as_index();
     break_if_uses_continuing();
     name_reuse();
+    atomic_result();
+    atomic_exchange_result();
+    atomic_load();
+    workgroup_uniform_load();
+    composites();
 }

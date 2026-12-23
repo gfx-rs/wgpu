@@ -1,5 +1,8 @@
-targets = "METAL"
+targets = "HLSL | METAL"
 capabilities = "TEXTURE_AND_SAMPLER_BINDING_ARRAY | TEXTURE_AND_SAMPLER_BINDING_ARRAY_NON_UNIFORM_INDEXING"
 
 [msl]
 lang_version = [3, 1]
+
+[hlsl]
+shader_model = "V6_0"
