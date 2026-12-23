@@ -95,11 +95,10 @@ impl super::CommandEncoder {
             .as_ref()
             .expect("Feature `EXPERIMENTAL_RAY_TRACING` not enabled");
         unsafe {
-            ray_tracing_functions
-                .buffer_device_address
-                .get_buffer_device_address(
-                    &vk::BufferDeviceAddressInfo::default().buffer(buffer.raw),
-                )
+            ray_tracing_functions.get_buffer_device_address(
+                &self.device.raw,
+                &vk::BufferDeviceAddressInfo::default().buffer(buffer.raw),
+            )
         }
     }
 
@@ -709,11 +708,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
         let get_device_address = |buffer: Option<&super::Buffer>| unsafe {
             match buffer {
-                Some(buffer) => ray_tracing_functions
-                    .buffer_device_address
-                    .get_buffer_device_address(
-                        &vk::BufferDeviceAddressInfo::default().buffer(buffer.raw),
-                    ),
+                Some(buffer) => ray_tracing_functions.get_buffer_device_address(
+                    &self.device.raw,
+                    &vk::BufferDeviceAddressInfo::default().buffer(buffer.raw),
+                ),
                 None => panic!("Buffers are required to build acceleration structures"),
             }
         };
@@ -797,12 +795,11 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
                         if let Some(ref transform) = triangles.transform {
                             let transform_device_address = unsafe {
-                                ray_tracing_functions
-                                    .buffer_device_address
-                                    .get_buffer_device_address(
-                                        &vk::BufferDeviceAddressInfo::default()
-                                            .buffer(transform.buffer.raw),
-                                    )
+                                ray_tracing_functions.get_buffer_device_address(
+                                    &self.device.raw,
+                                    &vk::BufferDeviceAddressInfo::default()
+                                        .buffer(transform.buffer.raw),
+                                )
                             };
                             triangle_data =
                                 triangle_data.transform_data(vk::DeviceOrHostAddressConstKHR {
@@ -862,11 +859,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
             geometries_storage.push(geometries);
 
             let scratch_device_address = unsafe {
-                ray_tracing_functions
-                    .buffer_device_address
-                    .get_buffer_device_address(
-                        &vk::BufferDeviceAddressInfo::default().buffer(desc.scratch_buffer.raw),
-                    )
+                ray_tracing_functions.get_buffer_device_address(
+                    &self.device.raw,
+                    &vk::BufferDeviceAddressInfo::default().buffer(desc.scratch_buffer.raw),
+                )
             };
             let ty = match *desc.entries {
                 crate::AccelerationStructureEntries::Instances(_) => {

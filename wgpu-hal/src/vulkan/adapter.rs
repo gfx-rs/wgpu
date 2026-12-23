@@ -168,20 +168,7 @@ pub struct PhysicalDeviceFeatures {
     acceleration_structure: Option<vk::PhysicalDeviceAccelerationStructureFeaturesKHR<'static>>,
 
     /// Features provided by `VK_KHR_buffer_device_address`, promoted to Vulkan 1.2.
-    ///
-    /// We only use this feature for
-    /// [`Features::EXPERIMENTAL_RAY_QUERY`], which requires
-    /// `VK_KHR_acceleration_structure`, which depends on
-    /// `VK_KHR_buffer_device_address`, so [`Instance::expose_adapter`] only
-    /// bothers to check if `VK_KHR_acceleration_structure` is available,
-    /// leaving this `None`.
-    ///
-    /// However, we do populate this when creating a device if
-    /// [`Features::EXPERIMENTAL_RAY_QUERY`] is requested.
-    ///
-    /// [`Instance::expose_adapter`]: super::Instance::expose_adapter
-    /// [`Features::EXPERIMENTAL_RAY_QUERY`]: wgt::Features::EXPERIMENTAL_RAY_QUERY
-    buffer_device_address: Option<vk::PhysicalDeviceBufferDeviceAddressFeaturesKHR<'static>>,
+    buffer_device_address: Option<vk::PhysicalDeviceBufferDeviceAddressFeatures<'static>>,
 
     /// Features provided by `VK_KHR_ray_query`,
     ///
@@ -527,9 +514,12 @@ impl PhysicalDeviceFeatures {
             } else {
                 None
             },
-            astc_hdr: if enabled_extensions.contains(&ext::texture_compression_astc_hdr::NAME) {
+            astc_hdr: if requested_features.contains(wgt::Features::TEXTURE_COMPRESSION_ASTC_HDR)
+                && (device_api_version >= vk::API_VERSION_1_3
+                    || enabled_extensions.contains(&ext::texture_compression_astc_hdr::NAME))
+            {
                 Some(
-                    vk::PhysicalDeviceTextureCompressionASTCHDRFeaturesEXT::default()
+                    vk::PhysicalDeviceTextureCompressionASTCHDRFeatures::default()
                         .texture_compression_astc_hdr(true),
                 )
             } else {
@@ -570,9 +560,13 @@ impl PhysicalDeviceFeatures {
                 None
             },
             buffer_device_address: if enabled_extensions.contains(&khr::buffer_device_address::NAME)
-            {
+                || uses_promoted_buffer_device_address(
+                    device_api_version,
+                    enabled_extensions,
+                    requested_features,
+                ) {
                 Some(
-                    vk::PhysicalDeviceBufferDeviceAddressFeaturesKHR::default()
+                    vk::PhysicalDeviceBufferDeviceAddressFeatures::default()
                         .buffer_device_address(true),
                 )
             } else {
@@ -1081,7 +1075,9 @@ impl PhysicalDeviceFeatures {
         let supports_acceleration_structures = caps
             .supports_extension(khr::deferred_host_operations::NAME)
             && caps.supports_extension(khr::acceleration_structure::NAME)
-            && caps.supports_extension(khr::buffer_device_address::NAME);
+            && self
+                .buffer_device_address
+                .is_some_and(|f| f.buffer_device_address != 0);
 
         let supports_ray_query =
             supports_acceleration_structures && caps.supports_extension(khr::ray_query::NAME);
@@ -1367,11 +1363,16 @@ impl PhysicalDeviceProperties {
     }
 
     /// Map `requested_features` to the list of Vulkan extension strings required to create the logical device.
-    fn get_required_extensions(&self, requested_features: wgt::Features) -> Vec<&'static CStr> {
+    fn get_required_extensions(
+        &self,
+        requested_features: wgt::Features,
+        has_properties2: bool,
+    ) -> Vec<&'static CStr> {
         let mut extensions = Vec::new();
 
-        // Note that quite a few extensions depend on the `VK_KHR_get_physical_device_properties2` instance extension.
-        // We enable `VK_KHR_get_physical_device_properties2` unconditionally (if available).
+        // Note that quite a few extensions depend on `VK_KHR_get_physical_device_properties2`
+        // (promoted to Vulkan 1.1), which `Instance` enables when advertised or uses via core
+        // Vulkan 1.1 for 1.1+ physical devices.
 
         // Require `VK_KHR_swapchain`
         extensions.push(khr::swapchain::NAME);
@@ -1386,7 +1387,7 @@ impl PhysicalDeviceProperties {
             }
 
             // Optional `VK_KHR_maintenance3`
-            if self.supports_extension(khr::maintenance3::NAME) {
+            if has_properties2 && self.supports_extension(khr::maintenance3::NAME) {
                 extensions.push(khr::maintenance3::NAME);
             }
 
@@ -1425,12 +1426,12 @@ impl PhysicalDeviceProperties {
             }
 
             // Optional `VK_KHR_driver_properties`
-            if self.supports_extension(khr::driver_properties::NAME) {
+            if has_properties2 && self.supports_extension(khr::driver_properties::NAME) {
                 extensions.push(khr::driver_properties::NAME);
             }
 
             // Optional `VK_KHR_timeline_semaphore`
-            if self.supports_extension(khr::timeline_semaphore::NAME) {
+            if has_properties2 && self.supports_extension(khr::timeline_semaphore::NAME) {
                 extensions.push(khr::timeline_semaphore::NAME);
             }
 
@@ -1443,7 +1444,7 @@ impl PhysicalDeviceProperties {
             // Int8 optimizations. Also require it even if it's not available but
             // requested so that we get a corresponding error message.
             if requested_features.contains(wgt::Features::SHADER_F16)
-                || self.supports_extension(khr::shader_float16_int8::NAME)
+                || (has_properties2 && self.supports_extension(khr::shader_float16_int8::NAME))
             {
                 extensions.push(khr::shader_float16_int8::NAME);
             }
@@ -1456,18 +1457,36 @@ impl PhysicalDeviceProperties {
                 extensions.push(khr::spirv_1_4::NAME);
             }
 
+            // Require `VK_KHR_buffer_device_address` (for acceleration structures) if
+            // `EXPERIMENTAL_RAY_QUERY` or any ray tracing pipeline feature was requested.
+            if requested_features
+                .intersects(wgt::Features::EXPERIMENTAL_RAY_QUERY | RAY_TRACING_PIPELINE_FEATURES)
+            {
+                extensions.push(khr::buffer_device_address::NAME);
+            }
+
+            // Require `VK_KHR_shader_atomic_int64` if the associated feature was requested
+            if requested_features.intersects(
+                wgt::Features::SHADER_INT64_ATOMIC_ALL_OPS
+                    | wgt::Features::SHADER_INT64_ATOMIC_MIN_MAX,
+            ) {
+                extensions.push(khr::shader_atomic_int64::NAME);
+            }
+
             //extensions.push(khr::sampler_mirror_clamp_to_edge::NAME);
             //extensions.push(ext::sampler_filter_minmax::NAME);
         }
 
         if self.device_api_version < vk::API_VERSION_1_3 {
-            // Optional `VK_KHR_maintenance4`
-            if self.supports_extension(khr::maintenance4::NAME) {
+            // Optional `VK_KHR_maintenance4` (requires Vulkan 1.1)
+            if self.device_api_version >= vk::API_VERSION_1_1
+                && self.supports_extension(khr::maintenance4::NAME)
+            {
                 extensions.push(khr::maintenance4::NAME);
             }
 
             // Optional `VK_EXT_image_robustness`
-            if self.supports_extension(ext::image_robustness::NAME) {
+            if has_properties2 && self.supports_extension(ext::image_robustness::NAME) {
                 extensions.push(ext::image_robustness::NAME);
             }
 
@@ -1477,7 +1496,7 @@ impl PhysicalDeviceProperties {
             }
 
             // Optional `VK_KHR_shader_integer_dot_product`
-            if self.supports_extension(khr::shader_integer_dot_product::NAME) {
+            if has_properties2 && self.supports_extension(khr::shader_integer_dot_product::NAME) {
                 extensions.push(khr::shader_integer_dot_product::NAME);
             }
 
@@ -1513,6 +1532,11 @@ impl PhysicalDeviceProperties {
             if requested_features.contains(wgt::Features::DEBUG_PRINTF) {
                 extensions.push(khr::shader_non_semantic_info::NAME);
             }
+
+            // Require `VK_EXT_texture_compression_astc_hdr` if the associated feature was requested
+            if requested_features.contains(wgt::Features::TEXTURE_COMPRESSION_ASTC_HDR) {
+                extensions.push(ext::texture_compression_astc_hdr::NAME);
+            }
         }
 
         // Optional `VK_KHR_swapchain_mutable_format`
@@ -1526,33 +1550,38 @@ impl PhysicalDeviceProperties {
         }
 
         // Optional `VK_EXT_robustness2`
-        if self.supports_extension(ext::robustness2::NAME) {
+        if has_properties2 && self.supports_extension(ext::robustness2::NAME) {
             extensions.push(ext::robustness2::NAME);
         }
 
-        // Optional `VK_KHR_external_memory_win32`
-        if self.supports_extension(khr::external_memory_win32::NAME) {
-            extensions.push(khr::external_memory_win32::NAME);
-        }
+        // Optional external memory / semaphore and DRM format modifier extensions.
+        // Each requires Vulkan 1.1 (or Vulkan 1.0 prerequisite extensions that wgpu-hal
+        // does not enable).
+        if self.device_api_version >= vk::API_VERSION_1_1 {
+            // Optional `VK_KHR_external_memory_win32`
+            if self.supports_extension(khr::external_memory_win32::NAME) {
+                extensions.push(khr::external_memory_win32::NAME);
+            }
 
-        // Optional `VK_KHR_external_semaphore_win32`
-        if self.supports_extension(khr::external_semaphore_win32::NAME) {
-            extensions.push(khr::external_semaphore_win32::NAME);
-        }
+            // Optional `VK_KHR_external_semaphore_win32`
+            if self.supports_extension(khr::external_semaphore_win32::NAME) {
+                extensions.push(khr::external_semaphore_win32::NAME);
+            }
 
-        // Optional `VK_KHR_external_memory_fd`
-        if self.supports_extension(khr::external_memory_fd::NAME) {
-            extensions.push(khr::external_memory_fd::NAME);
-        }
+            // Optional `VK_KHR_external_memory_fd`
+            if self.supports_extension(khr::external_memory_fd::NAME) {
+                extensions.push(khr::external_memory_fd::NAME);
+            }
 
-        // Optional `VK_EXT_external_memory_dma`
-        if self.supports_extension(ext::external_memory_dma_buf::NAME) {
-            extensions.push(ext::external_memory_dma_buf::NAME);
-        }
+            // Optional `VK_EXT_external_memory_dma`
+            if self.supports_extension(ext::external_memory_dma_buf::NAME) {
+                extensions.push(ext::external_memory_dma_buf::NAME);
+            }
 
-        // Optional `VK_EXT_image_drm_format_modifier`
-        if self.supports_extension(ext::image_drm_format_modifier::NAME) {
-            extensions.push(ext::image_drm_format_modifier::NAME);
+            // Optional `VK_EXT_image_drm_format_modifier`
+            if self.supports_extension(ext::image_drm_format_modifier::NAME) {
+                extensions.push(ext::image_drm_format_modifier::NAME);
+            }
         }
 
         // Optional `VK_GOOGLE_display_timing`
@@ -1560,8 +1589,8 @@ impl PhysicalDeviceProperties {
             extensions.push(google::display_timing::NAME);
         }
 
-        // Optional `VK_EXT_memory_budget`
-        if self.supports_extension(ext::memory_budget::NAME) {
+        // Optional `VK_EXT_memory_budget` (requires `VK_KHR_get_physical_device_properties2` or Vulkan 1.1)
+        if has_properties2 && self.supports_extension(ext::memory_budget::NAME) {
             extensions.push(ext::memory_budget::NAME);
         } else {
             log::debug!("VK_EXT_memory_budget is not available.")
@@ -1574,13 +1603,13 @@ impl PhysicalDeviceProperties {
             extensions.push(khr::draw_indirect_count::NAME);
         }
 
-        // Require `VK_KHR_deferred_host_operations`, `VK_KHR_acceleration_structure` `VK_KHR_buffer_device_address` (for acceleration structures) if either `EXPERIMENTAL_RAY_QUERY` or `EXPERIMENTAL_RAY_TRACING_PIPELINES` were requested.
+        // Require `VK_KHR_deferred_host_operations` and `VK_KHR_acceleration_structure` if
+        // `EXPERIMENTAL_RAY_QUERY` or any ray tracing pipeline feature was requested.
         if requested_features
             .intersects(wgt::Features::EXPERIMENTAL_RAY_QUERY | RAY_TRACING_PIPELINE_FEATURES)
         {
             extensions.push(khr::deferred_host_operations::NAME);
             extensions.push(khr::acceleration_structure::NAME);
-            extensions.push(khr::buffer_device_address::NAME);
         }
 
         // Require `VK_KHR_ray_query` if `EXPERIMENTAL_RAY_QUERY` was requested
@@ -1612,18 +1641,6 @@ impl PhysicalDeviceProperties {
         // Require `VK_KHR_portability_subset` on macOS/iOS
         #[cfg(target_vendor = "apple")]
         extensions.push(khr::portability_subset::NAME);
-
-        // Require `VK_EXT_texture_compression_astc_hdr` if the associated feature was requested
-        if requested_features.contains(wgt::Features::TEXTURE_COMPRESSION_ASTC_HDR) {
-            extensions.push(ext::texture_compression_astc_hdr::NAME);
-        }
-
-        // Require `VK_KHR_shader_atomic_int64` if the associated feature was requested
-        if requested_features.intersects(
-            wgt::Features::SHADER_INT64_ATOMIC_ALL_OPS | wgt::Features::SHADER_INT64_ATOMIC_MIN_MAX,
-        ) {
-            extensions.push(khr::shader_atomic_int64::NAME);
-        }
 
         // Require `VK_EXT_shader_image_atomic_int64` if the associated feature was requested
         if requested_features.intersects(wgt::Features::TEXTURE_INT64_ATOMIC) {
@@ -2067,17 +2084,27 @@ impl super::InstanceShared {
             capabilities.supported_extensions =
                 unsafe { self.raw.enumerate_device_extension_properties(phd).unwrap() };
             capabilities.properties = unsafe { self.raw.get_physical_device_properties(phd) };
-            capabilities.device_api_version = capabilities.properties.api_version;
+            // On Vulkan 1.0 instances (`VkApplicationInfo::apiVersion == 1.0`), core 1.1+
+            // physical-device commands and promoted features are not enabled even if the
+            // ICD itself supports a newer version.
+            capabilities.device_api_version = if self.instance_api_version < vk::API_VERSION_1_1 {
+                vk::API_VERSION_1_0
+            } else {
+                capabilities.properties.api_version
+            };
 
             let supports_multiview = capabilities.device_api_version >= vk::API_VERSION_1_1
                 || capabilities.supports_extension(khr::multiview::NAME);
 
-            if let Some(ref get_device_properties) = self.get_physical_device_properties {
+            if let Some(get_device_properties) =
+                self.get_physical_device_properties_for(capabilities.device_api_version)
+            {
                 // Get these now to avoid borrowing conflicts later
                 let supports_maintenance3 = capabilities.device_api_version >= vk::API_VERSION_1_1
                     || capabilities.supports_extension(khr::maintenance3::NAME);
                 let supports_maintenance4 = capabilities.device_api_version >= vk::API_VERSION_1_3
-                    || capabilities.supports_extension(khr::maintenance4::NAME);
+                    || (capabilities.device_api_version >= vk::API_VERSION_1_1
+                        && capabilities.supports_extension(khr::maintenance4::NAME));
                 let supports_maintenance5 = capabilities.device_api_version
                     >= vk::make_api_version(0, 1, 4, 0) // TODO: Use `vk::API_VERSION_1_4` after `ash` is updated.
                     || capabilities.supports_extension(khr::maintenance5::NAME);
@@ -2212,7 +2239,11 @@ impl super::InstanceShared {
                 }
 
                 unsafe {
-                    get_device_properties.get_physical_device_properties2(phd, &mut properties2)
+                    get_device_properties.get_physical_device_properties2(
+                        &self.raw,
+                        phd,
+                        &mut properties2,
+                    )
                 };
 
                 // Query cooperative matrix properties
@@ -2244,7 +2275,8 @@ impl super::InstanceShared {
         };
 
         let mut features = PhysicalDeviceFeatures::default();
-        features.core = if let Some(ref get_device_properties) = self.get_physical_device_properties
+        features.core = if let Some(get_device_properties) =
+            self.get_physical_device_properties_for(capabilities.device_api_version)
         {
             let core = vk::PhysicalDeviceFeatures::default();
             let mut features2 = vk::PhysicalDeviceFeatures2KHR::default().features(core);
@@ -2280,17 +2312,17 @@ impl super::InstanceShared {
                 features2 = features2.push_next(next);
             }
 
-            // `VK_KHR_timeline_semaphore` is promoted to 1.2, but has no
-            // changes, so we can keep using the extension unconditionally.
-            if capabilities.supports_extension(khr::timeline_semaphore::NAME) {
+            // `VK_KHR_timeline_semaphore` is promoted to 1.2
+            if capabilities.device_api_version >= vk::API_VERSION_1_2
+                || capabilities.supports_extension(khr::timeline_semaphore::NAME)
+            {
                 let next = features
                     .timeline_semaphore
-                    .insert(vk::PhysicalDeviceTimelineSemaphoreFeaturesKHR::default());
+                    .insert(vk::PhysicalDeviceTimelineSemaphoreFeatures::default());
                 features2 = features2.push_next(next);
             }
 
-            // `VK_KHR_shader_atomic_int64` is promoted to 1.2, but has no
-            // changes, so we can keep using the extension unconditionally.
+            // `VK_KHR_shader_atomic_int64` is promoted to 1.2
             if capabilities.device_api_version >= vk::API_VERSION_1_2
                 || capabilities.supports_extension(khr::shader_atomic_int64::NAME)
             {
@@ -2312,10 +2344,13 @@ impl super::InstanceShared {
                     .insert(vk::PhysicalDeviceShaderAtomicFloatFeaturesEXT::default());
                 features2 = features2.push_next(next);
             }
-            if capabilities.supports_extension(ext::image_robustness::NAME) {
+            // `VK_EXT_image_robustness` is promoted to 1.3
+            if capabilities.device_api_version >= vk::API_VERSION_1_3
+                || capabilities.supports_extension(ext::image_robustness::NAME)
+            {
                 let next = features
                     .image_robustness
-                    .insert(vk::PhysicalDeviceImageRobustnessFeaturesEXT::default());
+                    .insert(vk::PhysicalDeviceImageRobustnessFeatures::default());
                 features2 = features2.push_next(next);
             }
             if capabilities.supports_extension(ext::robustness2::NAME) {
@@ -2324,10 +2359,13 @@ impl super::InstanceShared {
                     .insert(vk::PhysicalDeviceRobustness2FeaturesEXT::default());
                 features2 = features2.push_next(next);
             }
-            if capabilities.supports_extension(ext::texture_compression_astc_hdr::NAME) {
+            // `VK_EXT_texture_compression_astc_hdr` is promoted to 1.3
+            if capabilities.device_api_version >= vk::API_VERSION_1_3
+                || capabilities.supports_extension(ext::texture_compression_astc_hdr::NAME)
+            {
                 let next = features
                     .astc_hdr
-                    .insert(vk::PhysicalDeviceTextureCompressionASTCHDRFeaturesEXT::default());
+                    .insert(vk::PhysicalDeviceTextureCompressionASTCHDRFeatures::default());
                 features2 = features2.push_next(next);
             }
 
@@ -2341,16 +2379,31 @@ impl super::InstanceShared {
                 features2 = features2.push_next(next);
             }
 
-            if capabilities.supports_extension(khr::_16bit_storage::NAME) {
+            // `VK_KHR_16bit_storage` is promoted to 1.1
+            if capabilities.device_api_version >= vk::API_VERSION_1_1
+                || capabilities.supports_extension(khr::_16bit_storage::NAME)
+            {
                 let next = features
                     ._16bit_storage
-                    .insert(vk::PhysicalDevice16BitStorageFeaturesKHR::default());
+                    .insert(vk::PhysicalDevice16BitStorageFeatures::default());
                 features2 = features2.push_next(next);
             }
             if capabilities.supports_extension(khr::acceleration_structure::NAME) {
                 let next = features
                     .acceleration_structure
                     .insert(vk::PhysicalDeviceAccelerationStructureFeaturesKHR::default());
+                features2 = features2.push_next(next);
+            }
+
+            // `VK_KHR_buffer_device_address` is promoted to 1.2 (and as an extension requires
+            // Vulkan 1.1 or `VK_KHR_device_group`, which wgpu-hal does not enable).
+            if capabilities.device_api_version >= vk::API_VERSION_1_2
+                || (capabilities.device_api_version >= vk::API_VERSION_1_1
+                    && capabilities.supports_extension(khr::buffer_device_address::NAME))
+            {
+                let next = features
+                    .buffer_device_address
+                    .insert(vk::PhysicalDeviceBufferDeviceAddressFeatures::default());
                 features2 = features2.push_next(next);
             }
 
@@ -2375,9 +2428,10 @@ impl super::InstanceShared {
                 features2 = features2.push_next(next);
             }
 
-            // `VK_KHR_maintenance4` is promoted to 1.3
+            // `VK_KHR_maintenance4` is promoted to 1.3 (and requires Vulkan 1.1 as an extension)
             if capabilities.device_api_version >= vk::API_VERSION_1_3
-                || capabilities.supports_extension(khr::maintenance4::NAME)
+                || (capabilities.device_api_version >= vk::API_VERSION_1_1
+                    && capabilities.supports_extension(khr::maintenance4::NAME))
             {
                 let next = features
                     .maintenance4
@@ -2459,7 +2513,9 @@ impl super::InstanceShared {
                 features2 = features2.push_next(next);
             }
 
-            unsafe { get_device_properties.get_physical_device_features2(phd, &mut features2) };
+            unsafe {
+                get_device_properties.get_physical_device_features2(&self.raw, phd, &mut features2)
+            };
             features2.features
         } else {
             unsafe { self.raw.get_physical_device_features(phd) }
@@ -2686,12 +2742,9 @@ impl super::Instance {
             timeline_semaphores: phd_capabilities.properties.vendor_id != db::verisilicon::VENDOR
                 && !phd_capabilities.is_driver(vk::DriverId::IMAGINATION_PROPRIETARY)
                 && !workarounds.contains(super::Workarounds::DISABLE_TIMELINE_SEMAPHORES)
-                && match phd_features.timeline_semaphore {
-                    Some(features) => features.timeline_semaphore == vk::TRUE,
-                    None => phd_features
-                        .timeline_semaphore
-                        .is_some_and(|ext| ext.timeline_semaphore != 0),
-                },
+                && phd_features
+                    .timeline_semaphore
+                    .is_some_and(|features| features.timeline_semaphore == vk::TRUE),
             texture_d24: supports_format(
                 &self.shared.raw,
                 phd,
@@ -2842,9 +2895,13 @@ impl super::Adapter {
     }
 
     pub fn required_device_extensions(&self, features: wgt::Features) -> Vec<&'static CStr> {
+        let has_properties2 = self
+            .instance
+            .get_physical_device_properties_for(self.phd_capabilities.device_api_version)
+            .is_some();
         let (supported_extensions, unsupported_extensions) = self
             .phd_capabilities
-            .get_required_extensions(features)
+            .get_required_extensions(features, has_properties2)
             .iter()
             .partition::<Vec<&CStr>, _>(|&&extension| {
                 self.phd_capabilities.supports_extension(extension)
@@ -2959,18 +3016,29 @@ impl super::Adapter {
         } else {
             None
         };
-        let ray_tracing_fns = if enabled_extensions.contains(&khr::acceleration_structure::NAME)
-            && enabled_extensions.contains(&khr::buffer_device_address::NAME)
-        {
-            Some(super::RayTracingDeviceExtensionFunctions {
-                acceleration_structure: khr::acceleration_structure::Device::new(
-                    &self.instance.raw,
-                    &raw_device,
-                ),
-                buffer_device_address: khr::buffer_device_address::Device::new(
-                    &self.instance.raw,
-                    &raw_device,
-                ),
+        let ray_tracing_fns = if enabled_extensions.contains(&khr::acceleration_structure::NAME) {
+            let buffer_device_address =
+                if enabled_extensions.contains(&khr::buffer_device_address::NAME) {
+                    Some(super::ExtensionFn::Extension(
+                        khr::buffer_device_address::Device::new(&self.instance.raw, &raw_device),
+                    ))
+                } else if uses_promoted_buffer_device_address(
+                    self.phd_capabilities.device_api_version,
+                    enabled_extensions,
+                    features,
+                ) {
+                    Some(super::ExtensionFn::Promoted)
+                } else {
+                    None
+                };
+            buffer_device_address.map(|buffer_device_address| {
+                super::RayTracingDeviceExtensionFunctions {
+                    acceleration_structure: khr::acceleration_structure::Device::new(
+                        &self.instance.raw,
+                        &raw_device,
+                    ),
+                    buffer_device_address,
+                }
             })
         } else {
             None
@@ -3288,6 +3356,7 @@ impl super::Adapter {
             drop_guard,
             instance: Arc::clone(&self.instance),
             physical_device: self.raw,
+            device_api_version: self.phd_capabilities.device_api_version,
             enabled_extensions: enabled_extensions.into(),
             extension_fns: super::DeviceExtensionFunctions {
                 debug_utils: debug_utils_fn,
@@ -3333,7 +3402,8 @@ impl super::Adapter {
 
         let allocation_sizes = AllocationSizes::from_memory_hints(memory_hints);
 
-        let buffer_device_address = enabled_extensions.contains(&khr::buffer_device_address::NAME);
+        let buffer_device_address = enabled_extensions.contains(&khr::buffer_device_address::NAME)
+            || shared.extension_fns.ray_tracing.is_some();
 
         let mem_allocator = super::MemoryAllocators::new(
             self.instance.raw.clone(),
@@ -3964,9 +4034,53 @@ fn query_cooperative_matrix_properties(
     result
 }
 
+/// Returns true when `wgpu-hal` should enable and use core Vulkan 1.2
+/// `bufferDeviceAddress` without requiring `VK_KHR_buffer_device_address`.
+///
+/// Gating on `requested_features` ensures `Adapter::open_with_callback` does not
+/// enable `VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT` in `device_from_raw` if a user
+/// callback adds `VK_KHR_acceleration_structure` after `physical_device_features()`
+/// has already been built with `bufferDeviceAddress == VK_FALSE`
+/// (`VUID-VkMemoryAllocateInfo-flags-03331`).
+fn uses_promoted_buffer_device_address(
+    device_api_version: u32,
+    enabled_extensions: &[&'static CStr],
+    requested_features: wgt::Features,
+) -> bool {
+    device_api_version >= vk::API_VERSION_1_2
+        && requested_features
+            .intersects(wgt::Features::EXPERIMENTAL_RAY_QUERY | RAY_TRACING_PIPELINE_FEATURES)
+        && enabled_extensions.contains(&khr::acceleration_structure::NAME)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::arm_driver_leaks_timeline_semaphores as leaks;
+    use core::ffi::CStr;
+
+    use ash::{ext, khr, vk};
+    use wgt::Features as F;
+
+    use super::{
+        arm_driver_leaks_timeline_semaphores as leaks, PhysicalDeviceFeatures,
+        PhysicalDeviceProperties,
+    };
+    use crate::vulkan::{ExtensionFn, PrivateCapabilities};
+
+    fn props_with(version: u32, exts: &[&CStr]) -> PhysicalDeviceProperties {
+        let supported_extensions = exts
+            .iter()
+            .map(|&name| {
+                vk::ExtensionProperties::default()
+                    .extension_name(name)
+                    .unwrap()
+            })
+            .collect();
+        PhysicalDeviceProperties {
+            device_api_version: version,
+            supported_extensions,
+            ..Default::default()
+        }
+    }
 
     #[test]
     fn arm_timeline_semaphore_driver_versions() {
@@ -3979,5 +4093,235 @@ mod tests {
         assert!(leaks("?"));
         assert!(leaks("v1.x50p0"));
         assert!(leaks("v1.r50"));
+    }
+
+    #[test]
+    fn promoted_extensions_and_prerequisites() {
+        let cases: &[(u32, u32, F, &CStr)] = &[
+            (
+                vk::API_VERSION_1_1,
+                vk::API_VERSION_1_2,
+                F::SHADER_INT64_ATOMIC_ALL_OPS,
+                khr::shader_atomic_int64::NAME,
+            ),
+            (
+                vk::API_VERSION_1_1,
+                vk::API_VERSION_1_2,
+                F::SHADER_INT64_ATOMIC_MIN_MAX,
+                khr::shader_atomic_int64::NAME,
+            ),
+            (
+                vk::API_VERSION_1_1,
+                vk::API_VERSION_1_2,
+                F::EXPERIMENTAL_RAY_QUERY,
+                khr::buffer_device_address::NAME,
+            ),
+            (
+                vk::API_VERSION_1_1,
+                vk::API_VERSION_1_2,
+                F::EXPERIMENTAL_RAY_TRACING_PIPELINES,
+                khr::buffer_device_address::NAME,
+            ),
+            (
+                vk::API_VERSION_1_1,
+                vk::API_VERSION_1_2,
+                F::EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER,
+                khr::buffer_device_address::NAME,
+            ),
+            (
+                vk::API_VERSION_1_1,
+                vk::API_VERSION_1_2,
+                F::EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT,
+                khr::buffer_device_address::NAME,
+            ),
+            (
+                vk::API_VERSION_1_2,
+                vk::API_VERSION_1_3,
+                F::TEXTURE_COMPRESSION_ASTC_HDR,
+                ext::texture_compression_astc_hdr::NAME,
+            ),
+        ];
+        for &(pre, core, feat, ext_name) in cases {
+            assert!(!props_with(pre, &[])
+                .get_required_extensions(F::empty(), true)
+                .contains(&ext_name));
+            assert!(props_with(pre, &[])
+                .get_required_extensions(feat, true)
+                .contains(&ext_name));
+            assert!(!props_with(core, &[])
+                .get_required_extensions(feat, true)
+                .contains(&ext_name));
+        }
+
+        // `VK_KHR_maintenance4` and external-memory/DRM extensions require Vulkan 1.1; optional
+        // `properties2`-dependent extensions must be skipped when `!has_properties2` or unsupported.
+        assert!(!props_with(vk::API_VERSION_1_0, &[khr::maintenance4::NAME])
+            .get_required_extensions(F::empty(), true)
+            .contains(&khr::maintenance4::NAME));
+        assert!(props_with(vk::API_VERSION_1_1, &[khr::maintenance4::NAME])
+            .get_required_extensions(F::empty(), true)
+            .contains(&khr::maintenance4::NAME));
+        assert!(props_with(vk::API_VERSION_1_2, &[khr::maintenance4::NAME])
+            .get_required_extensions(F::empty(), true)
+            .contains(&khr::maintenance4::NAME));
+        assert!(!props_with(vk::API_VERSION_1_1, &[])
+            .get_required_extensions(F::empty(), true)
+            .contains(&khr::maintenance4::NAME));
+
+        let vk11_exts = [
+            khr::external_memory_win32::NAME,
+            khr::external_semaphore_win32::NAME,
+            khr::external_memory_fd::NAME,
+            ext::external_memory_dma_buf::NAME,
+            ext::image_drm_format_modifier::NAME,
+        ];
+        let vk10_ext_res =
+            props_with(vk::API_VERSION_1_0, &vk11_exts).get_required_extensions(F::empty(), true);
+        let vk11_ext_res =
+            props_with(vk::API_VERSION_1_1, &vk11_exts).get_required_extensions(F::empty(), true);
+        let vk13_ext_res =
+            props_with(vk::API_VERSION_1_3, &vk11_exts).get_required_extensions(F::empty(), true);
+        for ext_name in vk11_exts {
+            assert!(!vk10_ext_res.contains(&ext_name));
+            assert!(vk11_ext_res.contains(&ext_name));
+            assert!(vk13_ext_res.contains(&ext_name));
+        }
+
+        let props2_exts = [
+            khr::maintenance3::NAME,
+            khr::driver_properties::NAME,
+            khr::timeline_semaphore::NAME,
+            khr::shader_float16_int8::NAME,
+            ext::image_robustness::NAME,
+            khr::shader_integer_dot_product::NAME,
+            ext::robustness2::NAME,
+            ext::memory_budget::NAME,
+        ];
+        let with_p2 =
+            props_with(vk::API_VERSION_1_0, &props2_exts).get_required_extensions(F::empty(), true);
+        let without_p2 = props_with(vk::API_VERSION_1_0, &props2_exts)
+            .get_required_extensions(F::empty(), false);
+        let unsupported =
+            props_with(vk::API_VERSION_1_0, &[]).get_required_extensions(F::empty(), true);
+        for ext_name in props2_exts {
+            assert!(
+                with_p2.contains(&ext_name),
+                "expected {ext_name:?} with properties2"
+            );
+            assert!(
+                !without_p2.contains(&ext_name),
+                "unexpected {ext_name:?} without properties2"
+            );
+            assert!(
+                !unsupported.contains(&ext_name),
+                "unexpected {ext_name:?} when unsupported"
+            );
+        }
+        assert!(props_with(vk::API_VERSION_1_0, &[])
+            .get_required_extensions(F::SHADER_F16, false)
+            .contains(&khr::shader_float16_int8::NAME));
+
+        // Promoted physical-device commands must not dispatch on older physical devices.
+        assert!(ExtensionFn::Extension(())
+            .for_device(vk::API_VERSION_1_0, vk::API_VERSION_1_1)
+            .is_some());
+        assert!(ExtensionFn::Extension(())
+            .for_device(vk::API_VERSION_1_1, vk::API_VERSION_1_1)
+            .is_some());
+        assert!(ExtensionFn::<()>::Promoted
+            .for_device(vk::API_VERSION_1_0, vk::API_VERSION_1_1)
+            .is_none());
+        assert!(ExtensionFn::<()>::Promoted
+            .for_device(vk::API_VERSION_1_1, vk::API_VERSION_1_1)
+            .is_some());
+        assert!(ExtensionFn::<()>::Promoted
+            .for_device(vk::API_VERSION_1_2, vk::API_VERSION_1_1)
+            .is_some());
+    }
+
+    #[test]
+    fn promoted_device_features_without_extension_names() {
+        let phd = PhysicalDeviceFeatures::default();
+        let p = PrivateCapabilities::default();
+        let make = |ver, exts: &[&'static CStr], req| {
+            PhysicalDeviceFeatures::from_extensions_and_requested_features(
+                &props_with(ver, &[]),
+                &phd,
+                exts,
+                req,
+                wgt::DownlevelFlags::empty(),
+                &p,
+            )
+        };
+
+        // `VK_EXT_texture_compression_astc_hdr` (optional in 1.3)
+        let astc = F::TEXTURE_COMPRESSION_ASTC_HDR;
+        let astc_ext = &[ext::texture_compression_astc_hdr::NAME];
+        assert_eq!(
+            make(vk::API_VERSION_1_3, &[], astc)
+                .astc_hdr
+                .map(|f| f.texture_compression_astc_hdr),
+            Some(vk::TRUE)
+        );
+        assert_eq!(
+            make(vk::make_api_version(0, 1, 4, 0), &[], astc)
+                .astc_hdr
+                .map(|f| f.texture_compression_astc_hdr),
+            Some(vk::TRUE)
+        );
+        assert!(make(vk::API_VERSION_1_3, &[], F::empty())
+            .astc_hdr
+            .is_none());
+        assert!(make(vk::API_VERSION_1_2, &[], astc).astc_hdr.is_none());
+        assert_eq!(
+            make(vk::API_VERSION_1_2, astc_ext, astc)
+                .astc_hdr
+                .map(|f| f.texture_compression_astc_hdr),
+            Some(vk::TRUE)
+        );
+        assert!(make(vk::API_VERSION_1_2, astc_ext, F::empty())
+            .astc_hdr
+            .is_none());
+
+        // `VK_KHR_buffer_device_address` (promoted to 1.2), including the `open_with_callback` guard
+        let as_ext = &[khr::acceleration_structure::NAME];
+        for rt in [
+            F::EXPERIMENTAL_RAY_QUERY,
+            F::EXPERIMENTAL_RAY_TRACING_PIPELINES,
+            F::EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER,
+            F::EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT,
+        ] {
+            assert_eq!(
+                make(vk::API_VERSION_1_2, as_ext, rt)
+                    .buffer_device_address
+                    .map(|f| f.buffer_device_address),
+                Some(vk::TRUE)
+            );
+            assert!(make(vk::API_VERSION_1_2, &[], rt)
+                .buffer_device_address
+                .is_none());
+            assert!(make(vk::API_VERSION_1_1, as_ext, rt)
+                .buffer_device_address
+                .is_none());
+        }
+        assert!(make(vk::API_VERSION_1_2, as_ext, F::empty())
+            .buffer_device_address
+            .is_none());
+        assert_eq!(
+            make(vk::API_VERSION_1_3, as_ext, F::EXPERIMENTAL_RAY_QUERY)
+                .buffer_device_address
+                .map(|f| f.buffer_device_address),
+            Some(vk::TRUE),
+        );
+        assert_eq!(
+            make(
+                vk::API_VERSION_1_1,
+                &[khr::buffer_device_address::NAME],
+                F::empty()
+            )
+            .buffer_device_address
+            .map(|f| f.buffer_device_address),
+            Some(vk::TRUE),
+        );
     }
 }

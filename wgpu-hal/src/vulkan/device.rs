@@ -932,16 +932,17 @@ impl super::Device {
         let get_physical_device_properties = self
             .shared
             .instance
-            .get_physical_device_properties
-            .as_ref()
-            .unwrap();
+            .get_physical_device_properties_for(self.shared.device_api_version)?;
 
         let mut budget = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
         let mut props = vk::PhysicalDeviceMemoryProperties2::default().push_next(&mut budget);
 
         unsafe {
-            get_physical_device_properties
-                .get_physical_device_memory_properties2(self.shared.physical_device, &mut props);
+            get_physical_device_properties.get_physical_device_memory_properties2(
+                &self.shared.instance.raw,
+                self.shared.physical_device,
+                &mut props,
+            );
         }
 
         let vk::PhysicalDeviceMemoryProperties2 {
@@ -2928,18 +2929,12 @@ impl crate::Device for super::Device {
                                     .contains(wgt::AccelerationStructureFlags::USE_TRANSFORM)
                                 {
                                     unsafe {
-                                        ray_tracing_functions
-                                            .buffer_device_address
-                                            .get_buffer_device_address(
-                                                &vk::BufferDeviceAddressInfo::default().buffer(
-                                                    triangles
-                                                        .transform
-                                                        .as_ref()
-                                                        .unwrap()
-                                                        .buffer
-                                                        .raw,
-                                                ),
-                                            )
+                                        ray_tracing_functions.get_buffer_device_address(
+                                            &self.shared.raw,
+                                            &vk::BufferDeviceAddressInfo::default().buffer(
+                                                triangles.transform.as_ref().unwrap().buffer.raw,
+                                            ),
+                                        )
                                     }
                                 } else {
                                     0

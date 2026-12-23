@@ -182,7 +182,8 @@ pub struct InstanceShared {
     flags: wgt::InstanceFlags,
     memory_budget_thresholds: wgt::MemoryBudgetThresholds,
     debug_utils: Option<DebugUtils>,
-    get_physical_device_properties: Option<khr::get_physical_device_properties2::Instance>,
+    get_physical_device_properties:
+        Option<ExtensionFn<khr::get_physical_device_properties2::Instance>>,
     entry: ash::Entry,
     has_nv_optimus: bool,
     android_sdk_version: u32,
@@ -208,6 +209,17 @@ pub struct InstanceShared {
     // The `drop_guard` field must be the last field of this struct so it is dropped last.
     // Do not add new fields after it.
     drop_guard: Option<crate::DropGuard>,
+}
+
+impl InstanceShared {
+    fn get_physical_device_properties_for(
+        &self,
+        device_api_version: u32,
+    ) -> Option<&ExtensionFn<khr::get_physical_device_properties2::Instance>> {
+        self.get_physical_device_properties
+            .as_ref()
+            .and_then(|ext| ext.for_device(device_api_version, vk::API_VERSION_1_1))
+    }
 }
 
 impl fmt::Debug for InstanceShared {
@@ -420,8 +432,73 @@ pub struct Adapter {
 enum ExtensionFn<T> {
     /// The loaded function pointer struct for an extension.
     Extension(T),
-    /// The extension was promoted to a core version of Vulkan and the functions on `ash`'s `DeviceV1_x` traits should be used.
+    /// The extension was promoted to a core version of Vulkan and the functions on `ash::Instance` / `ash::Device` should be used.
     Promoted,
+}
+
+impl<T> ExtensionFn<T> {
+    /// Return `Some(self)` if this function table is valid for a physical device
+    /// with effective API version `device_api_version`.
+    ///
+    /// Core Vulkan 1.1+ physical-device-level commands promoted from extensions
+    /// must not be called on physical devices older than `promoted_version`.
+    fn for_device(&self, device_api_version: u32, promoted_version: u32) -> Option<&Self> {
+        match *self {
+            Self::Extension(_) => Some(self),
+            Self::Promoted if device_api_version >= promoted_version => Some(self),
+            Self::Promoted => None,
+        }
+    }
+}
+
+impl ExtensionFn<khr::get_physical_device_properties2::Instance> {
+    unsafe fn get_physical_device_properties2(
+        &self,
+        instance: &ash::Instance,
+        physical_device: vk::PhysicalDevice,
+        properties: &mut vk::PhysicalDeviceProperties2<'_>,
+    ) {
+        match *self {
+            Self::Extension(ref ext) => unsafe {
+                ext.get_physical_device_properties2(physical_device, properties)
+            },
+            Self::Promoted => unsafe {
+                instance.get_physical_device_properties2(physical_device, properties)
+            },
+        }
+    }
+
+    unsafe fn get_physical_device_features2(
+        &self,
+        instance: &ash::Instance,
+        physical_device: vk::PhysicalDevice,
+        features: &mut vk::PhysicalDeviceFeatures2<'_>,
+    ) {
+        match *self {
+            Self::Extension(ref ext) => unsafe {
+                ext.get_physical_device_features2(physical_device, features)
+            },
+            Self::Promoted => unsafe {
+                instance.get_physical_device_features2(physical_device, features)
+            },
+        }
+    }
+
+    unsafe fn get_physical_device_memory_properties2(
+        &self,
+        instance: &ash::Instance,
+        physical_device: vk::PhysicalDevice,
+        properties: &mut vk::PhysicalDeviceMemoryProperties2<'_>,
+    ) {
+        match *self {
+            Self::Extension(ref ext) => unsafe {
+                ext.get_physical_device_memory_properties2(physical_device, properties)
+            },
+            Self::Promoted => unsafe {
+                instance.get_physical_device_memory_properties2(physical_device, properties)
+            },
+        }
+    }
 }
 
 struct DeviceExtensionFunctions {
@@ -441,12 +518,26 @@ struct DeviceExtensionFunctions {
 
 struct RayTracingDeviceExtensionFunctions {
     acceleration_structure: khr::acceleration_structure::Device,
-    buffer_device_address: khr::buffer_device_address::Device,
+    buffer_device_address: ExtensionFn<khr::buffer_device_address::Device>,
+}
+
+impl RayTracingDeviceExtensionFunctions {
+    unsafe fn get_buffer_device_address(
+        &self,
+        device: &ash::Device,
+        info: &vk::BufferDeviceAddressInfo<'_>,
+    ) -> vk::DeviceAddress {
+        match self.buffer_device_address {
+            ExtensionFn::Extension(ref ext) => unsafe { ext.get_buffer_device_address(info) },
+            ExtensionFn::Promoted => unsafe { device.get_buffer_device_address(info) },
+        }
+    }
 }
 
 /// Set of internal capabilities, which don't show up in the exposed
 /// device geometry, but affect the code paths taken internally.
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(Default))]
 struct PrivateCapabilities {
     image_view_usage: bool,
     timeline_semaphores: bool,
@@ -664,6 +755,7 @@ struct DeviceShared {
     raw_queue: vk::Queue,
     instance: Arc<InstanceShared>,
     physical_device: vk::PhysicalDevice,
+    device_api_version: u32,
     enabled_extensions: Vec<&'static CStr>,
     extension_fns: DeviceExtensionFunctions,
     vendor_id: u32,

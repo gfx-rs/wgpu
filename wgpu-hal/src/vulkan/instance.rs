@@ -299,8 +299,11 @@ impl super::Instance {
     /// on `entry` that wgpu would like to enable.
     ///
     /// The `instance_api_version` argument should be the instance's Vulkan API
-    /// version, as obtained from `vkEnumerateInstanceVersion`. This is the same
-    /// space of values as the `VK_API_VERSION` constants.
+    /// version, as obtained from `vkEnumerateInstanceVersion` (or
+    /// `VK_API_VERSION_1_0` if the instance is created with
+    /// `VkApplicationInfo::apiVersion < VK_API_VERSION_1_1`; see
+    /// [`Self::from_raw`]). This is the same space of values as the
+    /// `VK_API_VERSION` constants.
     ///
     /// Note that wgpu can function without many of these extensions (for
     /// example, `VK_KHR_wayland_surface` is certainly not going to be available
@@ -358,7 +361,6 @@ impl super::Instance {
             extensions.push(ext::acquire_drm_display::NAME);
             extensions.push(ext::direct_mode_display::NAME);
             extensions.push(khr::display::NAME);
-            extensions.push(khr::get_physical_device_properties2::NAME);
             extensions.push(khr::get_display_properties2::NAME);
         }
 
@@ -371,9 +373,11 @@ impl super::Instance {
         // Provides wide color gamut
         extensions.push(ext::swapchain_colorspace::NAME);
 
-        // VK_KHR_get_physical_device_properties2
-        // Even though the extension was promoted to Vulkan 1.1, we still require the extension
-        // so that we don't have to conditionally use the functions provided by the 1.1 instance
+        // `VK_KHR_get_physical_device_properties2` was promoted to Vulkan 1.1, but a Vulkan 1.1+
+        // loader can still enumerate Vulkan 1.0 physical devices where core 1.1
+        // `vkGetPhysicalDevice*2` is invalid. Keep requesting the extension when advertised;
+        // `retain` below drops it on 1.1+ implementations that omit it, and `from_raw` falls back
+        // to core Vulkan 1.1 for 1.1+ physical devices.
         extensions.push(khr::get_physical_device_properties2::NAME);
 
         // Only keep available extensions.
@@ -394,9 +398,12 @@ impl super::Instance {
     /// # Safety
     ///
     /// - `raw_instance` must be created from `entry`
-    /// - `raw_instance` must be created respecting `instance_api_version`, `extensions` and `flags`
+    /// - `raw_instance` must be created respecting `instance_api_version`, `extensions` and `flags`.
+    ///   In particular, whenever `instance_api_version >= VK_API_VERSION_1_1`, `raw_instance` must
+    ///   have been created with `VkApplicationInfo::apiVersion` covering the core API version of
+    ///   enumerated physical devices up to `VK_API_VERSION_1_3` (matching [`Self::init_with_callback`]).
     /// - `extensions` must be a superset of `desired_extensions()` and must be created from the
-    ///   same entry, `instance_api_version`` and flags.
+    ///   same entry, `instance_api_version` and flags.
     /// - `android_sdk_version` is ignored and can be `0` for all platforms besides Android
     /// - If `drop_callback` is [`None`], wgpu-hal will take ownership of `raw_instance`. If
     ///   `drop_callback` is [`Some`], `raw_instance` must be valid until the callback is called.
@@ -449,10 +456,12 @@ impl super::Instance {
         let get_physical_device_properties =
             if extensions.contains(&khr::get_physical_device_properties2::NAME) {
                 log::debug!("Enabling device properties2");
-                Some(khr::get_physical_device_properties2::Instance::new(
-                    &entry,
-                    &raw_instance,
+                Some(super::ExtensionFn::Extension(
+                    khr::get_physical_device_properties2::Instance::new(&entry, &raw_instance),
                 ))
+            } else if instance_api_version >= vk::API_VERSION_1_1 {
+                log::debug!("Enabling device properties2 (core Vulkan 1.1)");
+                Some(super::ExtensionFn::Promoted)
             } else {
                 None
             };
