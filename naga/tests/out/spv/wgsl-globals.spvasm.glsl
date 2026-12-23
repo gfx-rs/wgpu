@@ -88,9 +88,12 @@ void main()
 {
     float _134 = 1.0;
     bool _136 = true;
+    for (uint _148 = gl_LocalInvocationIndex; _148 < 10u; _148++)
+    {
+        _31[_148] = 0.0;
+    }
     if (gl_LocalInvocationIndex == 0u)
     {
-        _31 = float[](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         _33 = 0u;
     }
     barrier();
