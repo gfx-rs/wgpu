@@ -675,9 +675,11 @@ impl super::Adapter {
             extensions.contains("GL_EXT_buffer_storage")
                 || extensions.contains("GL_ARB_buffer_storage"),
         );
+        // Skipping the post-link remap needs `binding=` in the shaders, which
+        // naga only writes for GLSL 4.20+ / ES 3.10+.
         private_caps.set(
             super::PrivateCapabilities::SHADER_BINDING_LAYOUT,
-            supports_compute,
+            supports_compute && shading_language_version.supports_explicit_locations(),
         );
         private_caps.set(
             super::PrivateCapabilities::SHADER_TEXTURE_SHADOW_LOD,
