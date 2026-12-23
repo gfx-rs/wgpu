@@ -11,7 +11,12 @@ struct TextureSlotDesc {
     sampler_index: Option<u8>,
 }
 
+#[cfg(any(webgl, all(test, native)))]
+mod webgl_bindings;
+
 pub(super) struct State {
+    #[cfg(webgl)]
+    bound: webgl_bindings::Bindings,
     topology: u32,
     primitive: super::PrimitiveState,
     index_format: wgt::IndexFormat,
@@ -45,6 +50,8 @@ pub(super) struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            #[cfg(webgl)]
+            bound: Default::default(),
             topology: Default::default(),
             primitive: Default::default(),
             index_format: Default::default(),
@@ -200,6 +207,10 @@ impl super::CommandEncoder {
                 let sampler = slot
                     .sampler_index
                     .and_then(|si| self.state.samplers[si as usize]);
+                #[cfg(webgl)]
+                if !self.state.bound.set_sampler(texture_index, sampler) {
+                    continue;
+                }
                 self.cmd_buffer
                     .commands
                     .push(C::BindSampler(texture_index as u32, sampler));
@@ -499,6 +510,13 @@ impl crate::CommandEncoder for super::CommandEncoder {
         &mut self,
         desc: &crate::RenderPassDescriptor<super::QuerySet, super::TextureView>,
     ) -> Result<(), crate::DeviceError> {
+        #[cfg(webgl)]
+        {
+            self.state.bound = Default::default();
+            for (_, binding) in &mut self.state.vertex_buffers {
+                *binding = None;
+            }
+        }
         debug_assert!(self.state.end_of_pass_timestamp.is_none());
         if let Some(ref t) = desc.timestamp_writes {
             if let Some(index) = t.beginning_of_pass_write_index {
@@ -771,6 +789,12 @@ impl crate::CommandEncoder for super::CommandEncoder {
                         }
                         _ => unreachable!(),
                     };
+                    #[cfg(webgl)]
+                    if target == glow::UNIFORM_BUFFER
+                        && !self.state.bound.set_uniform(slot, raw, offset, size)
+                    {
+                        continue;
+                    }
                     self.cmd_buffer.commands.push(C::BindBuffer {
                         target,
                         slot,
@@ -789,6 +813,14 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     aspects,
                     ref mip_levels,
                 } => {
+                    #[cfg(webgl)]
+                    if !self
+                        .state
+                        .bound
+                        .set_texture(slot, raw, target, aspects, mip_levels.clone())
+                    {
+                        continue;
+                    }
                     dirty_textures |= 1 << slot;
                     self.state.texture_slots[slot as usize].tex_target = target;
                     self.cmd_buffer.commands.push(C::BindTexture {
@@ -1028,19 +1060,30 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) {
         self.state.index_offset = binding.offset;
         self.state.index_format = format;
-        self.cmd_buffer
-            .commands
-            .push(C::SetIndexBuffer(binding.buffer.raw.unwrap()));
+        let raw = binding.buffer.raw.unwrap();
+        #[cfg(webgl)]
+        if !self.state.bound.set_index(raw) {
+            return;
+        }
+        self.cmd_buffer.commands.push(C::SetIndexBuffer(raw));
     }
     unsafe fn set_vertex_buffer<'a>(
         &mut self,
         index: u32,
         binding: crate::BufferBinding<'a, super::Buffer, wgt::BufferAddress>,
     ) {
-        self.state.dirty_vbuf_mask |= 1 << index;
         let (_, ref mut vb) = self.state.vertex_buffers[index as usize];
+        let raw = binding.buffer.raw.unwrap();
+        #[cfg(webgl)]
+        if vb
+            .as_ref()
+            .is_some_and(|old| old.raw == raw && old.offset == binding.offset)
+        {
+            return;
+        }
+        self.state.dirty_vbuf_mask |= 1 << index;
         *vb = Some(super::BufferBinding {
-            raw: binding.buffer.raw.unwrap(),
+            raw,
             offset: binding.offset,
         });
     }
@@ -1221,6 +1264,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
     // compute
 
     unsafe fn begin_compute_pass(&mut self, desc: &crate::ComputePassDescriptor<super::QuerySet>) {
+        #[cfg(webgl)]
+        {
+            self.state.bound = Default::default();
+        }
         debug_assert!(self.state.end_of_pass_timestamp.is_none());
         if let Some(ref t) = desc.timestamp_writes {
             if let Some(index) = t.beginning_of_pass_write_index {
