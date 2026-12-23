@@ -481,8 +481,12 @@ impl super::Device {
         let capabilities_query = super::CapabilitiesQuery::new(&raw);
         // A device wrapped from a raw handle has no instance behind it, so no
         // instance flags apply.
-        let shared =
-            super::AdapterShared::new(raw, &capabilities_query, wgt::InstanceFlags::empty());
+        let shared = super::AdapterShared::new(
+            raw,
+            &capabilities_query,
+            wgt::InstanceFlags::empty(),
+            wgt::MetalConcurrentCompilation::default(),
+        );
         let counters = Arc::<wgt::HalCounters>::default();
         let icb = super::icb::IcbContext::new(&shared, Arc::clone(&counters)).map(Arc::new);
         super::Device {
@@ -1528,6 +1532,7 @@ impl crate::Device for super::Device {
             super::PipelineCache,
         >,
     ) -> Result<super::RenderPipeline, crate::PipelineError> {
+        let _compile_guard = self.shared.begin_compilation();
         autoreleasepool(|_| {
             enum MetalGenericRenderPipelineDescriptor {
                 Standard(Retained<MTLRenderPipelineDescriptor>),
@@ -2031,6 +2036,7 @@ impl crate::Device for super::Device {
             super::PipelineCache,
         >,
     ) -> Result<super::ComputePipeline, crate::PipelineError> {
+        let _compile_guard = self.shared.begin_compilation();
         autoreleasepool(|_| {
             let descriptor = MTLComputePipelineDescriptor::new();
 
