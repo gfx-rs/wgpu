@@ -979,7 +979,6 @@ fn blas_shared_vertex_buffer(ctx: TestingContext) {
         &CreateBlasDescriptor {
             label: Some("BLAS"),
             flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: AccelerationStructureUpdateMode::Build,
         },
         BlasGeometrySizeDescriptors::Triangles {
             descriptors: vec![blas_size.clone()],
@@ -988,6 +987,7 @@ fn blas_shared_vertex_buffer(ctx: TestingContext) {
 
     let entry = BlasBuildEntry {
         blas: &blas,
+        mode: AccelerationStructureBuildMode::Build,
         geometry: BlasGeometries::TriangleGeometries(vec![BlasTriangleGeometry {
             size: &blas_size,
             vertex_buffer: &shared_vertex_buffer,
