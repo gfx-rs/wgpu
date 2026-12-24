@@ -573,7 +573,7 @@ pub struct Writer<W> {
     /// block (written before the loop body) can read the value the body
     /// stored in the temporary on the previous pass.
     ///
-    /// See [the `hoist` module](super::hoist) for why this is needed.
+    /// See [the `hoist` module](back::hoist) for why this is needed.
     pub(super) hoisted_loop_expressions: FastHashMap<Handle<crate::Expression>, String>,
     /// Set of expressions that need to be baked to avoid unnecessary repetition in output
     need_bake_expressions: back::NeedBakeExpressions,
@@ -4106,6 +4106,50 @@ impl<W: Write> Writer<W> {
         Ok(())
     }
 
+    /// Declare the temporaries that a loop's `continuing` block needs ahead of
+    /// the loop.
+    ///
+    /// Record them in [`Self::hoisted_loop_expressions`], so that `continuing` can
+    /// name them and the body assigns to them rather than declaring them. Each
+    /// entry is moved to [`Self::named_expressions`] when the body writes the
+    /// expression's definition, which it always does, since every one of them
+    /// comes from a statement in `body`.
+    ///
+    /// See [the `hoist` module](back::hoist) for why this is needed.
+    fn hoist_continuing_dependencies(
+        &mut self,
+        level: back::Level,
+        body: &crate::Block,
+        continuing: &crate::Block,
+        break_if: Option<Handle<crate::Expression>>,
+        context: &StatementContext,
+    ) -> BackendResult {
+        let context = &context.expression;
+        let dependencies = back::hoist::continuing_dependencies(
+            context.module,
+            context.function,
+            context.info,
+            body,
+            continuing,
+            break_if,
+            |handle| self.bakes_expression(handle, context),
+        );
+
+        for handle in dependencies.iter() {
+            let Some(name) = self.baked_name(handle, context) else {
+                continue;
+            };
+
+            write!(self.out, "{level}")?;
+            self.put_baked_type(handle, context)?;
+            writeln!(self.out, " {name} = {{}};")?;
+
+            self.hoisted_loop_expressions.insert(handle, name);
+        }
+
+        Ok(())
+    }
+
     /// Write the left-hand side of the assignment that stores a statement's
     /// `result`, and register the name of the temporary holding it in
     /// [`Self::named_expressions`].
@@ -4221,7 +4265,7 @@ impl<W: Write> Writer<W> {
     ) -> bool {
         // There is no way to write the result of a statement inline, so it
         // always gets a temporary, whether or not anything asked for one.
-        if super::hoist::is_statement_result(&context.function.expressions[handle]) {
+        if back::hoist::is_statement_result(&context.function.expressions[handle]) {
             return true;
         }
 
