@@ -1988,7 +1988,8 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                                                 true,
                                             ),
                                         };
-                                        write!(self.out, "{varying_name} = ")?;
+                                        let (open, close) = output_cast(member.binding.as_ref());
+                                        write!(self.out, "{varying_name} = {open}")?;
 
                                         if let Some(struct_name) = temp_struct_name {
                                             write!(self.out, "{struct_name}")?;
@@ -1999,7 +2000,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                                         // Write field name
                                         writeln!(
                                             self.out,
-                                            ".{};",
+                                            ".{}{close};",
                                             self.names
                                                 [&NameKey::StructMember(result.ty, index as u32)]
                                         )?;
@@ -2015,9 +2016,10 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                                             true,
                                         ),
                                     };
-                                    write!(self.out, "{name} = ")?;
+                                    let (open, close) = output_cast(result.binding.as_ref());
+                                    write!(self.out, "{name} = {open}")?;
                                     self.write_expr(value, ctx)?;
-                                    writeln!(self.out, ";")?;
+                                    writeln!(self.out, "{close};")?;
                                     write!(self.out, "{level}")?;
                                 }
                             }
