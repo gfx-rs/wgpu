@@ -108,7 +108,7 @@ int16_t int16_function(int16_t x)
     int16_t _e76 = val;
     int16_t _e77 = val;
     int16_t _e78 = val;
-    val = clamp(_e76, _e77, _e78);
+    val = min(max(_e76, _e77), _e78);
     int16_t _e80 = val;
     val = sign(_e80);
     int16_t _e82 = val;
@@ -228,7 +228,7 @@ uint16_t uint16_function(uint16_t x_1)
     uint16_t _e74 = val_1;
     uint16_t _e75 = val_1;
     uint16_t _e76 = val_1;
-    val_1 = clamp(_e74, _e75, _e76);
+    val_1 = min(max(_e74, _e75), _e76);
     uint16_t _e78 = val_1;
     val_1 = (_e78 - uint16_t(1));
     uint16_t _e81 = val_1;

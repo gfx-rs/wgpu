@@ -46,6 +46,28 @@ fn create_numeric_builtin_test() -> Vec<ShaderTest> {
         tests.push(test);
     }
 
+    // With constant arguments, the backend's shader compiler can fold `clamp`
+    // itself. DXC and FXC fold `low > high` to `max(min(e, high), low)`, which
+    // is neither the min-max nor the median result. The bounds are bound with
+    // `let`, so they aren't const-expressions and `low > high` is allowed.
+    // See https://github.com/gfx-rs/wgpu/issues/4387.
+    for (ty, input, output) in [
+        ("f32", "0.0", 1.0f32.to_bits()),
+        ("i32", "0i", 1),
+        ("u32", "0u", 1),
+    ] {
+        tests.push(ShaderTest::new(
+            format!("clamp({input}, 2, 1) with let-bound {ty} arguments == 1"),
+            String::from("value: u32"),
+            format!(
+                "let low = {ty}(2); let high = {ty}(1); \
+                 output[0] = bitcast<u32>(clamp({input}, low, high));"
+            ),
+            &[0u32],
+            &[output],
+        ));
+    }
+
     tests
 }
 

@@ -127,7 +127,7 @@ int64_t int64_function(int64_t x)
     int64_t _e127 = val;
     int64_t _e128 = val;
     int64_t _e129 = val;
-    val = (_e126 + clamp(_e127, _e128, _e129));
+    val = (_e126 + min(max(_e127, _e128), _e129));
     int64_t _e132 = val;
     int64_t _e133 = val;
     int64_t _e135 = val;
@@ -218,7 +218,7 @@ uint64_t uint64_function(uint64_t x_1)
     uint64_t _e122 = val_1;
     uint64_t _e123 = val_1;
     uint64_t _e124 = val_1;
-    val_1 = (_e121 + clamp(_e122, _e123, _e124));
+    val_1 = (_e121 + min(max(_e122, _e123), _e124));
     uint64_t _e127 = val_1;
     uint64_t _e128 = val_1;
     uint64_t _e130 = val_1;

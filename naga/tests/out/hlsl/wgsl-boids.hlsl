@@ -118,7 +118,7 @@ void main(uint3 global_invocation_id : SV_DispatchThreadID)
     vVel = (((_e112 + (_e113 * _e116)) + (_e119 * _e122)) + (_e125 * _e128));
     float2 _e131 = vVel;
     float2 _e133 = vVel;
-    vVel = (normalize(_e131) * clamp(length(_e133), 0.0, 0.1));
+    vVel = (normalize(_e131) * min(max(length(_e133), 0.0), 0.1));
     float2 _e139 = vPos;
     float2 _e140 = vVel;
     float _e143 = params.deltaT;

@@ -256,7 +256,7 @@ half f16_function(half x)
     half _e174 = val;
     half _e175 = val;
     half _e176 = val;
-    val = (_e173 + clamp(_e174, _e175, _e176));
+    val = (_e173 + min(max(_e174, _e175), _e176));
     half _e179 = val;
     half _e180 = val;
     half _e182 = val;
