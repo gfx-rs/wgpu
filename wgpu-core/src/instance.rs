@@ -888,7 +888,8 @@ impl Surface {
     /// for all work on its device to finish.
     ///
     /// Returns the device the surface was configured for. The raw surface is
-    /// still configured, so the caller must unconfigure it next.
+    /// still configured, so the caller must next unconfigure it, or configure
+    /// it again on the same device.
     fn take_presentation<'a>(
         &self,
         presentation: &mut MutexGuard<'a, Option<Presentation>>,
@@ -1048,6 +1049,11 @@ impl Surface {
             // so that no change can happen in the middle of it.
             let mut presentation = self.presentation.lock();
 
+            // DXGI cannot change the alpha mode of an existing swapchain.
+            let alpha_mode_changed = presentation
+                .as_ref()
+                .is_some_and(|previous| previous.config.alpha_mode != config.alpha_mode);
+
             let previous_device;
             (previous_device, user_callbacks) = self.take_presentation(&mut presentation);
 
@@ -1064,7 +1070,9 @@ impl Surface {
                     None => false,
                 };
                 let _command_indices = device.command_indices.write();
-                if same_device {
+                // Otherwise keep the surface configured, so that the backend can reuse
+                // its swapchain. Creating a new one is slow, which shows when resizing.
+                if same_device && alpha_mode_changed {
                     unsafe { surface_raw.unconfigure(device.raw()) };
                 }
                 unsafe { surface_raw.configure(device.raw(), &hal_config) }
