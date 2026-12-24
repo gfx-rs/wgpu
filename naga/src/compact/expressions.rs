@@ -81,6 +81,7 @@ impl ExpressionTracer<'_> {
             | Ex::FunctionArgument(_)
             | Ex::LocalVariable(_)
             | Ex::SubgroupBallotResult
+            | Ex::ShaderClockResult
             | Ex::RayQueryProceedResult => {}
 
             // Expressions can refer to constants and overrides, which can refer
@@ -291,6 +292,7 @@ impl ModuleMap {
             | Ex::FunctionArgument(_)
             | Ex::LocalVariable(_)
             | Ex::SubgroupBallotResult
+            | Ex::ShaderClockResult
             | Ex::RayQueryProceedResult => {}
 
             // Expressions that contain handles that need to be adjusted.

@@ -2053,6 +2053,7 @@ impl BlockContext<'_> {
             | crate::Expression::WorkGroupUniformLoadResult { .. }
             | crate::Expression::RayQueryProceedResult
             | crate::Expression::SubgroupBallotResult
+            | crate::Expression::ShaderClockResult
             | crate::Expression::SubgroupOperationResult { .. } => self.cached[expr_handle],
             crate::Expression::As { expr, target } => {
                 self.write_as_expression(expr, target, block, result_type_id)?
@@ -4317,6 +4318,18 @@ impl BlockContext<'_> {
                 }
                 Statement::RayQuery { query, ref fun } => {
                     self.write_ray_query_function(query, fun, &mut block);
+                }
+                Statement::ReadShaderClock { result } => {
+                    self.writer
+                        .require_any("shader clock", &[spirv::Capability::ShaderClockKHR])?;
+                    self.writer.use_extension("SPV_KHR_shader_clock");
+                    let scope_id = self.get_index_constant(spirv::Scope::Subgroup as u32);
+                    let result_type_id = self.writer.get_vec2u_type_id();
+                    let id = self.gen_id();
+                    block
+                        .body
+                        .push(Instruction::read_clock(result_type_id, id, scope_id));
+                    self.cached[result] = id;
                 }
                 Statement::SubgroupBallot { result, predicate } => {
                     self.write_subgroup_ballot(predicate, result, &mut block)?;

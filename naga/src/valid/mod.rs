@@ -260,6 +260,10 @@ bitflags::bitflags! {
         ///
         /// [`unrestricted_pointer_parameters`]: https://www.w3.org/TR/WGSL/#language_extension-unrestricted_pointer_parameters
         const UNRESTRICTED_POINTER_PARAMETERS = 1 << 47;
+        /// Support for [`Statement::ReadShaderClock`].
+        ///
+        /// [`Statement::ReadShaderClock`]: crate::Statement::ReadShaderClock
+        const SHADER_SUBGROUP_CLOCK = 1 << 48;
 
         // Free flag slot at 1 << 28
     }
@@ -314,6 +318,7 @@ impl Capabilities {
                 Some(Ext::WgpuBindingArray)
             }
             Self::DEBUG_PRINTF => Some(Ext::WgpuDebugPrintf),
+            Self::SHADER_SUBGROUP_CLOCK => Some(Ext::WgpuShaderClock),
             _ => None,
         }
     }

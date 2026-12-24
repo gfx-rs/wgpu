@@ -2205,6 +2205,21 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                 self.write_image_atomic(ctx, image, coordinate, array_index, fun, value)?
             }
             Statement::RayQuery { .. } => unreachable!(),
+            Statement::ReadShaderClock { result } => {
+                write!(self.out, "{level}")?;
+                let res_name = Baked(result).to_string();
+                let res_ty = ctx.info[result].ty.inner_with(&self.module.types);
+                self.write_value_type(res_ty)?;
+                write!(self.out, " {res_name} = ")?;
+                self.named_expressions.insert(result, res_name);
+
+                let fun = if self.options.version.is_es() {
+                    "clock2x32EXT"
+                } else {
+                    "clock2x32ARB"
+                };
+                writeln!(self.out, "{fun}();")?;
+            }
             Statement::SubgroupBallot { result, predicate } => {
                 write!(self.out, "{level}")?;
                 let res_name = Baked(result).to_string();
@@ -3917,7 +3932,8 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
             | Expression::RayQueryProceedResult
             | Expression::WorkGroupUniformLoadResult { .. }
             | Expression::SubgroupOperationResult { .. }
-            | Expression::SubgroupBallotResult => unreachable!(),
+            | Expression::SubgroupBallotResult
+            | Expression::ShaderClockResult => unreachable!(),
             // `ArrayLength` is written as `expr.length()` and we convert it to a uint
             Expression::ArrayLength(expr) => {
                 write!(self.out, "uint(")?;

@@ -141,6 +141,8 @@ pub enum Error {
     InvalidArraySize(spirv::Word),
     #[error("invalid barrier scope %{0}")]
     InvalidBarrierScope(spirv::Word),
+    #[error("unsupported clock scope %{0}, only `Subgroup` is supported")]
+    UnsupportedClockScope(spirv::Word),
     #[error("invalid barrier memory semantics %{0}")]
     InvalidBarrierMemorySemantics(spirv::Word),
     #[error(

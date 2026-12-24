@@ -268,6 +268,10 @@ pub enum FunctionError {
     InvalidHitObjectType(Handle<crate::Type>),
     #[error("Expression {0:?} passed to a reordering operation should be a `u32`")]
     InvalidReorderOperand(Handle<crate::Expression>),
+    #[error("The expression {0:?} for a ReadShaderClock isn't a ShaderClockResult")]
+    ShaderClockExpressionMismatch(Handle<crate::Expression>),
+    #[error("Result expression {0:?} is populated by multiple `ReadShaderClock` statements")]
+    ShaderClockResultAlreadyPopulated(Handle<crate::Expression>),
 }
 
 bitflags::bitflags! {
@@ -919,7 +923,8 @@ impl super::Validator {
                             | Ex::WorkGroupUniformLoadResult { .. }
                             | Ex::RayQueryProceedResult
                             | Ex::SubgroupBallotResult
-                            | Ex::SubgroupOperationResult { .. } => {
+                            | Ex::SubgroupOperationResult { .. }
+                            | Ex::ShaderClockResult => {
                                 return Err(FunctionError::EmitResult(handle)
                                     .with_span_handle(handle, context.expressions));
                             }
@@ -1670,6 +1675,26 @@ impl super::Validator {
                         crate::RayQueryFunction::Begin => {}
                     }
                 }
+                S::ReadShaderClock { result } => {
+                    if !self
+                        .capabilities
+                        .contains(super::Capabilities::SHADER_SUBGROUP_CLOCK)
+                    {
+                        return Err(FunctionError::MissingCapability(
+                            super::Capabilities::SHADER_SUBGROUP_CLOCK,
+                        )
+                        .with_span_static(span, "missing capability for this operation"));
+                    }
+                    let crate::Expression::ShaderClockResult = context.expressions[result] else {
+                        return Err(FunctionError::ShaderClockExpressionMismatch(result)
+                            .with_span_handle(result, context.expressions));
+                    };
+                    if !self.needs_visit.remove(result) {
+                        return Err(FunctionError::ShaderClockResultAlreadyPopulated(result)
+                            .with_span_handle(result, context.expressions));
+                    }
+                    self.emit_expression(result, context)?;
+                }
                 S::SubgroupBallot { result, predicate } => {
                     stages &= self.subgroup_stages;
                     if !self.capabilities.contains(super::Capabilities::SUBGROUP) {
@@ -2303,8 +2328,9 @@ impl super::Validator {
             if self.flags.contains(super::ValidationFlags::EXPRESSIONS) {
                 // Mark expressions that need to be visited by a particular kind of
                 // statement.
-                if let crate::Expression::CallResult(_) | crate::Expression::AtomicResult { .. } =
-                    *expr
+                if let crate::Expression::CallResult(_)
+                | crate::Expression::AtomicResult { .. }
+                | crate::Expression::ShaderClockResult = *expr
                 {
                     self.needs_visit.insert(handle);
                 }

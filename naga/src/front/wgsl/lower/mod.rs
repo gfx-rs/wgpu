@@ -3831,6 +3831,18 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                     );
                     return Ok(Some((result, MustUse::Yes)));
                 }
+                "readSubgroupClock" => {
+                    ctx.enable_extensions
+                        .require(ImplementedEnableExtension::WgpuShaderClock, function_span)?;
+                    ctx.prepare_args(arguments, 0, function_span).finish()?;
+
+                    let result =
+                        ctx.interrupt_emitter(ir::Expression::ShaderClockResult, function_span)?;
+                    let rctx = ctx.runtime_expression_ctx(function_span)?;
+                    rctx.block
+                        .push(ir::Statement::ReadShaderClock { result }, function_span);
+                    return Ok(Some((result, MustUse::Yes)));
+                }
                 "quadSwapX" => {
                     let mut args = ctx.prepare_args(arguments, 1, function_span);
 

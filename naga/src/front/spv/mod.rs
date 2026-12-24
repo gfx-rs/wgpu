@@ -85,6 +85,7 @@ pub const SUPPORTED_CAPABILITIES: &[spirv::Capability] = &[
     spirv::Capability::RuntimeDescriptorArray,
     spirv::Capability::StorageImageMultisample,
     spirv::Capability::FragmentBarycentricKHR,
+    spirv::Capability::ShaderClockKHR,
     // tricky ones
     spirv::Capability::UniformBufferArrayDynamicIndexing,
     spirv::Capability::StorageBufferArrayDynamicIndexing,
@@ -98,6 +99,7 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     "SPV_KHR_16bit_storage",
     "SPV_KHR_non_semantic_info",
     "SPV_KHR_fragment_shader_barycentric",
+    "SPV_KHR_shader_clock",
 ];
 
 #[derive(Copy, Clone, Debug)]
@@ -1629,6 +1631,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                 | S::SubgroupGather { .. }
                 | S::SubgroupBallotFindBit { .. }
                 | S::DebugPrintf { .. }
+                | S::ReadShaderClock { .. }
                 | S::RayPipelineFunction(..) => {}
                 S::Call {
                     function: ref mut callee,

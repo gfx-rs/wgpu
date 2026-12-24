@@ -48,7 +48,8 @@ pub fn ensure_block_returns(block: &mut crate::Block) {
             | S::CooperativeStore { .. }
             | S::RayPipelineFunction(_)
             | S::HitObject { .. }
-            | S::DebugPrintf { .. }),
+            | S::DebugPrintf { .. }
+            | S::ReadShaderClock { .. }),
         )
         | None => block.push(S::Return { value: None }, Default::default()),
     }

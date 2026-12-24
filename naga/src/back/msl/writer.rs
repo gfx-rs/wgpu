@@ -3229,6 +3229,7 @@ impl<W: Write> Writer<W> {
             | crate::Expression::AtomicResult { .. }
             | crate::Expression::WorkGroupUniformLoadResult { .. }
             | crate::Expression::SubgroupBallotResult
+            | crate::Expression::ShaderClockResult
             | crate::Expression::SubgroupOperationResult { .. }
             | crate::Expression::RayQueryProceedResult => {
                 unreachable!("statement result {expr_handle:?} has no temporary holding it")
@@ -4815,6 +4816,10 @@ impl<W: Write> Writer<W> {
                 }
                 crate::Statement::RayPipelineFunction(_) | crate::Statement::HitObject { .. } => {
                     unreachable!()
+                }
+                // We know of no MSL equivalent.
+                crate::Statement::ReadShaderClock { .. } => {
+                    return Err(Error::FeatureNotImplemented("shader clock".into()));
                 }
                 crate::Statement::DebugPrintf {
                     ref format,

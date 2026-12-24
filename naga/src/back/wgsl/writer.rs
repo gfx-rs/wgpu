@@ -498,6 +498,10 @@ impl<W: Write> Writer<W> {
             writeln!(self.out, "enable wgpu_debug_printf;")?;
             any_written = true;
         }
+        if module.uses_shader_clock() {
+            writeln!(self.out, "enable wgpu_shader_clock;")?;
+            any_written = true;
+        }
         if any_written {
             // Empty line for readability
             writeln!(self.out)?;
@@ -1104,6 +1108,13 @@ impl<W: Write> Writer<W> {
                 }
             }
             Statement::RayQuery { .. } => unreachable!(),
+            Statement::ReadShaderClock { result } => {
+                write!(self.out, "{level}")?;
+                let res_name = Baked(result).to_string();
+                self.start_named_expr(module, result, func_ctx, &res_name)?;
+                self.named_expressions.insert(result, res_name);
+                writeln!(self.out, "readSubgroupClock();")?;
+            }
             Statement::SubgroupBallot { result, predicate } => {
                 write!(self.out, "{level}")?;
                 let res_name = Baked(result).to_string();
@@ -2119,6 +2130,7 @@ impl<W: Write> Writer<W> {
             | Expression::AtomicResult { .. }
             | Expression::RayQueryProceedResult
             | Expression::SubgroupBallotResult
+            | Expression::ShaderClockResult
             | Expression::SubgroupOperationResult { .. }
             | Expression::WorkGroupUniformLoadResult { .. } => {}
             Expression::CooperativeLoad {

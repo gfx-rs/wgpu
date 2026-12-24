@@ -1,0 +1,9 @@
+capabilities = "SHADER_SUBGROUP_CLOCK"
+targets = "SPIRV | GLSL | WGSL | IR"
+
+[glsl]
+version.Desktop = 450
+zero_initialize_workgroup_memory = true
+
+[spv]
+version = [1, 3]

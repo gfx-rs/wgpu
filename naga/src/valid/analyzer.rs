@@ -866,7 +866,7 @@ impl FunctionInfo {
                 non_uniform_result: self.add_ref(query),
                 requirements: UniformityRequirements::empty(),
             },
-            E::SubgroupBallotResult => Uniformity {
+            E::SubgroupBallotResult | E::ShaderClockResult => Uniformity {
                 non_uniform_result: Some(handle),
                 requirements: UniformityRequirements::empty(),
             },
@@ -1192,6 +1192,7 @@ impl FunctionInfo {
                     }
                     FunctionUniformity::new()
                 }
+                S::ReadShaderClock { result: _ } => FunctionUniformity::new(),
                 S::SubgroupBallot {
                     result: _,
                     predicate,

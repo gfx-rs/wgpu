@@ -100,6 +100,11 @@ Naga's rules for when `Expression`s are evaluated are as follows:
     [`result`][Statement::SubgroupCollectiveOperation::result]
     field points to it is executed.
 
+-   A [`ShaderClockResult`] expression is evaluated when the
+    [`ReadShaderClock`] statement whose
+    [`result`][Statement::ReadShaderClock::result]
+    field points to it is executed.
+
 -   All other expressions are evaluated when the (unique) [`Statement::Emit`]
     statement that covers them is executed.
 
@@ -191,6 +196,7 @@ An override expression can be evaluated at pipeline creation time.
 [`RayQueryProceedResult`]: Expression::RayQueryProceedResult
 [`SubgroupBallotResult`]: Expression::SubgroupBallotResult
 [`SubgroupOperationResult`]: Expression::SubgroupOperationResult
+[`ShaderClockResult`]: Expression::ShaderClockResult
 [`CallResult`]: Expression::CallResult
 [`Constant`]: Expression::Constant
 [`ZeroValue`]: Expression::ZeroValue
@@ -210,6 +216,7 @@ An override expression can be evaluated at pipeline creation time.
 [`RayQuery`]: Statement::RayQuery
 [`SubgroupBallot`]: Statement::SubgroupBallot
 [`SubgroupCollectiveOperation`]: Statement::SubgroupCollectiveOperation
+[`ReadShaderClock`]: Statement::ReadShaderClock
 
 [`Proceed::result`]: RayQueryFunction::Proceed::result
 
@@ -2005,6 +2012,14 @@ pub enum Expression {
     /// [`SubgroupGather`]: Statement::SubgroupGather
     SubgroupOperationResult { ty: Handle<Type> },
 
+    /// Result of a [`ReadShaderClock`] statement.
+    ///
+    /// This is a `vec2<u32>` holding a 64-bit tick count, with the low 32 bits
+    /// in the first component and the high 32 bits in the second.
+    ///
+    /// [`ReadShaderClock`]: Statement::ReadShaderClock
+    ShaderClockResult,
+
     /// Load a cooperative primitive from memory.
     CooperativeLoad {
         columns: CooperativeSize,
@@ -2505,6 +2520,16 @@ pub enum Statement {
     DebugPrintf {
         format: String,
         arguments: Vec<Handle<Expression>>,
+    },
+    /// Read a clock that increases monotonically as the shader executes.
+    ///
+    /// Values can only be compared to others read within the same subgroup.
+    /// The unit of the clock is unspecified, and need not be constant.
+    ReadShaderClock {
+        /// The [`ShaderClockResult`] expression representing the value read.
+        ///
+        /// [`ShaderClockResult`]: Expression::ShaderClockResult
+        result: Handle<Expression>,
     },
 }
 

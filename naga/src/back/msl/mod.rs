@@ -892,6 +892,7 @@ pub fn supported_capabilities() -> crate::valid::Capabilities {
         | Caps::MEMORY_DECORATION_COHERENT
         | Caps::LINEAR_INTERPOLATION
         | Caps::DEBUG_PRINTF
+        // No SHADER_SUBGROUP_CLOCK
         | Caps::UNRESTRICTED_POINTER_PARAMETERS
 }
 
