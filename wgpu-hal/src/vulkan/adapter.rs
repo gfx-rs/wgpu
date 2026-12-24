@@ -2674,6 +2674,15 @@ impl super::Instance {
 
         let alignments = phd_capabilities.to_hal_alignments(has_robust_buffer_access2);
 
+        // Some of the bits in this struct are computed from `supports_extension` tests.
+        // Using `supports_extension` this way is not correct in general, because extensions
+        // must be enabled, not just supported. However, `enabled_extensions` on the device
+        // cannot be tested here because the device has not been created yet. For a
+        // `supports_extension` test to be correct here, the extension must be enabled
+        // unconditionally whenever it is supported (in particular, must not be enabled
+        // based on the requested wgpu features), and there must not be any other state
+        // (e.g. `PhysicalDeviceFeatures`) that can end up inconsistent with the computed
+        // `PrivateCapabilities`.
         let private_caps = super::PrivateCapabilities {
             image_view_usage: phd_capabilities.device_api_version >= vk::API_VERSION_1_1
                 || phd_capabilities.supports_extension(khr::maintenance2::NAME),
@@ -2737,6 +2746,7 @@ impl super::Instance {
             zero_initialize_workgroup_memory: phd_features
                 .zero_initialize_workgroup_memory
                 .is_some_and(|ext| ext.shader_zero_initialize_workgroup_memory == vk::TRUE),
+            // See important note above re: `supports_extension` tests.
             image_format_list: phd_capabilities.device_api_version >= vk::API_VERSION_1_2
                 || phd_capabilities.supports_extension(khr::image_format_list::NAME),
             maximum_samplers: phd_capabilities
@@ -2760,6 +2770,7 @@ impl super::Instance {
                 .unwrap_or(false),
             ray_tracing_pipeline_group_data_size: alignments.ray_tracing_pipeline_group_data_size,
             shader_binding_table_alignment: alignments.ray_tracing_pipeline_data_offset_alignment,
+            // See important note above re: `supports_extension` tests.
             store_op_none: phd_capabilities.device_api_version >= vk::API_VERSION_1_3
                 || (phd_capabilities.device_api_version >= vk::API_VERSION_1_2
                     && phd_capabilities.supports_extension(khr::dynamic_rendering::NAME))
@@ -2768,6 +2779,34 @@ impl super::Instance {
                 || phd_capabilities.supports_extension(ext::load_store_op_none::NAME),
             incremental_present: phd_capabilities
                 .supports_extension(khr::incremental_present::NAME),
+            #[cfg(unix)]
+            dmabuf_import: {
+                // In principle, this could be supported on Vulkan 1.0 with five additional
+                // extensions, but there are few (if any) such devices.
+                if phd_capabilities.device_api_version < vk::API_VERSION_1_1 {
+                    Err(
+                        crate::vulkan::ImportTextureError::UnsupportedVulkanVersion {
+                            available: phd_capabilities.device_api_version,
+                            required: vk::API_VERSION_1_1,
+                        },
+                    )
+                } else if !phd_capabilities.supports_extension(ext::external_memory_dma_buf::NAME) {
+                    Err(crate::vulkan::ImportTextureError::MissingExtension(
+                        ext::external_memory_dma_buf::NAME,
+                    ))
+                } else if !phd_capabilities.supports_extension(ext::image_drm_format_modifier::NAME)
+                {
+                    Err(crate::vulkan::ImportTextureError::MissingExtension(
+                        ext::image_drm_format_modifier::NAME,
+                    ))
+                } else if !phd_capabilities.supports_extension(khr::external_memory_fd::NAME) {
+                    Err(crate::vulkan::ImportTextureError::MissingExtension(
+                        khr::external_memory_fd::NAME,
+                    ))
+                } else {
+                    Ok(())
+                }
+            },
         };
         let capabilities = crate::Capabilities {
             limits: phd_capabilities.to_wgpu_limits(),
