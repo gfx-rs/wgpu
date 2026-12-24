@@ -4046,7 +4046,13 @@ impl<W: Write> Writer<W> {
                     handle: ty_handle,
                     gctx: context.module.to_ctx(),
                     names: &self.names,
-                    access: crate::StorageAccess::empty(),
+                    access: match context.module.types[ty_handle].inner {
+                        crate::TypeInner::Image {
+                            class: crate::ImageClass::Storage { access, .. },
+                            ..
+                        } => access,
+                        _ => crate::StorageAccess::empty(),
+                    },
                     first_time: false,
                 };
                 write!(self.out, "{ty_name}")?;
