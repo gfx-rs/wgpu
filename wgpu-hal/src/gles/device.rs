@@ -619,7 +619,8 @@ impl super::Device {
             | naga::ShaderStage::Miss => unreachable!(),
         };
 
-        let raw = unsafe { gl.create_shader(target) }.unwrap();
+        // Some browsers return null once the WebGL context is lost.
+        let raw = unsafe { gl.create_shader(target) }.map_err(|_| crate::DeviceError::Lost)?;
         #[cfg(native)]
         if gl.supports_debug() {
             let name = raw.0.get();
@@ -820,7 +821,8 @@ impl super::Device {
             naga::back::glsl::Version::Embedded { version, .. } => format!("{version} es"),
             naga::back::glsl::Version::Desktop(version) => format!("{version}"),
         };
-        let program = unsafe { gl.create_program() }.unwrap();
+        // Some browsers return null once the WebGL context is lost.
+        let program = unsafe { gl.create_program() }.map_err(|_| crate::DeviceError::Lost)?;
         #[cfg(native)]
         if let Some(label) = label {
             if private_caps.contains(PrivateCapabilities::DEBUG_FNS) {
@@ -898,7 +900,11 @@ impl super::Device {
                 log::trace!("Get binding {name:?} from program {program:?}");
                 match register {
                     super::BindingRegister::UniformBuffers => {
-                        let index = unsafe { gl.get_uniform_block_index(program, name) }.unwrap();
+                        let index = unsafe { gl.get_uniform_block_index(program, name) };
+                        let Some(index) = index else {
+                            log::error!("Uniform block {name} not found in {program:?}");
+                            return Err(crate::DeviceError::Lost.into());
+                        };
                         log::trace!("\tBinding slot {slot} to block index {index}");
                         unsafe { gl.uniform_block_binding(program, index, slot as _) };
                     }
