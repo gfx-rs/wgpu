@@ -660,6 +660,7 @@ impl super::Validator {
             crate::Expression::AtomicResult { .. }
             | crate::Expression::RayQueryProceedResult
             | crate::Expression::SubgroupBallotResult
+            | crate::Expression::ShaderClockResult
             | crate::Expression::SubgroupOperationResult { .. }
             | crate::Expression::WorkGroupUniformLoadResult { .. } => (),
             crate::Expression::ArrayLength(array) => {
@@ -849,6 +850,10 @@ impl super::Validator {
                     crate::RayQueryFunction::Terminate => {}
                     crate::RayQueryFunction::Begin => {}
                 }
+                Ok(())
+            }
+            crate::Statement::ReadShaderClock { result } => {
+                validate_expr(result)?;
                 Ok(())
             }
             crate::Statement::SubgroupBallot { result, predicate } => {

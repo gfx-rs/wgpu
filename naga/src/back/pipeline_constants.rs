@@ -691,6 +691,7 @@ fn adjust_expr(new_pos: &HandleVec<Expression, Handle<Expression>>, expr: &mut E
         }
         | Expression::WorkGroupUniformLoadResult { ty: _ }
         | Expression::SubgroupBallotResult
+        | Expression::ShaderClockResult
         | Expression::SubgroupOperationResult { .. } => {}
         Expression::RayQueryVertexPositions {
             ref mut query,
@@ -861,6 +862,7 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
             adjust(pointer);
             adjust(result);
         }
+        Statement::ReadShaderClock { ref mut result } => adjust(result),
         Statement::SubgroupBallot {
             ref mut result,
             ref mut predicate,

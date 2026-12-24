@@ -231,6 +231,9 @@ pub struct PhysicalDeviceFeatures {
     /// Features provided by `VK_KHR_fragment_shader_barycentric`
     shader_barycentrics: Option<vk::PhysicalDeviceFragmentShaderBarycentricFeaturesKHR<'static>>,
 
+    /// Features provided by `VK_KHR_shader_clock`
+    shader_clock: Option<vk::PhysicalDeviceShaderClockFeaturesKHR<'static>>,
+
     /// Features provided by `VK_KHR_portability_subset`.
     ///
     /// Strictly speaking this tells us what features we *don't* have compared to core.
@@ -323,6 +326,9 @@ impl PhysicalDeviceFeatures {
             info = info.push_next(feature);
         }
         if let Some(ref mut feature) = self.shader_barycentrics {
+            info = info.push_next(feature);
+        }
+        if let Some(ref mut feature) = self.shader_clock {
             info = info.push_next(feature);
         }
         if let Some(ref mut feature) = self.portability_subset {
@@ -703,6 +709,15 @@ impl PhysicalDeviceFeatures {
             } else {
                 None
             },
+            shader_clock: if enabled_extensions.contains(&khr::shader_clock::NAME) {
+                Some(
+                    vk::PhysicalDeviceShaderClockFeaturesKHR::default().shader_subgroup_clock(
+                        requested_features.contains(wgt::Features::SHADER_SUBGROUP_CLOCK),
+                    ),
+                )
+            } else {
+                None
+            },
             shader_barycentrics: if enabled_extensions
                 .contains(&khr::fragment_shader_barycentric::NAME)
             {
@@ -932,6 +947,13 @@ impl PhysicalDeviceFeatures {
             features.set(
                 F::SHADER_BARYCENTRICS | F::SHADER_PER_VERTEX,
                 shader_barycentrics.fragment_shader_barycentric != 0,
+            );
+        }
+
+        if let Some(ref shader_clock) = self.shader_clock {
+            features.set(
+                F::SHADER_SUBGROUP_CLOCK,
+                shader_clock.shader_subgroup_clock != 0,
             );
         }
 
@@ -1645,6 +1667,11 @@ impl PhysicalDeviceProperties {
             .intersects(wgt::Features::SHADER_BARYCENTRICS | wgt::Features::SHADER_PER_VERTEX)
         {
             extensions.push(khr::fragment_shader_barycentric::NAME);
+        }
+
+        // Require `VK_KHR_shader_clock` if the associated feature was requested
+        if requested_features.contains(wgt::Features::SHADER_SUBGROUP_CLOCK) {
+            extensions.push(khr::shader_clock::NAME);
         }
 
         // Require `VK_KHR_cooperative_matrix` if the associated feature was requested
@@ -2429,6 +2456,13 @@ impl super::InstanceShared {
                 features2 = features2.push_next(next);
             }
 
+            if capabilities.supports_extension(khr::shader_clock::NAME) {
+                let next = features
+                    .shader_clock
+                    .insert(vk::PhysicalDeviceShaderClockFeaturesKHR::default());
+                features2 = features2.push_next(next);
+            }
+
             if capabilities.supports_extension(khr::portability_subset::NAME) {
                 let next = features
                     .portability_subset
@@ -3165,6 +3199,10 @@ impl super::Adapter {
 
             if features.contains(wgt::Features::SHADER_DRAW_INDEX) {
                 capabilities.push(spv::Capability::DrawParameters);
+            }
+
+            if features.contains(wgt::Features::SHADER_SUBGROUP_CLOCK) {
+                capabilities.push(spv::Capability::ShaderClockKHR);
             }
 
             let mut flags = spv::WriterFlags::empty();

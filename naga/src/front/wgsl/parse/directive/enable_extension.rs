@@ -31,6 +31,7 @@ pub(crate) struct EnableExtensions {
     per_vertex: bool,
     wgpu_binding_array: bool,
     debug_printf: bool,
+    wgpu_shader_clock: bool,
 }
 
 impl EnableExtensions {
@@ -52,6 +53,7 @@ impl EnableExtensions {
             per_vertex: false,
             wgpu_binding_array: false,
             debug_printf: false,
+            wgpu_shader_clock: false,
             wgpu_f64: false,
         }
     }
@@ -81,6 +83,7 @@ impl EnableExtensions {
             ImplementedEnableExtension::WgpuPerVertex => &mut self.per_vertex,
             ImplementedEnableExtension::WgpuBindingArray => &mut self.wgpu_binding_array,
             ImplementedEnableExtension::WgpuDebugPrintf => &mut self.debug_printf,
+            ImplementedEnableExtension::WgpuShaderClock => &mut self.wgpu_shader_clock,
             ImplementedEnableExtension::WgpuF64 => &mut self.wgpu_f64,
         };
         *field = true;
@@ -110,6 +113,7 @@ impl EnableExtensions {
             ImplementedEnableExtension::WgpuPerVertex => self.per_vertex,
             ImplementedEnableExtension::WgpuBindingArray => self.wgpu_binding_array,
             ImplementedEnableExtension::WgpuDebugPrintf => self.debug_printf,
+            ImplementedEnableExtension::WgpuShaderClock => self.wgpu_shader_clock,
         }
     }
 
@@ -169,6 +173,7 @@ impl EnableExtension {
     const INT16: &'static str = "wgpu_int16";
     const INT64: &'static str = "wgpu_int64";
     const DEBUG_PRINTF: &'static str = "wgpu_debug_printf";
+    const SHADER_CLOCK: &'static str = "wgpu_shader_clock";
 
     /// Convert from a sentinel word in WGSL into its associated [`EnableExtension`], if possible.
     pub(crate) fn from_ident(word: &str, span: Span) -> Result<'_, Self> {
@@ -201,6 +206,7 @@ impl EnableExtension {
             Self::INT16 => Self::Implemented(ImplementedEnableExtension::WgpuInt16),
             Self::INT64 => Self::Implemented(ImplementedEnableExtension::WgpuInt64),
             Self::DEBUG_PRINTF => Self::Implemented(ImplementedEnableExtension::WgpuDebugPrintf),
+            Self::SHADER_CLOCK => Self::Implemented(ImplementedEnableExtension::WgpuShaderClock),
             _ => return Err(Box::new(Error::UnknownEnableExtension(span, word))),
         })
     }
@@ -230,6 +236,7 @@ impl EnableExtension {
                 ImplementedEnableExtension::WgpuInt16 => Self::INT16,
                 ImplementedEnableExtension::WgpuInt64 => Self::INT64,
                 ImplementedEnableExtension::WgpuDebugPrintf => Self::DEBUG_PRINTF,
+                ImplementedEnableExtension::WgpuShaderClock => Self::SHADER_CLOCK,
             },
             Self::Unimplemented(kind) => match kind {
                 UnimplementedEnableExtension::Subgroups => Self::SUBGROUPS,
@@ -295,6 +302,9 @@ pub enum ImplementedEnableExtension {
     WgpuInt64,
     /// Enables the `wgpu_debug_printf` extension, allows using `debugPrintf`, native only.
     WgpuDebugPrintf,
+    /// Enables the `wgpu_shader_clock` extension, allows using `readSubgroupClock`,
+    /// native only.
+    WgpuShaderClock,
 }
 
 impl ImplementedEnableExtension {
@@ -317,6 +327,7 @@ impl ImplementedEnableExtension {
         Self::WgpuInt16,
         Self::WgpuInt64,
         Self::WgpuDebugPrintf,
+        Self::WgpuShaderClock,
     ];
 
     /// Returns slice of all variants of [`ImplementedEnableExtension`].
@@ -353,6 +364,7 @@ impl ImplementedEnableExtension {
             Self::WgpuInt16 => C::SHADER_INT16,
             Self::WgpuInt64 => C::SHADER_INT64,
             Self::WgpuDebugPrintf => C::DEBUG_PRINTF,
+            Self::WgpuShaderClock => C::SHADER_SUBGROUP_CLOCK,
         }
     }
 }

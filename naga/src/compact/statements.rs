@@ -141,6 +141,9 @@ impl FunctionTracer<'_> {
                         self.expressions_used.insert(query);
                         self.trace_ray_query_function(fun);
                     }
+                    St::ReadShaderClock { result } => {
+                        self.expressions_used.insert(result);
+                    }
                     St::SubgroupBallot { result, predicate } => {
                         self.expressions_used.insert(predicate);
                         self.expressions_used.insert(result);
@@ -436,6 +439,7 @@ impl FunctionMap {
                         adjust(query);
                         self.adjust_ray_query_function(fun);
                     }
+                    St::ReadShaderClock { ref mut result } => adjust(result),
                     St::SubgroupBallot {
                         ref mut result,
                         ref mut predicate,

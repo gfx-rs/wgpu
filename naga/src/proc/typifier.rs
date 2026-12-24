@@ -796,6 +796,10 @@ impl<'a> ResolveContext<'a> {
                 scalar: crate::Scalar::U32,
                 size: crate::VectorSize::Quad,
             }),
+            crate::Expression::ShaderClockResult => TypeResolution::Value(Ti::Vector {
+                scalar: crate::Scalar::U32,
+                size: crate::VectorSize::Bi,
+            }),
             crate::Expression::CooperativeLoad {
                 columns,
                 rows,

@@ -192,6 +192,10 @@ pub fn features_to_naga_capabilities(
         features.contains(wgt::Features::DEBUG_PRINTF),
     );
     caps.set(
+        Caps::SHADER_SUBGROUP_CLOCK,
+        features.contains(wgt::Features::SHADER_SUBGROUP_CLOCK),
+    );
+    caps.set(
         Caps::UNRESTRICTED_POINTER_PARAMETERS,
         downlevel.contains(wgt::DownlevelFlags::UNRESTRICTED_POINTER_PARAMETERS),
     );

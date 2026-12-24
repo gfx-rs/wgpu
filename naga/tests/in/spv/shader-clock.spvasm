@@ -1,0 +1,42 @@
+; SPIR-V
+; Version: 1.3
+
+               OpCapability Shader
+               OpCapability Int64
+               OpCapability ShaderClockKHR
+               OpExtension "SPV_KHR_shader_clock"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+               OpDecorate %Output Block
+               OpMemberDecorate %Output 0 Offset 0
+               OpMemberDecorate %Output 1 Offset 8
+               OpDecorate %output DescriptorSet 0
+               OpDecorate %output Binding 0
+       %void = OpTypeVoid
+       %uint = OpTypeInt 32 0
+      %ulong = OpTypeInt 64 0
+     %v2uint = OpTypeVector %uint 2
+     %Output = OpTypeStruct %v2uint %ulong
+ %ptr_Output = OpTypePointer StorageBuffer %Output
+ %ptr_v2uint = OpTypePointer StorageBuffer %v2uint
+  %ptr_ulong = OpTypePointer StorageBuffer %ulong
+     %output = OpVariable %ptr_Output StorageBuffer
+         %fn = OpTypeFunction %void
+    %member0 = OpConstant %uint 0
+    %member1 = OpConstant %uint 1
+   %subgroup = OpConstant %uint 3
+       %main = OpFunction %void None %fn
+      %label = OpLabel
+         %s1 = OpReadClockKHR %v2uint %subgroup
+         %s2 = OpReadClockKHR %v2uint %subgroup
+      %delta = OpISub %v2uint %s2 %s1
+         %l1 = OpReadClockKHR %ulong %subgroup
+         %l2 = OpReadClockKHR %ulong %subgroup
+    %delta64 = OpISub %ulong %l2 %l1
+         %p0 = OpAccessChain %ptr_v2uint %output %member0
+               OpStore %p0 %delta
+         %p1 = OpAccessChain %ptr_ulong %output %member1
+               OpStore %p1 %delta64
+               OpReturn
+               OpFunctionEnd

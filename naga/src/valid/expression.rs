@@ -1453,6 +1453,7 @@ impl super::Validator {
                 }
             },
             E::SubgroupBallotResult | E::SubgroupOperationResult { .. } => self.subgroup_stages,
+            E::ShaderClockResult => ShaderStages::all(),
             E::CooperativeLoad {
                 columns,
                 rows,

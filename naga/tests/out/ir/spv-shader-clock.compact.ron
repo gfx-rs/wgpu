@@ -1,0 +1,240 @@
+(
+    types: [
+        (
+            name: None,
+            inner: Scalar((
+                kind: Uint,
+                width: 8,
+            )),
+        ),
+        (
+            name: None,
+            inner: Vector(
+                size: Bi,
+                scalar: (
+                    kind: Uint,
+                    width: 4,
+                ),
+            ),
+        ),
+        (
+            name: None,
+            inner: Struct(
+                members: [
+                    (
+                        name: None,
+                        ty: 1,
+                        binding: None,
+                        offset: 0,
+                    ),
+                    (
+                        name: None,
+                        ty: 0,
+                        binding: None,
+                        offset: 8,
+                    ),
+                ],
+                span: 16,
+            ),
+        ),
+    ],
+    special_types: (
+        ray_desc: None,
+        ray_intersection: None,
+        ray_vertex_return: None,
+        external_texture_params: None,
+        external_texture_transfer_function: None,
+        predeclared_types: {},
+    ),
+    constants: [],
+    overrides: [],
+    global_variables: [
+        (
+            name: None,
+            space: Storage(
+                access: ("LOAD | STORE"),
+            ),
+            binding: Some((
+                group: 0,
+                binding: 0,
+            )),
+            ty: 2,
+            init: None,
+            memory_decorations: (""),
+        ),
+    ],
+    global_expressions: [],
+    functions: [
+        (
+            name: None,
+            arguments: [],
+            result: None,
+            local_variables: [],
+            expressions: [
+                GlobalVariable(0),
+                ShaderClockResult,
+                ShaderClockResult,
+                Binary(
+                    op: Subtract,
+                    left: 2,
+                    right: 1,
+                ),
+                ShaderClockResult,
+                Literal(U32(32)),
+                AccessIndex(
+                    base: 4,
+                    index: 0,
+                ),
+                As(
+                    expr: 6,
+                    target: (
+                        kind: Uint,
+                        width: 8,
+                    ),
+                ),
+                AccessIndex(
+                    base: 4,
+                    index: 1,
+                ),
+                As(
+                    expr: 8,
+                    target: (
+                        kind: Uint,
+                        width: 8,
+                    ),
+                ),
+                Binary(
+                    op: ShiftLeft,
+                    left: 9,
+                    right: 5,
+                ),
+                Binary(
+                    op: InclusiveOr,
+                    left: 10,
+                    right: 7,
+                ),
+                ShaderClockResult,
+                Literal(U32(32)),
+                AccessIndex(
+                    base: 12,
+                    index: 0,
+                ),
+                As(
+                    expr: 14,
+                    target: (
+                        kind: Uint,
+                        width: 8,
+                    ),
+                ),
+                AccessIndex(
+                    base: 12,
+                    index: 1,
+                ),
+                As(
+                    expr: 16,
+                    target: (
+                        kind: Uint,
+                        width: 8,
+                    ),
+                ),
+                Binary(
+                    op: ShiftLeft,
+                    left: 17,
+                    right: 13,
+                ),
+                Binary(
+                    op: InclusiveOr,
+                    left: 18,
+                    right: 15,
+                ),
+                Binary(
+                    op: Subtract,
+                    left: 19,
+                    right: 11,
+                ),
+                AccessIndex(
+                    base: 0,
+                    index: 0,
+                ),
+                AccessIndex(
+                    base: 0,
+                    index: 1,
+                ),
+            ],
+            named_expressions: {},
+            body: [
+                ReadShaderClock(
+                    result: 1,
+                ),
+                ReadShaderClock(
+                    result: 2,
+                ),
+                Emit((
+                    start: 3,
+                    end: 4,
+                )),
+                ReadShaderClock(
+                    result: 4,
+                ),
+                Emit((
+                    start: 6,
+                    end: 12,
+                )),
+                ReadShaderClock(
+                    result: 12,
+                ),
+                Emit((
+                    start: 14,
+                    end: 22,
+                )),
+                Store(
+                    pointer: 21,
+                    value: 3,
+                ),
+                Emit((
+                    start: 22,
+                    end: 23,
+                )),
+                Store(
+                    pointer: 22,
+                    value: 20,
+                ),
+                Return(
+                    value: None,
+                ),
+            ],
+            diagnostic_filter_leaf: None,
+        ),
+    ],
+    entry_points: [
+        (
+            name: "main",
+            stage: Compute,
+            early_depth_test: None,
+            workgroup_size: (1, 1, 1),
+            workgroup_size_overrides: None,
+            function: (
+                name: Some("main_wrap"),
+                arguments: [],
+                result: None,
+                local_variables: [],
+                expressions: [],
+                named_expressions: {},
+                body: [
+                    Call(
+                        function: 0,
+                        arguments: [],
+                        result: None,
+                    ),
+                ],
+                diagnostic_filter_leaf: None,
+            ),
+            mesh_info: None,
+            task_payload: None,
+            incoming_ray_payload: None,
+        ),
+    ],
+    diagnostic_filters: [],
+    diagnostic_filter_leaf: None,
+    doc_comments: None,
+)

@@ -1023,6 +1023,20 @@ impl crate::Module {
         })
     }
 
+    /// Returns `true` if any function or entry point in the module uses
+    /// [`Statement::ReadShaderClock`].
+    ///
+    /// [`Statement::ReadShaderClock`]: crate::Statement::ReadShaderClock
+    pub fn uses_shader_clock(&self) -> bool {
+        let functions = self.functions.iter().map(|(_, f)| f);
+        let entry_points = self.entry_points.iter().map(|ep| &ep.function);
+        functions.chain(entry_points).any(|func| {
+            any_statement(&func.body, &mut |stmt| {
+                matches!(*stmt, crate::Statement::ReadShaderClock { .. })
+            })
+        })
+    }
+
     /// Returns `true` if any expression in the module is an [`I64`] or [`U64`]
     /// literal.
     ///

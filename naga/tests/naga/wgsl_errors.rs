@@ -6491,6 +6491,33 @@ fn main() {
 }
 
 #[test]
+fn shader_clock_enable_extension() {
+    check_extension_validation!(
+        Capabilities::SHADER_SUBGROUP_CLOCK,
+        r#"@compute @workgroup_size(1)
+fn main() {
+    _ = readSubgroupClock();
+}
+"#,
+        r#"error: the `wgpu_shader_clock` enable extension is not enabled
+  ┌─ wgsl:3:9
+  │
+3 │     _ = readSubgroupClock();
+  │         ^^^^^^^^^^^^^^^^^ the `wgpu_shader_clock` "Enable Extension" is needed for this functionality, but it is not currently enabled.
+  │
+  = note: You can enable this extension by adding `enable wgpu_shader_clock;` at the top of the shader, before any other items.
+
+"#,
+        Err(naga::valid::ValidationError::EntryPoint {
+            source: naga::valid::EntryPointError::Function(
+                naga::valid::FunctionError::MissingCapability(Capabilities::SHADER_SUBGROUP_CLOCK)
+            ),
+            ..
+        })
+    );
+}
+
+#[test]
 fn debug_printf_rejects_string_literal_outside_call() {
     check_error_matches(
         r#"enable wgpu_debug_printf;

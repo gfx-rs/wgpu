@@ -59,6 +59,8 @@ bitflags::bitflags! {
         const SHADER_BARYCENTRICS = 1 << 26;
         /// Primitive index builtin
         const PRIMITIVE_INDEX = 1 << 27;
+        /// Clock that is consistent within a subgroup
+        const SHADER_SUBGROUP_CLOCK = 1 << 28;
     }
 }
 
@@ -146,6 +148,7 @@ impl FeaturesManager {
         check_feature!(TEXTURE_LEVELS, 130);
         check_feature!(IMAGE_SIZE, 430, 310);
         check_feature!(TEXTURE_SHADOW_LOD, 200, 300);
+        check_feature!(SHADER_SUBGROUP_CLOCK, 450, 310);
 
         // Return an error if there are missing features
         if missing.is_empty() {
@@ -316,6 +319,16 @@ impl FeaturesManager {
                     writeln!(out, "#extension GL_ARB_geometry_shader4 : require")?;
                 }
                 _ => (),
+            }
+        }
+
+        if self.0.contains(Features::SHADER_SUBGROUP_CLOCK) {
+            if options.version.is_es() {
+                // https://github.com/KhronosGroup/GLSL/blob/main/extensions/ext/GL_EXT_shader_clock.txt
+                writeln!(out, "#extension GL_EXT_shader_clock : require")?;
+            } else {
+                // https://registry.khronos.org/OpenGL/extensions/ARB/ARB_shader_clock.txt
+                writeln!(out, "#extension GL_ARB_shader_clock : require")?;
             }
         }
 
@@ -614,6 +627,12 @@ impl<W> ModuleWriter<'_, W> {
                     }
                     _ => {}
                 }
+            }
+
+            if crate::proc::any_statement(blocks, &mut |stmt| {
+                matches!(*stmt, crate::Statement::ReadShaderClock { .. })
+            }) {
+                features.request(Features::SHADER_SUBGROUP_CLOCK);
             }
         }
 

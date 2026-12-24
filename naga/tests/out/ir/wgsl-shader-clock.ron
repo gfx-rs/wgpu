@@ -1,0 +1,329 @@
+(
+    types: [
+        (
+            name: None,
+            inner: Scalar((
+                kind: Uint,
+                width: 4,
+            )),
+        ),
+        (
+            name: None,
+            inner: Array(
+                base: 0,
+                size: Dynamic,
+                stride: 4,
+            ),
+        ),
+        (
+            name: None,
+            inner: Vector(
+                size: Bi,
+                scalar: (
+                    kind: Uint,
+                    width: 4,
+                ),
+            ),
+        ),
+    ],
+    special_types: (
+        ray_desc: None,
+        ray_intersection: None,
+        ray_vertex_return: None,
+        external_texture_params: None,
+        external_texture_transfer_function: None,
+        predeclared_types: {},
+    ),
+    constants: [],
+    overrides: [],
+    global_variables: [
+        (
+            name: Some("output"),
+            space: Storage(
+                access: ("LOAD | STORE"),
+            ),
+            binding: Some((
+                group: 0,
+                binding: 0,
+            )),
+            ty: 1,
+            init: None,
+            memory_decorations: (""),
+        ),
+    ],
+    global_expressions: [],
+    functions: [
+        (
+            name: Some("elapsed"),
+            arguments: [
+                (
+                    name: Some("start"),
+                    ty: 2,
+                    binding: None,
+                ),
+                (
+                    name: Some("end"),
+                    ty: 2,
+                    binding: None,
+                ),
+            ],
+            result: Some((
+                ty: 0,
+                binding: None,
+            )),
+            local_variables: [],
+            expressions: [
+                FunctionArgument(0),
+                FunctionArgument(1),
+                AccessIndex(
+                    base: 1,
+                    index: 0,
+                ),
+                AccessIndex(
+                    base: 0,
+                    index: 0,
+                ),
+                Binary(
+                    op: Subtract,
+                    left: 2,
+                    right: 3,
+                ),
+            ],
+            named_expressions: {
+                0: "start",
+                1: "end",
+            },
+            body: [
+                Emit((
+                    start: 2,
+                    end: 5,
+                )),
+                Return(
+                    value: Some(4),
+                ),
+            ],
+            diagnostic_filter_leaf: None,
+        ),
+    ],
+    entry_points: [
+        (
+            name: "compute",
+            stage: Compute,
+            early_depth_test: None,
+            workgroup_size: (1, 1, 1),
+            workgroup_size_overrides: None,
+            function: (
+                name: Some("compute"),
+                arguments: [],
+                result: None,
+                local_variables: [],
+                expressions: [
+                    ShaderClockResult,
+                    GlobalVariable(0),
+                    AccessIndex(
+                        base: 1,
+                        index: 0,
+                    ),
+                    GlobalVariable(0),
+                    AccessIndex(
+                        base: 3,
+                        index: 1,
+                    ),
+                    Load(
+                        pointer: 4,
+                    ),
+                    Literal(U32(3)),
+                    Binary(
+                        op: Multiply,
+                        left: 5,
+                        right: 6,
+                    ),
+                    ShaderClockResult,
+                    GlobalVariable(0),
+                    AccessIndex(
+                        base: 9,
+                        index: 2,
+                    ),
+                    CallResult(0),
+                ],
+                named_expressions: {
+                    0: "start",
+                    8: "end",
+                },
+                body: [
+                    ReadShaderClock(
+                        result: 0,
+                    ),
+                    Emit((
+                        start: 2,
+                        end: 3,
+                    )),
+                    Emit((
+                        start: 4,
+                        end: 6,
+                    )),
+                    Emit((
+                        start: 7,
+                        end: 8,
+                    )),
+                    Store(
+                        pointer: 2,
+                        value: 7,
+                    ),
+                    ReadShaderClock(
+                        result: 8,
+                    ),
+                    Emit((
+                        start: 10,
+                        end: 11,
+                    )),
+                    Call(
+                        function: 0,
+                        arguments: [
+                            0,
+                            8,
+                        ],
+                        result: Some(11),
+                    ),
+                    Store(
+                        pointer: 10,
+                        value: 11,
+                    ),
+                    Return(
+                        value: None,
+                    ),
+                ],
+                diagnostic_filter_leaf: None,
+            ),
+            mesh_info: None,
+            task_payload: None,
+            incoming_ray_payload: None,
+        ),
+        (
+            name: "nested",
+            stage: Compute,
+            early_depth_test: None,
+            workgroup_size: (1, 1, 1),
+            workgroup_size_overrides: None,
+            function: (
+                name: Some("nested"),
+                arguments: [
+                    (
+                        name: Some("index"),
+                        ty: 0,
+                        binding: Some(BuiltIn(LocalInvocationIndex)),
+                    ),
+                ],
+                result: None,
+                local_variables: [],
+                expressions: [
+                    FunctionArgument(0),
+                    Literal(U32(0)),
+                    Binary(
+                        op: Equal,
+                        left: 0,
+                        right: 1,
+                    ),
+                    GlobalVariable(0),
+                    AccessIndex(
+                        base: 3,
+                        index: 0,
+                    ),
+                    ShaderClockResult,
+                    AccessIndex(
+                        base: 5,
+                        index: 1,
+                    ),
+                ],
+                named_expressions: {
+                    0: "index",
+                },
+                body: [
+                    Emit((
+                        start: 2,
+                        end: 3,
+                    )),
+                    If(
+                        condition: 2,
+                        accept: [
+                            Emit((
+                                start: 4,
+                                end: 5,
+                            )),
+                            ReadShaderClock(
+                                result: 5,
+                            ),
+                            Emit((
+                                start: 6,
+                                end: 7,
+                            )),
+                            Store(
+                                pointer: 4,
+                                value: 6,
+                            ),
+                            Return(
+                                value: None,
+                            ),
+                        ],
+                        reject: [
+                            Return(
+                                value: None,
+                            ),
+                        ],
+                    ),
+                ],
+                diagnostic_filter_leaf: None,
+            ),
+            mesh_info: None,
+            task_payload: None,
+            incoming_ray_payload: None,
+        ),
+        (
+            name: "fragment",
+            stage: Fragment,
+            early_depth_test: None,
+            workgroup_size: (0, 0, 0),
+            workgroup_size_overrides: None,
+            function: (
+                name: Some("fragment"),
+                arguments: [],
+                result: Some((
+                    ty: 2,
+                    binding: Some(Location(
+                        location: 0,
+                        interpolation: None,
+                        sampling: None,
+                        blend_src: None,
+                        per_primitive: false,
+                    )),
+                )),
+                local_variables: [],
+                expressions: [
+                    ShaderClockResult,
+                    ShaderClockResult,
+                ],
+                named_expressions: {
+                    0: "phony",
+                },
+                body: [
+                    ReadShaderClock(
+                        result: 0,
+                    ),
+                    ReadShaderClock(
+                        result: 1,
+                    ),
+                    Return(
+                        value: Some(1),
+                    ),
+                ],
+                diagnostic_filter_leaf: None,
+            ),
+            mesh_info: None,
+            task_payload: None,
+            incoming_ray_payload: None,
+        ),
+    ],
+    diagnostic_filters: [],
+    diagnostic_filter_leaf: None,
+    doc_comments: None,
+)

@@ -254,6 +254,62 @@ fn populate_call_result() {
     assert!(try_variant(Variant::None).is_err());
 }
 
+/// Each `ShaderClockResult` must be populated by exactly one `ReadShaderClock`.
+#[test]
+fn populate_shader_clock_result() {
+    use naga::Statement;
+
+    let validate = |build: &dyn Fn(&mut Function)| {
+        let mut module = Module::default();
+        let mut function = Function::default();
+        build(&mut function);
+        module.functions.append(function, Default::default());
+        valid::Validator::new(ValidationFlags::all(), Capabilities::all())
+            .validate(&module)
+            .map_err(|error| match error.into_inner() {
+                naga::valid::ValidationError::Function { source, .. } => source,
+                other => panic!("unexpected error: {other:?}"),
+            })
+    };
+    let span = naga::Span::default();
+    let read = |result| Statement::ReadShaderClock { result };
+
+    assert!(validate(&|f| {
+        let result = f.expressions.append(Expression::ShaderClockResult, span);
+        f.body.push(read(result), span);
+    })
+    .is_ok());
+
+    assert!(matches!(
+        validate(&|f| {
+            f.expressions.append(Expression::ShaderClockResult, span);
+        }),
+        Err(naga::valid::FunctionError::UnvisitedExpression(_))
+    ));
+
+    // The two reads are in sibling blocks, so neither is in scope of the other.
+    assert!(matches!(
+        validate(&|f| {
+            let result = f.expressions.append(Expression::ShaderClockResult, span);
+            for _ in 0..2 {
+                let block = naga::Block::from_vec(vec![read(result)]);
+                f.body.push(Statement::Block(block), span);
+            }
+        }),
+        Err(naga::valid::FunctionError::ShaderClockResultAlreadyPopulated(_))
+    ));
+
+    assert!(matches!(
+        validate(&|f| {
+            let result = f
+                .expressions
+                .append(Expression::Literal(naga::Literal::U32(0)), span);
+            f.body.push(read(result), span);
+        }),
+        Err(naga::valid::FunctionError::ShaderClockExpressionMismatch(_))
+    ));
+}
+
 #[test]
 fn emit_workgroup_uniform_load_result() {
     use naga::{Module, Type, TypeInner};
@@ -882,6 +938,91 @@ fn no_linear_interpolation_in_glsl_es() {
         err.to_string(),
         "GLSL 300 es doesn't support the required feature(s): NOPERSPECTIVE_QUALIFIER"
     );
+}
+
+/// GLSL ES spells the subgroup clock differently from desktop GLSL.
+///
+/// This isn't a snapshot test because glslang doesn't support `GL_EXT_shader_clock`.
+#[test]
+fn shader_clock_glsl_es() {
+    let module = naga::front::wgsl::parse_str(
+        "enable wgpu_shader_clock;
+        @fragment fn main() -> @location(0) vec2<u32> {
+            return readSubgroupClock();
+        }",
+    )
+    .unwrap();
+    let info = valid::Validator::new(ValidationFlags::all(), Capabilities::all())
+        .validate(&module)
+        .unwrap();
+
+    let write = |version| {
+        let options = naga::back::glsl::Options {
+            version: naga::back::glsl::Version::Embedded {
+                version,
+                is_webgl: false,
+            },
+            ..Default::default()
+        };
+        let pipeline_options = naga::back::glsl::PipelineOptions {
+            shader_stage: naga::ShaderStage::Fragment,
+            entry_point: "main".to_owned(),
+            multiview: None,
+        };
+        let mut output = String::new();
+        naga::back::glsl::Writer::new(&mut output, &options, &pipeline_options, Default::default())
+            .write(&module, &info)?;
+        Ok::<_, naga::back::glsl::Error>(output)
+    };
+
+    let output = write(310).unwrap();
+    for expected in [
+        "#extension GL_EXT_shader_clock : require",
+        "= clock2x32EXT();",
+    ] {
+        assert!(output.contains(expected), "missing {expected:?}:\n{output}");
+    }
+
+    assert_eq!(
+        write(300).unwrap_err().to_string(),
+        "GLSL 300 es doesn't support the required feature(s): SHADER_SUBGROUP_CLOCK"
+    );
+}
+
+/// The HLSL and MSL backends don't support shader clocks, so they must return an error.
+#[test]
+fn shader_clock_unsupported_backends() {
+    let module = naga::front::wgsl::parse_str(
+        "enable wgpu_shader_clock;
+        @fragment fn main() -> @location(0) vec2<u32> {
+            return readSubgroupClock();
+        }",
+    )
+    .unwrap();
+
+    let clock = Capabilities::SHADER_SUBGROUP_CLOCK;
+    assert!(!naga::back::hlsl::supported_capabilities().contains(clock));
+    assert!(!naga::back::msl::supported_capabilities().contains(clock));
+
+    let info = valid::Validator::new(ValidationFlags::all(), Capabilities::all())
+        .validate(&module)
+        .unwrap();
+
+    let mut output = String::new();
+    let result =
+        naga::back::hlsl::Writer::new(&mut output, &Default::default(), &Default::default())
+            .write(&module, &info, None);
+    assert!(matches!(
+        result,
+        Err(naga::back::hlsl::Error::Unimplemented(_))
+    ));
+
+    let result =
+        naga::back::msl::write_string(&module, &info, &Default::default(), &Default::default());
+    assert!(matches!(
+        result,
+        Err(naga::back::msl::Error::FeatureNotImplemented(_))
+    ));
 }
 
 mod dummy_interpolation_shader {

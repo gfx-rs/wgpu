@@ -589,7 +589,24 @@ features! {
         #[name("wgpu-multi-draw-indirect-count", "multi-draw-indirect-count")]
         const MULTI_DRAW_INDIRECT_COUNT = 1 << 15;
 
-        // Bit 16 is available.
+        /// Allows shaders to time how long parts of themselves take to run, by reading a clock
+        /// with `readSubgroupClock`. For example, this can be used to make a heatmap of which
+        /// pixels are expensive.
+        ///
+        /// Clock values can only be compared within a subgroup.
+        ///
+        /// Each WGSL module using `readSubgroupClock` must opt in with `enable wgpu_shader_clock;`.
+        /// See the [shader clock extension specification][shader_clock] for details.
+        ///
+        /// Supported platforms:
+        /// - Vulkan (with `VK_KHR_shader_clock` and `shaderSubgroupClock`)
+        /// - GLES (with `GL_ARB_shader_clock` on GL 4.5+, or `GL_EXT_shader_clock` on GLES 3.1+)
+        ///
+        /// This is a native only feature.
+        ///
+        #[doc = link_to_wgpu_docs!(["shader_clock"]: "documentation/extensions/shader_clock/index.html")]
+        #[name("wgpu-shader-subgroup-clock")]
+        const SHADER_SUBGROUP_CLOCK = 1 << 16;
 
         /// Allows the use of [`AddressMode::ClampToBorder`] with a border color
         /// of [`SamplerBorderColor::Zero`].

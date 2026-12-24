@@ -2558,6 +2558,84 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                         },
                     );
                 }
+                Op::ReadClockKHR => {
+                    inst.expect(4)?;
+                    let result_type_id = self.next()?;
+                    let result_id = self.next()?;
+                    let scope_id = self.next()?;
+
+                    let scope_const = self.lookup_constant.lookup(scope_id)?;
+                    if resolve_constant(ctx.gctx(), &scope_const.inner)
+                        != Some(spirv::Scope::Subgroup as u32)
+                    {
+                        return Err(Error::UnsupportedClockScope(scope_id));
+                    }
+
+                    let result_ty = self.lookup_type.lookup(result_type_id)?.handle;
+                    let is_u64 = match ctx.module.types[result_ty].inner {
+                        crate::TypeInner::Scalar(crate::Scalar::U64) => true,
+                        crate::TypeInner::Vector {
+                            size: crate::VectorSize::Bi,
+                            scalar: crate::Scalar::U32,
+                        } => false,
+                        _ => return Err(Error::UnsupportedType(result_ty)),
+                    };
+
+                    block.extend(emitter.finish(ctx.expressions));
+                    let clock = ctx
+                        .expressions
+                        .append(crate::Expression::ShaderClockResult, span);
+                    block.push(crate::Statement::ReadShaderClock { result: clock }, span);
+
+                    let handle = if is_u64 {
+                        // `ShaderClockResult` is always a `vec2<u32>`, so build the `u64` from its halves.
+                        let shift = ctx
+                            .expressions
+                            .append(crate::Expression::Literal(crate::Literal::U32(32)), span);
+                        emitter.start(ctx.expressions);
+                        let [low, high] = [0, 1].map(|index| {
+                            let half = ctx.expressions.append(
+                                crate::Expression::AccessIndex { base: clock, index },
+                                span,
+                            );
+                            ctx.expressions.append(
+                                crate::Expression::As {
+                                    expr: half,
+                                    target: crate::Scalar::U64,
+                                },
+                                span,
+                            )
+                        });
+                        let high = ctx.expressions.append(
+                            crate::Expression::Binary {
+                                op: crate::BinaryOperator::ShiftLeft,
+                                left: high,
+                                right: shift,
+                            },
+                            span,
+                        );
+                        ctx.expressions.append(
+                            crate::Expression::Binary {
+                                op: crate::BinaryOperator::InclusiveOr,
+                                left: high,
+                                right: low,
+                            },
+                            span,
+                        )
+                    } else {
+                        emitter.start(ctx.expressions);
+                        clock
+                    };
+
+                    self.lookup_expression.insert(
+                        result_id,
+                        LookupExpression {
+                            handle,
+                            type_id: result_type_id,
+                            block_id,
+                        },
+                    );
+                }
                 Op::GroupNonUniformBallot => {
                     inst.expect(5)?;
                     let result_type_id = self.next()?;

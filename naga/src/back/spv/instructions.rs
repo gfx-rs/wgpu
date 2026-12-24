@@ -1363,6 +1363,14 @@ impl super::Instruction {
 
     // Group Instructions
 
+    pub(super) fn read_clock(result_type_id: Word, id: Word, scope_id: Word) -> Self {
+        let mut instruction = Self::new(Op::ReadClockKHR);
+        instruction.set_type(result_type_id);
+        instruction.set_result(id);
+        instruction.add_operand(scope_id);
+
+        instruction
+    }
     pub(super) fn group_non_uniform_ballot(
         result_type_id: Word,
         id: Word,

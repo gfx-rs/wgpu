@@ -879,6 +879,8 @@ pub enum ConstantEvaluatorError {
     RayQueryExpression,
     #[error("Constants don't support subgroup expressions")]
     SubgroupExpression,
+    #[error("Constants don't support shader clock reads")]
+    ShaderClockResult,
     #[error("Cannot access the type")]
     InvalidAccessBase,
     #[error("Cannot access at the index")]
@@ -1366,6 +1368,7 @@ impl<'a> ConstantEvaluator<'a> {
             Expression::SubgroupOperationResult { .. } => {
                 Err(ConstantEvaluatorError::SubgroupExpression)
             }
+            Expression::ShaderClockResult => Err(ConstantEvaluatorError::ShaderClockResult),
             Expression::CooperativeLoad { .. } | Expression::CooperativeMultiplyAdd { .. } => {
                 Err(ConstantEvaluatorError::CooperativeOperation)
             }

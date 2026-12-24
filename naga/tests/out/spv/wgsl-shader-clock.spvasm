@@ -1,0 +1,99 @@
+; SPIR-V
+; Version: 1.3
+; Generator: rspirv
+; Bound: 59
+OpCapability Shader
+OpCapability ShaderClockKHR
+OpExtension "SPV_KHR_shader_clock"
+%1 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %19 "compute"
+OpEntryPoint GLCompute %41 "nested" %38
+OpEntryPoint Fragment %55 "fragment" %53
+OpExecutionMode %19 LocalSize 1 1 1
+OpExecutionMode %41 LocalSize 1 1 1
+OpExecutionMode %55 OriginUpperLeft
+OpDecorate %4 ArrayStride 4
+OpDecorate %6 DescriptorSet 0
+OpDecorate %6 Binding 0
+OpDecorate %7 Block
+OpMemberDecorate %7 0 Offset 0
+OpDecorate %38 BuiltIn LocalInvocationIndex
+OpDecorate %53 Location 0
+%2 = OpTypeVoid
+%3 = OpTypeInt 32 0
+%4 = OpTypeRuntimeArray %3
+%5 = OpTypeVector %3 2
+%7 = OpTypeStruct %4
+%8 = OpTypePointer StorageBuffer %7
+%6 = OpVariable  %8  StorageBuffer
+%13 = OpTypeFunction %3 %5 %5
+%20 = OpTypeFunction %2
+%21 = OpTypePointer StorageBuffer %4
+%22 = OpConstant  %3  0
+%24 = OpConstant  %3  3
+%27 = OpTypePointer StorageBuffer %3
+%28 = OpConstant  %3  1
+%35 = OpConstant  %3  2
+%39 = OpTypePointer Input %3
+%38 = OpVariable  %39  Input
+%44 = OpTypeBool
+%54 = OpTypePointer Output %5
+%53 = OpVariable  %54  Output
+%12 = OpFunction  %3  None %13
+%10 = OpFunctionParameter  %5
+%11 = OpFunctionParameter  %5
+%9 = OpLabel
+OpBranch %14
+%14 = OpLabel
+%15 = OpCompositeExtract  %3  %11 0
+%16 = OpCompositeExtract  %3  %10 0
+%17 = OpISub  %3  %15 %16
+OpReturnValue %17
+OpFunctionEnd
+%19 = OpFunction  %2  None %20
+%18 = OpLabel
+%23 = OpAccessChain  %21  %6 %22
+OpBranch %25
+%25 = OpLabel
+%26 = OpReadClockKHR  %5  %24
+%29 = OpAccessChain  %27  %23 %28
+%30 = OpLoad  %3  %29
+%31 = OpIMul  %3  %30 %24
+%32 = OpAccessChain  %27  %23 %22
+OpStore %32 %31
+%33 = OpReadClockKHR  %5  %24
+%34 = OpFunctionCall  %3  %12 %26 %33
+%36 = OpAccessChain  %27  %23 %35
+OpStore %36 %34
+OpReturn
+OpFunctionEnd
+%41 = OpFunction  %2  None %20
+%37 = OpLabel
+%40 = OpLoad  %3  %38
+%42 = OpAccessChain  %21  %6 %22
+OpBranch %43
+%43 = OpLabel
+%45 = OpIEqual  %44  %40 %22
+OpSelectionMerge %46 None
+OpBranchConditional %45 %47 %48
+%47 = OpLabel
+%49 = OpReadClockKHR  %5  %24
+%50 = OpCompositeExtract  %3  %49 1
+%51 = OpAccessChain  %27  %42 %22
+OpStore %51 %50
+OpReturn
+%48 = OpLabel
+OpReturn
+%46 = OpLabel
+OpReturn
+OpFunctionEnd
+%55 = OpFunction  %2  None %20
+%52 = OpLabel
+OpBranch %56
+%56 = OpLabel
+%57 = OpReadClockKHR  %5  %24
+%58 = OpReadClockKHR  %5  %24
+OpStore %53 %58
+OpReturn
+OpFunctionEnd

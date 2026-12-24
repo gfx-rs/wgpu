@@ -1,0 +1,2 @@
+capabilities = "SHADER_SUBGROUP_CLOCK | SHADER_INT64"
+targets = "WGSL | IR"

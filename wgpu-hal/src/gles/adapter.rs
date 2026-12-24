@@ -538,6 +538,12 @@ impl super::Adapter {
             wgt::Features::SHADER_EARLY_DEPTH_TEST,
             supported((3, 1), (4, 2)) || extensions.contains("GL_ARB_shader_image_load_store"),
         );
+        features.set(
+            wgt::Features::SHADER_SUBGROUP_CLOCK,
+            es_ver.is_some_and(|v| v >= (3, 1)) && extensions.contains("GL_EXT_shader_clock")
+                || full_ver.is_some_and(|v| v >= (4, 5))
+                    && extensions.contains("GL_ARB_shader_clock"),
+        );
         if extensions.contains("GL_ARB_timer_query") {
             features.set(wgt::Features::TIMESTAMP_QUERY, true);
             features.set(wgt::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS, true);

@@ -3365,6 +3365,10 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
             Statement::CooperativeStore { .. } => unimplemented!(),
             Statement::RayPipelineFunction(_) | Statement::HitObject { .. } => unreachable!(),
             Statement::DebugPrintf { .. } => unimplemented!(),
+            // HLSL has no clock intrinsic, only vendor extensions such as NVAPI.
+            Statement::ReadShaderClock { .. } => {
+                return Err(Error::Unimplemented("shader clock".into()))
+            }
         }
 
         Ok(())
@@ -5031,6 +5035,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
             | Expression::WorkGroupUniformLoadResult { .. }
             | Expression::RayQueryProceedResult
             | Expression::SubgroupBallotResult
+            | Expression::ShaderClockResult
             | Expression::SubgroupOperationResult { .. } => {}
         }
 

@@ -308,6 +308,10 @@ impl StatementGraph {
                         crate::RayQueryFunction::Begin => "RayQueryVariableUsageBegins",
                     }
                 }
+                S::ReadShaderClock { result } => {
+                    self.emits.push((id, result));
+                    "ReadShaderClock"
+                }
                 S::SubgroupBallot { result, predicate } => {
                     self.dependencies.push((id, predicate, "predicate"));
                     self.emits.push((id, result));
@@ -832,6 +836,7 @@ fn write_function_expressions(
                 ("rayQueryGetCurrentTMax".into(), 4)
             }
             E::SubgroupBallotResult => ("SubgroupBallotResult".into(), 4),
+            E::ShaderClockResult => ("ShaderClockResult".into(), 4),
             E::SubgroupOperationResult { .. } => ("SubgroupOperationResult".into(), 4),
             E::RayQueryVertexPositions { query, committed } => {
                 edges.insert("", query);
