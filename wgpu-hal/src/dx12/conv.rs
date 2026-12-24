@@ -189,6 +189,13 @@ pub fn map_buffer_usage_to_state(usage: wgt::BufferUses) -> Direct3D12::D3D12_RE
     if usage.intersects(Bu::ACCELERATION_STRUCTURE_QUERY) {
         state |= Direct3D12::D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     }
+    // Acceleration structure build inputs must be in this state. Mapping them to `COMMON`
+    // instead lets them be implicitly promoted, after which a barrier from `COMMON` is invalid.
+    if usage.intersects(
+        Bu::BOTTOM_LEVEL_ACCELERATION_STRUCTURE_INPUT | Bu::TOP_LEVEL_ACCELERATION_STRUCTURE_INPUT,
+    ) {
+        state |= Direct3D12::D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    }
     state
 }
 

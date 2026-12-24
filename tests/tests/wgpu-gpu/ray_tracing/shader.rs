@@ -49,7 +49,8 @@ fn access_all_struct_members(ctx: TestingContext) {
             label: Some("Build"),
         });
 
-    encoder_build.build_acceleration_structures([&as_ctx.blas_build_entry()], [&as_ctx.tlas]);
+    encoder_build
+        .build_acceleration_structures([&as_ctx.blas_build_entry()], [&as_ctx.tlas_build_entry()]);
 
     ctx.queue.submit([encoder_build.finish()]);
 
@@ -144,7 +145,8 @@ fn prevent_invalid_ray_query_calls(ctx: TestingContext) {
             label: Some("Build"),
         });
 
-    encoder_build.build_acceleration_structures([&as_ctx.blas_build_entry()], [&as_ctx.tlas]);
+    encoder_build
+        .build_acceleration_structures([&as_ctx.blas_build_entry()], [&as_ctx.tlas_build_entry()]);
 
     ctx.queue.submit([encoder_build.finish()]);
 
