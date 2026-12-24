@@ -157,7 +157,7 @@ pub(super) struct WrappedCast {
 }
 
 /// A function that bitcasts between scalar or vector types of different shapes,
-/// such as `half2` and `uint`.
+/// such as `float16_t2` and `uint`.
 #[derive(Clone, Copy, Debug, Hash, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) struct WrappedBitcast {
     pub(super) src: (Option<crate::VectorSize>, crate::Scalar),

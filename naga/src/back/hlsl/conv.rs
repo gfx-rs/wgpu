@@ -44,7 +44,7 @@ impl crate::Scalar {
                 _ => Err(Error::UnsupportedScalar(self)),
             },
             crate::ScalarKind::Float => match self.width {
-                2 => Ok("half"),
+                2 => Ok("float16_t"),
                 4 => Ok("float"),
                 8 => Ok("double"),
                 _ => Err(Error::UnsupportedScalar(self)),
