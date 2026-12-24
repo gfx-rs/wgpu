@@ -321,6 +321,7 @@ impl Surface for NativeSurface {
             images,
             fence,
             pending_acquire: None,
+            discarded: Vec::new(),
             config: config.clone(),
             acquire_semaphores,
             next_acquire_index: 0,
@@ -357,6 +358,12 @@ pub(crate) struct NativeSwapchain {
     /// [`vkAcquireNextImageKHR`]: https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#vkAcquireNextImageKHR
     /// [`fence`]: NativeSwapchain::fence
     pending_acquire: Option<(u32, bool)>,
+    /// Acquired images that were discarded instead of presented.
+    ///
+    /// Without `VK_EXT_swapchain_maintenance1`, only presents give images back to the swapchain, so
+    /// the next acquires return these again. They keep their semaphores, which can still have a
+    /// pending signal.
+    discarded: Vec<crate::vulkan::SurfaceTexture>,
     config: crate::SurfaceConfiguration,
 
     /// Semaphores used between image acquisition and the first submission
@@ -468,6 +475,9 @@ impl Swapchain for NativeSwapchain {
             unsafe { device.shared.raw.destroy_fence(fence, None) }
         }
 
+        // These reference the semaphores.
+        self.discarded.clear();
+
         destroy_swapchain_semaphores(
             &mut self.acquire_semaphores,
             &mut self.present_semaphores,
@@ -496,6 +506,36 @@ impl Swapchain for NativeSwapchain {
         // Android 11 corresponds to an SDK_INT/ro.build.version.sdk of 30
         if cfg!(target_os = "android") && self.device.instance.android_sdk_version < 30 {
             timeout_ns = u64::MAX;
+        }
+
+        if let Some(discarded) = self.discarded.last() {
+            // Without this wait, apps that discard every frame could queue up work without limit.
+            let metadata = discarded
+                .metadata
+                .as_any()
+                .downcast_ref::<NativeSurfaceTextureMetadata>()
+                .unwrap();
+            let last_used = metadata
+                .acquire_semaphores
+                .lock()
+                .previously_used_submission_index;
+            if !self.device.wait_for_fence(fence, last_used, timeout_ns)? {
+                return Err(crate::SurfaceError::Timeout);
+            }
+            // SAFETY: The submissions that signal the semaphores are done.
+            unsafe {
+                metadata
+                    .present_semaphores
+                    .lock()
+                    .destroy_signaled(&self.device.raw)
+            };
+            let suboptimal = metadata.suboptimal;
+            let mut texture = self.discarded.pop().unwrap();
+            texture.texture.identity = self.device.texture_identity_factory.next();
+            return Ok(crate::AcquiredSurfaceTexture {
+                texture,
+                suboptimal,
+            });
         }
 
         let acquire_semaphore_arc = self.get_acquire_semaphore();
@@ -618,6 +658,7 @@ impl Swapchain for NativeSwapchain {
             metadata: Box::new(NativeSurfaceTextureMetadata {
                 acquire_semaphores: acquire_semaphore_arc,
                 present_semaphores: present_semaphore_arc,
+                suboptimal,
             }),
         };
         Ok(crate::AcquiredSurfaceTexture {
@@ -628,9 +669,9 @@ impl Swapchain for NativeSwapchain {
 
     unsafe fn discard_texture(
         &mut self,
-        _texture: crate::vulkan::SurfaceTexture,
+        texture: crate::vulkan::SurfaceTexture,
     ) -> Result<(), crate::SurfaceError> {
-        // TODO: Current implementation no-ops
+        self.discarded.push(texture);
         Ok(())
     }
 
@@ -963,6 +1004,20 @@ impl SwapchainPresentSemaphores {
         self.present_index = 0;
     }
 
+    /// Destroys the semaphores of a discarded frame. No present will wait for them.
+    ///
+    /// They stay signaled, so later submissions can't signal them again.
+    ///
+    /// # Safety
+    ///
+    /// The submissions that signal them must be done.
+    unsafe fn destroy_signaled(&mut self, device: &ash::Device) {
+        for semaphore in self.present.drain(..self.present_index) {
+            unsafe { device.destroy_semaphore(semaphore, None) };
+        }
+        self.present_index = 0;
+    }
+
     /// Return the semaphores that a presentation of this image should wait on.
     ///
     /// Return a slice of semaphores that the call to [`vkQueueSubmit`] that
@@ -989,6 +1044,9 @@ impl SwapchainPresentSemaphores {
 struct NativeSurfaceTextureMetadata {
     acquire_semaphores: Arc<Mutex<SwapchainAcquireSemaphore>>,
     present_semaphores: Arc<Mutex<SwapchainPresentSemaphores>>,
+    /// What `vkAcquireNextImageKHR` reported. Acquires that reuse discarded images skip that
+    /// call, so they report this again.
+    suboptimal: bool,
 }
 
 impl SurfaceTextureMetadata for NativeSurfaceTextureMetadata {

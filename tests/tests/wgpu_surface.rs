@@ -58,7 +58,8 @@ mod native {
             );
             let display_handle = event_loop.owned_display_handle();
             if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                surface_configure(window, display_handle)
+                surface_configure(window.clone(), display_handle.clone());
+                surface_frames_can_be_dropped(window, display_handle);
             })) {
                 let message = if let Some(s) = e.downcast_ref::<&str>() {
                     (*s).to_owned()
@@ -143,6 +144,67 @@ mod native {
         });
         queue.submit(Some(enc.finish()));
         queue.present(frame);
+    }
+
+    /// Check that frames can be acquired and presented after others were dropped.
+    fn surface_frames_can_be_dropped(window: Arc<Window>, display_handle: OwnedDisplayHandle) {
+        let size = window.inner_size();
+        let instance = wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(display_handle)),
+        );
+        let surface = instance.create_surface(window).unwrap();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        }))
+        .expect("no adapter supports the window surface");
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits:
+                wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
+            ..Default::default()
+        }))
+        .unwrap();
+        // Windows drivers report surfaces that don't match the window's size as outdated.
+        let config = surface
+            .get_default_config(&adapter, size.width, size.height)
+            .unwrap();
+        surface.configure(&device, &config);
+
+        for index in 0..40 {
+            let current = surface.get_current_texture();
+            let (wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame)) = current
+            else {
+                panic!("unexpected get_current_texture result for frame {index}: {current:?}");
+            };
+            // Frames can be dropped before and after work on them is submitted.
+            if index % 4 != 0 {
+                let view = frame.texture.create_view(&Default::default());
+                let mut encoder = device.create_command_encoder(&Default::default());
+                encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations::default(),
+                    })],
+                    ..Default::default()
+                });
+                queue.submit([encoder.finish()]);
+            }
+            if index % 4 == 3 {
+                queue.present(frame);
+            } else {
+                drop(frame);
+            }
+            if index % 5 == 0 {
+                surface.configure(&device, &config);
+            }
+        }
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+
+        let errors = wgpu::hal::VALIDATION_CANARY.get_and_reset();
+        assert!(errors.is_empty(), "validation errors: {errors:#?}");
     }
 
     pub fn main() {
