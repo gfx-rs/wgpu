@@ -21,6 +21,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         // Timestamp — requires TIMESTAMP_QUERY.
         UNWRITTEN_TIMESTAMP_RESOLVES_TO_ZERO,
         WRITTEN_TIMESTAMP_RESOLVES_TO_NONZERO,
+        RENDER_PASS_WRITTEN_TIMESTAMP_RESOLVES_TO_NONZERO,
         WRITTEN_IN_FAILED_SUBMIT_TIMESTAMP_RESOLVES_TO_ZERO,
         // Inside-pass timestamp — requires TIMESTAMP_QUERY_INSIDE_PASSES.
         INSIDE_PASS_WRITTEN_TIMESTAMP_RESOLVES_TO_NONZERO,
@@ -339,6 +340,57 @@ static WRITTEN_TIMESTAMP_RESOLVES_TO_NONZERO: GpuTestConfiguration = GpuTestConf
             result
         );
     });
+
+/// On Apple GPUs, the resolve could run before the pass had written its timestamps.
+///
+/// See <https://github.com/gfx-rs/wgpu/issues/11237>.
+#[apply(gpu_test!)]
+static RENDER_PASS_WRITTEN_TIMESTAMP_RESOLVES_TO_NONZERO: GpuTestConfiguration =
+    GpuTestConfiguration::new()
+        .parameters(TestParameters::default().features(Features::TIMESTAMP_QUERY))
+        .run_async(|ctx| async move {
+            const COUNT: u32 = 2;
+            let (view, pipeline) = create_occlusion_render_resources(&ctx);
+
+            // The resolve doesn't run early every time, so try a few times.
+            for _ in 0..10 {
+                let (qs, dst, size) = create_resolve_resources(&ctx, QueryType::Timestamp, COUNT);
+
+                let mut enc = ctx
+                    .device
+                    .create_command_encoder(&CommandEncoderDescriptor::default());
+                {
+                    let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                        label: None,
+                        color_attachments: &[Some(RenderPassColorAttachment {
+                            view: &view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: Operations::default(),
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: Some(RenderPassTimestampWrites {
+                            query_set: &qs,
+                            beginning_of_pass_write_index: Some(0),
+                            end_of_pass_write_index: Some(1),
+                        }),
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    pass.set_pipeline(&pipeline);
+                    pass.draw(0..3, 0..1);
+                }
+                enc.resolve_query_set(&qs, 0..COUNT, &dst, 0);
+                ctx.queue.submit(Some(enc.finish()));
+
+                let result = read_resolve_buffer(&ctx, &dst, size).await;
+                assert!(
+                    result.iter().all(|&v| v != 0),
+                    "written timestamp slots must be non-zero, got {:?}",
+                    result
+                );
+            }
+        });
 
 #[apply(gpu_test!)]
 static WRITTEN_IN_FAILED_SUBMIT_TIMESTAMP_RESOLVES_TO_ZERO: GpuTestConfiguration =

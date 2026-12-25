@@ -547,6 +547,7 @@ impl Queue {
                 pending_waits: Mutex::new(Vec::new()),
                 pending_signals: Mutex::new(Vec::new()),
                 relay: OnceCell::new(),
+                timestamp_resolve_event: OnceCell::new(),
             }),
             timestamp_period,
             icb: None,
@@ -693,6 +694,8 @@ pub struct QueueShared {
     pending_waits: PendingEvents,
     pending_signals: PendingEvents,
     relay: OnceCell<Relay>,
+    /// See `CommandEncoder::wait_for_timestamp_writes`. `None` if the event could not be created.
+    timestamp_resolve_event: OnceCell<Option<Retained<ProtocolObject<dyn MTLSharedEvent>>>>,
 }
 
 #[derive(Debug)]
