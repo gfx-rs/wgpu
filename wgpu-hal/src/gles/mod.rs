@@ -396,6 +396,9 @@ impl Drop for Queue {
         unsafe { gl.delete_framebuffer(self.draw_fbo) };
         unsafe { gl.delete_framebuffer(self.copy_fbo) };
         unsafe { gl.delete_buffer(self.zero_buffer) };
+        if let Some(ref shader_clear) = self.shader_clear_program {
+            unsafe { gl.delete_program(shader_clear.program) };
+        }
     }
 }
 
