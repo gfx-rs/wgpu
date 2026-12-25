@@ -380,7 +380,6 @@ pub struct ShaderClearProgram {
 #[derive(Debug)]
 pub struct Queue {
     shared: Arc<AdapterShared>,
-    features: wgt::Features,
     draw_fbo: glow::Framebuffer,
     copy_fbo: glow::Framebuffer,
     /// Shader program used to clear the screen for [`Workarounds::MESA_I915_SRGB_SHADER_CLEAR`]

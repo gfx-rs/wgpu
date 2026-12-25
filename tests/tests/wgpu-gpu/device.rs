@@ -23,6 +23,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
     {
         vec.push(MULTIPLE_DEVICES);
         vec.push(DRAW_AFTER_OTHER_DEVICE_DROP);
+        vec.push(DRAW_AFTER_OTHER_DEVICE_PRIMITIVE_STATE);
     }
 }
 
@@ -721,6 +722,110 @@ static DEVICE_AND_QUEUE_HAVE_DIFFERENT_IDS: GpuTestConfiguration = GpuTestConfig
         drop(queue2); // this would previously panic since we would try to use the Device ID to drop the Queue
     });
 
+/// Draws a triangle that covers a 4x4 target in white.
+#[cfg(not(wasm_test))]
+fn draw_covering_triangle(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    primitive: wgpu::PrimitiveState,
+    depth: f64,
+    indices: Option<&wgpu::Buffer>,
+) -> wgpu::Texture {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(
+            "
+            override depth: f32;
+
+            @vertex
+            fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+                let uv = vec2f(vec2u(index << 1u, index) & vec2u(2u));
+                return vec4f(uv * 2.0 - 1.0, depth, 1.0);
+            }
+
+            @fragment
+            fn fs_main() -> @location(0) vec4f {
+                return vec4f(1.0);
+            }
+            "
+            .into(),
+        ),
+    });
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: None,
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &[("depth", depth)],
+                ..Default::default()
+            },
+            buffers: &[],
+        },
+        primitive,
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: None,
+            compilation_options: Default::default(),
+            targets: &[Some(format.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &texture.create_view(&Default::default()),
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations::default(),
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&pipeline);
+        if let Some(indices) = indices {
+            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..3, 0, 0..1);
+        } else {
+            pass.draw(0..3, 0..1);
+        }
+    }
+    queue.submit([encoder.finish()]);
+    texture
+}
+
+#[cfg(not(wasm_test))]
+async fn assert_texture_bytes(ctx: &TestingContext, texture: &wgpu::Texture, byte: u8) {
+    let readback = wgpu_test::image::ReadbackBuffers::new(&ctx.device, texture);
+    let mut encoder = ctx.device.create_command_encoder(&Default::default());
+    readback.copy_from(&ctx.device, &mut encoder, texture);
+    ctx.queue.submit([encoder.finish()]);
+    readback
+        .assert_buffer_contents(ctx, &[byte; 4 * 4 * 4])
+        .await;
+}
+
 /// A device draws, and creates an index buffer to draw with, after a device of the same adapter was
 /// created and dropped, or another adapter of the instance with its device.
 #[cfg(not(wasm_test))]
@@ -728,50 +833,6 @@ static DEVICE_AND_QUEUE_HAVE_DIFFERENT_IDS: GpuTestConfiguration = GpuTestConfig
 static DRAW_AFTER_OTHER_DEVICE_DROP: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(TestParameters::default())
     .run_async(|ctx| async move {
-        let module = ctx
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: None,
-                source: wgpu::ShaderSource::Wgsl(
-                    "
-                    @vertex
-                    fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
-                        let uv = vec2f(vec2u(index << 1u, index) & vec2u(2u));
-                        return vec4f(uv * 2.0 - 1.0, 0.0, 1.0);
-                    }
-
-                    @fragment
-                    fn fs_main() -> @location(0) vec4f {
-                        return vec4f(1.0);
-                    }
-                    "
-                    .into(),
-                ),
-            });
-        let format = wgpu::TextureFormat::Rgba8Unorm;
-        let pipeline = ctx
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: None,
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: None,
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: None,
-                    compilation_options: Default::default(),
-                    targets: &[Some(format.into())],
-                }),
-                multiview_mask: None,
-                cache: None,
-            });
         for (same_adapter, indexed) in [(true, false), (true, true), (false, false), (false, true)]
         {
             let adapter = if same_adapter {
@@ -807,40 +868,47 @@ static DRAW_AFTER_OTHER_DEVICE_DROP: GpuTestConfiguration = GpuTestConfiguration
 
             let indices = indexed.then(|| create_indices(&ctx.device));
 
-            let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
-                label: None,
-                size: wgpu::Extent3d::default(),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
-            let readback = wgpu_test::image::ReadbackBuffers::new(&ctx.device, &texture);
+            let texture = draw_covering_triangle(
+                &ctx.device,
+                &ctx.queue,
+                wgpu::PrimitiveState::default(),
+                0.0,
+                indices.as_ref(),
+            );
+            assert_texture_bytes(&ctx, &texture, 255).await;
+        }
+    });
 
-            let mut encoder = ctx.device.create_command_encoder(&Default::default());
-            {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &texture.create_view(&Default::default()),
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations::default(),
-                    })],
-                    ..Default::default()
-                });
-                pass.set_pipeline(&pipeline);
-                if let Some(indices) = &indices {
-                    pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..3, 0, 0..1);
-                } else {
-                    pass.draw(0..3, 0..1);
-                }
-            }
-            readback.copy_from(&ctx.device, &mut encoder, &texture);
-            ctx.queue.submit([encoder.finish()]);
-            readback.assert_buffer_contents(&ctx, &[255; 4]).await;
+/// A device without the features for unclipped depth and line polygons draws clipped and filled
+/// after another device of the same adapter used them.
+#[cfg(not(wasm_test))]
+#[apply(gpu_test!)]
+static DRAW_AFTER_OTHER_DEVICE_PRIMITIVE_STATE: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(TestParameters::default())
+    .run_async(|ctx| async move {
+        let features = ctx.adapter.features()
+            & (wgpu::Features::DEPTH_CLIP_CONTROL | wgpu::Features::POLYGON_MODE_LINE);
+        let (other_device, other_queue) =
+            wgpu_test::initialize_device(&ctx.adapter, features, ctx.device_limits.clone()).await;
+        let primitive = wgpu::PrimitiveState {
+            unclipped_depth: features.contains(wgpu::Features::DEPTH_CLIP_CONTROL),
+            polygon_mode: if features.contains(wgpu::Features::POLYGON_MODE_LINE) {
+                wgpu::PolygonMode::Line
+            } else {
+                wgpu::PolygonMode::Fill
+            },
+            ..Default::default()
+        };
+
+        for (depth, byte) in [(0.0, 255), (2.0, 0)] {
+            draw_covering_triangle(&other_device, &other_queue, primitive, 0.0, None);
+            let texture = draw_covering_triangle(
+                &ctx.device,
+                &ctx.queue,
+                wgpu::PrimitiveState::default(),
+                depth,
+                None,
+            );
+            assert_texture_bytes(&ctx, &texture, byte).await;
         }
     });
