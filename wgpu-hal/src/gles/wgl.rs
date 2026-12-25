@@ -302,6 +302,11 @@ fn create_global_window_class() -> Result<CString, crate::InstanceError> {
         wparam: Foundation::WPARAM,
         lparam: Foundation::LPARAM,
     ) -> Foundation::LRESULT {
+        // Other processes can close every top-level window of this one, as the Restart Manager does.
+        // The default is to destroy the window, and with it the DC the context is made current on.
+        if msg == WindowsAndMessaging::WM_CLOSE {
+            return Foundation::LRESULT(0);
+        }
         unsafe { WindowsAndMessaging::DefWindowProcA(window, msg, wparam, lparam) }
     }
 
@@ -972,4 +977,44 @@ impl crate::Surface for Surface {
         })
     }
     unsafe fn discard_texture(&self, _texture: super::Texture) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_window_ignores_close() {
+        // Only the window, as setting it up for GL needs a driver.
+        let window_class = get_global_window_class().unwrap();
+        let window = unsafe {
+            WindowsAndMessaging::CreateWindowExA(
+                WindowsAndMessaging::WINDOW_EX_STYLE::default(),
+                PCSTR(window_class.as_ptr().cast()),
+                PCSTR::null(),
+                WindowsAndMessaging::WINDOW_STYLE::default(),
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+
+        unsafe {
+            WindowsAndMessaging::SendMessageA(
+                window,
+                WindowsAndMessaging::WM_CLOSE,
+                Foundation::WPARAM::default(),
+                Foundation::LPARAM::default(),
+            )
+        };
+
+        assert!(unsafe { WindowsAndMessaging::IsWindow(Some(window)) }.as_bool());
+        unsafe { WindowsAndMessaging::DestroyWindow(window) }.unwrap();
+    }
 }
