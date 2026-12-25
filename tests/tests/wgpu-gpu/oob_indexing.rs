@@ -73,7 +73,7 @@ static RESTRICT_WORKGROUP_PRIVATE_FUNCTION_LET: GpuTestConfiguration = GpuTestCo
         test_resources.readback_buffer.unmap();
 
         if ctx.adapter_info.backend == Backend::Dx12 {
-            assert_eq!([1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0], current_res);
+            assert_eq!([1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0], current_res);
         } else {
             assert_eq!([1; 12], current_res);
         }
@@ -89,9 +89,9 @@ struct TestResources {
 
 impl TestResources {
     fn new(ctx: &TestingContext) -> Self {
-        // FXC doesn't support dynamically indexing and writing to vectors and matrices, it errors with:
+        // FXC doesn't support dynamically indexing and writing to matrices, it errors with:
         // error X3500: array reference cannot be used as an l-value; not natively addressable
-        // see also: https://github.com/gfx-rs/wgpu/issues/4460
+        // see also: https://github.com/gfx-rs/wgpu/issues/4436
         let opt = if ctx.adapter_info.backend == Backend::Dx12 {
             "//"
         } else {
@@ -129,8 +129,8 @@ impl TestResources {
 
                 var var_vec = vec3u();
                 wg_vec[i] = 1u;
-                {opt} private_vec[i] = 1u;
-                {opt} var_vec[i] = 1u;
+                private_vec[i] = 1u;
+                var_vec[i] = 1u;
                 let let_vec = var_vec;
 
                 out[4] = wg_vec[i];

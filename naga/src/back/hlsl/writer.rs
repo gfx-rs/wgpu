@@ -2818,6 +2818,16 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                         Some((MatrixAccess::Struct { .. }, Some(Index::Static(_)), _))
                         | Some((MatrixAccess::Struct { .. }, None, _))
                         | None => {
+                            if self.options.shader_model < ShaderModel::V6_0 {
+                                if let Some((vector, size, index)) =
+                                    find_dynamic_vector_component(module, pointer, func_ctx)
+                                {
+                                    return self.write_masked_vector_store(
+                                        module, vector, size, index, value, func_ctx,
+                                    );
+                                }
+                            }
+
                             self.write_expr(module, pointer, func_ctx)?;
                             write!(self.out, " = ")?;
 
@@ -4032,6 +4042,44 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
             }
         }
 
+        Ok(())
+    }
+
+    /// Write a store to the component of `vector` that `index` selects.
+    ///
+    /// FXC rejects `vector[index] = value` for a vector that is not in memory
+    /// (error X3500), so assign the whole vector and keep the other components.
+    fn write_masked_vector_store(
+        &mut self,
+        module: &Module,
+        vector: Handle<crate::Expression>,
+        size: crate::VectorSize,
+        index: Handle<crate::Expression>,
+        value: Handle<crate::Expression>,
+        func_ctx: &back::FunctionCtx<'_>,
+    ) -> BackendResult {
+        let (swizzle, components) = match size {
+            crate::VectorSize::Bi => ("xx", "uint2(0u, 1u)"),
+            crate::VectorSize::Tri => ("xxx", "uint3(0u, 1u, 2u)"),
+            crate::VectorSize::Quad => ("xxxx", "uint4(0u, 1u, 2u, 3u)"),
+        };
+
+        self.write_expr(module, vector, func_ctx)?;
+        write!(self.out, " = (")?;
+        if self.options.restrict_indexing {
+            write!(self.out, "min(uint(")?;
+            self.write_expr(module, index, func_ctx)?;
+            write!(self.out, "), {}u)", size as u8 - 1)?;
+        } else {
+            write!(self.out, "uint(")?;
+            self.write_expr(module, index, func_ctx)?;
+            write!(self.out, ")")?;
+        }
+        write!(self.out, ".{swizzle} == {components}) ? (")?;
+        self.write_expr(module, value, func_ctx)?;
+        write!(self.out, ").{swizzle} : ")?;
+        self.write_expr(module, vector, func_ctx)?;
+        writeln!(self.out, ";")?;
         Ok(())
     }
 
@@ -5431,6 +5479,36 @@ fn find_matrix_in_access_chain(
             TypeInner::Vector { .. } => vector = Some(index),
             _ => unreachable!(),
         }
+    }
+}
+
+/// If `pointer` refers to a component of a function or private vector that is
+/// selected by a runtime index, returns the vector, its size, and the index.
+fn find_dynamic_vector_component(
+    module: &Module,
+    pointer: Handle<crate::Expression>,
+    func_ctx: &back::FunctionCtx<'_>,
+) -> Option<(
+    Handle<crate::Expression>,
+    crate::VectorSize,
+    Handle<crate::Expression>,
+)> {
+    let crate::Expression::Access { base, index } = func_ctx.expressions[pointer] else {
+        return None;
+    };
+    let base_ty = func_ctx.resolve_type(base, &module.types);
+    let Some(crate::AddressSpace::Function | crate::AddressSpace::Private) =
+        base_ty.pointer_space()
+    else {
+        return None;
+    };
+    let TypeInner::Vector { size, .. } = *base_ty.pointer_base_type()?.inner_with(&module.types)
+    else {
+        return None;
+    };
+    match index::GuardedIndex::from_expression(index, func_ctx.expressions, module) {
+        index::GuardedIndex::Known(_) => None,
+        index::GuardedIndex::Expression(index) => Some((base, size, index)),
     }
 }
 
