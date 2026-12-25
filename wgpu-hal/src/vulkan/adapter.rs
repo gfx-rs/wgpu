@@ -2684,6 +2684,7 @@ impl super::Instance {
         // (e.g. `PhysicalDeviceFeatures`) that can end up inconsistent with the computed
         // `PrivateCapabilities`.
         let private_caps = super::PrivateCapabilities {
+            dedicated_requirements: phd_capabilities.device_api_version >= vk::API_VERSION_1_1,
             image_view_usage: phd_capabilities.device_api_version >= vk::API_VERSION_1_1
                 || phd_capabilities.supports_extension(khr::maintenance2::NAME),
             // Two proprietary drivers advertise timeline semaphores that we can't rely on:

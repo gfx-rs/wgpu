@@ -470,6 +470,7 @@ struct RayTracingDeviceExtensionFunctions {
 /// device geometry, but affect the code paths taken internally.
 #[derive(Clone, Debug)]
 struct PrivateCapabilities {
+    dedicated_requirements: bool,
     image_view_usage: bool,
     timeline_semaphores: bool,
     texture_d24: bool,
