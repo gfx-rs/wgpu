@@ -1020,8 +1020,8 @@ impl crate::Device for super::Device {
             map_flags |= glow::MAP_WRITE_BIT;
         }
 
-        let raw = Some(unsafe { gl.create_buffer() }.map_err(|_| crate::DeviceError::OutOfMemory)?);
-        unsafe { gl.bind_buffer(target, raw) };
+        let raw = unsafe { gl.create_buffer() }.map_err(|_| crate::DeviceError::OutOfMemory)?;
+        unsafe { self.shared.bind_buffer(gl, target, raw) };
         let raw_size = desc
             .size
             .try_into()
@@ -1074,8 +1074,7 @@ impl crate::Device for super::Device {
                 .private_caps
                 .contains(PrivateCapabilities::DEBUG_FNS)
             {
-                let name = raw.map_or(0, |buf| buf.0.get());
-                unsafe { gl.object_label(glow::BUFFER, name, Some(label)) };
+                unsafe { gl.object_label(glow::BUFFER, raw.0.get(), Some(label)) };
             }
         }
 
@@ -1089,7 +1088,7 @@ impl crate::Device for super::Device {
 
         Ok((
             super::Buffer {
-                raw,
+                raw: Some(raw),
                 target,
                 map_flags,
                 map_state: Arc::new(Mutex::new(super::BufferMapState {
@@ -1137,7 +1136,7 @@ impl crate::Device for super::Device {
             }
             Some(raw) => {
                 let gl = &self.shared.context.lock();
-                unsafe { gl.bind_buffer(buffer.target, Some(raw)) };
+                unsafe { self.shared.bind_buffer(gl, buffer.target, raw) };
                 let mut map_state = buffer.map_state.lock();
                 let ptr = if let Some(map_read_allocation) = map_state.data.as_mut() {
                     let slice = map_read_allocation.as_mut_slice();
@@ -1184,7 +1183,7 @@ impl crate::Device for super::Device {
         if core::mem::replace(&mut map_state.mapped, false) {
             if let Some(raw) = buffer.raw {
                 if map_state.data.is_none() {
-                    unsafe { gl.bind_buffer(buffer.target, Some(raw)) };
+                    unsafe { self.shared.bind_buffer(gl, buffer.target, raw) };
                     unsafe { gl.unmap_buffer(buffer.target) };
                     unsafe { gl.bind_buffer(buffer.target, None) };
                     map_state.offset_of_current_mapping = 0;
@@ -1201,7 +1200,7 @@ impl crate::Device for super::Device {
         if map_state.mapped {
             if let Some(raw) = buffer.raw {
                 if map_state.data.is_none() {
-                    unsafe { gl.bind_buffer(buffer.target, Some(raw)) };
+                    unsafe { self.shared.bind_buffer(gl, buffer.target, raw) };
                     for range in ranges {
                         let offset_of_current_mapping = map_state.offset_of_current_mapping;
                         unsafe {
