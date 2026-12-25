@@ -765,6 +765,10 @@ static_assertions::assert_impl_all!(Instance: Send, Sync);
 impl crate::Instance for Instance {
     type A = super::Api;
 
+    fn creation_flags(&self) -> wgt::InstanceFlags {
+        self.flags
+    }
+
     unsafe fn init(desc: &crate::InstanceDescriptor<'_>) -> Result<Self, crate::InstanceError> {
         use raw_window_handle::RawDisplayHandle as Rdh;
 
