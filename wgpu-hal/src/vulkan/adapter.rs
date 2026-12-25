@@ -2563,6 +2563,10 @@ impl super::Instance {
                 super::Workarounds::POLYFILL_MESH_TASK_WORKGROUP_ZERO_INIT,
                 phd_capabilities.is_driver(vk::DriverId::AMD_PROPRIETARY),
             );
+            workarounds.set(
+                super::Workarounds::RESOLVE_WITH_COMMAND,
+                phd_capabilities.is_driver(vk::DriverId::QUALCOMM_PROPRIETARY),
+            );
             // Matched by driver ID rather than vendor ID: Mesa's PanVK also reports Arm's
             // vendor ID and is not affected.
             workarounds.set(
