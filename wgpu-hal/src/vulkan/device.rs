@@ -519,7 +519,21 @@ impl super::Device {
             external_memory_image_create_info,
             None,
         )?;
-        let mut req = unsafe { self.shared.raw.get_image_memory_requirements(raw) };
+        let (mut req, prefers_dedicated) = if self.shared.private_caps.dedicated_requirements {
+            let info = vk::ImageMemoryRequirementsInfo2::default().image(raw);
+            let mut dedicated = vk::MemoryDedicatedRequirements::default();
+            let mut req = vk::MemoryRequirements2::default().push_next(&mut dedicated);
+            unsafe {
+                self.shared
+                    .raw
+                    .get_image_memory_requirements2(&info, &mut req)
+            };
+            let req = req.memory_requirements;
+            (req, dedicated.prefers_dedicated_allocation == vk::TRUE)
+        } else {
+            let req = unsafe { self.shared.raw.get_image_memory_requirements(raw) };
+            (req, false)
+        };
 
         if desc.usage.contains(wgt::TextureUses::TRANSIENT) {
             let mem_type_index = self.find_memory_type_index(
@@ -534,6 +548,7 @@ impl super::Device {
         Ok(ImageWithoutMemory {
             raw,
             requirements: req,
+            prefers_dedicated,
         })
     }
 
@@ -1924,7 +1939,11 @@ impl crate::Device for super::Device {
                     },
                     location: gpu_allocator::MemoryLocation::GpuOnly,
                     linear: false,
-                    allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
+                    allocation_scheme: if image.prefers_dedicated {
+                        gpu_allocator::vulkan::AllocationScheme::DedicatedImage(image.raw)
+                    } else {
+                        gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged
+                    },
                 },
             )
             .inspect_err(|_| {
@@ -4008,4 +4027,5 @@ struct VkImageParams {
 struct ImageWithoutMemory {
     raw: vk::Image,
     requirements: vk::MemoryRequirements,
+    prefers_dedicated: bool,
 }
