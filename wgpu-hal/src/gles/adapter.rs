@@ -1077,7 +1077,6 @@ impl super::Adapter {
         gl: &glow::Context,
         es: bool,
     ) -> Option<ShaderClearProgram> {
-        let program = unsafe { gl.create_program() }.expect("Could not create shader program");
         let vertex = unsafe {
             Self::compile_shader(
                 include_str!("./shaders/clear.vert"),
@@ -1086,17 +1085,23 @@ impl super::Adapter {
                 es,
             )?
         };
-        let fragment = unsafe {
+        let Some(fragment) = (unsafe {
             Self::compile_shader(
                 include_str!("./shaders/clear.frag"),
                 gl,
                 glow::FRAGMENT_SHADER,
                 es,
-            )?
+            )
+        }) else {
+            unsafe { gl.delete_shader(vertex) };
+            return None;
         };
+        let program = unsafe { gl.create_program() }.expect("Could not create shader program");
         unsafe { gl.attach_shader(program, vertex) };
         unsafe { gl.attach_shader(program, fragment) };
         unsafe { gl.link_program(program) };
+        unsafe { gl.delete_shader(vertex) };
+        unsafe { gl.delete_shader(fragment) };
 
         let linked_ok = unsafe { gl.get_program_link_status(program) };
         let msg = unsafe { gl.get_program_info_log(program) };
@@ -1104,13 +1109,12 @@ impl super::Adapter {
             log::error!("Shader link error: {msg}");
         }
         if !linked_ok {
+            unsafe { gl.delete_program(program) };
             return None;
         }
 
         let color_uniform_location = unsafe { gl.get_uniform_location(program, "color") }
             .expect("Could not find color uniform in shader clear shader");
-        unsafe { gl.delete_shader(vertex) };
-        unsafe { gl.delete_shader(fragment) };
 
         Some(ShaderClearProgram {
             program,
