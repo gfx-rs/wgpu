@@ -626,34 +626,22 @@ impl ParsingContext<'_> {
             return Ok(());
         }
 
-        loop {
-            if self.peek_type_name(frontend) || self.peek_parameter_qualifier(frontend) {
-                let qualifier = self.parse_parameter_qualifier(frontend);
-                let mut ty = self.parse_type_non_void(frontend, ctx)?.0;
+        while self.peek_type_name(frontend) || self.peek_parameter_qualifier(frontend) {
+            let qualifier = self.parse_parameter_qualifier(frontend);
+            let mut ty = self.parse_type_non_void(frontend, ctx)?.0;
 
-                match self.expect_peek(frontend)?.value {
-                    TokenValue::Comma => {
-                        self.bump(frontend)?;
-                        ctx.add_function_arg(None, ty, qualifier)?;
-                        continue;
-                    }
-                    TokenValue::Identifier(_) => {
-                        let mut name = self.expect_ident(frontend)?;
-                        self.parse_array_specifier(frontend, ctx, &mut name.1, &mut ty)?;
+            let name = if let TokenValue::Identifier(_) = self.expect_peek(frontend)?.value {
+                let mut name = self.expect_ident(frontend)?;
+                self.parse_array_specifier(frontend, ctx, &mut name.1, &mut ty)?;
+                Some(name)
+            } else {
+                None
+            };
+            ctx.add_function_arg(name, ty, qualifier)?;
 
-                        ctx.add_function_arg(Some(name), ty, qualifier)?;
-
-                        if self.bump_if(frontend, TokenValue::Comma).is_some() {
-                            continue;
-                        }
-
-                        break;
-                    }
-                    _ => break,
-                }
+            if self.bump_if(frontend, TokenValue::Comma).is_none() {
+                break;
             }
-
-            break;
         }
 
         Ok(())
