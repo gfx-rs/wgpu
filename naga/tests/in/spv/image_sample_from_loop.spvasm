@@ -1,0 +1,50 @@
+; The sample index is defined inside of the loop and used after it
+               OpCapability Shader
+               OpExtension "SPV_KHR_storage_buffer_storage_class"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+               OpDecorate %Buffer Block
+               OpMemberDecorate %Buffer 0 Offset 0
+               OpDecorate %buffer Binding 0
+               OpDecorate %buffer DescriptorSet 0
+               OpDecorate %image Binding 1
+               OpDecorate %image DescriptorSet 0
+       %void = OpTypeVoid
+       %bool = OpTypeBool
+        %int = OpTypeInt 32 1
+      %float = OpTypeFloat 32
+      %v2int = OpTypeVector %int 2
+    %v4float = OpTypeVector %float 4
+      %Image = OpTypeImage %float 2D 0 0 1 1 Unknown
+  %ptr_Image = OpTypePointer UniformConstant %Image
+     %Buffer = OpTypeStruct %v4float
+ %ptr_Buffer = OpTypePointer StorageBuffer %Buffer
+%ptr_v4float = OpTypePointer StorageBuffer %v4float
+    %fn_void = OpTypeFunction %void
+      %int_0 = OpConstant %int 0
+      %int_1 = OpConstant %int 1
+      %int_3 = OpConstant %int 3
+%coordinates = OpConstantComposite %v2int %int_0 %int_0
+     %buffer = OpVariable %ptr_Buffer StorageBuffer
+      %image = OpVariable %ptr_Image UniformConstant
+       %main = OpFunction %void None %fn_void
+      %entry = OpLabel
+               OpBranch %header
+     %header = OpLabel
+          %i = OpPhi %int %int_0 %entry %next %continue
+               OpLoopMerge %merge %continue None
+               OpBranch %body
+       %body = OpLabel
+  %condition = OpSLessThan %bool %i %int_3
+               OpBranchConditional %condition %continue %merge
+   %continue = OpLabel
+       %next = OpIAdd %int %i %int_1
+               OpBranch %header
+      %merge = OpLabel
+%loaded_image = OpLoad %Image %image
+      %texel = OpImageFetch %v4float %loaded_image %coordinates Sample %i
+    %pointer = OpAccessChain %ptr_v4float %buffer %int_0
+               OpStore %pointer %texel
+               OpReturn
+               OpFunctionEnd
