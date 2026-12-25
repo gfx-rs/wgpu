@@ -535,6 +535,7 @@ impl Texture {
         Self::target_for_view_dimension(
             desc.texture_binding_view_dimension
                 .expect("GLES requires a texture binding view dimension"),
+            desc.sample_count > 1,
         )
     }
 
@@ -542,8 +543,12 @@ impl Texture {
     ///
     /// 1D collapses to `TEXTURE_2D`: WebGL (1 and 2) as well as some GLES
     /// versions do not have 1D textures.
-    fn target_for_view_dimension(view_dimension: wgt::TextureViewDimension) -> BindTarget {
+    fn target_for_view_dimension(
+        view_dimension: wgt::TextureViewDimension,
+        multisampled: bool,
+    ) -> BindTarget {
         match view_dimension {
+            wgt::TextureViewDimension::D2 if multisampled => glow::TEXTURE_2D_MULTISAMPLE,
             wgt::TextureViewDimension::D1 | wgt::TextureViewDimension::D2 => glow::TEXTURE_2D,
             wgt::TextureViewDimension::D2Array => glow::TEXTURE_2D_ARRAY,
             wgt::TextureViewDimension::Cube => glow::TEXTURE_CUBE_MAP,
