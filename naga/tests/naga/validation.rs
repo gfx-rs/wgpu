@@ -2483,3 +2483,29 @@ fn cooperative_matrix_configurations_come_from_the_caller() {
         &square_multiply_add("f16", "f32"),
     )));
 }
+
+#[test]
+fn store_pointer_scope() {
+    let mut module =
+        naga::front::wgsl::parse_str("fn f() { var a: array<u32, 2>; a[0] = 1u; }").unwrap();
+    let mut validator = valid::Validator::new(ValidationFlags::all(), Capabilities::all());
+    validator.validate(&module).unwrap();
+
+    // Limit the pointer's scope to a nested block, leaving the store outside.
+    let (_, fun) = module.functions.iter_mut().next().unwrap();
+    let emit = &mut fun.body[0];
+    assert!(matches!(emit, ir::Statement::Emit(_)));
+    *emit = ir::Statement::Block(ir::Block::from_vec(vec![emit.clone()]));
+
+    let err = validator.validate(&module).unwrap_err();
+    assert!(matches!(
+        err.into_inner(),
+        valid::ValidationError::Function {
+            source: valid::FunctionError::Expression {
+                source: valid::ExpressionError::NotInScope,
+                ..
+            },
+            ..
+        }
+    ));
+}

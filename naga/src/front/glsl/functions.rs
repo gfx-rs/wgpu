@@ -1253,12 +1253,17 @@ impl Frontend {
             let ty = ctx.module.global_variables[arg.handle].ty;
 
             let mut binding = arg.binding.clone();
+            // The walker builds access chains for composite inputs. Emit each
+            // new part of the chain before storing the corresponding argument.
+            let mut emitter = crate::proc::Emitter::default();
+            emitter.start(&ctx.expressions);
             ctx.arg_type_walker(
                 arg.name.clone(),
                 &mut binding,
                 pointer,
                 ty,
                 &mut |ctx, name, pointer, ty, binding| {
+                    ctx.body.extend(emitter.finish(&ctx.expressions));
                     let idx = arguments.len() as u32;
 
                     arguments.push(FunctionArgument {
@@ -1274,6 +1279,7 @@ impl Frontend {
                         .insert(value, crate::proc::ExpressionKind::Runtime);
                     ctx.body
                         .push(Statement::Store { pointer, value }, Default::default());
+                    emitter.start(&ctx.expressions);
                 },
             )?
         }
