@@ -633,10 +633,11 @@ impl super::Adapter {
                 ),
         );
 
+        // Desktop GL filters every float format, while no version of OpenGL ES filters 32-bit ones.
         features.set(
             wgt::Features::FLOAT32_FILTERABLE,
-            extensions.contains("GL_ARB_color_buffer_float")
-                || extensions.contains("GL_EXT_color_buffer_float")
+            full_ver.is_some()
+                || extensions.contains("GL_OES_texture_float_linear")
                 || extensions.contains("OES_texture_float_linear"),
         );
 
@@ -699,11 +700,11 @@ impl super::Adapter {
             super::PrivateCapabilities::GET_BUFFER_SUB_DATA,
             cfg!(any(webgl, Emscripten)) || full_ver.is_some(),
         );
-        let color_buffer_float = extensions.contains("GL_EXT_color_buffer_float")
-            || extensions.contains("GL_ARB_color_buffer_float")
+        let color_buffer_float = supported((3, 2), (3, 0))
+            || extensions.contains("GL_EXT_color_buffer_float")
             || extensions.contains("EXT_color_buffer_float");
         let color_buffer_half_float = extensions.contains("GL_EXT_color_buffer_half_float")
-            || extensions.contains("GL_ARB_half_float_pixel");
+            || extensions.contains("EXT_color_buffer_half_float");
         private_caps.set(
             super::PrivateCapabilities::COLOR_BUFFER_HALF_FLOAT,
             color_buffer_half_float || color_buffer_float,
