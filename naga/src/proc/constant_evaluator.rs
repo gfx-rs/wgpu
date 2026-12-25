@@ -3712,24 +3712,26 @@ impl<'a> ConstantEvaluator<'a> {
         let accept = arg(accept)?;
         let condition = arg(condition)?;
 
-        let select_single_component =
-            |this: &mut Self, reject_scalar, reject, accept, condition| {
-                let accept = this.cast(accept, reject_scalar, span)?;
-                if condition {
-                    Ok(accept)
-                } else {
-                    Ok(reject)
-                }
-            };
+        let select_single_component = |reject_scalar, accept_scalar, reject, accept, condition| {
+            if reject_scalar != accept_scalar {
+                return Err(ConstantEvaluatorError::SelectAcceptRejectTypeMismatch);
+            }
+            if condition {
+                Ok(accept)
+            } else {
+                Ok(reject)
+            }
+        };
 
         match (&self.expressions[reject], &self.expressions[accept]) {
-            (&Expression::Literal(reject_lit), &Expression::Literal(_accept_lit)) => {
+            (&Expression::Literal(reject_lit), &Expression::Literal(accept_lit)) => {
                 let reject_scalar = reject_lit.scalar();
+                let accept_scalar = accept_lit.scalar();
                 let &Expression::Literal(Literal::Bool(condition)) = &self.expressions[condition]
                 else {
                     return Err(ConstantEvaluatorError::SelectScalarConditionNotABool);
                 };
-                select_single_component(self, reject_scalar, reject, accept, condition)
+                select_single_component(reject_scalar, accept_scalar, reject, accept, condition)
             }
             (
                 &Expression::Compose {
@@ -3806,7 +3808,17 @@ impl<'a> ConstantEvaluator<'a> {
                                 &Expression::Literal(lit) => lit.scalar(),
                                 _ => unreachable!(),
                             };
-                            select_single_component(self, reject_scalar, reject, accept, condition)
+                            let accept_scalar = match &self.expressions[accept] {
+                                &Expression::Literal(lit) => lit.scalar(),
+                                _ => unreachable!(),
+                            };
+                            select_single_component(
+                                reject_scalar,
+                                accept_scalar,
+                                reject,
+                                accept,
+                                condition,
+                            )
                         })
                         .collect::<Result<_, _>>()?,
                 };
@@ -4898,6 +4910,106 @@ mod tests {
                 _ => unreachable!(),
             }
         }
+    }
+
+    #[test]
+    fn select_rejects_mismatched_scalar_types() {
+        let mut types = UniqueArena::new();
+        let constants = Arena::new();
+        let overrides = Arena::new();
+        let mut global_expressions = Arena::new();
+
+        let reject = global_expressions.append(
+            Expression::Literal(Literal::Bool(false)),
+            Default::default(),
+        );
+        let accept =
+            global_expressions.append(Expression::Literal(Literal::I32(1)), Default::default());
+        let condition =
+            global_expressions.append(Expression::Literal(Literal::Bool(true)), Default::default());
+
+        let expression_kind_tracker = &mut ExpressionKindTracker::from_arena(&global_expressions);
+        let mut solver = ConstantEvaluator {
+            behavior: Behavior::Wgsl(WgslRestrictions::Const(None)),
+            types: &mut types,
+            constants: &constants,
+            overrides: &overrides,
+            expressions: &mut global_expressions,
+            expression_kind_tracker,
+            layouter: &mut crate::proc::Layouter::default(),
+        };
+
+        let res = solver.try_eval_and_append(
+            Expression::Select {
+                reject,
+                accept,
+                condition,
+            },
+            Default::default(),
+        );
+        assert!(matches!(
+            res,
+            Err(super::ConstantEvaluatorError::SelectAcceptRejectTypeMismatch)
+        ));
+
+        let bool_vec_ty = types.insert(
+            Type {
+                name: None,
+                inner: TypeInner::Vector {
+                    size: VectorSize::Bi,
+                    scalar: crate::Scalar::BOOL,
+                },
+            },
+            Default::default(),
+        );
+        let i32_vec_ty = types.insert(
+            Type {
+                name: None,
+                inner: TypeInner::Vector {
+                    size: VectorSize::Bi,
+                    scalar: crate::Scalar::I32,
+                },
+            },
+            Default::default(),
+        );
+        let reject_vec = global_expressions.append(
+            Expression::Compose {
+                ty: bool_vec_ty,
+                components: vec![reject, reject],
+            },
+            Default::default(),
+        );
+        let accept_vec = global_expressions.append(
+            Expression::Compose {
+                ty: i32_vec_ty,
+                components: vec![accept, accept],
+            },
+            Default::default(),
+        );
+
+        let expression_kind_tracker = &mut ExpressionKindTracker::from_arena(&global_expressions);
+        let mut solver = ConstantEvaluator {
+            behavior: Behavior::Wgsl(WgslRestrictions::Const(None)),
+            types: &mut types,
+            constants: &constants,
+            overrides: &overrides,
+            expressions: &mut global_expressions,
+            expression_kind_tracker,
+            layouter: &mut crate::proc::Layouter::default(),
+        };
+
+        let res = solver.try_eval_and_append(
+            Expression::Select {
+                reject: reject_vec,
+                accept: accept_vec,
+                condition,
+            },
+            Default::default(),
+        );
+        assert!(matches!(
+            res,
+            Err(super::ConstantEvaluatorError::SelectAcceptRejectTypeMismatch)
+        ));
     }
 
     #[test]
