@@ -322,6 +322,7 @@ webgpu:api,validation,resource_usages,texture,in_pass_encoder:unused_bindings_in
 webgpu:api,validation,resource_usages,texture,in_render_common:subresources,*
 webgpu:api,validation,resource_usages,texture,in_render_misc:*
 webgpu:api,validation,shader_module,*
+webgpu:api,validation,state,device_lost,destroy:*
 webgpu:api,validation,texture,bgra8unorm_storage:*
 webgpu:api,validation,texture,destroy:base:*
 webgpu:api,validation,texture,destroy:invalid_texture:*
