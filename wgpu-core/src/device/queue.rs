@@ -63,7 +63,7 @@ impl Queue {
         instance_flags: wgt::InstanceFlags,
     ) -> Result<Self, DeviceError> {
         let pending_encoder = device
-            .command_allocator
+            .pending_writes_allocator
             .acquire_encoder(device.raw(), raw.as_ref())
             .map_err(DeviceError::from_hal);
 
@@ -2050,7 +2050,7 @@ impl Queue {
         }
 
         match pending_writes.pre_submit(
-            &self.device.command_allocator,
+            &self.device.pending_writes_allocator,
             &self.device,
             self,
             &snatch_guard,
