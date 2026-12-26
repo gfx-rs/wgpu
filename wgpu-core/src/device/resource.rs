@@ -232,11 +232,15 @@ impl DeferredBufferMapPendingClosures {
     }
 }
 
+/// A state encoded by the `AtomicU8` [`Device::state`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 enum DeviceState {
+    /// The device is valid.
     Valid = 0,
+    /// `Device::destroy()` has been called. This is a special case of device loss.
     Destroyed = 1,
+    /// The device has been lost for some other reason (typically an unrecoverable error).
     Lost = 2,
 }
 
@@ -281,19 +285,11 @@ pub struct Device {
     pub(crate) fence: ManuallyDrop<Box<dyn hal::DynFence>>,
     pub(crate) snatchable_lock: SnatchLock,
 
-    /// Device validity state, encoded as [`DeviceState`]. Valid is closely
-    /// associated with "lose the device", which can be triggered by various
-    /// methods, including [`Device::destroy`], and by any GPU errors that cause
-    /// us to no longer trust the state of the device. Ideally we would like to
-    /// fold valid into the storage of the device itself (for example as an
-    /// Error enum), but unfortunately we need to continue to be able to
-    /// retrieve the device in poll_devices to determine if it can be dropped.
-    /// If our internal accesses of devices were done through ref-counted
-    /// references and external accesses checked for Error enums, we wouldn't
-    /// need this. For now, we need it. All the call sites where we check it are
-    /// areas that should be revisited if we start using ref-counted references
-    /// for internal access.
-    pub(crate) valid: AtomicU8,
+    /// The current [`DeviceState`]. We store it here rather than replacing
+    /// the device with an error in storage because `poll_devices` still needs
+    /// to look up lost devices to determine when they can be dropped.
+    /// See <https://github.com/gfx-rs/wgpu/issues/9535>.
+    state: AtomicU8,
 
     /// Closure to be called on "lose the device". This is invoked directly by
     /// [`Device::lose_for_hal_error`] or by the `UserClosures` returned from
@@ -368,7 +364,7 @@ const _: () = {
             last_successful_submission_index,
             fence,
             snatchable_lock,
-            valid,
+            state,
             device_lost_closure,
             error_sink,
             trackers,
@@ -401,7 +397,7 @@ const _: () = {
         _check_bound(last_successful_submission_index);
         _check_bound(fence);
         _check_bound(snatchable_lock);
-        _check_bound(valid);
+        _check_bound(state);
         _check_bound(device_lost_closure);
         _check_bound(error_sink);
         _check_bound(trackers);
@@ -730,7 +726,7 @@ impl Device {
                 last_successful_submission_index: AtomicU64::new(0),
                 fence: ManuallyDrop::new(fence),
                 snatchable_lock: unsafe { SnatchLock::new(rank::DEVICE_SNATCHABLE_LOCK) },
-                valid: AtomicU8::new(DeviceState::Valid as u8),
+                state: AtomicU8::new(DeviceState::Valid as u8),
                 device_lost_closure: Mutex::new(rank::DEVICE_LOST_CLOSURE, None),
                 error_sink: ErrorSink::new(),
                 trackers: Mutex::new(
@@ -866,8 +862,20 @@ impl Device {
         &self.adapter
     }
 
-    fn validity_state(&self) -> DeviceState {
-        DeviceState::from_u8(self.valid.load(Ordering::Acquire))
+    fn state(&self) -> DeviceState {
+        DeviceState::from_u8(self.state.load(Ordering::Acquire))
+    }
+
+    /// Returns true only for the first invalidation, preserving the original loss reason.
+    fn invalidate(&self, state: DeviceState) -> bool {
+        self.state
+            .compare_exchange(
+                DeviceState::Valid as u8,
+                state as u8,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
     }
 
     /// Return true if `self` is still valid.
@@ -876,12 +884,12 @@ impl Device {
     /// occur on the `Device`. A [`Device`] can be marked invalid at any time, even while
     /// locks are held, meaning that operations begun before the `Device` was marked
     /// invalid will still generally run to completion. This is a consequence of
-    /// making [`Device::valid`] an `AtomicU8`. It could be avoided by making
-    /// [`Device::valid`] an ordinary field protected by the same locks that
-    /// all other operations acquire, but we use an `AtomicU8` because there
+    /// implementing `Device::state` with an atomic. It could be avoided by making
+    /// `Device::state` an ordinary field protected by the same locks that
+    /// all other operations acquire, but we use an atomic because there
     /// are many device validity checks and we want those to be cheap.
     pub fn is_valid(&self) -> bool {
-        self.validity_state() == DeviceState::Valid
+        self.state() == DeviceState::Valid
     }
 
     /// Return `Err(DeviceError)` if `self` is not valid. Otherwise, return `Ok(())`.
@@ -1154,11 +1162,11 @@ impl Device {
         // sure that no further work can be submitted. Specifically, we must be sure that
         // if we see the device marked invalid, then so will any subsequent attempts to
         // submit work to the queue, causing them to fail. To accomplish this, it suffices
-        // to hold the same lock while we read `validity_state` that
+        // to hold the same lock while we read `state` that
         // `Queue::allocate_submission` holds while it does the submission.
         let device_state = {
             let _command_indices_guard = self.command_indices.read();
-            self.validity_state()
+            self.state()
         };
         let device_valid = device_state == DeviceState::Valid;
 
@@ -5703,21 +5711,10 @@ impl Device {
         Ok(query_set)
     }
 
+    /// Lose the device due to an unexpected error from `wgpu-hal`.
     #[track_caller]
     pub(crate) fn lose_for_hal_error(&self, message: &str) {
-        // Mark the device explicitly as lost. This is checked in various
-        // places to prevent new work from being submitted. If the device was
-        // already destroyed or lost, preserve its prior state.
-        if self
-            .valid
-            .compare_exchange(
-                DeviceState::Valid as u8,
-                DeviceState::Lost as u8,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_err()
-        {
+        if !self.invalidate(DeviceState::Lost) {
             return;
         }
 
@@ -5799,12 +5796,7 @@ impl Device {
         // Record `Destroyed` here; the next `Device::maintain` will accelerate
         // pending completions and invoke `device_lost_closure` with
         // `DeviceLostReason::Destroyed`.
-        let _ = self.valid.compare_exchange(
-            DeviceState::Valid as u8,
-            DeviceState::Destroyed as u8,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
+        self.invalidate(DeviceState::Destroyed);
     }
 
     pub fn get_internal_counters(&self) -> wgt::InternalCounters {
@@ -5876,6 +5868,18 @@ mod tests {
         Mapped(bool),
         WorkDone,
     }
+
+    // These tests each expect an exact sequence of closure invocations.
+    // Only the ordering between map and work done notifications is
+    // specified by WebGPU. It is a wgpu implementation detail that
+    // the order of device loss relative to those is predictable.
+    // <https://gpuweb.github.io/gpuweb/#promise-ordering>
+    //
+    // When the device is lost due to an error, the device lost closure is
+    // invoked immediately in `Device::lose_for_hal_error`, before the
+    // other callbacks occur. When the device is lost due to explicit
+    // destruction, the device lost closure is invoked in
+    // `UserClosures::fire`, after the others.
 
     #[test]
     fn poll_completes_work_when_fence_reports_device_loss() {

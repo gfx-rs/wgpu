@@ -91,6 +91,9 @@ impl GPUQueue {
           .wgpu_device
           .poll(wgpu_types::PollType::wait_indefinitely())
         {
+          // `WaitIdleError` is a wgpu extension. Poll errors trigger device loss;
+          // WebGPU specifies that lost devices do not report errors.
+          // <https://gpuweb.github.io/gpuweb/#errors-and-debugging>
           Ok(_) | Err(wgpu_core::device::WaitIdleError::Device(_)) => {}
           Err(err) => panic!("{err}"),
         }

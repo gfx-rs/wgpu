@@ -1681,21 +1681,17 @@ impl Queue {
     fn submit_inner(
         &self,
         command_buffers: &[Arc<CommandBuffer>],
-    ) -> Result<SubmissionIndex, Box<(Option<SubmissionIndex>, QueueSubmitError)>> {
+    ) -> Result<SubmissionIndex, QueueSubmitError> {
         profiling::scope!("Queue::submit");
         api_log!("Queue::submit");
 
         let snatch_guard = self.device.snatchable_lock.read();
-        let mut submission = self
-            .allocate_submission(snatch_guard)
-            .map_err(|e| (None, e.into()))?;
+        let mut submission = self.allocate_submission(snatch_guard)?;
         let submit_index = submission.index;
 
-        // If we encounter an error after we have started updating global state and before
-        // successful submission, we must lose the device to avoid continuing with
-        // potentially inaccurate resource state.
+        // Once we start updating global state, any error must lose the device
+        // to avoid continuing with potentially inaccurate resource state.
         let mut lose_device_on_error = false;
-        let mut successfully_submitted = false;
 
         let res = 'error: {
             let mut used_surface_textures = track::TextureUsageScope::default();
@@ -1783,9 +1779,7 @@ impl Queue {
                 }
 
                 // At this point we have validated all the command buffers, and we start
-                // making updates to global state. If we fail between here and successful
-                // submission, we must lose the device, or else we could leave that global
-                // state inaccurate or inconsistent.
+                // making updates to global state.
                 //
                 // At time of writing, there were two kinds of errors that can occur in
                 // this stage:
@@ -1903,13 +1897,7 @@ impl Queue {
                 Ok(result) => result,
                 Err(e) => break 'error Err(e.into()),
             };
-            successfully_submitted = true;
-
             profiling::scope!("cleanup");
-
-            // The submission has already succeeded, so failures in the cleanup
-            // poll below should not fail `submit`.
-            lose_device_on_error = false;
 
             // This will schedule destruction of all resources that are no longer needed
             // by the user but used in the command stream, among other things.
@@ -1941,10 +1929,7 @@ impl Queue {
                 if lose_device_on_error {
                     self.device.lose_for_hal_error("submission failed");
                 }
-                return Err(Box::new((
-                    successfully_submitted.then_some(submit_index),
-                    e,
-                )));
+                return Err(e);
             }
         };
 
@@ -1962,10 +1947,9 @@ impl Queue {
         match self.submit_inner(command_buffers) {
             Ok(submit_index) => Some(submit_index),
             Err(e) => {
-                let (submit_index, e) = *e;
                 self.device
                     .handle_error(e, Some(self.label()), "Queue::submit");
-                submit_index
+                None
             }
         }
     }
