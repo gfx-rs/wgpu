@@ -1302,6 +1302,12 @@ pub trait Device: WasmNotSendSync {
     }
 
     fn check_if_oom(&self) -> Result<(), DeviceError>;
+
+    /// Returns `true` if [`CommandEncoder::transition_buffers`] and
+    /// [`CommandEncoder::transition_textures`] are no-ops on this backend.
+    fn has_no_op_transitions(&self) -> bool {
+        false
+    }
 }
 
 pub trait Queue: WasmNotSendSync {
@@ -1909,6 +1915,12 @@ pub trait CommandEncoder: WasmNotSendSync + fmt::Debug {
     ///
     /// [`draw_indirect`]: CommandEncoder::draw_indirect
     /// [`end_render_pass`]: CommandEncoder::end_render_pass
+    /// Returns `true` if [`encode_deferred_multi_draws`](CommandEncoder::encode_deferred_multi_draws)
+    /// has pending work to encode.
+    fn has_deferred_multi_draws(&self) -> bool {
+        false
+    }
+
     unsafe fn encode_deferred_multi_draws(&mut self) {}
 
     // compute passes
