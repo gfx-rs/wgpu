@@ -90,6 +90,10 @@ struct ShaderTest {
     ///
     /// Defaults to u32::MAX.
     output_initialization: u32,
+    /// Replaces "{{workgroup_size}}". Only invocation 0 runs the body.
+    ///
+    /// Defaults to 1.
+    workgroup_size: u32,
 }
 impl ShaderTest {
     fn default_comparison_function<O: bytemuck::Pod + Debug + PartialEq>(
@@ -158,6 +162,7 @@ impl ShaderTest {
             output_values: vec![bytemuck::pod_collect_to_vec(output_values)],
             output_comparison_fn: Self::default_comparison_function::<O>,
             output_initialization: u32::MAX,
+            workgroup_size: 1,
         }
     }
 
@@ -169,6 +174,12 @@ impl ShaderTest {
 
     fn enable(mut self, extension: &str) -> Self {
         self.header = format!("enable {extension};\n{}", self.header);
+        self
+    }
+
+    fn workgroup_size(mut self, workgroup_size: u32) -> Self {
+        self.workgroup_size = workgroup_size;
+
         self
     }
 
@@ -296,13 +307,23 @@ async fn shader_input_output_test(
 
         // This isn't terribly efficient but the string is short and it's a test.
         // The body and input members are the longest part, so do them last.
+        let (entry_point_inputs, body) = if test.workgroup_size == 1 {
+            ("", test.body)
+        } else {
+            (
+                "@builtin(local_invocation_index) local_index: u32",
+                format!("if local_index == 0u {{\n{}\n}}", test.body),
+            )
+        };
         let mut processed = source
             .replace("{{header}}", &test.header)
             .replace("{{storage_type}}", storage_type.as_str())
             .replace("{{input_type}}", &test.input_type)
             .replace("{{output_type}}", &test.output_type)
             .replace("{{input_members}}", &test.custom_struct_members)
-            .replace("{{body}}", &test.body);
+            .replace("{{workgroup_size}}", &test.workgroup_size.to_string())
+            .replace("{{entry_point_inputs}}", entry_point_inputs)
+            .replace("{{body}}", &body);
 
         // Add the bindings for all inputs besides immediates.
         processed = if matches!(storage_type, InputStorageType::Immediate) {

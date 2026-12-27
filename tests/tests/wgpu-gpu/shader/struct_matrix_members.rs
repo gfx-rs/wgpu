@@ -126,6 +126,8 @@ fn store_tests() -> Vec<ShaderTest> {
             "array element" => "var arr: array<R, 2>;",
             _ => "",
         };
+        // Adreno 540 driver bug: component stores are lost with one invocation per workgroup.
+        let workgroup_size = if name == "workgroup" { 2 } else { 1 };
         tests.push(
             ShaderTest::new(
                 format!("column and component stores, {name}"),
@@ -138,7 +140,8 @@ fn store_tests() -> Vec<ShaderTest> {
                 INPUT_VALUES,
                 &column_expected,
             )
-            .header(format!("struct R {{ M: mat3x2<f32>, f: f32 }}\n{header}")),
+            .header(format!("struct R {{ M: mat3x2<f32>, f: f32 }}\n{header}"))
+            .workgroup_size(workgroup_size),
         );
     }
 
