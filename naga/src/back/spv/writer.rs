@@ -2135,7 +2135,7 @@ impl Writer {
     ) -> Result<Instruction, Error> {
         let mut interface_ids = Vec::new();
 
-        // FIXME: EntryPoint has no way of retrieving its span (functions are in an
+        // todo: EntryPoint has no way of retrieving its span (functions are in an
         // ArenaMap where get_span exists, EntryPoint-s are just in a Vec<EntryPoint>)
         // we use the span of the first argument of instruction
         let function_span = entry_point

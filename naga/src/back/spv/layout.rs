@@ -188,7 +188,6 @@ fn test_physical_layout_in_words() {
 fn test_logical_layout_in_words() {
     let mut output = vec![];
     let mut layout = LogicalLayout::default();
-    layout.debug_declarations = Vec::default();
     let layout_vectors = 12;
     let mut instructions = Vec::with_capacity(layout_vectors);
 

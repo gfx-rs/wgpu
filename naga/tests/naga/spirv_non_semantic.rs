@@ -9,7 +9,7 @@ const DIR_IN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/in");
 
 #[cfg_attr(miri, ignore)]
 #[test]
-fn wgsl_snapshots_non_semantic_debug_info() {
+fn spirv_validate_non_semantic_debug_info() {
     let _ = env_logger::try_init();
 
     for input in Input::files_in_dir("wgsl", &["wgsl"], DIR_IN) {

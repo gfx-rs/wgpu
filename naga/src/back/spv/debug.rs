@@ -1,4 +1,4 @@
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, vec::Vec};
 
 use spirv::Word;
 
@@ -326,9 +326,9 @@ impl Writer {
         non_semantic: &NonSemanticDebugInfo,
         span: crate::Span,
     ) -> Instruction {
-        // note: emitting multiline spans is easy and very doable (by
-        // just constructing a span at the span.range().unwrap().end)
-        // but we would have to disable that for functions (the whole
+        // emitting multiline spans is easy and very doable (by just
+        // constructing a span at the span.range().unwrap().end) but
+        // we would have to disable that for functions (the whole
         // function would get highlighted before being stepped into)
         // and loops (same thing) and then it gets wonky
         let location = self.make_debug_sourceloc(debug_info, non_semantic, span);
@@ -373,7 +373,7 @@ impl Writer {
         };
 
         let scalar_name = if scalar.kind == crate::ScalarKind::Bool {
-            String::from("bool")
+            "bool".into()
         } else {
             let bit_size = scalar.width * BITS_PER_BYTE;
             format!("{name_base}{bit_size}")
@@ -573,8 +573,7 @@ impl Writer {
                     _ => stride,
                 },
                 crate::TypeInner::Struct { span, .. } => span,
-                // todo, probably handle some of the others
-                _ => 0,
+                _ => BITS_PER_BYTE as u32,
             };
 
             bytes.saturating_mul(BITS_PER_BYTE as u32)
@@ -591,6 +590,8 @@ impl Writer {
 
         for member in members {
             let offset_bits = member.offset.saturating_mul(BITS_PER_BYTE as u32);
+
+            // per spec, size has to be greater than zero
             let size_bits =
                 inexact_type_size(&ir_module.types[member.ty].inner).max(BITS_PER_BYTE as u32);
 
@@ -619,6 +620,10 @@ impl Writer {
             member_ids.push(member_id);
         }
 
+        // per spec, size must be at least as large as the
+        // last member + its size; ideally we'd use struct_span
+        // here, but since the member size calculations are inexact,
+        // we cant trust that to be larger
         let size_id = self.get_constant_scalar(crate::Literal::U32(
             struct_span
                 .saturating_mul(BITS_PER_BYTE as u32)
@@ -947,8 +952,15 @@ impl Writer {
             if var_id == 0 {
                 continue;
             }
-            let name_id = self.make_debug_string(var.name.as_deref(), debug_info);
+
+            // we dont emit the std140 compat type, but the raw variable
+            // type. this is correct, but only because we tag the types
+            // with UNKNOWN_PHYSICAL_LAYOUT. renderdoc has no issues with
+            // this, because it infers the layout of most types by using
+            // spirv disassembly anyways, ignoring the debug information
+            // (renderdoc seems to mostly care about local variables)
             let type_id = self.debug_type_id(ir_module, debug_info, var.ty);
+            let name_id = self.make_debug_string(var.name.as_deref(), debug_info);
 
             let location = self.make_debug_sourceloc(
                 debug_info,
@@ -1159,6 +1171,7 @@ impl Writer {
                 let argument_type_id = self.debug_type_id(ir_module, debug_info, arg.ty);
                 let arg_number_id = self.get_constant_scalar(crate::Literal::U32(idx as u32 + 1));
 
+                // todo: would be nice if arguments had their spans
                 let argument_span = ir_function
                     .expressions
                     .iter()

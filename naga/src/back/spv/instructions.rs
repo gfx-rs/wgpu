@@ -314,10 +314,6 @@ impl super::Instruction {
         )
     }
 
-    // DebugTypeVectorIdEXT not implemented
-    // DebugTypeCooperativeMatrixKHR todo (it is supported by wgpu)
-    // DebugTypedef not implemented
-
     /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeFunction
     pub(super) fn debug_type_function(
         set_id: Word,
@@ -336,8 +332,6 @@ impl super::Instruction {
             parameter_types,
         )
     }
-
-    // DebugTypeEnum not supported
 
     /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeComposite
     #[expect(clippy::too_many_arguments)]
@@ -407,10 +401,6 @@ impl super::Instruction {
         )
     }
 
-    // DebugTypeInheritance not supported
-    // DebugTypePtrToMember not supported
-    // DebugTypeTemplate* not supported
-
     /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugGlobalVariable
     #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_global_variable(
@@ -445,8 +435,6 @@ impl super::Instruction {
             static_member_declaration.as_slice(),
         )
     }
-
-    // DebugFunctionDeclaration not implemented (no forward declarations)
 
     /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugFunction
     #[expect(clippy::too_many_arguments)]
@@ -520,8 +508,6 @@ impl super::Instruction {
         )
     }
 
-    // DebugLexicalBlockDiscriminator not implemented
-
     /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugScope
     pub(super) fn debug_scope(
         set_id: Word,
@@ -539,9 +525,6 @@ impl super::Instruction {
             inlined.as_slice(),
         )
     }
-
-    // DebugNoScope not implemented
-    // DebugInlinedAt not implemented (no support for inlining in naga for now)
 
     /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugLine
     #[expect(clippy::too_many_arguments)]
@@ -601,8 +584,6 @@ impl super::Instruction {
         )
     }
 
-    // DebugInlinedVariable not implemented
-
     /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugDeclare
     pub(super) fn debug_declare(
         set_id: Word,
@@ -643,8 +624,6 @@ impl super::Instruction {
         )
     }
 
-    // DebugOperation not supported (maybe would be nice)
-
     /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugExpression
     pub(super) fn debug_expression(
         set_id: Word,
@@ -661,10 +640,6 @@ impl super::Instruction {
             &[],
         )
     }
-
-    // DebugMacroDef/DebugMacroUndef not implemented
-    // DebugImportedEntity could be nice if we exposed multiple
-    // file sources for something like naga-oil or wesl
 
     //
     //  Annotation Instructions

@@ -171,8 +171,8 @@ pub(crate) struct NonSemanticDebugInfo {
 
 /// The mode in which [`DebugInfoInner`] is working.
 ///
-/// Both can be present in theory, but in practice; NSight fails to
-/// corellate source if both Non-Semantic and OpSource+OpLine is are
+/// Both can be present in theory, but in practice NSight fails to
+/// correlate source if both Non-Semantic and OpSource+OpLine is are
 /// used (reports "No HL source files found in the shader debug info"
 /// even though it reports "Successfully got embedded source debug info
 /// from shader bytecode") so we can only emit OpSource+OpLine if not
