@@ -990,6 +990,7 @@ struct BlockContext<'w> {
     debug_function_id: Option<Word>,
     debug_scope_id: Option<Word>,
     debug_named_expression_ids: crate::FastHashMap<Handle<crate::Expression>, Word>,
+    debug_last_line: Option<debug::DebugSourceLocationData>,
 }
 
 #[derive(Clone, Copy)]

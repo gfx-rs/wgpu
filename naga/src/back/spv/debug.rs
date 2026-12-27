@@ -94,7 +94,8 @@ bitflags::bitflags! {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+// Eq is fine because line/src/column are interned
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct DebugSourceLocationData {
     pub source: Word,
     pub line: Word,
@@ -103,6 +104,7 @@ pub(super) struct DebugSourceLocationData {
 
 impl BlockContext<'_> {
     pub(super) fn push_debug_scope(&mut self, block: &mut Block) {
+        self.debug_last_line = None;
         let Some(debug_info) = self.debug_info else {
             return;
         };
@@ -244,14 +246,23 @@ impl BlockContext<'_> {
 
         match debug_info.mode {
             DebugInfoMode::NonSemantic(ref non_semantic) => {
-                let instruction = if span.is_defined() {
-                    self.writer
-                        .debug_line_instruction(debug_info, non_semantic, span)
-                } else {
-                    self.writer.debug_no_line_instruction(non_semantic)
-                };
+                if span.is_defined() {
+                    let location = self
+                        .writer
+                        .make_debug_sourceloc(debug_info, non_semantic, span);
 
-                block.body.push(instruction);
+                    if self.debug_last_line == Some(location) {
+                        return;
+                    }
+
+                    self.debug_last_line = Some(location);
+
+                    let instruction = self.writer.debug_line_instruction(non_semantic, location);
+                    block.body.push(instruction);
+                } else if self.debug_last_line.take().is_some() {
+                    let instruction = self.writer.debug_no_line_instruction(non_semantic);
+                    block.body.push(instruction);
+                }
             }
             DebugInfoMode::Line { source_file_id } => {
                 let loc: crate::SourceLocation = span.location(debug_info.source_code);
@@ -322,17 +333,14 @@ impl Writer {
 
     fn debug_line_instruction(
         &mut self,
-        debug_info: &DebugInfoInner,
         non_semantic: &NonSemanticDebugInfo,
-        span: crate::Span,
+        location: DebugSourceLocationData,
     ) -> Instruction {
         // emitting multiline spans is easy and very doable (by just
         // constructing a span at the span.range().unwrap().end) but
         // we would have to disable that for functions (the whole
         // function would get highlighted before being stepped into)
         // and loops (same thing) and then it gets wonky
-        let location = self.make_debug_sourceloc(debug_info, non_semantic, span);
-
         let id = self.id_gen.next();
         Instruction::debug_line(
             non_semantic.ext_inst_id,

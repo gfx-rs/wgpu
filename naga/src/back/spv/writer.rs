@@ -1913,6 +1913,7 @@ impl Writer {
             debug_function_id,
             debug_scope_id: debug_function_id,
             debug_named_expression_ids: crate::FastHashMap::default(),
+            debug_last_line: None,
         };
 
         // fill up the pre-emitted and const expressions
