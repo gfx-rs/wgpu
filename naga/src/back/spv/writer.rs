@@ -4257,7 +4257,7 @@ impl Writer {
         Instruction::ext_inst_import(self.gl450_ext_inst_id, "GLSL.std.450")
             .to_words(&mut self.logical_layout.ext_inst_imports);
 
-        let debug_info_inner = match &debug_info {
+        let debug_info_inner = match debug_info.as_ref() {
             Some(debug_info)
                 if self
                     .flags

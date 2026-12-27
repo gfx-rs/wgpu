@@ -168,7 +168,7 @@ impl super::Instruction {
             id,
             DebugInfoOp::DebugSource,
             &[source_file_name],
-            source_contents.as_ref().map_or(&[], core::slice::from_ref),
+            source_contents.as_slice(),
         )
     }
 
@@ -190,6 +190,7 @@ impl super::Instruction {
     }
 
     /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugEntryPoint
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_entry_point(
         set_id: Word,
         void_type_id: Word,
@@ -211,11 +212,12 @@ impl super::Instruction {
                 compiler_signature,
                 cli_arguments,
             ],
-            cwd.as_ref().map_or(&[], core::slice::from_ref),
+            cwd.as_slice(),
         )
     }
 
     // https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeBasic
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_type_basic(
         set_id: Word,
         void_type_id: Word,
@@ -232,7 +234,7 @@ impl super::Instruction {
             id,
             DebugInfoOp::DebugTypeBasic,
             &[name, size, encoding, flags],
-            fp_encoding.as_ref().map_or(&[], core::slice::from_ref),
+            fp_encoding.as_slice(),
         )
     }
 
@@ -338,6 +340,7 @@ impl super::Instruction {
     // DebugTypeEnum not supported
 
     /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeComposite
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_type_composite(
         set_id: Word,
         void_type_id: Word,
@@ -372,6 +375,7 @@ impl super::Instruction {
     }
 
     /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeMember
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_type_member(
         set_id: Word,
         void_type_id: Word,
@@ -399,7 +403,7 @@ impl super::Instruction {
                 size,
                 flags,
             ],
-            value.as_ref().map_or(&[], core::slice::from_ref),
+            value.as_slice(),
         )
     }
 
@@ -408,6 +412,7 @@ impl super::Instruction {
     // DebugTypeTemplate* not supported
 
     /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugGlobalVariable
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_global_variable(
         set_id: Word,
         void_type_id: Word,
@@ -437,15 +442,14 @@ impl super::Instruction {
                 variable,
                 flags,
             ],
-            static_member_declaration
-                .as_ref()
-                .map_or(&[], core::slice::from_ref),
+            static_member_declaration.as_slice(),
         )
     }
 
     // DebugFunctionDeclaration not implemented (no forward declarations)
 
     /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugFunction
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_function(
         set_id: Word,
         void_type_id: Word,
@@ -475,7 +479,7 @@ impl super::Instruction {
                 flags,
                 scope_line,
             ],
-            declaration.as_ref().map_or(&[], core::slice::from_ref),
+            declaration.as_slice(),
         )
     }
 
@@ -512,7 +516,7 @@ impl super::Instruction {
             id,
             DebugInfoOp::DebugLexicalBlock,
             &[source.source, source.line, source.column, parent],
-            name.as_ref().map_or(&[], core::slice::from_ref),
+            name.as_slice(),
         )
     }
 
@@ -532,7 +536,7 @@ impl super::Instruction {
             id,
             DebugInfoOp::DebugScope,
             &[scope],
-            inlined.as_ref().map_or(&[], core::slice::from_ref),
+            inlined.as_slice(),
         )
     }
 
@@ -540,6 +544,7 @@ impl super::Instruction {
     // DebugInlinedAt not implemented (no support for inlining in naga for now)
 
     /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugLine
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_line(
         set_id: Word,
         void_type_id: Word,
@@ -566,6 +571,7 @@ impl super::Instruction {
     }
 
     /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugLocalVariable
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_local_variable(
         set_id: Word,
         void_type_id: Word,
@@ -591,7 +597,7 @@ impl super::Instruction {
                 parent,
                 flags,
             ],
-            arg_number.as_ref().map_or(&[], core::slice::from_ref),
+            arg_number.as_slice(),
         )
     }
 

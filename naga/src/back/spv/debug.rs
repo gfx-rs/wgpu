@@ -1,4 +1,4 @@
-use alloc::{format, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 
 use spirv::Word;
 
@@ -107,7 +107,7 @@ impl BlockContext<'_> {
             return;
         };
 
-        let DebugInfoMode::NonSemantic(non_semantic) = &debug_info.mode else {
+        let DebugInfoMode::NonSemantic(ref non_semantic) = debug_info.mode else {
             return;
         };
 
@@ -128,7 +128,7 @@ impl BlockContext<'_> {
         let Some(debug_info) = debug_info else {
             return;
         };
-        let DebugInfoMode::NonSemantic(non_semantic) = &debug_info.mode else {
+        let DebugInfoMode::NonSemantic(ref non_semantic) = debug_info.mode else {
             return;
         };
 
@@ -163,7 +163,7 @@ impl BlockContext<'_> {
         let Some(debug_info) = self.debug_info else {
             return;
         };
-        let DebugInfoMode::NonSemantic(non_semantic) = &debug_info.mode else {
+        let DebugInfoMode::NonSemantic(ref non_semantic) = debug_info.mode else {
             return;
         };
 
@@ -242,8 +242,8 @@ impl BlockContext<'_> {
             return;
         };
 
-        match &debug_info.mode {
-            DebugInfoMode::NonSemantic(non_semantic) => {
+        match debug_info.mode {
+            DebugInfoMode::NonSemantic(ref non_semantic) => {
                 let instruction = if span.is_defined() {
                     self.writer
                         .debug_line_instruction(debug_info, non_semantic, span)
@@ -256,7 +256,7 @@ impl BlockContext<'_> {
             DebugInfoMode::Line { source_file_id } => {
                 let loc: crate::SourceLocation = span.location(debug_info.source_code);
                 block.body.push(Instruction::line(
-                    *source_file_id,
+                    source_file_id,
                     loc.line_number,
                     loc.line_position,
                 ));
@@ -296,8 +296,8 @@ impl Writer {
                 self.debug_strings.push(Instruction::string(text, id));
                 id
             }
-            (_, DebugInfoMode::NonSemantic(non_semantic)) => non_semantic.empty_string_id,
-            (_, DebugInfoMode::Line { .. }) => 0,
+            (_, &DebugInfoMode::NonSemantic(ref non_semantic)) => non_semantic.empty_string_id,
+            (_, &DebugInfoMode::Line { .. }) => 0,
         }
     }
 
@@ -373,7 +373,7 @@ impl Writer {
         };
 
         let scalar_name = if scalar.kind == crate::ScalarKind::Bool {
-            format!("bool")
+            String::from("bool")
         } else {
             let bit_size = scalar.width * BITS_PER_BYTE;
             format!("{name_base}{bit_size}")
@@ -568,11 +568,10 @@ impl Writer {
                     rows,
                     scalar,
                 } => Alignment::from(rows) * scalar.width as u32 * u32::from(columns),
-                crate::TypeInner::Array {
-                    size: crate::ArraySize::Constant(size),
-                    stride,
-                    ..
-                } => size.get().saturating_mul(stride),
+                crate::TypeInner::Array { size, stride, .. } => match size {
+                    crate::ArraySize::Constant(size) => size.get().saturating_mul(stride),
+                    _ => stride,
+                },
                 crate::TypeInner::Struct { span, .. } => span,
                 // todo, probably handle some of the others
                 _ => 0,
@@ -790,7 +789,7 @@ impl Writer {
         resolution: &TypeResolution,
         span: crate::Span,
     ) -> Word {
-        let DebugInfoMode::NonSemantic(non_semantic) = &debug_info.mode else {
+        let DebugInfoMode::NonSemantic(ref non_semantic) = debug_info.mode else {
             return self.void_type;
         };
 
@@ -937,7 +936,7 @@ impl Writer {
         let Some(debug_info) = debug_info else {
             return;
         };
-        let DebugInfoMode::NonSemantic(non_semantic) = &debug_info.mode else {
+        let DebugInfoMode::NonSemantic(ref non_semantic) = debug_info.mode else {
             return;
         };
 
@@ -983,7 +982,7 @@ impl Writer {
         let (Some(debug_info), Some(debug_function_id)) = (debug_info, debug_function_id) else {
             return;
         };
-        let DebugInfoMode::NonSemantic(non_semantic) = &debug_info.mode else {
+        let DebugInfoMode::NonSemantic(ref non_semantic) = debug_info.mode else {
             return;
         };
 
@@ -1012,7 +1011,7 @@ impl Writer {
         let (Some(debug_info), Some(debug_function_id)) = (debug_info, debug_function_id) else {
             return;
         };
-        let DebugInfoMode::NonSemantic(non_semantic) = &debug_info.mode else {
+        let DebugInfoMode::NonSemantic(ref non_semantic) = debug_info.mode else {
             return;
         };
 
@@ -1040,7 +1039,7 @@ impl Writer {
         insert_at: usize,
     ) -> Option<Word> {
         let debug_info = debug_info?;
-        let DebugInfoMode::NonSemantic(non_semantic) = &debug_info.mode else {
+        let DebugInfoMode::NonSemantic(ref non_semantic) = debug_info.mode else {
             return None;
         };
 
@@ -1089,6 +1088,7 @@ impl Writer {
         Some(wrapper_debug_function_id)
     }
 
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn emit_debug_function(
         &mut self,
         ir_module: &crate::Module,
@@ -1100,7 +1100,7 @@ impl Writer {
         argument_value_ids: impl Fn(usize) -> Word,
     ) -> Option<Word> {
         let debug_info = debug_info?;
-        let DebugInfoMode::NonSemantic(non_semantic) = &debug_info.mode else {
+        let DebugInfoMode::NonSemantic(ref non_semantic) = debug_info.mode else {
             return None;
         };
 
@@ -1230,7 +1230,7 @@ impl Writer {
         let Some(debug_info) = debug_info else {
             return;
         };
-        let DebugInfoMode::NonSemantic(non_semantic) = &debug_info.mode else {
+        let DebugInfoMode::NonSemantic(ref non_semantic) = debug_info.mode else {
             return;
         };
         let Some(debug_function_id) = debug_function_id else {
