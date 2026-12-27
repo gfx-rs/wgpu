@@ -156,6 +156,52 @@ fn check_non_semantic_spv(
     // );
 
     run_spirv_val(name, &words);
+
+    let dis = run_spirv_dis(name, &words);
+
+    for bad in ["OpSource", "OpSourceContinued", "OpLine", "OpNoLine"] {
+        assert!(
+            !dis.lines()
+                .any(|l| l.split_whitespace().next() == Some(bad)),
+            "Found legacy {bad} in `{name}`"
+        );
+    }
+
+    let debug_set = dis
+        .lines()
+        .find_map(|l| {
+            let mut p = l.split_whitespace();
+            let id = p.next()?;
+            (p.next() == Some("=")
+                && p.next() == Some("OpExtInstImport")
+                && p.next() == Some("\"NonSemantic.Shader.DebugInfo.100\""))
+            .then_some(id)
+        })
+        .unwrap_or_else(|| panic!("Missing NonSemantic.Shader.DebugInfo.100 import in `{name}`"));
+
+    if words[1] < 0x0001_0600 {
+        assert!(
+            dis.lines().any(|l| {
+                let mut p = l.split_whitespace();
+                p.next() == Some("OpExtension") && p.next() == Some("\"SPV_KHR_non_semantic_info\"")
+            }),
+            "Missing SPV_KHR_non_semantic_info extension in `{name}`"
+        );
+    }
+
+    for op in ["DebugSource", "DebugCompilationUnit"] {
+        assert!(
+            dis.lines().any(|l| {
+                let mut p = l.split_whitespace();
+                matches!(
+                    (p.next(), p.next(), p.next(), p.next(), p.next(), p.next()),
+                    (Some(_), Some("="), Some("OpExtInst"), Some(_), Some(set), Some(inst))
+                        if set == debug_set && inst == op
+                )
+            }),
+            "Missing {op} in `{name}`"
+        );
+    }
 }
 
 fn run_spirv_val(name: &str, words: &[u32]) {
@@ -185,4 +231,31 @@ fn run_spirv_val(name: &str, words: &[u32]) {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+fn run_spirv_dis(name: &str, words: &[u32]) -> String {
+    let mut child = Command::new("spirv-dis")
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("Failed to execute spirv-dis. Install it via the Vulkan SDK.");
+
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(bytemuck::cast_slice(words))
+        .unwrap();
+
+    let output = child.wait_with_output().unwrap();
+    if !output.status.success() {
+        panic!(
+            "spirv-dis failed for `{name}`:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    String::from_utf8(output.stdout).unwrap()
 }

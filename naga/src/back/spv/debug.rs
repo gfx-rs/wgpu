@@ -35,7 +35,7 @@ pub(super) enum DebugType {
 
 /// Base type encodings used by [`Instruction::debug_type_basic`], not present in the spirv library
 /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#BaseTypeAttributeEncoding
-#[expect(unused, reason = "naga doesnt expose all scalar types")]
+#[allow(unused, reason = "naga doesnt expose all scalar types")]
 enum DebugBaseTypeEncodings {
     Unspecified = 0,
     Address = 1,
@@ -61,7 +61,7 @@ impl From<crate::Scalar> for DebugBaseTypeEncodings {
 
 /// Composite type encodings, used by [`Instruction::debug_type_composite`], not present in the spirv library
 /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#CompositeTypes
-#[expect(unused, reason = "naga unions")]
+#[allow(unused, reason = "naga unions")]
 enum DebugCompositeTypes {
     Class = 0,
     Structure = 1,
@@ -1185,7 +1185,8 @@ impl Writer {
                     .iter()
                     .find_map(|(handle, expr)| match *expr {
                         crate::Expression::FunctionArgument(i) if i == idx as u32 => {
-                            Some(ir_function.expressions.get_span(handle))
+                            let span = ir_function.expressions.get_span(handle);
+                            span.is_defined().then_some(span)
                         }
                         _ => None,
                     })
