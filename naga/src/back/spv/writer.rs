@@ -93,6 +93,7 @@ impl Writer {
             debugs: vec![],
             annotations: vec![],
             debug_type_ids: crate::FastHashMap::default(),
+            debug_type_handle_ids: crate::FastHashMap::default(),
             flags: options.flags,
             bounds_check_policies: options.bounds_check_policies,
             zero_initialize_workgroup_memory: options.zero_initialize_workgroup_memory,
@@ -205,6 +206,7 @@ impl Writer {
             debugs: take(&mut self.debugs).reclaim(),
             annotations: take(&mut self.annotations).reclaim(),
             debug_type_ids: take(&mut self.debug_type_ids).reclaim(),
+            debug_type_handle_ids: take(&mut self.debug_type_handle_ids).reclaim(),
             lookup_type: take(&mut self.lookup_type).reclaim(),
             lookup_function: take(&mut self.lookup_function).reclaim(),
             lookup_function_type: take(&mut self.lookup_function_type).reclaim(),
@@ -1912,7 +1914,7 @@ impl Writer {
             debug_info: debug_info.as_ref(),
             debug_function_id,
             debug_scope_id: debug_function_id,
-            debug_named_expression_ids: crate::FastHashMap::default(),
+            debug_named_expression_ids: crate::FastHashSet::default(),
             debug_last_line: None,
         };
 

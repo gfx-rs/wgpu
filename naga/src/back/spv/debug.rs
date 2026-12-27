@@ -13,26 +13,6 @@ use crate::{
     proc::{Alignment, TypeResolution},
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum DebugType {
-    Handle(Handle<crate::Type>),
-    Basic(crate::Scalar),
-    Vector(crate::Scalar, u32),
-    Matrix {
-        columns: u32,
-        rows: u32,
-        scalar: crate::Scalar,
-    },
-    Pointer {
-        base_id: Word,
-        storage_class: u32,
-    },
-    Array {
-        base_id: Word,
-        count: u32,
-    },
-}
-
 /// Base type encodings used by [`Instruction::debug_type_basic`], not present in the spirv library
 /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#BaseTypeAttributeEncoding
 #[allow(unused, reason = "naga doesnt expose all scalar types")]
@@ -173,7 +153,7 @@ impl BlockContext<'_> {
             return;
         };
 
-        if self.debug_named_expression_ids.contains_key(&expr_handle) {
+        if self.debug_named_expression_ids.contains(&expr_handle) {
             return;
         }
 
@@ -230,8 +210,7 @@ impl BlockContext<'_> {
             &[],
         ));
 
-        self.debug_named_expression_ids
-            .insert(expr_handle, local_variable_id);
+        self.debug_named_expression_ids.insert(expr_handle);
     }
 
     pub(super) fn emit_debug_line(
@@ -366,7 +345,7 @@ impl Writer {
         non_semantic: &NonSemanticDebugInfo,
         scalar: crate::Scalar,
     ) -> Word {
-        let key = DebugType::Basic(scalar);
+        let key = crate::TypeInner::Scalar(scalar);
         if let Some(&id) = self.debug_type_ids.get(&key) {
             return id;
         }
@@ -420,15 +399,15 @@ impl Writer {
         debug_info: &DebugInfoInner,
         non_semantic: &NonSemanticDebugInfo,
         scalar: crate::Scalar,
-        count: u32,
+        size: crate::VectorSize,
     ) -> Word {
-        let key = DebugType::Vector(scalar, count);
+        let key = crate::TypeInner::Vector { size, scalar };
         if let Some(&id) = self.debug_type_ids.get(&key) {
             return id;
         }
 
         let base_id = self.emit_debug_type_basic(debug_info, non_semantic, scalar);
-        let count_id = self.get_constant_scalar(crate::Literal::U32(count));
+        let count_id = self.get_constant_scalar(crate::Literal::U32(u32::from(size)));
 
         let id = self.id_gen.next();
         Instruction::debug_type_vector(
@@ -451,10 +430,10 @@ impl Writer {
         debug_info: &DebugInfoInner,
         non_semantic: &NonSemanticDebugInfo,
         scalar: crate::Scalar,
-        columns: u32,
-        rows: u32,
+        columns: crate::VectorSize,
+        rows: crate::VectorSize,
     ) -> Word {
-        let key = DebugType::Matrix {
+        let key = crate::TypeInner::Matrix {
             columns,
             rows,
             scalar,
@@ -464,7 +443,7 @@ impl Writer {
         }
 
         let vector_id = self.emit_debug_type_vector(debug_info, non_semantic, scalar, rows);
-        let count_id = self.get_constant_scalar(crate::Literal::U32(columns));
+        let count_id = self.get_constant_scalar(crate::Literal::U32(u32::from(columns)));
         let column_major_id = self.get_constant_scalar(crate::Literal::Bool(true));
 
         let id = self.id_gen.next();
@@ -489,10 +468,10 @@ impl Writer {
     fn emit_debug_type_array(
         &mut self,
         non_semantic: &NonSemanticDebugInfo,
+        key: crate::TypeInner,
         base_id: Word,
         count: u32,
     ) -> Word {
-        let key = DebugType::Array { base_id, count };
         if let Some(&id) = self.debug_type_ids.get(&key) {
             return id;
         }
@@ -518,14 +497,11 @@ impl Writer {
     fn emit_debug_type_pointer(
         &mut self,
         non_semantic: &NonSemanticDebugInfo,
+        key: crate::TypeInner,
         base_id: Word,
         space: crate::AddressSpace,
     ) -> Word {
         let storage_class = map_storage_class(space) as u32;
-        let key = DebugType::Pointer {
-            base_id,
-            storage_class,
-        };
 
         if let Some(&id) = self.debug_type_ids.get(&key) {
             return id;
@@ -581,7 +557,7 @@ impl Writer {
                     _ => stride,
                 },
                 crate::TypeInner::Struct { span, .. } => span,
-                _ => BITS_PER_BYTE as u32,
+                _ => 1,
             };
 
             bytes.saturating_mul(BITS_PER_BYTE as u32)
@@ -722,19 +698,13 @@ impl Writer {
                 )
             }
             crate::TypeInner::Vector { size, scalar } => {
-                self.emit_debug_type_vector(debug_info, non_semantic, scalar, u32::from(size))
+                self.emit_debug_type_vector(debug_info, non_semantic, scalar, size)
             }
             crate::TypeInner::Matrix {
                 columns,
                 rows,
                 scalar,
-            } => self.emit_debug_type_matrix(
-                debug_info,
-                non_semantic,
-                scalar,
-                u32::from(columns),
-                u32::from(rows),
-            ),
+            } => self.emit_debug_type_matrix(debug_info, non_semantic, scalar, columns, rows),
             crate::TypeInner::Array { base, size, .. }
             | crate::TypeInner::BindingArray { base, size } => {
                 let base_id = self.debug_type_id(ir_module, debug_info, base);
@@ -747,12 +717,12 @@ impl Writer {
                     crate::ArraySize::Pending(_) | crate::ArraySize::Dynamic => 0,
                 };
 
-                self.emit_debug_type_array(non_semantic, base_id, count)
+                self.emit_debug_type_array(non_semantic, inner.clone(), base_id, count)
             }
             crate::TypeInner::Pointer { base, space } => {
                 let base_id = self.debug_type_id(ir_module, debug_info, base);
 
-                self.emit_debug_type_pointer(non_semantic, base_id, space)
+                self.emit_debug_type_pointer(non_semantic, inner.clone(), base_id, space)
             }
             crate::TypeInner::ValuePointer {
                 size,
@@ -760,16 +730,13 @@ impl Writer {
                 space,
             } => {
                 let base_id = match size {
-                    Some(size) => self.emit_debug_type_vector(
-                        debug_info,
-                        non_semantic,
-                        scalar,
-                        u32::from(size),
-                    ),
+                    Some(size) => {
+                        self.emit_debug_type_vector(debug_info, non_semantic, scalar, size)
+                    }
                     None => self.emit_debug_type_basic(debug_info, non_semantic, scalar),
                 };
 
-                self.emit_debug_type_pointer(non_semantic, base_id, space)
+                self.emit_debug_type_pointer(non_semantic, inner.clone(), base_id, space)
             }
             crate::TypeInner::Struct {
                 ref members,
@@ -808,7 +775,7 @@ impl Writer {
 
         match *resolution {
             TypeResolution::Handle(ty) => {
-                if let Some(&id) = self.debug_type_ids.get(&DebugType::Handle(ty)) {
+                if let Some(&id) = self.debug_type_handle_ids.get(&ty) {
                     return id;
                 }
 
@@ -822,11 +789,18 @@ impl Writer {
                     ir_module.types.get_span(ty),
                 );
 
-                self.debug_type_ids.insert(DebugType::Handle(ty), id);
+                self.debug_type_handle_ids.insert(ty, id);
                 id
             }
             TypeResolution::Value(ref inner) => {
-                self.emit_debug_type(ir_module, debug_info, non_semantic, inner, None, span)
+                if let Some(&id) = self.debug_type_ids.get(inner) {
+                    return id;
+                }
+
+                let id =
+                    self.emit_debug_type(ir_module, debug_info, non_semantic, inner, None, span);
+                self.debug_type_ids.insert(inner.clone(), id);
+                id
             }
         }
     }

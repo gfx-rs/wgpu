@@ -989,7 +989,7 @@ struct BlockContext<'w> {
     debug_info: Option<&'w block::DebugInfoInner<'w>>,
     debug_function_id: Option<Word>,
     debug_scope_id: Option<Word>,
-    debug_named_expression_ids: crate::FastHashMap<Handle<crate::Expression>, Word>,
+    debug_named_expression_ids: crate::FastHashSet<Handle<crate::Expression>>,
     debug_last_line: Option<debug::DebugSourceLocationData>,
 }
 
@@ -1083,7 +1083,8 @@ pub struct Writer {
     debug_strings: Vec<Instruction>,
     debugs: Vec<Instruction>,
     annotations: Vec<Instruction>,
-    debug_type_ids: crate::FastHashMap<debug::DebugType, Word>,
+    debug_type_ids: crate::FastHashMap<crate::TypeInner, Word>,
+    debug_type_handle_ids: crate::FastHashMap<Handle<crate::Type>, Word>,
     flags: WriterFlags,
     bounds_check_policies: BoundsCheckPolicies,
     zero_initialize_workgroup_memory: ZeroInitializeWorkgroupMemoryMode,
