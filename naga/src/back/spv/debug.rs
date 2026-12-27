@@ -1220,6 +1220,13 @@ impl Writer {
         );
 
         for (idx, debug_local_variable_id) in argument_local_variable_ids.into_iter().enumerate() {
+            // external textures are lowered to 4 params,
+            if ir_module.types[ir_function.arguments[idx].ty]
+                .inner
+                .is_external_image()
+            {
+                continue;
+            }
             let value_id = argument_value_ids(idx);
             let debug_value_id = self.id_gen.next();
             prelude.body.push(Instruction::debug_value(
