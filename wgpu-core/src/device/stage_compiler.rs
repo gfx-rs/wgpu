@@ -52,7 +52,7 @@ pub(super) struct StageCompiler<'d> {
     /// The outputs of the most recently compiled stage.
     pub io: validation::StageIo,
 
-    /// Stages checked against their Naga module's interface.
+    /// Stages checked against their module's interface.
     pub validated: wgt::ShaderStages,
 
     /// Passthrough modules compiled for a declared pipeline layout, which the pipeline's layout
@@ -132,7 +132,8 @@ impl<'d> StageCompiler<'d> {
     /// values, and generate a `wgpu_hal` shader module from it. Update `self`
     /// to reflect this stage's outputs and resource usage.
     ///
-    /// Passthrough modules cannot be checked, and are an error if the
+    /// Passthrough entry points with an interface description are checked
+    /// against it. Others cannot be checked, and are an error if the
     /// pipeline's layout is being derived.
     ///
     /// In either case, on success, return a [`CompiledStage`] that owns (in the
@@ -258,7 +259,21 @@ impl<'d> StageCompiler<'d> {
                     self.passthrough_layouts
                         .push((stage_bit, Arc::clone(shader_module)));
                 }
-                if let validation::BindingLayoutSource::Derived(_) = self.resources.layout {
+                if let Some(interface) = interface.described(&entry_point) {
+                    if !desc.constants.is_empty() {
+                        return Err(stage_err(validation::StageError::PassthroughConstants));
+                    }
+                    self.io = interface
+                        .check_stage(
+                            &mut self.resources,
+                            &entry_point,
+                            stage,
+                            core::mem::take(&mut self.io),
+                            self.primitive_topology,
+                        )
+                        .map_err(stage_err)?;
+                    self.validated |= stage_bit;
+                } else if let validation::BindingLayoutSource::Derived(_) = self.resources.layout {
                     return Err(CreatePipelineError::Implicit(
                         pipeline::ImplicitLayoutError::Passthrough(stage_bit),
                     ));

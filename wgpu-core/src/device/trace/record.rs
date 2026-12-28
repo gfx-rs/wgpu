@@ -1179,6 +1179,20 @@ fn action_to_owned(action: Action<'_, PointerReferences>) -> Action<'static, Poi
                         resource_names: Cow::Owned(ep.gl.resource_names.to_vec()),
                         immediates: Cow::Owned(ep.gl.immediates.to_vec()),
                     },
+                    interface: ep.interface.as_ref().map(|interface| {
+                        wgt::PassthroughEntryPointInterfaceInfo {
+                            bindings: Cow::Owned(interface.bindings.to_vec()),
+                            total_workgroup_memory: interface.total_workgroup_memory,
+                            immediate_data_size: interface.immediate_data_size,
+                            immediate_data_ranges: Cow::Owned(
+                                interface.immediate_data_ranges.to_vec(),
+                            ),
+                            inputs: Cow::Owned(interface.inputs.to_vec()),
+                            outputs: Cow::Owned(interface.outputs.to_vec()),
+                            stage: interface.stage,
+                            used_features: interface.used_features,
+                        }
+                    }),
                 })
                 .collect(),
         },

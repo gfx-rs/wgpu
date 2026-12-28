@@ -159,6 +159,7 @@ macro_rules! include_spirv_raw {
                         resource_names: $crate::__macro_helpers::Cow::Borrowed(&[]),
                         immediates: $crate::__macro_helpers::Cow::Borrowed(&[]),
                     },
+                    interface: None,
                 }]),
                 layout: None,
                 dxil: None,

@@ -218,8 +218,19 @@ impl Device {
     ///
     /// # Safety
     ///
-    /// This function passes data to the backend as-is and can potentially result in a
-    /// driver crash or bogus behaviour. No attempt is made to ensure that data is valid.
+    /// This function passes data to the backend as-is. If the entry points have no
+    /// [`interface`](crate::PassthroughShaderEntryPoint::interface), pipelines using them are not
+    /// validated against the shader, and no attempt is made to ensure that the data is valid.
+    ///
+    /// If they have one, wgpu validates pipelines, draws and dispatches against it as it would
+    /// for a WGSL shader, and the caller must ensure that:
+    ///
+    /// - the descriptions, and the Metal and GL information of each entry point, match the
+    ///   shader;
+    /// - the shader does not cause undefined behavior on its own, such as by accessing memory
+    ///   out of bounds;
+    /// - the shader was compiled for [`layout`](crate::ShaderModuleDescriptorPassthrough::layout),
+    ///   following the conventions listed on [`PassthroughEntryPointInterfaceInfo`].
     #[must_use]
     pub unsafe fn create_shader_module_passthrough(
         &self,
@@ -862,7 +873,7 @@ impl Device {
     /// [`ShaderRuntimeChecks::checked`](crate::ShaderRuntimeChecks::checked).
     ///
     /// A passthrough shader module compiled for `layout` must use the resource slots these
-    /// options give.
+    /// options give. See [`PassthroughEntryPointInterfaceInfo`].
     ///
     /// Returns `None` if the device is not from `wgpu-core`, if `layout` is invalid or belongs
     /// to another device, or if there are more `vertex_buffers` than the device allows or they

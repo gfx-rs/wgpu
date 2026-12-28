@@ -2872,12 +2872,32 @@ impl Device {
             }
             validation::validate_passthrough_backend_info(entry_point, &self.limits)
                 .map_err(invalid)?;
+            if let (Some(interface), Some(layout)) = (&entry_point.interface, &descriptor.layout) {
+                validation::check_passthrough_bindings_in_layout(interface, layout)
+                    .map_err(invalid)?;
+            }
+            if let Some(ref interface) = entry_point.interface {
+                let (features, downlevel) = validation::passthrough_requirements(interface);
+                self.require_features(features)?;
+                self.require_downlevel_flags(downlevel)?;
+            }
         }
+        let described =
+            validation::Interface::from_passthrough(&descriptor.entry_points, self.limits.clone())
+                .map_err(|(entry_point, error)| {
+                    pipeline::CreateShaderModuleError::InvalidPassthroughInterface {
+                        entry_point,
+                        error,
+                    }
+                })?;
         let layout = descriptor
             .layout
             .as_ref()
             .map(pipeline::PassthroughLayout::new)
             .transpose()?;
+        if described.is_some() && layout.is_none() {
+            return Err(pipeline::CreateShaderModuleError::MissingPassthroughLayout);
+        }
 
         let hal_shader = match self.backend() {
             wgt::Backend::Vulkan => hal::ShaderInput::SpirV(
@@ -2952,6 +2972,7 @@ impl Device {
                         .iter()
                         .map(|e| e.name.to_string())
                         .collect(),
+                    described,
                     layout,
                 }),
             }),

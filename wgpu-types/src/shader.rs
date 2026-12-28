@@ -100,18 +100,30 @@ pub struct PassthroughShaderEntryPoint<'a> {
     /// with Metal code, each entry point must have a different name.
     pub name: Cow<'a, str>,
     /// Number of workgroups in each dimension x, y and z. Only used for metal with
-    /// compute-like shader stages.
+    /// compute-like shader stages, and for validation if `interface` is `Some`.
     pub workgroup_size: (u32, u32, u32),
     /// The number of clip distances the entry point writes, from 0 to 8. On GL, that many clip
-    /// distances are enabled for a vertex entry point.
+    /// distances are enabled for a vertex entry point. Also used for validation if `interface`
+    /// is `Some`.
     pub clip_distance_count: u32,
     /// The `(texture, sampler)` pairs the entry point samples together. On GL, each texture is
-    /// bound with its sampler.
+    /// bound with its sampler. Also used for validation if `interface` is `Some`.
     pub texture_sampler_pairs: Cow<'a, [(crate::ResourceBinding, crate::ResourceBinding)]>,
     /// What Metal needs to run the entry point.
     pub metal: PassthroughMetalInfo<'a>,
     /// What GL needs to run the entry point.
     pub gl: PassthroughGlInfo<'a>,
+    /// Describes the entry point's interface, so that pipelines using it are validated like
+    /// pipelines using a WGSL shader. Vertex, fragment and compute entry points can be described,
+    /// unless they use binding arrays or external textures. Describe all of a module's entry
+    /// points or none, and give the module's
+    /// [`layout`](CreateShaderModuleDescriptorPassthrough::layout).
+    ///
+    /// The shader must follow the conventions listed on [`PassthroughEntryPointInterfaceInfo`].
+    ///
+    /// If this is `None`, pipelines using this entry point are not validated against the shader,
+    /// and cannot derive their layout.
+    pub interface: Option<PassthroughEntryPointInterfaceInfo<'a>>,
 }
 
 /// What Metal needs to run a passthrough shader entry point.
@@ -165,12 +177,149 @@ pub struct PassthroughPipelineLayout<'a> {
     pub immediate_size: u32,
 }
 
+/// The interface of a passthrough shader entry point, used for validation.
+///
+/// wgpu trusts this description. If it does not match the shader, behavior is undefined.
+///
+/// The shader must also follow the conventions of the code wgpu generates from WGSL for the
+/// module's [`layout`](CreateShaderModuleDescriptorPassthrough::layout). Compiling it with the
+/// naga backend options that `Device::passthrough_binding_options` returns for that layout, and
+/// for the vertex buffers of a vertex entry point, gives those conventions:
+///
+/// - Resources and immediate data use the slots in the options: descriptor sets and bindings on
+///   Vulkan; buffer, texture and sampler indices, the sizes buffer and the immediate data buffer
+///   on Metal; registers on DX12, including the sampler heap, the sampler index buffers, the
+///   dynamic storage buffer offsets and the special constants; `layout(binding = ...)` on GL.
+///   The options also enable the runtime checks wgpu uses for WGSL, such as bounds checks.
+/// - Varyings between the vertex and fragment stages use the semantic `LOC` with the location as
+///   its index on DX12, `[[user(locN)]]` on Metal, and the name `_vs2fs_locationN` on GL.
+/// - A vertex entry point used with a point list topology writes a point size of 1, as naga
+///   does with the options on Vulkan and GL, and with `allow_and_force_point_size` on Metal.
+/// - Metal: the sizes buffer holds the sizes of [`PassthroughMetalInfo::sized_buffers`].
+///   Threadgroup memory is described by [`PassthroughMetalInfo::threadgroup_memory_lengths`].
+/// - DX12: vertex attributes use the semantic `LOC` with the location as its index. The first
+///   vertex, first instance and workgroup count are in the special constants.
+/// - GL: vertex attributes and fragment outputs use `layout(location = ...)`. Names and immediate
+///   data are described by [`PassthroughShaderEntryPoint::gl`]. The first instance is in the
+///   uniform `naga_vs_first_instance`.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PassthroughEntryPointInterfaceInfo<'a> {
+    /// The stage of the entry point.
+    pub stage: crate::ShaderStage,
+    /// The resources the entry point statically uses.
+    pub bindings: Cow<'a, [PassthroughBinding]>,
+    /// The size in bytes of the workgroup memory the entry point uses: the sum of the sizes of
+    /// its workgroup variables, each rounded up to a multiple of 16.
+    pub total_workgroup_memory: u32,
+    /// The size in bytes of the entry point's immediate data, or 0 if it uses none. It must not
+    /// exceed the device's `max_immediate_size`.
+    pub immediate_data_size: u32,
+    /// The byte ranges of the immediate data that are not padding, like WGSL's
+    /// AccessibleBytes. Draws and dispatches fail unless immediate data has been set for every
+    /// 4-byte slot these ranges touch.
+    pub immediate_data_ranges: Cow<'a, [core::ops::Range<u32>]>,
+    /// The entry point's stage inputs. For a vertex shader, these are its vertex attributes.
+    pub inputs: Cow<'a, [PassthroughVarying]>,
+    /// The entry point's stage outputs. If they contain [`BuiltIn::ClipDistances`], give the
+    /// number of clip distances in [`PassthroughShaderEntryPoint::clip_distance_count`].
+    ///
+    /// [`BuiltIn::ClipDistances`]: crate::BuiltIn::ClipDistances
+    pub outputs: Cow<'a, [PassthroughVarying]>,
+    /// The features the shader relies on, besides those the rest of the description implies,
+    /// such as [`Features::SHADER_F16`] for an `f16` varying. Creating the shader module fails if
+    /// the device does not have all of them.
+    ///
+    /// [`Features::SHADER_F16`]: crate::Features::SHADER_F16
+    pub used_features: crate::Features,
+}
+
+/// A stage input or output of a passthrough shader entry point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum PassthroughVarying {
+    /// A value with a location, such as a vertex attribute or a color output.
+    UserDefined {
+        /// The location of the value.
+        location: u32,
+        /// The type of the value.
+        ty: PassthroughVaryingType,
+        /// The interpolation qualifier, if any.
+        ///
+        /// Interpolation must match between stages, so give the one WGSL implies, such as
+        /// [`Perspective`] for a floating-point value without attributes. Vertex shader outputs
+        /// and fragment shader inputs that are not per-primitive must have one, and it must be
+        /// [`Flat`] for integers.
+        ///
+        /// [`Perspective`]: crate::Interpolation::Perspective
+        /// [`Flat`]: crate::Interpolation::Flat
+        interpolation: Option<crate::Interpolation>,
+        /// The sampling qualifier, if any.
+        ///
+        /// Like interpolation, sampling must match between stages, so give the one WGSL implies,
+        /// such as [`Center`] for a floating-point value without attributes.
+        ///
+        /// [`Center`]: crate::Sampling::Center
+        sampling: Option<crate::Sampling>,
+        /// Whether the value is per-primitive. Only fragment shader inputs can be.
+        per_primitive: bool,
+        /// The blend source index of a fragment output used for dual-source blending.
+        blend_src: Option<u32>,
+    },
+    /// A built-in value.
+    BuiltIn(crate::BuiltIn),
+}
+
+/// The type of a [`PassthroughVarying::UserDefined`] value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PassthroughVaryingType {
+    /// The type of each component.
+    pub scalar: PassthroughScalarType,
+    /// The number of components: 1 for a scalar, or 2 to 4 for a vector.
+    pub components: u8,
+}
+
+/// The component type of a [`PassthroughVaryingType`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum PassthroughScalarType {
+    /// `f16`
+    F16,
+    /// `f32`
+    F32,
+    /// `f64`
+    F64,
+    /// `i32`
+    I32,
+    /// `u32`
+    U32,
+}
+
+/// A resource used by a passthrough shader entry point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PassthroughBinding {
+    /// The bind group and binding number of the resource.
+    pub binding: crate::ResourceBinding,
+    /// The binding type the shader expects, as it would appear in a derived bind group layout.
+    ///
+    /// - For buffers, `min_binding_size` must be the minimum size the shader needs, and
+    ///   `has_dynamic_offset` is ignored.
+    /// - For float textures, `filterable` is ignored. A texture is filterable if it appears in
+    ///   `texture_sampler_pairs`.
+    /// - For samplers, only whether the sampler is [`Comparison`] matters.
+    ///
+    /// [`Comparison`]: crate::SamplerBindingType::Comparison
+    pub ty: crate::BindingType,
+}
+
 /// Descriptor for a shader module given by any of several sources.
 /// These shaders are passed through directly to the underlying api.
 /// At least one shader type that may be used by the backend must be `Some` or a panic is raised.
 ///
 /// Resource slots depend on the pipeline layout, so a shader is only correct for the layout it
-/// was compiled for.
+/// was compiled for. See [`PassthroughEntryPointInterfaceInfo`] for the conventions.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CreateShaderModuleDescriptorPassthrough<'a, L> {
@@ -180,7 +329,8 @@ pub struct CreateShaderModuleDescriptorPassthrough<'a, L> {
     pub entry_points: Cow<'a, [PassthroughShaderEntryPoint<'a>]>,
     /// The pipeline layout the shader was compiled for. Pipelines using the module must have an
     /// equal layout, explicit or derived: the same bind group layout entries in each group, and
-    /// the same immediate size.
+    /// the same immediate size. Required if the entry points have an
+    /// [`interface`](PassthroughShaderEntryPoint::interface).
     pub layout: Option<PassthroughPipelineLayout<'a>>,
 
     /// Binary SPIR-V data, in 4-byte words.

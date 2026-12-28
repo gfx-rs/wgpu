@@ -59,7 +59,7 @@ mod vertex;
 mod write_only;
 
 pub use nt::glsl::{GlslScalar, GlslScalarKind, GlslUniformType, GlslVectorSize};
-pub use nt::{ResourceBinding, VertexFormat};
+pub use nt::{BuiltIn, Interpolation, ResourceBinding, Sampling, ShaderStage, VertexFormat};
 
 pub use adapter::*;
 pub use backend::*;
