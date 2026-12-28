@@ -398,18 +398,13 @@ fn compile_dxc(
         Dxc::DXC_ARG_ENABLE_STRICTNESS,
     ]);
 
-    if device
-        .shared
-        .private_caps
-        .instance_flags
-        .contains(wgt::InstanceFlags::DEBUG)
-        && !device
-            .shared
-            .private_caps
-            .workarounds
-            .avoid_shader_debug_info
-    {
-        compile_args.push(Dxc::DXC_ARG_DEBUG);
+    let caps = &device.shared.private_caps;
+    if caps.instance_flags.contains(wgt::InstanceFlags::DEBUG) {
+        if !caps.workarounds.avoid_shader_debug_info {
+            compile_args.push(Dxc::DXC_ARG_DEBUG);
+        }
+        // Keep -Od even when omitting debug info. WARP 1.0.20 crashes on
+        // optimized DXIL for compound swizzle assignments (CTS compound_eval_order).
         compile_args.push(Dxc::DXC_ARG_SKIP_OPTIMIZATIONS);
     }
 
