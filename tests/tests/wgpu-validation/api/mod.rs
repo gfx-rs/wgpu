@@ -16,6 +16,7 @@ mod instance;
 mod late_binding_size;
 mod mesh_shader;
 mod overrides;
+mod passthrough_interface;
 mod pipeline_layout;
 mod ray_tracing_invocation_reorder;
 mod ray_tracing_pipeline;

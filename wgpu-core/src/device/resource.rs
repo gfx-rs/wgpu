@@ -2906,7 +2906,7 @@ impl Device {
         }
 
         let hal_shader = match self.backend() {
-            wgt::Backend::Vulkan => hal::ShaderInput::SpirV(
+            wgt::Backend::Vulkan | wgt::Backend::Noop => hal::ShaderInput::SpirV(
                 descriptor
                     .spirv
                     .as_ref()
@@ -2943,9 +2943,6 @@ impl Device {
                     .ok_or(pipeline::CreateShaderModuleError::NotCompiledForBackend)?,
                 entry_point: &descriptor.entry_points[0],
             },
-            wgt::Backend::Noop => {
-                return Err(pipeline::CreateShaderModuleError::NotCompiledForBackend)
-            }
             wgt::Backend::BrowserWebGpu => unreachable!(),
         };
 

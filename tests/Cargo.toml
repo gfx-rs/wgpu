@@ -54,6 +54,7 @@ wgpu-hal = { workspace = true, default-features = true, features = ["validation_
 wgpu-sync.workspace = true
 wgpu-types.workspace = true
 naga = { workspace = true, features = [
+    "wgsl-in",
     "spv-out",
     "wgsl-out",
     "hlsl-out",
