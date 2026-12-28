@@ -295,6 +295,13 @@ impl RenderBundleEncoder {
         }
     }
 
+    fn reject_if_ended(&self, _scope: PassErrorScope) -> Option<Result<(), EncoderStateError>> {
+        // There is no parent to invalidate, so the error is always immediate.
+        self.parent
+            .is_none()
+            .then_some(Err(EncoderStateError::Ended))
+    }
+
     pub fn label(&self) -> Option<&str> {
         self.base.label.as_deref()
     }

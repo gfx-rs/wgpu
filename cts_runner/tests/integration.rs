@@ -167,6 +167,46 @@ mod tests {
         )
     }
 
+    /// Test that an error from using an ended pass is raised by `finish()` if
+    /// the command encoder is still open, and immediately otherwise.
+    #[test]
+    fn use_ended_pass() -> Result<(), Error> {
+        exec_js(
+            r#"
+            const adapter = await navigator.gpu.requestAdapter();
+            const device = await adapter.requestDevice();
+            const hasError = async (fn) => {
+                device.pushErrorScope("validation");
+                fn();
+                return (await device.popErrorScope()) !== null;
+            };
+
+            const uses = {
+                command: (pass) => pass.insertDebugMarker("marker"),
+                end: (pass) => pass.end(),
+            };
+            for (const [name, use] of Object.entries(uses)) {
+                for (const reopen of [false, true]) {
+                    const encoder = device.createCommandEncoder();
+                    const pass = encoder.beginComputePass();
+                    pass.end();
+                    const pass2 = reopen ? encoder.beginComputePass() : null;
+                    if (await hasError(() => use(pass))) {
+                        throw new Error(`${name} on an ended pass raised an immediate error`);
+                    }
+                    pass2?.end();
+                    if (!(await hasError(() => encoder.finish()))) {
+                        throw new Error(`${name} on an ended pass did not make finish() fail`);
+                    }
+                    if (!(await hasError(() => use(pass)))) {
+                        throw new Error(`${name} after finish() did not raise an immediate error`);
+                    }
+                }
+            }
+        "#,
+        )
+    }
+
     #[test]
     fn shader_compilation_message() {
         check_js_stdout(

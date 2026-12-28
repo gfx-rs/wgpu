@@ -1,5 +1,5 @@
 use alloc::{borrow::Cow, boxed::Box, sync::Arc, vec::Vec};
-use core::{convert::Infallible, fmt, num::NonZeroU32, ops::Range, str};
+use core::{convert::Infallible, fmt, mem, num::NonZeroU32, ops::Range, str};
 use smallvec::SmallVec;
 
 use arrayvec::ArrayVec;
@@ -292,7 +292,7 @@ pub type RenderBasePass = BasePass<ArcRenderCommand, RenderPassError>;
 /// its validity are two distinct conditions, i.e., the full matrix of
 /// (open, ended) x (valid, invalid) is possible.
 ///
-/// The presence or absence of the `parent` `Option` indicates the pass's state.
+/// The value of `ended` indicates the pass's state.
 /// The presence or absence of an error in `base.error` indicates the pass's
 /// validity.
 pub struct RenderPass {
@@ -301,10 +301,13 @@ pub struct RenderPass {
 
     /// Parent command encoder that this pass records commands into.
     ///
-    /// If this is `Some`, then the pass is in WebGPU's "open" state. If it is
-    /// `None`, then the pass is in the "ended" state.
+    /// This is kept after the pass has ended, because using an ended pass
+    /// invalidates the parent.
+    parent: Arc<CommandEncoder>,
+
+    /// Whether the pass is in WebGPU's "ended" state, instead of "open".
     /// See <https://www.w3.org/TR/webgpu/#encoder-state>
-    parent: Option<Arc<CommandEncoder>>,
+    ended: bool,
 
     device: Arc<Device>,
 
@@ -340,7 +343,8 @@ impl RenderPass {
         Self {
             base: BasePass::new(label),
             device: parent.device().clone(),
-            parent: Some(parent),
+            parent,
+            ended: false,
             color_attachments,
             depth_stencil_attachment,
             timestamp_writes,
@@ -356,7 +360,8 @@ impl RenderPass {
         Self {
             base: BasePass::new_invalid(label, err),
             device: parent.device().clone(),
-            parent: Some(parent),
+            parent,
+            ended: false,
             color_attachments: ArrayVec::new(),
             depth_stencil_attachment: None,
             timestamp_writes: None,
@@ -365,6 +370,10 @@ impl RenderPass {
             current_bind_groups: BindGroupStateChange::new(),
             current_pipeline: StateChange::new(),
         }
+    }
+
+    fn reject_if_ended(&self, scope: PassErrorScope) -> Option<Result<(), EncoderStateError>> {
+        self.parent.reject_if_pass_ended(self.ended, scope)
     }
 
     #[inline]
@@ -2221,27 +2230,15 @@ impl RenderPass {
             self.base.label.as_deref().unwrap_or("")
         );
 
-        let cmd_enc = self.parent.take().ok_or(EncoderStateError::Ended)?;
-        let mut cmd_buf_data = cmd_enc.data.lock();
+        let mut cmd_buf_data = self.parent.data.lock();
+
+        if mem::replace(&mut self.ended, true) {
+            return cmd_buf_data.reject_pass_use(EncoderStateError::Ended);
+        }
 
         cmd_buf_data.unlock_encoder()?;
 
         let base = self.base.take();
-
-        if let Err(RenderPassError { inner, scope: _ }) = &base {
-            if let RenderPassErrorInner::EncoderState(
-                err @ (EncoderStateError::Locked | EncoderStateError::Ended),
-            ) = inner.as_ref()
-            {
-                // Most encoding errors are detected and raised within `finish()`.
-                //
-                // However, we raise a validation error here if the pass was opened
-                // within another pass, or on a finished encoder. The latter is
-                // particularly important, because in that case reporting errors via
-                // `CommandEncoder::finish` is not possible.
-                return Err(err.clone());
-            }
-        }
 
         cmd_buf_data.push_with(|| -> Result<_, RenderPassError> {
             Ok(ArcCommand::RunRenderPass {
