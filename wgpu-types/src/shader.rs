@@ -1,4 +1,4 @@
-use alloc::borrow::Cow;
+use alloc::{borrow::Cow, string::String};
 
 /// Describes how shader bound checks should be performed.
 #[derive(Copy, Clone, Debug)]
@@ -93,14 +93,66 @@ impl Default for ShaderRuntimeChecks {
 }
 
 /// Describes a single entry point in a passthrough shader descriptor.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PassthroughShaderEntryPoint<'a> {
-    /// The name of the entry point. Only used in validation and for GLSL or DXIL.
+    /// The name of the entry point. Only used in validation and for GLSL or DXIL. In a module
+    /// with Metal code, each entry point must have a different name.
     pub name: Cow<'a, str>,
     /// Number of workgroups in each dimension x, y and z. Only used for metal with
     /// compute-like shader stages.
     pub workgroup_size: (u32, u32, u32),
+    /// The number of clip distances the entry point writes, from 0 to 8. On GL, that many clip
+    /// distances are enabled for a vertex entry point.
+    pub clip_distance_count: u32,
+    /// The `(texture, sampler)` pairs the entry point samples together. On GL, each texture is
+    /// bound with its sampler.
+    pub texture_sampler_pairs: Cow<'a, [(crate::ResourceBinding, crate::ResourceBinding)]>,
+    /// What Metal needs to run the entry point.
+    pub metal: PassthroughMetalInfo<'a>,
+    /// What GL needs to run the entry point.
+    pub gl: PassthroughGlInfo<'a>,
+}
+
+/// What Metal needs to run a passthrough shader entry point.
+///
+/// wgpu trusts these values. If they do not match the shader, behavior is undefined.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PassthroughMetalInfo<'a> {
+    /// The buffers whose byte sizes the entry point reads from its sizes buffer, in order. Each
+    /// size is a `u32`. There can be at most `max_storage_buffers_per_shader_stage`.
+    pub sized_buffers: Cow<'a, [crate::ResourceBinding]>,
+    /// The byte length of each `[[threadgroup(n)]]` argument of a compute entry point, in order
+    /// of `n`. There can be at most 31.
+    pub threadgroup_memory_lengths: Cow<'a, [u32]>,
+}
+
+/// What GL needs to run a passthrough shader entry point.
+///
+/// wgpu trusts these values. If they do not match the shader, behavior is undefined.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PassthroughGlInfo<'a> {
+    /// The name of each uniform block and sampler uniform, with the resource it is. For a sampler
+    /// uniform, that is the texture it samples. Only used on devices that don't support
+    /// `layout(binding = ...)`, which wgpu then sets by name.
+    pub resource_names: Cow<'a, [(String, crate::ResourceBinding)]>,
+    /// The uniforms that hold the entry point's immediate data.
+    pub immediates: Cow<'a, [PassthroughGlImmediate]>,
+}
+
+/// A uniform that holds part of a GL passthrough shader's immediate data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PassthroughGlImmediate {
+    /// The name of the uniform, such as `_immediates_binding_vs.value`.
+    pub name: String,
+    /// The type of the uniform. Scalars and vectors of `f32`, `i32` or `u32`, and matrices of
+    /// `f32`, are supported.
+    pub ty: crate::GlslUniformType,
+    /// The byte offset of the uniform's value in the immediate data.
+    pub offset: u32,
 }
 
 /// Descriptor for a shader module given by any of several sources.

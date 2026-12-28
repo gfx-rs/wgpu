@@ -2747,11 +2747,11 @@ pub enum ShaderInput<'a> {
     Naga(NagaShader),
     MetalLib {
         file: &'a [u8],
-        num_workgroups: hashbrown::HashMap<String, (u32, u32, u32)>,
+        entry_points: &'a [wgt::PassthroughShaderEntryPoint<'a>],
     },
     Msl {
         shader: &'a str,
-        num_workgroups: hashbrown::HashMap<String, (u32, u32, u32)>,
+        entry_points: &'a [wgt::PassthroughShaderEntryPoint<'a>],
     },
     SpirV(&'a [u32]),
     Dxil {
@@ -2762,6 +2762,9 @@ pub enum ShaderInput<'a> {
     },
     Glsl {
         shader: &'a str,
+        /// The module's only entry point. Its GL data is used for any pipeline layout: bindings
+        /// that aren't in the layout are skipped.
+        entry_point: &'a wgt::PassthroughShaderEntryPoint<'a>,
     },
 }
 

@@ -398,24 +398,36 @@ impl super::Device {
                 })
             }
             ShaderModuleSource::Passthrough(ref shader) => {
-                let size = shader.num_workgroups[stage.entry_point];
-                Ok(CompiledShader {
-                    library: shader.library.clone(),
-                    function: shader
-                        .library
-                        .newFunctionWithName(&NSString::from_str(stage.entry_point))
-                        .ok_or(crate::PipelineError::EntryPoint(naga_stage))?,
-                    wg_size: MTLSize {
-                        width: size.0 as usize,
-                        height: size.1 as usize,
-                        depth: size.2 as usize,
-                    },
-                    wg_memory_sizes: vec![],
-                    sized_bindings: vec![],
-                    immutable_buffer_mask: 0,
-                })
+                Self::load_passthrough_shader(shader, stage.entry_point, naga_stage)
             }
         }
+    }
+
+    fn load_passthrough_shader(
+        shader: &PassthroughShader,
+        entry_point: &str,
+        naga_stage: naga::ShaderStage,
+    ) -> Result<CompiledShader, crate::PipelineError> {
+        let info = shader
+            .entry_points
+            .get(entry_point)
+            .ok_or(crate::PipelineError::EntryPoint(naga_stage))?;
+        let size = info.workgroup_size;
+        Ok(CompiledShader {
+            library: shader.library.clone(),
+            function: shader
+                .library
+                .newFunctionWithName(&NSString::from_str(entry_point))
+                .ok_or(crate::PipelineError::EntryPoint(naga_stage))?,
+            wg_size: MTLSize {
+                width: size.0 as usize,
+                height: size.1 as usize,
+                depth: size.2 as usize,
+            },
+            wg_memory_sizes: info.threadgroup_memory_lengths.clone(),
+            sized_bindings: info.sized_buffers.iter().map(|&br| (br, 0)).collect(),
+            immutable_buffer_mask: 0,
+        })
     }
 
     fn set_buffers_mutability(
@@ -1470,10 +1482,7 @@ impl crate::Device for super::Device {
                 source: ShaderModuleSource::Naga(naga),
                 runtime_checks: desc.runtime_checks,
             }),
-            crate::ShaderInput::MetalLib {
-                file,
-                num_workgroups,
-            } => {
+            crate::ShaderInput::MetalLib { file, entry_points } => {
                 // SAFETY: this creates a reference to `file` that is dropped before `file` is dropped.
                 let library = super::library_from_metallib::new_library_from_metallib_bytes(
                     &self.shared.device,
@@ -1481,17 +1490,17 @@ impl crate::Device for super::Device {
                 )
                 .map_err(|e| crate::ShaderError::Compilation(format!("Metallib: {e:?}")))?;
                 Ok(super::ShaderModule {
-                    source: ShaderModuleSource::Passthrough(PassthroughShader {
+                    source: ShaderModuleSource::Passthrough(PassthroughShader::new(
                         library,
-                        num_workgroups,
-                    }),
+                        entry_points,
+                    )),
                     // This goes unused for passthrough shaders
                     runtime_checks: wgt::ShaderRuntimeChecks::unchecked(),
                 })
             }
             crate::ShaderInput::Msl {
                 shader: source,
-                num_workgroups,
+                entry_points,
             } => {
                 let options = MTLCompileOptions::new();
                 options.setLanguageVersion(self.shared.private_caps.msl_version);
@@ -1502,10 +1511,10 @@ impl crate::Device for super::Device {
                     .map_err(|e| crate::ShaderError::Compilation(format!("MSL: {e:?}")))?;
 
                 Ok(super::ShaderModule {
-                    source: ShaderModuleSource::Passthrough(PassthroughShader {
+                    source: ShaderModuleSource::Passthrough(PassthroughShader::new(
                         library,
-                        num_workgroups,
-                    }),
+                        entry_points,
+                    )),
                     runtime_checks: desc.runtime_checks,
                 })
             }
@@ -2036,22 +2045,11 @@ impl crate::Device for super::Device {
 
             let module = desc.stage.module;
             let cs = if let ShaderModuleSource::Passthrough(passthrough_desc) = &module.source {
-                let size = passthrough_desc.num_workgroups[desc.stage.entry_point];
-                CompiledShader {
-                    library: passthrough_desc.library.clone(),
-                    function: passthrough_desc
-                        .library
-                        .newFunctionWithName(&NSString::from_str(desc.stage.entry_point))
-                        .ok_or(crate::PipelineError::EntryPoint(naga::ShaderStage::Compute))?,
-                    wg_size: MTLSize {
-                        width: size.0 as usize,
-                        height: size.1 as usize,
-                        depth: size.2 as usize,
-                    },
-                    wg_memory_sizes: vec![],
-                    sized_bindings: vec![],
-                    immutable_buffer_mask: 0,
-                }
+                Self::load_passthrough_shader(
+                    passthrough_desc,
+                    desc.stage.entry_point,
+                    naga::ShaderStage::Compute,
+                )?
             } else {
                 self.load_shader(
                     &desc.stage,

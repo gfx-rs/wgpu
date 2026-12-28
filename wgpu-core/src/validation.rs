@@ -583,6 +583,37 @@ impl WebGpuError for InputError {
     }
 }
 
+/// Errors in the interface description of a passthrough shader entry point.
+#[derive(Clone, Debug, Error)]
+#[non_exhaustive]
+pub enum PassthroughInterfaceError {
+    #[error("Clip distance count {0} must be 1 to 8 if the outputs contain clip distances, and 0 otherwise")]
+    InvalidClipDistanceCount(u32),
+    #[error("Metal threadgroup memory of {size} bytes exceeds the limit of {limit} bytes")]
+    ThreadgroupMemoryTooLarge { size: u64, limit: u32 },
+    #[error("GL immediate {name:?} has type {ty:?}, which is not supported")]
+    UnsupportedGlImmediateType {
+        name: String,
+        ty: wgt::GlslUniformType,
+    },
+    #[error("GL immediate {name:?} at offset {offset} is not 4-byte aligned or ends past the immediate data size limit {limit}")]
+    InvalidGlImmediateOffset {
+        name: String,
+        offset: u32,
+        limit: u32,
+    },
+    #[error("There are {count} GL immediates, but at most {max} are allowed")]
+    TooManyGlImmediates { count: usize, max: u32 },
+    #[error("There are {count} Metal threadgroup memory arguments, but at most {max} are allowed")]
+    TooManyThreadgroupMemoryArguments { count: usize, max: usize },
+    #[error("GL name {0:?} contains a NUL character")]
+    InvalidGlName(String),
+    #[error("Another entry point has the same name, which Metal does not allow")]
+    DuplicateMetalEntryPointName,
+    #[error("There are {count} Metal sized buffers, but at most {max} are allowed")]
+    TooManySizedBuffers { count: usize, max: u32 },
+}
+
 /// Errors produced when validating a programmable stage of a pipeline.
 #[derive(Clone, Debug, Error)]
 #[non_exhaustive]
@@ -2262,6 +2293,102 @@ impl Interface {
             ray_tracing_payload,
         })
     }
+}
+
+/// Validate what Metal and GL need to run a passthrough entry point, so that the values cannot
+/// make wgpu-hal panic or exceed device limits.
+pub(crate) fn validate_passthrough_backend_info(
+    entry_point: &wgt::PassthroughShaderEntryPoint,
+    limits: &wgt::Limits,
+) -> Result<(), PassthroughInterfaceError> {
+    if entry_point.clip_distance_count > 8 {
+        return Err(PassthroughInterfaceError::InvalidClipDistanceCount(
+            entry_point.clip_distance_count,
+        ));
+    }
+
+    let sized_buffers = entry_point.metal.sized_buffers.len();
+    if sized_buffers > limits.max_storage_buffers_per_shader_stage as usize {
+        return Err(PassthroughInterfaceError::TooManySizedBuffers {
+            count: sized_buffers,
+            max: limits.max_storage_buffers_per_shader_stage,
+        });
+    }
+
+    // The size of Metal's threadgroup memory argument table.
+    const MAX_THREADGROUP_MEMORY_ARGUMENTS: usize = 31;
+    let lengths = &entry_point.metal.threadgroup_memory_lengths;
+    if lengths.len() > MAX_THREADGROUP_MEMORY_ARGUMENTS {
+        return Err(
+            PassthroughInterfaceError::TooManyThreadgroupMemoryArguments {
+                count: lengths.len(),
+                max: MAX_THREADGROUP_MEMORY_ARGUMENTS,
+            },
+        );
+    }
+    let threadgroup_memory = entry_point
+        .metal
+        .threadgroup_memory_lengths
+        .iter()
+        .map(|&length| u64::from(length).next_multiple_of(16))
+        .sum::<u64>();
+    if threadgroup_memory > u64::from(limits.max_compute_workgroup_storage_size) {
+        return Err(PassthroughInterfaceError::ThreadgroupMemoryTooLarge {
+            size: threadgroup_memory,
+            limit: limits.max_compute_workgroup_storage_size,
+        });
+    }
+
+    let names = entry_point
+        .gl
+        .resource_names
+        .iter()
+        .map(|(name, _)| name)
+        .chain(
+            entry_point
+                .gl
+                .immediates
+                .iter()
+                .map(|immediate| &immediate.name),
+        );
+    for name in names {
+        if name.contains('\0') {
+            return Err(PassthroughInterfaceError::InvalidGlName(name.clone()));
+        }
+    }
+
+    let max_immediates = limits.max_immediate_size / 4;
+    if entry_point.gl.immediates.len() > max_immediates as usize {
+        return Err(PassthroughInterfaceError::TooManyGlImmediates {
+            count: entry_point.gl.immediates.len(),
+            max: max_immediates,
+        });
+    }
+    for immediate in entry_point.gl.immediates.iter() {
+        use wgt::{GlslScalar, GlslUniformType as Ty};
+        let supported = match immediate.ty {
+            Ty::Scalar(scalar) | Ty::Vector { scalar, .. } => {
+                [GlslScalar::F32, GlslScalar::I32, GlslScalar::U32].contains(&scalar)
+            }
+            Ty::Matrix { scalar, .. } => scalar == GlslScalar::F32,
+        };
+        if !supported {
+            return Err(PassthroughInterfaceError::UnsupportedGlImmediateType {
+                name: immediate.name.to_string(),
+                ty: immediate.ty,
+            });
+        }
+        let end = u64::from(immediate.offset) + u64::from(immediate.ty.size());
+        if immediate.offset % 4 != 0 || end > u64::from(limits.max_immediate_size) {
+            return Err(PassthroughInterfaceError::InvalidGlImmediateOffset {
+                name: immediate.name.to_string(),
+                offset: immediate.offset,
+                limit: limits.max_immediate_size,
+            });
+        }
+    }
+
+    Ok(())
 }
 
 pub fn check_color_attachment_count(

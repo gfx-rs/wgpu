@@ -1158,6 +1158,18 @@ fn action_to_owned(action: Action<'_, PointerReferences>) -> Action<'static, Poi
                 .map(|ep| wgt::PassthroughShaderEntryPoint {
                     name: Cow::Owned(ep.name.to_string()),
                     workgroup_size: ep.workgroup_size,
+                    clip_distance_count: ep.clip_distance_count,
+                    texture_sampler_pairs: Cow::Owned(ep.texture_sampler_pairs.to_vec()),
+                    metal: wgt::PassthroughMetalInfo {
+                        sized_buffers: Cow::Owned(ep.metal.sized_buffers.to_vec()),
+                        threadgroup_memory_lengths: Cow::Owned(
+                            ep.metal.threadgroup_memory_lengths.to_vec(),
+                        ),
+                    },
+                    gl: wgt::PassthroughGlInfo {
+                        resource_names: Cow::Owned(ep.gl.resource_names.to_vec()),
+                        immediates: Cow::Owned(ep.gl.immediates.to_vec()),
+                    },
                 })
                 .collect(),
         },

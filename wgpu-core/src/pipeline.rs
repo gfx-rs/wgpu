@@ -285,6 +285,13 @@ pub enum CreateShaderModuleError {
         "Generic passthrough shaders which use GLSL or DXIL must contain exactly one entry point."
     )]
     IncorrectPassthroughEntryPointCount,
+
+    #[error("Passthrough entry point '{entry_point}' has an invalid interface description")]
+    InvalidPassthroughInterface {
+        entry_point: String,
+        #[source]
+        error: validation::PassthroughInterfaceError,
+    },
 }
 
 impl WebGpuError for CreateShaderModuleError {
@@ -298,6 +305,7 @@ impl WebGpuError for CreateShaderModuleError {
             Self::Validation(..)
             | Self::InvalidGroupIndex { .. }
             | Self::IncorrectPassthroughEntryPointCount
+            | Self::InvalidPassthroughInterface { .. }
             | Self::NotCompiledForBackend => ErrorType::Validation,
             #[cfg(feature = "wgsl")]
             Self::Parsing(..) => ErrorType::Validation,

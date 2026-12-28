@@ -83,10 +83,12 @@ fn metal_test(ctx: TestingContext) {
                     wgpu::PassthroughShaderEntryPoint {
                         name: "vs_main".into(),
                         workgroup_size: (0, 0, 0),
+                        ..Default::default()
                     },
                     wgpu::PassthroughShaderEntryPoint {
                         name: "fs_main".into(),
                         workgroup_size: (0, 0, 0),
+                        ..Default::default()
                     },
                 ]),
                 msl: Some(metal_source()),
@@ -194,10 +196,12 @@ fn metallib_test(ctx: TestingContext) {
                     wgpu::PassthroughShaderEntryPoint {
                         name: "vs_main".into(),
                         workgroup_size: (0, 0, 0),
+                        ..Default::default()
                     },
                     wgpu::PassthroughShaderEntryPoint {
                         name: "fs_main".into(),
                         workgroup_size: (0, 0, 0),
+                        ..Default::default()
                     },
                 ]),
                 metallib: Some(std::borrow::Cow::Borrowed(&source)),
@@ -228,10 +232,12 @@ fn hlsl_test(ctx: TestingContext) {
                     wgpu::PassthroughShaderEntryPoint {
                         name: "vs_main".into(),
                         workgroup_size: (0, 0, 0),
+                        ..Default::default()
                     },
                     wgpu::PassthroughShaderEntryPoint {
                         name: "fs_main".into(),
                         workgroup_size: (0, 0, 0),
+                        ..Default::default()
                     },
                 ]),
                 hlsl: Some(hlsl_source()),
@@ -308,6 +314,7 @@ fn dxil_test(ctx: TestingContext) {
                 entry_points: Cow::Borrowed(&[wgpu::PassthroughShaderEntryPoint {
                     name: "vs_main".into(),
                     workgroup_size: (0, 0, 0),
+                    ..Default::default()
                 }]),
                 dxil: Some(vertex_source),
                 ..Default::default()
@@ -321,6 +328,7 @@ fn dxil_test(ctx: TestingContext) {
                 entry_points: Cow::Borrowed(&[wgpu::PassthroughShaderEntryPoint {
                     name: "fs_main".into(),
                     workgroup_size: (0, 0, 0),
+                    ..Default::default()
                 }]),
                 dxil: Some(fragment_source),
                 ..Default::default()
@@ -383,10 +391,12 @@ fn spirv_test(ctx: TestingContext) {
                     wgpu::PassthroughShaderEntryPoint {
                         name: "vs_main".into(),
                         workgroup_size: (0, 0, 0),
+                        ..Default::default()
                     },
                     wgpu::PassthroughShaderEntryPoint {
                         name: "fs_main".into(),
                         workgroup_size: (0, 0, 0),
+                        ..Default::default()
                     },
                 ]),
                 spirv: Some(spirv_source(test_hash)),
@@ -440,6 +450,7 @@ fn glsl_test(ctx: TestingContext) {
                 entry_points: Cow::Borrowed(&[wgpu::PassthroughShaderEntryPoint {
                     name: "vs_main".into(),
                     workgroup_size: (0, 0, 0),
+                    ..Default::default()
                 }]),
                 glsl: Some(glsl_vertex_source(&ctx)),
                 ..Default::default()
@@ -451,6 +462,7 @@ fn glsl_test(ctx: TestingContext) {
                 entry_points: Cow::Borrowed(&[wgpu::PassthroughShaderEntryPoint {
                     name: "fs_main".into(),
                     workgroup_size: (0, 0, 0),
+                    ..Default::default()
                 }]),
                 glsl: Some(glsl_fragment_source(&ctx)),
                 ..Default::default()
@@ -499,6 +511,7 @@ fn all_passthrough_shaders_binary(ctx: TestingContext) {
         entry_points: Cow::Borrowed(&[wgpu::PassthroughShaderEntryPoint {
             name: "vs_main".into(),
             workgroup_size: (0, 0, 0),
+            ..Default::default()
         }]),
         #[cfg(not(target_arch = "wasm32"))]
         spirv: Some(spirv_source(test_hash)),
@@ -515,6 +528,7 @@ fn all_passthrough_shaders_binary(ctx: TestingContext) {
         entry_points: Cow::Borrowed(&[wgpu::PassthroughShaderEntryPoint {
             name: "fs_main".into(),
             workgroup_size: (0, 0, 0),
+            ..Default::default()
         }]),
         #[cfg(not(target_arch = "wasm32"))]
         dxil: Some(dxil_fragment_source(test_hash)),
@@ -537,6 +551,7 @@ fn all_passthrough_shader_source(ctx: TestingContext) {
         entry_points: Cow::Borrowed(&[wgpu::PassthroughShaderEntryPoint {
             name: "vs_main".into(),
             workgroup_size: (0, 0, 0),
+            ..Default::default()
         }]),
         #[cfg(not(target_arch = "wasm32"))]
         spirv: Some(spirv_source(test_hash)),
@@ -551,6 +566,7 @@ fn all_passthrough_shader_source(ctx: TestingContext) {
         entry_points: Cow::Borrowed(&[wgpu::PassthroughShaderEntryPoint {
             name: "fs_main".into(),
             workgroup_size: (0, 0, 0),
+            ..Default::default()
         }]),
         glsl: Some(glsl_fragment_source(&ctx)),
         ..desc
@@ -571,6 +587,7 @@ fn explicit_layout_validation(ctx: TestingContext) {
         entry_points: Cow::Borrowed(&[wgpu::PassthroughShaderEntryPoint {
             name: "vs_main".into(),
             workgroup_size: (0, 0, 0),
+            ..Default::default()
         }]),
         #[cfg(not(target_arch = "wasm32"))]
         spirv: Some(spirv_source(test_hash)),
@@ -585,6 +602,7 @@ fn explicit_layout_validation(ctx: TestingContext) {
         entry_points: Cow::Borrowed(&[wgpu::PassthroughShaderEntryPoint {
             name: "fs_main".into(),
             workgroup_size: (0, 0, 0),
+            ..Default::default()
         }]),
         glsl: Some(glsl_fragment_source(&ctx)),
         ..desc

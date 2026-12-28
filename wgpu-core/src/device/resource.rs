@@ -2854,13 +2854,21 @@ impl Device {
             return Err(pipeline::CreateShaderModuleError::IncorrectPassthroughEntryPointCount);
         }
 
-        let entry_point_hashmap = || {
-            descriptor
-                .entry_points
-                .iter()
-                .map(|e| (e.name.to_string(), e.workgroup_size))
-                .collect()
-        };
+        let has_metal_code = descriptor.msl.is_some() || descriptor.metallib.is_some();
+        let mut names = crate::FastHashSet::default();
+        for entry_point in descriptor.entry_points.iter() {
+            let invalid = |error| pipeline::CreateShaderModuleError::InvalidPassthroughInterface {
+                entry_point: entry_point.name.to_string(),
+                error,
+            };
+            if has_metal_code && !names.insert(&*entry_point.name) {
+                return Err(invalid(
+                    validation::PassthroughInterfaceError::DuplicateMetalEntryPointName,
+                ));
+            }
+            validation::validate_passthrough_backend_info(entry_point, &self.limits)
+                .map_err(invalid)?;
+        }
 
         let hal_shader = match self.backend() {
             wgt::Backend::Vulkan => hal::ShaderInput::SpirV(
@@ -2882,12 +2890,12 @@ impl Device {
                 if let Some(metallib) = &descriptor.metallib {
                     hal::ShaderInput::MetalLib {
                         file: metallib,
-                        num_workgroups: entry_point_hashmap(),
+                        entry_points: &descriptor.entry_points,
                     }
                 } else if let Some(msl) = &descriptor.msl {
                     hal::ShaderInput::Msl {
                         shader: msl,
-                        num_workgroups: entry_point_hashmap(),
+                        entry_points: &descriptor.entry_points,
                     }
                 } else {
                     return Err(pipeline::CreateShaderModuleError::NotCompiledForBackend);
@@ -2898,6 +2906,7 @@ impl Device {
                     .glsl
                     .as_ref()
                     .ok_or(pipeline::CreateShaderModuleError::NotCompiledForBackend)?,
+                entry_point: &descriptor.entry_points[0],
             },
             wgt::Backend::Noop => {
                 return Err(pipeline::CreateShaderModuleError::NotCompiledForBackend)

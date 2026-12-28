@@ -667,7 +667,36 @@ impl super::Device {
 
             let naga = match stage.module.source {
                 super::ShaderModuleSource::Naga(ref naga) => naga,
-                super::ShaderModuleSource::Passthrough { ref source } => {
+                super::ShaderModuleSource::Passthrough {
+                    ref source,
+                    clip_distance_count,
+                    ref texture_sampler_pairs,
+                    ref resource_names,
+                    ref immediates,
+                } => {
+                    for (texture, sampler) in texture_sampler_pairs {
+                        let layout = context.layout;
+                        let sampler = layout
+                            .find_slot(sampler)
+                            .filter(|&slot| usize::from(slot) < super::MAX_SAMPLERS);
+                        if let (Some(texture), Some(sampler)) = (layout.find_slot(texture), sampler)
+                        {
+                            if let Some(entry) = context.sampler_map.get_mut(texture as usize) {
+                                *entry = Some(sampler);
+                            }
+                        }
+                    }
+                    for (name, br) in resource_names {
+                        if let Some(slot) = context.layout.find_slot(br) {
+                            context
+                                .name_binding_map
+                                .insert(name.clone(), (super::BindingRegister::NameOnly, slot));
+                        }
+                    }
+                    context.immediates_items.clone_from(immediates);
+                    if naga_stage == naga::ShaderStage::Vertex {
+                        *context.clip_distance_count = clip_distance_count;
+                    }
                     break 'outer Cow::Borrowed(source);
                 }
             };
@@ -911,6 +940,14 @@ impl super::Device {
                     super::BindingRegister::Textures | super::BindingRegister::Images => {
                         let location = unsafe { gl.get_uniform_location(program, name) };
                         unsafe { gl.uniform_1_i32(location.as_ref(), slot as _) };
+                    }
+                    super::BindingRegister::NameOnly => {
+                        if let Some(index) = unsafe { gl.get_uniform_block_index(program, name) } {
+                            unsafe { gl.uniform_block_binding(program, index, slot as _) };
+                        } else {
+                            let location = unsafe { gl.get_uniform_location(program, name) };
+                            unsafe { gl.uniform_1_i32(location.as_ref(), slot as _) };
+                        }
                     }
                 }
             }
@@ -1853,9 +1890,30 @@ impl crate::Device for super::Device {
         Ok(super::ShaderModule {
             source: match shader {
                 crate::ShaderInput::Naga(naga) => super::ShaderModuleSource::Naga(naga),
-                // The backend doesn't yet expose this feature so it should be fine
-                crate::ShaderInput::Glsl { shader, .. } => super::ShaderModuleSource::Passthrough {
+                crate::ShaderInput::Glsl {
+                    shader,
+                    entry_point,
+                } => super::ShaderModuleSource::Passthrough {
                     source: shader.to_owned(),
+                    clip_distance_count: entry_point.clip_distance_count,
+                    texture_sampler_pairs: entry_point.texture_sampler_pairs.to_vec(),
+                    resource_names: entry_point
+                        .gl
+                        .resource_names
+                        .iter()
+                        .map(|(name, br)| (name.to_string(), *br))
+                        .collect(),
+                    immediates: entry_point
+                        .gl
+                        .immediates
+                        .iter()
+                        .map(|immediate| naga::back::glsl::ImmediateItem {
+                            access_path: immediate.name.to_string(),
+                            ty: immediate.ty,
+                            offset: immediate.offset,
+                            size_bytes: immediate.ty.size(),
+                        })
+                        .collect(),
                 },
                 crate::ShaderInput::SpirV(_)
                 | crate::ShaderInput::MetalLib { .. }
