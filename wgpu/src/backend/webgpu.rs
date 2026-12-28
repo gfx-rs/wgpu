@@ -71,28 +71,21 @@ impl fmt::Debug for ContextWebGpu {
     }
 }
 
-fn error_from_js(js_error: js_sys::Object) -> crate::Error {
+fn error_from_js(js_error: webgpu_sys::GpuError) -> crate::Error {
     let source = Box::<dyn core::error::Error + Send + Sync>::from("<WebGPU Error>");
-    if let Some(js_error) = js_error.dyn_ref::<webgpu_sys::GpuValidationError>() {
+    if js_error.has_type::<webgpu_sys::GpuValidationError>() {
         crate::Error::Validation {
-            source,
-            description: js_error.message(),
-        }
-    } else if let Some(js_error) = js_error.dyn_ref::<webgpu_sys::GpuInternalError>() {
-        crate::Error::Internal {
             source,
             description: js_error.message(),
         }
     } else if js_error.has_type::<webgpu_sys::GpuOutOfMemoryError>() {
         crate::Error::OutOfMemory { source }
     } else {
-        let constructor = js_error
-            .constructor()
-            .name()
-            .as_string()
-            .unwrap_or_default();
-        let value = js_error.to_string().as_string().unwrap_or_default();
-        panic!("Unexpected error: constructor={constructor} value={value}");
+        // Includes GPUInternalError and future subtypes: https://gpuweb.github.io/gpuweb/#gpuerror
+        crate::Error::Internal {
+            source,
+            description: js_error.message(),
+        }
     }
 }
 
@@ -1026,7 +1019,7 @@ fn future_request_device(
 fn future_pop_error_scope(
     result: Result<js_sys::JsNullable<webgpu_sys::GpuError>, wasm_bindgen::JsValue>,
 ) -> Option<crate::Error> {
-    Some(error_from_js(result.ok()?.into_option()?.into()))
+    result.ok()?.into_option().map(error_from_js)
 }
 
 fn future_compilation_info(
@@ -2849,8 +2842,7 @@ impl dispatch::DeviceInterface for WebDevice {
 
     fn on_uncaptured_error(&self, handler: Arc<dyn crate::UncapturedErrorHandler>) {
         let f = Closure::wrap(Box::new(move |event: webgpu_sys::GpuUncapturedErrorEvent| {
-            let error = error_from_js(event.error().value_of());
-            handler(error);
+            handler(error_from_js(event.error()));
         }) as Box<dyn FnMut(_)>);
         let listener: js_sys::Function = f.as_ref().unchecked_ref::<js_sys::Function>().clone();
 
