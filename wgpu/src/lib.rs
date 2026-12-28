@@ -69,7 +69,7 @@ pub extern crate wgpu_core as wgc;
 #[cfg(all(wgpu_core, not(native)))]
 pub extern crate wgpu_hal as hal;
 #[cfg(all(wgpu_core, native))]
-pub use wgpu_deps_native::{wgpu_core as wgc, wgpu_hal as hal};
+pub use wgpu_deps::{wgpu_core as wgc, wgpu_hal as hal};
 pub extern crate wgpu_types as wgt;
 
 //
@@ -155,7 +155,11 @@ pub use naga;
 ///
 #[cfg(all(not(wgpu_core), naga, not(feature = "naga-ir")))]
 #[cfg_attr(docsrs, doc(cfg(any(wgpu_core, naga))))]
-pub use wgpu_deps_native::naga;
+pub use wgpu_deps::naga;
+
+/// Stage of the programmable pipeline, as used by [`ShaderSource::Glsl`].
+#[cfg(feature = "glsl")]
+pub use naga_types::ShaderStage;
 
 /// Re-export of our `raw-window-handle` dependency.
 ///

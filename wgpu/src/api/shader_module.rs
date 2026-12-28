@@ -80,7 +80,7 @@ pub enum ShaderSource<'a> {
     Glsl {
         /// The source code of the shader.
         shader: alloc::borrow::Cow<'a, str>,
-        /// The shader stage that the shader targets. For example, `naga::ShaderStage::Vertex`
+        /// The shader stage that the shader targets. For example, `ShaderStage::Vertex`
         stage: naga_types::ShaderStage,
         /// Key-value pairs to represent defines sent to the glsl preprocessor.
         ///

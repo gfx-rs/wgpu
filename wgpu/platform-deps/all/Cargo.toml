@@ -1,5 +1,5 @@
 [package]
-name = "wgpu-deps-native"
+name = "wgpu-deps"
 version.workspace = true
 edition.workspace = true
 description = "Platform specific dependencies of wgpu"

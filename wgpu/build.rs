@@ -38,7 +38,7 @@ fn main() {
         wgpu_core: {
             any(
                 // On native, any backend feature pulls in wgpu_core, even one unsupported by the platform.
-                // Keep in sync with `dep:wgpu-deps-native` in `Cargo.toml`.
+                // Keep in sync with `dep:wgpu-deps` in `Cargo.toml`.
                 all(native, any(
                     feature = "dx12",
                     feature = "metal",
