@@ -123,7 +123,7 @@ impl super::Instruction {
         instruction
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugInfoNone
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugInfoNone>
     pub(super) fn debug_info_none(set_id: Word, void_type_id: Word, id: Word) -> Self {
         Self::ext_inst(
             set_id,
@@ -134,7 +134,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugCompilationUnit
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugCompilationUnit>
     pub(super) fn debug_compilation_unit(
         set_id: Word,
         void_type_id: Word,
@@ -154,7 +154,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugSource
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugSource>
     pub(super) fn debug_source(
         set_id: Word,
         void_type_id: Word,
@@ -172,7 +172,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugSourceContinued
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugSourceContinued>
     pub(super) fn debug_source_continued(
         set_id: Word,
         void_type_id: Word,
@@ -189,7 +189,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugEntryPoint
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugEntryPoint>
     #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_entry_point(
         set_id: Word,
@@ -216,7 +216,7 @@ impl super::Instruction {
         )
     }
 
-    // https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeBasic
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeBasic>
     #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_type_basic(
         set_id: Word,
@@ -238,7 +238,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypePointer
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypePointer>
     pub(super) fn debug_type_pointer(
         set_id: Word,
         void_type_id: Word,
@@ -259,7 +259,7 @@ impl super::Instruction {
 
     // DebugTypeQualifier no implemented
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeArray
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeArray>
     pub(super) fn debug_type_array(
         set_id: Word,
         void_type_id: Word,
@@ -277,7 +277,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeVector
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeVector>
     pub(super) fn debug_type_vector(
         set_id: Word,
         void_type_id: Word,
@@ -295,7 +295,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeMatrix
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeMatrix>
     pub(super) fn debug_type_matrix(
         set_id: Word,
         void_type_id: Word,
@@ -314,7 +314,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeFunction
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeFunction>
     pub(super) fn debug_type_function(
         set_id: Word,
         void_type_id: Word,
@@ -333,7 +333,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeComposite
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeComposite>
     #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_type_composite(
         set_id: Word,
@@ -368,7 +368,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeMember
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeMember>
     #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_type_member(
         set_id: Word,
@@ -401,7 +401,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugGlobalVariable
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugGlobalVariable>
     #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_global_variable(
         set_id: Word,
@@ -436,7 +436,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugFunction
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugFunction>
     #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_function(
         set_id: Word,
@@ -471,7 +471,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugFunctionDefinition
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugFunctionDefinition>
     pub(super) fn debug_function_definition(
         set_id: Word,
         void_type_id: Word,
@@ -489,7 +489,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugLexicalBlock
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugLexicalBlock>
     pub(super) fn debug_lexical_block(
         set_id: Word,
         void_type_id: Word,
@@ -508,7 +508,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugScope
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugScope>
     pub(super) fn debug_scope(
         set_id: Word,
         void_type_id: Word,
@@ -526,7 +526,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugLine
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugLine>
     #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_line(
         set_id: Word,
@@ -548,12 +548,12 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugNoLine
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugNoLine>
     pub(super) fn debug_no_line(set_id: Word, void_type_id: Word, id: Word) -> Self {
         Self::debug_inst(set_id, void_type_id, id, DebugInfoOp::DebugNoLine, &[], &[])
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugLocalVariable
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugLocalVariable>
     #[expect(clippy::too_many_arguments)]
     pub(super) fn debug_local_variable(
         set_id: Word,
@@ -584,7 +584,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugDeclare
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugDeclare>
     pub(super) fn debug_declare(
         set_id: Word,
         void_type_id: Word,
@@ -604,7 +604,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugValue
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugValue>
     pub(super) fn debug_value(
         set_id: Word,
         void_type_id: Word,
@@ -624,7 +624,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugExpression
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugExpression>
     pub(super) fn debug_expression(
         set_id: Word,
         void_type_id: Word,

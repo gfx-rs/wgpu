@@ -14,7 +14,7 @@ use crate::{
 };
 
 /// Base type encodings used by [`Instruction::debug_type_basic`], not present in the spirv library
-/// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#BaseTypeAttributeEncoding
+/// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#BaseTypeAttributeEncoding>
 #[allow(unused, reason = "naga doesnt expose all scalar types")]
 enum DebugBaseTypeEncodings {
     Unspecified = 0,
@@ -40,7 +40,7 @@ impl From<crate::Scalar> for DebugBaseTypeEncodings {
 }
 
 /// Composite type encodings, used by [`Instruction::debug_type_composite`], not present in the spirv library
-/// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#CompositeTypes
+/// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#CompositeTypes>
 #[allow(unused, reason = "naga unions")]
 enum DebugCompositeTypes {
     Class = 0,
@@ -50,7 +50,7 @@ enum DebugCompositeTypes {
 
 bitflags::bitflags! {
     /// Debug info flags, not present in the spirv library
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugFlags
+    /// <https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugFlags>
     struct DebugInfoFlags: u32 {
         const IS_PROTECTED = 1 << 0;
         const IS_PRIVATE = 1 << 1;
@@ -1208,7 +1208,7 @@ impl Writer {
 
         for (idx, debug_local_variable_id) in argument_local_variable_ids.into_iter().enumerate() {
             // external textures are lowered to 4 SPIR-V parameters, with no single
-            // SSA id to bind to; we just skip emitting DebugValue. note that theyre
+            // SSA id to bind to; we just skip emitting DebugValue. note that they're
             // still emitted in DebugTypeFunction and DebugLocalVariable, but only as
             // one opaque texture_external type (matching WGSL)
             if ir_module.types[ir_function.arguments[idx].ty]

@@ -3688,7 +3688,7 @@ impl BlockContext<'_> {
         }
 
         for (statement, span) in naga_block.span_iter() {
-            match statement {
+            match *statement {
                 Statement::Block(..) | Statement::Loop { .. } | Statement::Emit(..) => {}
                 Statement::Break
                 | Statement::Continue
