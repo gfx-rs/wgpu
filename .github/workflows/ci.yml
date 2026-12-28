@@ -346,6 +346,9 @@ jobs:
           # Check `wgpu` with only custom backends, so without `wgpu-core`, `wgpu-hal` or `naga`.
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p wgpu --no-default-features --features custom
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p wgpu --no-default-features --features custom,std
+          cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p wgpu --no-default-features --features custom,spirv,glsl
+          tree=$(cargo --locked tree --target ${{ matrix.target }} -p wgpu --no-default-features --features custom,spirv,glsl -e normal --prefix none)
+          if grep -E '^(naga|wgpu-core|wgpu-hal) ' <<< "$tree"; then exit 1; fi
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p wgpu-example-custom-backend
 
           # Check with all features.

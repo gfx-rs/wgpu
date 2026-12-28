@@ -78,6 +78,7 @@ gles = [
 webgpu = [
     "web",
     "naga?/wgsl-out",
+    "wgpu-deps-native?/webgpu",
     "dep:wasm-bindgen-futures",
     "web-sys/Document",
     "web-sys/Event",
@@ -153,10 +154,25 @@ custom = []
 #! We will translate the input language to whatever the backend requires.
 
 ## Enable accepting SPIR-V shaders as input.
-spirv = ["naga/spv-in", "wgpu-core?/spirv", "wgpu-deps-native?/spirv"]
+##
+## Native builds without a backend don't pull in `naga` for this.
+spirv = [
+    "naga?/spv-in",
+    "wgpu-core?/spirv",
+    "dep:wgpu-deps-native",
+    "wgpu-deps-native/spirv",
+]
 
 ## Enable accepting GLSL shaders as input.
-glsl = ["naga/glsl-in", "wgpu-core?/glsl", "wgpu-deps-native?/glsl"]
+##
+## Native builds without a backend don't pull in `naga` for this.
+glsl = [
+    "naga?/glsl-in",
+    "wgpu-core?/glsl",
+    "dep:naga-types",
+    "dep:wgpu-deps-native",
+    "wgpu-deps-native/glsl",
+]
 
 ## Enable accepting WGSL shaders as input.
 wgsl = ["wgpu-core?/wgsl", "wgpu-deps-native?/wgsl"]
@@ -243,6 +259,9 @@ exhaust = ["wgpu-types/exhaust"]
 
 [dependencies]
 naga = { workspace = true, optional = true, features = ["termcolor"] }
+naga-types = { workspace = true, optional = true }
+# Features can't be target specific, so some dependencies are behind a helper crate.
+wgpu-deps-native = { workspace = true, optional = true }
 wgpu-sync = { workspace = true, default-features = false, features = ["portable-atomic"] }
 wgpu-types.workspace = true
 
@@ -267,9 +286,6 @@ static_assertions.workspace = true
 # Not Webassembly #
 ###################
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-# Needed for only wgpu-core backend. Optional so that custom backends can leave it out.
-# Features can't be target specific, so `wgpu-core` and `wgpu-hal` are behind a helper crate.
-wgpu-deps-native = { workspace = true, optional = true }
 # Native types are always `Send + Sync`, which needs a real mutex even without `std`.
 wgpu-sync = { workspace = true, default-features = false, features = ["std"] }
 

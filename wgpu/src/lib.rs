@@ -144,12 +144,18 @@ pub use wgt::{CopyExternalImageSourceInfo, ExternalImageSource};
 #[cfg_attr(docsrs, doc(cfg(any(wgpu_core, naga))))]
 // We re-export wgpu-core's re-export of naga, as we may not have direct access to it.
 pub use crate::wgc::naga;
+// Without `wgpu_core`, we re-export our own: the direct dependency with `naga-ir`,
+// otherwise the one the helper crate brings in on the web.
 /// Re-export of our `naga` dependency.
 ///
-#[cfg(all(not(wgpu_core), naga))]
+#[cfg(all(not(wgpu_core), feature = "naga-ir"))]
 #[cfg_attr(docsrs, doc(cfg(any(wgpu_core, naga))))]
-// If that's not available, we re-export our own.
 pub use naga;
+/// Re-export of our `naga` dependency.
+///
+#[cfg(all(not(wgpu_core), naga, not(feature = "naga-ir")))]
+#[cfg_attr(docsrs, doc(cfg(any(wgpu_core, naga))))]
+pub use wgpu_deps_native::naga;
 
 /// Re-export of our `raw-window-handle` dependency.
 ///

@@ -2,7 +2,7 @@
 name = "wgpu-deps-native"
 version.workspace = true
 edition.workspace = true
-description = "Optional native wgpu-core dependency of wgpu"
+description = "Platform specific dependencies of wgpu"
 homepage.workspace = true
 repository.workspace = true
 keywords.workspace = true
@@ -13,31 +13,37 @@ readme = "README.md"
 rust-version = "1.87.0"
 
 [features]
-angle = ["wgpu-core/angle"]
-counters = ["wgpu-core/counters"]
-drm = ["wgpu-core/drm"]
-dx12 = ["wgpu-core/dx12"]
-gles = ["wgpu-core/gles"]
-glsl = ["wgpu-core/glsl"]
-metal = ["wgpu-core/metal"]
-noop = ["wgpu-core/noop"]
-serde = ["wgpu-core/serde"]
-spirv = ["wgpu-core/spirv"]
-static-dxc = ["wgpu-core/static-dxc"]
-strict_asserts = ["wgpu-core/strict_asserts"]
-trace = ["wgpu-core/trace"]
-vulkan = ["wgpu-core/vulkan"]
-vulkan-portability = ["wgpu-core/vulkan-portability"]
-webgl = ["wgpu-core/webgl"]
-wgsl = ["wgpu-core/wgsl"]
+core = ["dep:wgpu-core", "dep:wgpu-hal"]
+angle = ["core", "wgpu-core/angle"]
+drm = ["core", "wgpu-core/drm"]
+dx12 = ["core", "wgpu-core/dx12"]
+gles = ["core", "wgpu-core/gles"]
+metal = ["core", "wgpu-core/metal"]
+noop = ["core", "wgpu-core/noop"]
+vulkan = ["core", "wgpu-core/vulkan"]
+vulkan-portability = ["core", "wgpu-core/vulkan-portability"]
+webgl = ["core", "wgpu-core/webgl"]
+counters = ["wgpu-core?/counters"]
+serde = ["wgpu-core?/serde"]
+static-dxc = ["wgpu-core?/static-dxc"]
+strict_asserts = ["wgpu-core?/strict_asserts"]
+trace = ["wgpu-core?/trace"]
+webgpu = ["naga?/wgsl-out"]
+wgsl = ["wgpu-core?/wgsl"]
+glsl = ["wgpu-core?/glsl", "dep:naga", "naga/glsl-in"]
+spirv = ["wgpu-core?/spirv", "dep:naga", "naga/spv-in"]
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-wgpu-core = { workspace = true, default-features = true, features = [
+wgpu-core = { workspace = true, optional = true, default-features = true, features = [
     "renderdoc",
     "wgsl", # needed for indirect draw/dispatch validation
     "portable-atomic",
 ] }
-wgpu-hal = { workspace = true, default-features = true, features = ["portable-atomic"] }
+wgpu-hal = { workspace = true, optional = true, default-features = true, features = ["portable-atomic"] }
+
+# The WebGPU backend translates SPIR-V and GLSL to WGSL.
+[target.'cfg(all(target_family = "wasm", not(target_os = "emscripten")))'.dependencies]
+naga = { workspace = true, optional = true, features = ["termcolor"] }
 
 [lints]
 workspace = true
