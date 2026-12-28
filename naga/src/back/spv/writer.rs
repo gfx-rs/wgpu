@@ -8,10 +8,10 @@ use super::{
     block::DebugInfoInner,
     helpers::{contains_builtin, global_needs_wrapper, map_storage_class},
     Block, BlockContext, CachedConstant, CachedExpressions, CooperativeType, DebugInfo,
-    EntryPointContext, Error, Function, FunctionArgument, GlobalVariable, IdGenerator, Instruction,
-    LocalImageType, LocalType, LocalVariable, LogicalLayout, LookupFunctionType, LookupType,
-    NumericType, Options, PhysicalLayout, PipelineOptions, ResultMember, Writer, WriterFlags,
-    BITS_PER_BYTE,
+    EntryPointContext, Error, ExternalTexture, Function, FunctionArgument, GlobalVariable,
+    IdGenerator, Instruction, LocalImageType, LocalType, LocalVariable, LogicalLayout,
+    LookupFunctionType, LookupType, NumericType, Options, PhysicalLayout, PipelineOptions,
+    ResolveGlobal, ResolvedGlobal, ResultMember, Writer, WriterFlags, BITS_PER_BYTE,
 };
 use crate::{
     arena::{Handle, HandleVec, UniqueArena},
@@ -51,6 +51,9 @@ impl Function {
                     local_var.instruction.to_words(sink);
                 }
                 for local_var in self.force_loop_bounding_vars.iter() {
+                    local_var.instruction.to_words(sink);
+                }
+                for local_var in self.parameter_copies.iter() {
                     local_var.instruction.to_words(sink);
                 }
                 for internal_var in self.spilled_composites.values() {
@@ -106,6 +109,7 @@ impl Writer {
             constant_ids: HandleVec::new(),
             cached_constants: crate::FastHashMap::default(),
             global_variables: HandleVec::new(),
+            external_textures: crate::FastHashMap::default(),
             std140_compat_uniform_types: crate::FastHashMap::default(),
             fake_missing_bindings: options.fake_missing_bindings,
             binding_map: options.binding_map.clone(),
@@ -206,6 +210,7 @@ impl Writer {
             constant_ids: take(&mut self.constant_ids).reclaim(),
             cached_constants: take(&mut self.cached_constants).reclaim(),
             global_variables: take(&mut self.global_variables).reclaim(),
+            external_textures: take(&mut self.external_textures).reclaim(),
             std140_compat_uniform_types: take(&mut self.std140_compat_uniform_types).reclaim(),
             saved_cached: take(&mut self.saved_cached).reclaim(),
             temp_list: take(&mut self.temp_list).reclaim(),
@@ -416,6 +421,12 @@ impl Writer {
         id
     }
 
+    pub(super) fn get_external_texture_plane_type_id(&mut self) -> Word {
+        self.get_type_id(LookupType::Local(LocalType::Image(
+            LocalImageType::EXTERNAL_TEXTURE_PLANE,
+        )))
+    }
+
     /// Return a SPIR-V type for a pointer to `resolution`.
     ///
     /// The given `resolution` must be one that we can represent
@@ -571,24 +582,108 @@ impl Writer {
         })
     }
 
-    /// Resolve the [`BindingInfo`] for a [`crate::ResourceBinding`] from the
-    /// provided [`Writer::binding_map`].
+    /// Resolves information about a global variable.
     ///
-    /// If the specified resource is not present in the binding map this will
-    /// return an error, unless [`Writer::fake_missing_bindings`] is set.
-    pub(super) fn resolve_resource_binding(
+    /// Resolves the following:
+    /// - the [`BindingInfo`] for `global`'s [`crate::ResourceBinding`],
+    ///   from the provided [`Writer::binding_map`].
+    /// - the type of the variable, which in the case of binding arrays
+    ///   can be overridden by a size in the binding map.
+    ///
+    /// This function returns the original type of the global, even if the
+    /// actual variable is replaced with a std140-compat type.
+    ///
+    /// The [`ResolvedGlobal`] can contain [`LookupType::Local`] only when it
+    /// is one of the following:
+    /// - an external texture plane
+    /// - a binding array with overridden size
+    ///
+    /// # Errors
+    ///
+    /// When [`Writer::fake_missing_bindings`] is not set and `global` has a binding but is
+    /// not present in the binding map, returns an error.
+    pub(super) fn resolve_global(
         &self,
-        res_binding: &crate::ResourceBinding,
-    ) -> Result<BindingInfo, Error> {
-        match self.binding_map.get(res_binding) {
-            Some(target) => Ok(*target),
-            None if self.fake_missing_bindings => Ok(BindingInfo {
-                descriptor_set: res_binding.group,
-                binding: res_binding.binding,
-                binding_array_size: None,
-                external_texture: false,
+        ir_module: &crate::Module,
+        global: &crate::GlobalVariable,
+        mode: ResolveGlobal,
+    ) -> Result<ResolvedGlobal, Error> {
+        let bind_target = match global.binding {
+            None => None,
+            Some(res_binding) => match self.binding_map.get(&res_binding) {
+                Some(target) => Some(*target),
+                None => {
+                    if !self.fake_missing_bindings {
+                        return Err(Error::MissingBinding(res_binding));
+                    } else if ir_module.types[global.ty].inner.is_external_image() {
+                        // An external texture has four components, so faking a binding for
+                        // one at the WGSL binding index risks a collision with other WGSL
+                        // bindings in the three successive positions. We don't promise valid
+                        // SPIR-V with faked bindings, but it's also not clear there's a need
+                        // for faking external texture bindings, so reject this for now.
+                        return Err(Error::UnsupportedFakeBinding(res_binding));
+                    } else {
+                        Some(BindingInfo {
+                            descriptor_set: res_binding.group,
+                            binding: res_binding.binding,
+                            binding_array_size: None,
+                            external_texture: false,
+                        })
+                    }
+                }
+            },
+        };
+
+        let etex_binding = |offset| {
+            bind_target.map(|b: BindingInfo| {
+                assert!(b.external_texture);
+                BindingInfo {
+                    descriptor_set: b.descriptor_set,
+                    binding: b.binding + offset,
+                    binding_array_size: None,
+                    external_texture: false, // these bindings are for the components
+                }
+            })
+        };
+
+        match mode {
+            ResolveGlobal::Variable => {
+                // Apply binding array size overrides from the binding map.
+                //
+                // Note: we should be able to substitute `binding_array<Foo, 0>`,
+                // but there is still code that tries to register the pre-substituted type,
+                // and it is failing on 0.
+                let (space, mut ty) = (global.space, LookupType::Handle(global.ty));
+
+                if let Some(target) = bind_target {
+                    if let Some(remapped_binding_array_size) = target.binding_array_size {
+                        if let crate::TypeInner::BindingArray { base, .. } =
+                            ir_module.types[global.ty].inner
+                        {
+                            ty = LookupType::Local(LocalType::BindingArray {
+                                base,
+                                size: remapped_binding_array_size,
+                            });
+                        }
+                    }
+                }
+
+                Ok(ResolvedGlobal {
+                    space,
+                    ty,
+                    binding: bind_target,
+                })
+            }
+            ResolveGlobal::ExternalTexturePlane(i) => Ok(ResolvedGlobal {
+                space: crate::AddressSpace::Handle,
+                ty: LookupType::Local(LocalType::Image(LocalImageType::EXTERNAL_TEXTURE_PLANE)),
+                binding: etex_binding(i),
             }),
-            None => Err(Error::MissingBinding(*res_binding)),
+            ResolveGlobal::ExternalTextureParams => Ok(ResolvedGlobal {
+                space: crate::AddressSpace::Uniform,
+                ty: LookupType::Handle(ir_module.special_types.external_texture_params.unwrap()),
+                binding: etex_binding(3),
+            }),
         }
     }
 
@@ -690,6 +785,17 @@ impl Writer {
             }
         }
 
+        // External texture parameters are loaded in function preludes whether
+        // or not they are used in an expression.
+        if ir_module.global_variables.iter().any(|(handle, var)| {
+            !info[handle].is_empty() && ir_module.types[var.ty].inner.is_external_image()
+        }) {
+            self.write_wrapped_convert_from_std140_compat_type(
+                ir_module,
+                ir_module.special_types.external_texture_params.unwrap(),
+            )?;
+        }
+
         Ok(())
     }
 
@@ -729,53 +835,27 @@ impl Writer {
             left_type_id,
             right_type_id,
         };
-        let function_id = match self.wrapped_functions.entry(wrapped) {
-            Entry::Occupied(_) => return Ok(()),
-            Entry::Vacant(e) => *e.insert(self.id_gen.next()),
+        if self.wrapped_functions.contains_key(&wrapped) {
+            return Ok(());
+        }
+
+        let function_name = match op {
+            crate::BinaryOperator::Divide => "naga_div",
+            crate::BinaryOperator::Modulo => "naga_mod",
+            _ => unreachable!(),
         };
 
-        let scalar = return_type.scalar();
-
-        if self.flags.contains(WriterFlags::DEBUG) {
-            let function_name = match op {
-                crate::BinaryOperator::Divide => "naga_div",
-                crate::BinaryOperator::Modulo => "naga_mod",
-                _ => unreachable!(),
-            };
-            self.debugs
-                .push(Instruction::name(function_id, function_name));
-        }
-        let mut function = Function::default();
-
-        let function_type_id = self.get_function_type(LookupFunctionType {
-            parameter_type_ids: vec![left_type_id, right_type_id],
+        let (mut function, [lhs_id, rhs_id]) = self.write_wrapped_function_signature(
+            wrapped,
+            function_name,
+            &[(left_type_id, "lhs"), (right_type_id, "rhs")],
             return_type_id,
-        });
-        function.signature = Some(Instruction::function(
-            return_type_id,
-            function_id,
-            spirv::FunctionControl::empty(),
-            function_type_id,
-        ));
-
-        let lhs_id = self.id_gen.next();
-        let rhs_id = self.id_gen.next();
-        if self.flags.contains(WriterFlags::DEBUG) {
-            self.debugs.push(Instruction::name(lhs_id, "lhs"));
-            self.debugs.push(Instruction::name(rhs_id, "rhs"));
-        }
-        let left_par = Instruction::function_parameter(left_type_id, lhs_id);
-        let right_par = Instruction::function_parameter(right_type_id, rhs_id);
-        for instruction in [left_par, right_par] {
-            function.parameters.push(FunctionArgument {
-                instruction,
-                handle_id: 0,
-            });
-        }
+        );
 
         let label_id = self.id_gen.next();
         let mut block = Block::new(label_id);
 
+        let scalar = return_type.scalar();
         let bool_type = return_type.with_scalar(crate::Scalar::BOOL);
         let bool_type_id = self.get_numeric_type_id(bool_type);
 
@@ -940,35 +1020,18 @@ impl Writer {
         }
         // Check if we've already emitted this function.
         let wrapped = WrappedFunction::ConvertFromStd140CompatType { r#type };
-        let function_id = match self.wrapped_functions.entry(wrapped) {
-            Entry::Occupied(_) => return Ok(()),
-            Entry::Vacant(e) => *e.insert(self.id_gen.next()),
-        };
-        if self.flags.contains(WriterFlags::DEBUG) {
-            self.debugs.push(Instruction::name(
-                function_id,
-                &format!("{:?}_from_std140", r#type.for_debug(&ir_module.types)),
-            ));
+        if self.wrapped_functions.contains_key(&wrapped) {
+            return Ok(());
         }
-        let param_type_id = self.std140_compat_uniform_types[&r#type].type_id;
+
         let return_type_id = self.get_handle_type_id(r#type);
 
-        let mut function = Function::default();
-        let function_type_id = self.get_function_type(LookupFunctionType {
-            parameter_type_ids: vec![param_type_id],
+        let (mut function, [param_id]) = self.write_wrapped_function_signature(
+            wrapped,
+            &format!("{:?}_from_std140", r#type.for_debug(&ir_module.types)),
+            &[(self.std140_compat_uniform_types[&r#type].type_id, "value")],
             return_type_id,
-        });
-        function.signature = Some(Instruction::function(
-            return_type_id,
-            function_id,
-            spirv::FunctionControl::empty(),
-            function_type_id,
-        ));
-        let param_id = self.id_gen.next();
-        function.parameters.push(FunctionArgument {
-            instruction: Instruction::function_parameter(param_type_id, param_id),
-            handle_id: 0,
-        });
+        );
 
         let label_id = self.id_gen.next();
         let mut block = Block::new(label_id);
@@ -1172,15 +1235,8 @@ impl Writer {
         r#type: Handle<crate::Type>,
     ) -> Result<(), Error> {
         let wrapped = WrappedFunction::MatCx2GetColumn { r#type };
-        let function_id = match self.wrapped_functions.entry(wrapped) {
-            Entry::Occupied(_) => return Ok(()),
-            Entry::Vacant(e) => *e.insert(self.id_gen.next()),
-        };
-        if self.flags.contains(WriterFlags::DEBUG) {
-            self.debugs.push(Instruction::name(
-                function_id,
-                &format!("{:?}_get_column", r#type.for_debug(&ir_module.types)),
-            ));
+        if self.wrapped_functions.contains_key(&wrapped) {
+            return Ok(());
         }
 
         let crate::TypeInner::Matrix {
@@ -1192,33 +1248,19 @@ impl Writer {
             unreachable!();
         };
 
-        let mut function = Function::default();
         let matrix_type_id = self.get_handle_type_id(r#type);
         let column_index_type_id = self.get_u32_type_id();
         let column_type_id = self.get_numeric_type_id(NumericType::Vector { size: rows, scalar });
-        let matrix_param_id = self.id_gen.next();
-        let column_index_param_id = self.id_gen.next();
-        function.parameters.push(FunctionArgument {
-            instruction: Instruction::function_parameter(matrix_type_id, matrix_param_id),
-            handle_id: 0,
-        });
-        function.parameters.push(FunctionArgument {
-            instruction: Instruction::function_parameter(
-                column_index_type_id,
-                column_index_param_id,
-            ),
-            handle_id: 0,
-        });
-        let function_type_id = self.get_function_type(LookupFunctionType {
-            parameter_type_ids: vec![matrix_type_id, column_index_type_id],
-            return_type_id: column_type_id,
-        });
-        function.signature = Some(Instruction::function(
-            column_type_id,
-            function_id,
-            spirv::FunctionControl::empty(),
-            function_type_id,
-        ));
+        let (mut function, [matrix_param_id, column_index_param_id]) = self
+            .write_wrapped_function_signature(
+                wrapped,
+                &format!("{:?}_get_column", r#type.for_debug(&ir_module.types)),
+                &[
+                    (matrix_type_id, "matrix"),
+                    (column_index_type_id, "column_index"),
+                ],
+                column_type_id,
+            );
 
         let label_id = self.id_gen.next();
         let mut block = Block::new(label_id);
@@ -1310,6 +1352,108 @@ impl Writer {
         Ok(())
     }
 
+    /// Emit code in `prelude` to set up `gv` for use in the current function,
+    /// and return `gv` with its `access_id` and `handle_id` filled in.
+    ///
+    /// `gv` is the SPIR-V global indicated by `what` for `var`.
+    fn write_function_prelude_global_load(
+        &mut self,
+        ir_module: &crate::Module,
+        var: &crate::GlobalVariable,
+        what: ResolveGlobal,
+        mut gv: GlobalVariable,
+        prelude: &mut Block,
+    ) -> Result<GlobalVariable, Error> {
+        let resolved = self.resolve_global(ir_module, var, what)?;
+        let is_binding_array = resolved.binding_array_base(&ir_module.types).is_some();
+        let ResolvedGlobal { space, ty, .. } = resolved;
+
+        if is_binding_array {
+            // An entire binding array can't be loaded. Individual elements can
+            // be loaded via indexing.
+            gv.access_id = gv.var_id;
+        } else {
+            if space == crate::AddressSpace::Handle {
+                // Handle globals are pre-emitted and should be loaded automatically.
+                let var_type_id = self.get_type_id(ty);
+                let id = self.id_gen.next();
+                prelude
+                    .body
+                    .push(Instruction::load(var_type_id, id, gv.var_id, None));
+                gv.access_id = gv.var_id;
+                gv.handle_id = id;
+            } else if global_needs_wrapper(ir_module, var, what) {
+                let class = map_storage_class(space);
+                let ty = match ty {
+                    LookupType::Handle(handle) => handle,
+                    LookupType::Local(_) => {
+                        unreachable!("needs-wrap type should be present in the module")
+                    }
+                };
+                let pointer_type_id = match self.std140_compat_uniform_types.get(&ty) {
+                    Some(std140_type_info) if space == crate::AddressSpace::Uniform => {
+                        self.get_pointer_type_id(std140_type_info.type_id, class)
+                    }
+                    _ => self.get_handle_pointer_type_id(ty, class),
+                };
+                let index_id = self.get_index_constant(0);
+                let id = self.id_gen.next();
+                prelude.body.push(Instruction::access_chain(
+                    pointer_type_id,
+                    id,
+                    gv.var_id,
+                    &[index_id],
+                ));
+                gv.access_id = id;
+            } else {
+                // by default, the variable ID is accessed as is
+                gv.access_id = gv.var_id;
+            }
+        }
+
+        // External texture code expects the params to be loaded and converted
+        // from the std140 compat type up front.
+        if what == ResolveGlobal::ExternalTextureParams {
+            let params_ty = ir_module
+                .special_types
+                .external_texture_params
+                .expect("external texture should have generated a parameters type");
+            let params_type_id = self.get_handle_type_id(params_ty);
+            gv.handle_id = match self.std140_compat_uniform_types.get(&params_ty) {
+                Some(std140_type_info) => {
+                    let std140_value_id = self.id_gen.next();
+                    prelude.body.push(Instruction::load(
+                        std140_type_info.type_id,
+                        std140_value_id,
+                        gv.access_id,
+                        None,
+                    ));
+                    let value_id = self.id_gen.next();
+                    prelude.body.push(Instruction::function_call(
+                        params_type_id,
+                        value_id,
+                        self.wrapped_functions
+                            [&WrappedFunction::ConvertFromStd140CompatType { r#type: params_ty }],
+                        &[std140_value_id],
+                    ));
+                    value_id
+                }
+                None => {
+                    let value_id = self.id_gen.next();
+                    prelude.body.push(Instruction::load(
+                        params_type_id,
+                        value_id,
+                        gv.access_id,
+                        None,
+                    ));
+                    value_id
+                }
+            };
+        }
+
+        Ok(gv)
+    }
+
     fn write_function(
         &mut self,
         ir_function: &crate::Function,
@@ -1341,16 +1485,34 @@ impl Writer {
         let mut local_invocation_index_var_id = None;
         let mut local_invocation_index_id = None;
 
-        for argument in ir_function.arguments.iter() {
+        let forwarded_arguments = if interface.is_none()
+            && self.flags.contains(WriterFlags::COPY_MATRIX_PARAMETERS)
+        {
+            let mut forwarded = vec![false; ir_function.arguments.len()];
+            mark_forwarded_arguments(&ir_function.body, &ir_function.expressions, &mut forwarded);
+            forwarded
+        } else {
+            Vec::new()
+        };
+
+        for (index, argument) in ir_function.arguments.iter().enumerate() {
             let class = spirv::StorageClass::Input;
             let handle_ty = ir_module.types[argument.ty].inner.is_handle();
-            let argument_type_id = if handle_ty {
-                self.get_handle_pointer_type_id(argument.ty, spirv::StorageClass::UniformConstant)
-            } else {
-                self.get_handle_type_id(argument.ty)
-            };
+            let argument_type_id =
+                if ir_module.types[argument.ty].inner.is_external_image() {
+                    None
+                } else if handle_ty {
+                    Some(self.get_handle_pointer_type_id(
+                        argument.ty,
+                        spirv::StorageClass::UniformConstant,
+                    ))
+                } else {
+                    Some(self.get_handle_type_id(argument.ty))
+                };
 
             if let Some(ref mut iface) = interface {
+                let argument_type_id = argument_type_id.expect("not an external texture");
+
                 let id = if let Some(ref binding) = argument.binding {
                     let name = argument.name.as_deref();
 
@@ -1412,13 +1574,61 @@ impl Writer {
                 };
                 ep_context.argument_ids.push(id);
             } else {
+                function
+                    .parameter_offsets
+                    .push(function.parameters.len() as u32);
+                if ir_module.types[argument.ty].inner.is_external_image() {
+                    // An external texture is a single logical argument, but it
+                    // is passed as four SPIR-V parameters: three planes and a
+                    // parameters buffer.
+                    self.write_external_texture_function_parameters(
+                        &mut function,
+                        &mut prelude,
+                        &mut parameter_type_ids,
+                        argument.name.as_deref(),
+                        ir_module,
+                    )?;
+                    continue;
+                }
                 let argument_id = self.id_gen.next();
+                let argument_type_id = argument_type_id.expect("not an external texture");
                 let instruction = Instruction::function_parameter(argument_type_id, argument_id);
                 if self.flags.contains(WriterFlags::DEBUG) {
                     if let Some(ref name) = argument.name {
                         self.debugs.push(Instruction::name(argument_id, name));
                     }
                 }
+                let copy_id = if forwarded_arguments.get(index) == Some(&true)
+                    && matches!(
+                        ir_module.types[argument.ty].inner,
+                        crate::TypeInner::Matrix { .. }
+                    ) {
+                    let pointer_type_id =
+                        self.get_pointer_type_id(argument_type_id, spirv::StorageClass::Function);
+                    let variable_id = self.id_gen.next();
+                    function.parameter_copies.push(LocalVariable {
+                        id: variable_id,
+                        instruction: Instruction::variable(
+                            pointer_type_id,
+                            variable_id,
+                            spirv::StorageClass::Function,
+                            None,
+                        ),
+                    });
+                    prelude
+                        .body
+                        .push(Instruction::store(variable_id, argument_id, None));
+                    let copy_id = self.id_gen.next();
+                    prelude.body.push(Instruction::load(
+                        argument_type_id,
+                        copy_id,
+                        variable_id,
+                        None,
+                    ));
+                    Some(copy_id)
+                } else {
+                    None
+                };
                 function.parameters.push(FunctionArgument {
                     instruction,
                     handle_id: if handle_ty {
@@ -1433,6 +1643,7 @@ impl Writer {
                     } else {
                         0
                     },
+                    copy_id,
                 });
                 parameter_type_ids.push(argument_type_id);
             };
@@ -1603,60 +1814,62 @@ impl Writer {
         for gv in self.global_variables.iter_mut() {
             gv.reset_for_function();
         }
+        for external_texture in self.external_textures.values_mut() {
+            external_texture.reset_for_function();
+        }
         for (handle, var) in ir_module.global_variables.iter() {
             if info[handle].is_empty() {
                 continue;
             }
 
-            let mut gv = self.global_variables[handle].clone();
-            if let Some(ref mut iface) = interface {
-                // Have to include global variables in the interface
-                if self.physical_layout.version >= 0x10400 && iface.task_payload != Some(handle) {
-                    iface.varying_ids.push(gv.var_id);
+            if ir_module.types[var.ty].inner.is_external_image() {
+                // External textures are lowered to separate plane and
+                // parameter globals held in `external_textures`; the dummy
+                // entry in `global_variables` must not be processed here.
+                let mut external_texture = self.external_textures[&handle];
+                if let Some(ref mut iface) = interface {
+                    if self.physical_layout.version >= 0x10400 {
+                        for plane in &external_texture.planes {
+                            iface.varying_ids.push(plane.var_id);
+                        }
+                        iface.varying_ids.push(external_texture.params.var_id);
+                    }
                 }
-            }
+                for (plane, index) in external_texture.planes.iter_mut().zip(0..) {
+                    *plane = self.write_function_prelude_global_load(
+                        ir_module,
+                        var,
+                        ResolveGlobal::ExternalTexturePlane(index),
+                        *plane,
+                        &mut prelude,
+                    )?;
+                }
+                external_texture.params = self.write_function_prelude_global_load(
+                    ir_module,
+                    var,
+                    ResolveGlobal::ExternalTextureParams,
+                    external_texture.params,
+                    &mut prelude,
+                )?;
+                self.external_textures.insert(handle, external_texture);
+            } else {
+                let gv = self.global_variables[handle];
 
-            match ir_module.types[var.ty].inner {
-                // Any that are binding arrays we skip as we cannot load the array, we must load the result after indexing.
-                crate::TypeInner::BindingArray { .. } => {
-                    gv.access_id = gv.var_id;
+                if let Some(ref mut iface) = interface {
+                    // Have to include global variables in the interface
+                    if self.physical_layout.version >= 0x10400 && iface.task_payload != Some(handle)
+                    {
+                        iface.varying_ids.push(gv.var_id);
+                    }
                 }
-                _ => {
-                    // Handle globals are pre-emitted and should be loaded automatically.
-                    if var.space == crate::AddressSpace::Handle {
-                        let var_type_id = self.get_handle_type_id(var.ty);
-                        let id = self.id_gen.next();
-                        prelude
-                            .body
-                            .push(Instruction::load(var_type_id, id, gv.var_id, None));
-                        gv.access_id = gv.var_id;
-                        gv.handle_id = id;
-                    } else if global_needs_wrapper(ir_module, var) {
-                        let class = map_storage_class(var.space);
-                        let pointer_type_id = match self.std140_compat_uniform_types.get(&var.ty) {
-                            Some(std140_type_info) if var.space == crate::AddressSpace::Uniform => {
-                                self.get_pointer_type_id(std140_type_info.type_id, class)
-                            }
-                            _ => self.get_handle_pointer_type_id(var.ty, class),
-                        };
-                        let index_id = self.get_index_constant(0);
-                        let id = self.id_gen.next();
-                        prelude.body.push(Instruction::access_chain(
-                            pointer_type_id,
-                            id,
-                            gv.var_id,
-                            &[index_id],
-                        ));
-                        gv.access_id = id;
-                    } else {
-                        // by default, the variable ID is accessed as is
-                        gv.access_id = gv.var_id;
-                    };
-                }
+                self.global_variables[handle] = self.write_function_prelude_global_load(
+                    ir_module,
+                    var,
+                    ResolveGlobal::Variable,
+                    gv,
+                    &mut prelude,
+                )?;
             }
-
-            // work around borrow checking in the presence of `self.xxx()` calls
-            self.global_variables[handle] = gv;
         }
 
         // Create a `BlockContext` for generating SPIR-V for the function's
@@ -1682,9 +1895,13 @@ impl Writer {
         // fill up the pre-emitted and const expressions
         context.cached.reset(ir_function.expressions.len());
         for (handle, expr) in ir_function.expressions.iter() {
-            if (expr.needs_pre_emit() && !matches!(*expr, crate::Expression::LocalVariable(_)))
-                || context.expression_constness.is_const(handle)
-            {
+            let pre_emit = expr.needs_pre_emit()
+                && !matches!(*expr, crate::Expression::LocalVariable(_))
+                && !info[handle]
+                    .ty
+                    .inner_with(&ir_module.types)
+                    .is_external_image();
+            if pre_emit || context.expression_constness.is_const(handle) {
                 context.cache_expression_value(handle, &mut prelude)?;
             }
         }
@@ -2110,7 +2327,7 @@ impl Writer {
                         self.request_image_format_capabilities(format.into())?;
                         false
                     }
-                    crate::ImageClass::External => unimplemented!(),
+                    crate::ImageClass::External => true,
                 };
 
                 match dim {
@@ -2292,6 +2509,7 @@ impl Writer {
         &mut self,
         module: &crate::Module,
         handle: Handle<crate::Type>,
+        has_bool: bool,
     ) -> Result<Word, Error> {
         let ty = &module.types[handle];
         // If it's a type that needs SPIR-V capabilities, request them now.
@@ -2323,7 +2541,10 @@ impl Writer {
             let id = self.id_gen.next();
             let instruction = match ty.inner {
                 crate::TypeInner::Array { base, size, stride } => {
-                    self.decorate(id, Decoration::ArrayStride, &[stride]);
+                    // See `contains_bool` for why these arrays get no stride.
+                    if !has_bool {
+                        self.decorate(id, Decoration::ArrayStride, &[stride]);
+                    }
 
                     let type_id = self.get_handle_type_id(base);
                     match size.resolve(module.to_ctx())? {
@@ -2354,6 +2575,7 @@ impl Writer {
                 } => {
                     let mut has_runtime_array = false;
                     let mut member_ids = Vec::with_capacity(members.len());
+                    let explicit_layout = !has_bool;
                     for (index, member) in members.iter().enumerate() {
                         let member_ty = &module.types[member.ty];
                         match member_ty.inner {
@@ -2366,7 +2588,13 @@ impl Writer {
                             }
                             _ => (),
                         }
-                        self.decorate_struct_member(id, index, member, &module.types)?;
+                        self.decorate_struct_member(
+                            id,
+                            index,
+                            member,
+                            &module.types,
+                            explicit_layout,
+                        )?;
                         let member_id = self.get_handle_type_id(member.ty);
                         member_ids.push(member_id);
                     }
@@ -2613,6 +2841,7 @@ impl Writer {
                                                 next_index as usize,
                                                 member,
                                                 &module.types,
+                                                true,
                                             )?;
                                             self.get_handle_type_id(member.ty)
                                         }
@@ -3550,50 +3779,69 @@ impl Writer {
         }
     }
 
+    /// Write the SPIR-V global indicated by `what` for `global_variable`.
+    ///
+    /// If lowering of external textures is implemented as an IR pass in the future,
+    /// `what` can be removed and this collapses to just the logic for the
+    /// `ResolveGlobal::Variable` case.
     fn write_global_variable(
         &mut self,
         ir_module: &crate::Module,
         global_variable: &crate::GlobalVariable,
+        what: ResolveGlobal,
     ) -> Result<Word, Error> {
         use spirv::Decoration;
 
-        let id = self.id_gen.next();
-        let class = map_storage_class(global_variable.space);
+        let resolved = self.resolve_global(ir_module, global_variable, what)?;
+        let binding_array_base = resolved.binding_array_base(&ir_module.types);
+        let ResolvedGlobal { space, ty, binding } = resolved;
 
-        if let crate::AddressSpace::RayPayload | crate::AddressSpace::IncomingRayPayload =
-            global_variable.space
-        {
+        let (name, init, memory_decorations) = match what {
+            ResolveGlobal::Variable => (
+                global_variable.name.as_deref(),
+                global_variable.init,
+                global_variable.memory_decorations,
+            ),
+            ResolveGlobal::ExternalTexturePlane(_) | ResolveGlobal::ExternalTextureParams => {
+                (None, None, crate::MemoryDecorations::empty())
+            }
+        };
+
+        let id = self.id_gen.next();
+        let class = map_storage_class(space);
+
+        // See [`resolve_global`] for when `ty_handle` may be `None`.
+        let ty_handle = match ty {
+            LookupType::Handle(handle) => Some(handle),
+            LookupType::Local(_) => None,
+        };
+
+        if let crate::AddressSpace::RayPayload | crate::AddressSpace::IncomingRayPayload = space {
             self.require_any("ray tracing pipelines", &[spirv::Capability::RayTracingKHR])?;
         }
 
         //self.check(class.required_capabilities())?;
 
-        if global_variable
-            .memory_decorations
-            .contains(crate::MemoryDecorations::COHERENT)
-        {
+        if memory_decorations.contains(crate::MemoryDecorations::COHERENT) {
             self.decorate(id, Decoration::Coherent, &[]);
         }
-        if global_variable
-            .memory_decorations
-            .contains(crate::MemoryDecorations::VOLATILE)
-        {
+        if memory_decorations.contains(crate::MemoryDecorations::VOLATILE) {
             self.decorate(id, Decoration::Volatile, &[]);
         }
 
         if self.flags.contains(WriterFlags::DEBUG) {
-            if let Some(ref name) = global_variable.name {
+            if let Some(name) = name {
                 self.debugs.push(Instruction::name(id, name));
             }
         }
 
-        let storage_access = match global_variable.space {
+        let storage_access = match space {
             crate::AddressSpace::Storage { access } => Some(access),
-            _ => match ir_module.types[global_variable.ty].inner {
-                crate::TypeInner::Image {
+            _ => match ty_handle.map(|ty| &ir_module.types[ty].inner) {
+                Some(&crate::TypeInner::Image {
                     class: crate::ImageClass::Storage { access, .. },
                     ..
-                } => Some(access),
+                }) => Some(access),
                 _ => None,
             },
         };
@@ -3606,47 +3854,23 @@ impl Writer {
             }
         }
 
-        // Note: we should be able to substitute `binding_array<Foo, 0>`,
-        // but there is still code that tries to register the pre-substituted type,
-        // and it is failing on 0.
-        let mut substitute_inner_type_lookup = None;
-        if let Some(ref res_binding) = global_variable.binding {
-            let bind_target = self.resolve_resource_binding(res_binding)?;
+        if let Some(bind_target) = binding {
             self.decorate(id, Decoration::DescriptorSet, &[bind_target.descriptor_set]);
             self.decorate(id, Decoration::Binding, &[bind_target.binding]);
-
-            if let Some(remapped_binding_array_size) = bind_target.binding_array_size {
-                if let crate::TypeInner::BindingArray { base, .. } =
-                    ir_module.types[global_variable.ty].inner
-                {
-                    let binding_array_type_id =
-                        self.get_type_id(LookupType::Local(LocalType::BindingArray {
-                            base,
-                            size: remapped_binding_array_size,
-                        }));
-                    substitute_inner_type_lookup = Some(LookupType::Local(LocalType::Pointer {
-                        base: binding_array_type_id,
-                        class,
-                    }));
-                }
-            }
         };
 
-        let init_word = global_variable
-            .init
-            .map(|constant| self.constant_ids[constant]);
-        let inner_type_id = self.get_type_id(
-            substitute_inner_type_lookup.unwrap_or(LookupType::Handle(global_variable.ty)),
-        );
+        let init_word = init.map(|constant| self.constant_ids[constant]);
+        let inner_type_id = self.get_type_id(ty);
 
         // generate the wrapping structure if needed
-        let pointer_type_id = if global_needs_wrapper(ir_module, global_variable) {
+        let pointer_type_id = if global_needs_wrapper(ir_module, global_variable, what) {
             let wrapper_type_id = self.id_gen.next();
 
             self.decorate(wrapper_type_id, Decoration::Block, &[]);
 
-            match self.std140_compat_uniform_types.get(&global_variable.ty) {
-                Some(std140_type_info) if global_variable.space == crate::AddressSpace::Uniform => {
+            let ty = ty_handle.expect("needs-wrap type should be present in the module");
+            match self.std140_compat_uniform_types.get(&ty) {
+                Some(std140_type_info) if space == crate::AddressSpace::Uniform => {
                     self.annotations.push(Instruction::member_decorate(
                         wrapper_type_id,
                         0,
@@ -3659,11 +3883,17 @@ impl Writer {
                 _ => {
                     let member = crate::StructMember {
                         name: None,
-                        ty: global_variable.ty,
+                        ty,
                         binding: None,
                         offset: 0,
                     };
-                    self.decorate_struct_member(wrapper_type_id, 0, &member, &ir_module.types)?;
+                    self.decorate_struct_member(
+                        wrapper_type_id,
+                        0,
+                        &member,
+                        &ir_module.types,
+                        true,
+                    )?;
 
                     Instruction::type_struct(wrapper_type_id, &[inner_type_id])
                         .to_words(&mut self.logical_layout.declarations);
@@ -3681,42 +3911,35 @@ impl Writer {
             // a runtime-sized or binding array.
             // Runtime-sized arrays were decorated when iterating through struct content.
             // Now binding arrays require Block decorating.
-            if let crate::AddressSpace::Storage { .. } = global_variable.space {
-                match ir_module.types[global_variable.ty].inner {
-                    crate::TypeInner::BindingArray { base, .. } => {
-                        let ty = &ir_module.types[base];
-                        let mut should_decorate = true;
-                        // Check if the type has a runtime array.
-                        // A normal runtime array gets validated out,
-                        // so only structs can be with runtime arrays
-                        if let crate::TypeInner::Struct { ref members, .. } = ty.inner {
-                            // only the last member in a struct can be dynamically sized
-                            if let Some(last_member) = members.last() {
-                                if let &crate::TypeInner::Array {
-                                    size: crate::ArraySize::Dynamic,
-                                    ..
-                                } = &ir_module.types[last_member.ty].inner
-                                {
-                                    should_decorate = false;
-                                }
+            if let crate::AddressSpace::Storage { .. } = space {
+                if let Some(base) = binding_array_base {
+                    let ty = &ir_module.types[base];
+                    let mut should_decorate = true;
+                    // Check if the type has a runtime array.
+                    // A normal runtime array gets validated out,
+                    // so only structs can be with runtime arrays
+                    if let crate::TypeInner::Struct { ref members, .. } = ty.inner {
+                        // only the last member in a struct can be dynamically sized
+                        if let Some(last_member) = members.last() {
+                            if let &crate::TypeInner::Array {
+                                size: crate::ArraySize::Dynamic,
+                                ..
+                            } = &ir_module.types[last_member.ty].inner
+                            {
+                                should_decorate = false;
                             }
                         }
-                        if should_decorate {
-                            let decorated_id = self.get_handle_type_id(base);
-                            self.decorate(decorated_id, Decoration::Block, &[]);
-                        }
                     }
-                    _ => (),
-                };
+                    if should_decorate {
+                        let decorated_id = self.get_handle_type_id(base);
+                        self.decorate(decorated_id, Decoration::Block, &[]);
+                    }
+                }
             }
-            if substitute_inner_type_lookup.is_some() {
-                inner_type_id
-            } else {
-                self.get_handle_pointer_type_id(global_variable.ty, class)
-            }
+            self.get_pointer_type_id(inner_type_id, class)
         };
 
-        let init_word = match (global_variable.space, self.zero_initialize_workgroup_memory) {
+        let init_word = match (space, self.zero_initialize_workgroup_memory) {
             (crate::AddressSpace::Private, _)
             | (crate::AddressSpace::WorkGroup, super::ZeroInitializeWorkgroupMemoryMode::Native) => {
                 init_word.or_else(|| Some(self.get_constant_null(inner_type_id)))
@@ -3729,6 +3952,74 @@ impl Writer {
         Ok(id)
     }
 
+    /// Emit the SPIR-V function parameters for an external texture argument.
+    ///
+    /// A `texture_external` is a single logical function argument, but it is
+    /// lowered to four SPIR-V parameters: three plane textures followed by the
+    /// parameters buffer. The planes are passed as `UniformConstant` pointers,
+    /// like any other texture argument, and the parameters buffer is passed by
+    /// value.
+    fn write_external_texture_function_parameters(
+        &mut self,
+        function: &mut Function,
+        prelude: &mut Block,
+        parameter_type_ids: &mut Vec<Word>,
+        name: Option<&str>,
+        ir_module: &crate::Module,
+    ) -> Result<(), Error> {
+        let plane_type_id = self.get_external_texture_plane_type_id();
+        let plane_pointer_type_id =
+            self.get_pointer_type_id(plane_type_id, spirv::StorageClass::UniformConstant);
+        for plane in 0..3 {
+            let argument_id = self.id_gen.next();
+            let instruction = Instruction::function_parameter(plane_pointer_type_id, argument_id);
+            if self.flags.contains(WriterFlags::DEBUG) {
+                if let Some(name) = name {
+                    self.debugs.push(Instruction::name(
+                        argument_id,
+                        &format!("{name}_plane{plane}"),
+                    ));
+                }
+            }
+            let handle_id = self.id_gen.next();
+            prelude.body.push(Instruction::load(
+                plane_type_id,
+                handle_id,
+                argument_id,
+                None,
+            ));
+            function.parameters.push(FunctionArgument {
+                instruction,
+                handle_id,
+                copy_id: None,
+            });
+            parameter_type_ids.push(plane_pointer_type_id);
+        }
+
+        let params_type_id = self.get_handle_type_id(
+            ir_module
+                .special_types
+                .external_texture_params
+                .expect("external texture should have generated a parameters type"),
+        );
+        let argument_id = self.id_gen.next();
+        let instruction = Instruction::function_parameter(params_type_id, argument_id);
+        if self.flags.contains(WriterFlags::DEBUG) {
+            if let Some(name) = name {
+                self.debugs
+                    .push(Instruction::name(argument_id, &format!("{name}_params")));
+            }
+        }
+        function.parameters.push(FunctionArgument {
+            instruction,
+            handle_id: 0,
+            copy_id: None,
+        });
+        parameter_type_ids.push(params_type_id);
+
+        Ok(())
+    }
+
     /// Write the necessary decorations for a struct member.
     ///
     /// Emit decorations for the `index`'th member of the struct type
@@ -3739,15 +4030,9 @@ impl Writer {
         index: usize,
         member: &crate::StructMember,
         arena: &UniqueArena<crate::Type>,
+        explicit_layout: bool,
     ) -> Result<(), Error> {
         use spirv::Decoration;
-
-        self.annotations.push(Instruction::member_decorate(
-            struct_id,
-            index as u32,
-            Decoration::Offset,
-            &[member.offset],
-        ));
 
         if self.flags.contains(WriterFlags::DEBUG) {
             if let Some(ref name) = member.name {
@@ -3755,6 +4040,18 @@ impl Writer {
                     .push(Instruction::member_name(struct_id, index as u32, name));
             }
         }
+
+        // See `contains_bool` for which structs get no layout decorations.
+        if !explicit_layout {
+            return Ok(());
+        }
+
+        self.annotations.push(Instruction::member_decorate(
+            struct_id,
+            index as u32,
+            Decoration::Offset,
+            &[member.offset],
+        ));
 
         // Matrices and (potentially nested) arrays of matrices both require decorations,
         // so "see through" any arrays to determine if they're needed.
@@ -3906,24 +4203,34 @@ impl Writer {
         if self.flags.contains(WriterFlags::DEBUG) {
             if let Some(debug_info) = debug_info.as_ref() {
                 let source_file_id = self.id_gen.next();
-                self.debugs
+                self.debug_strings
                     .push(Instruction::string(debug_info.file_name, source_file_id));
 
                 debug_info_inner = Some(DebugInfoInner {
                     source_code: debug_info.source_code,
                     source_file_id,
                 });
-                self.debugs.append(&mut Instruction::source_auto_continued(
-                    debug_info.language,
-                    0,
-                    &debug_info_inner,
-                ));
+                self.debug_strings
+                    .append(&mut Instruction::source_auto_continued(
+                        debug_info.language,
+                        0,
+                        &debug_info_inner,
+                    ));
             }
         }
 
-        // write all types
-        for (handle, _) in ir_module.types.iter() {
-            self.write_type_declaration_arena(ir_module, handle)?;
+        // Validated type handles refer only to earlier types. Classify each type once,
+        // including shared children of arrays and structs.
+        let mut bool_types = HandleVec::with_capacity(ir_module.types.len());
+        for (handle, ty) in ir_module.types.iter() {
+            // External textures have no SPIR-V type. They are lowered to their
+            // planes and params.
+            if ty.inner.is_external_image() {
+                continue;
+            }
+            let has_bool = contains_bool(&ty.inner, &bool_types);
+            bool_types.insert(handle, has_bool);
+            self.write_type_declaration_arena(ir_module, handle, has_bool)?;
         }
 
         // write std140 layout compatible types required by uniforms
@@ -3931,6 +4238,9 @@ impl Writer {
             if var.space == crate::AddressSpace::Uniform {
                 self.write_std140_compat_type_declaration(ir_module, var.ty)?;
             }
+        }
+        if let Some(ty) = ir_module.special_types.external_texture_params {
+            self.write_std140_compat_type_declaration(ir_module, ty)?;
         }
 
         // write all const-expressions as constants
@@ -3956,16 +4266,47 @@ impl Writer {
             // If a single entry point was specified, only write `OpVariable` instructions
             // for the globals it actually uses. Emit dummies for the others,
             // to preserve the indices in `global_variables`.
-            let gvar = match ep_index {
+            match ep_index {
                 Some(index) if mod_info.get_entry_point(index)[handle].is_empty() => {
-                    GlobalVariable::dummy()
+                    self.global_variables
+                        .insert(handle, GlobalVariable::dummy());
                 }
                 _ => {
-                    let id = self.write_global_variable(ir_module, var)?;
-                    GlobalVariable::new(id)
+                    if ir_module.types[ir_module.global_variables[handle].ty]
+                        .inner
+                        .is_external_image()
+                    {
+                        // External textures become multiple globals, so are stored separately.
+                        self.global_variables
+                            .insert(handle, GlobalVariable::dummy());
+                        let [plane0, plane1, plane2] = [0, 1, 2].map(|i| {
+                            self.write_global_variable(
+                                ir_module,
+                                var,
+                                ResolveGlobal::ExternalTexturePlane(i),
+                            )
+                        });
+                        let info = ExternalTexture {
+                            planes: [
+                                GlobalVariable::new(plane0?),
+                                GlobalVariable::new(plane1?),
+                                GlobalVariable::new(plane2?),
+                            ],
+                            params: GlobalVariable::new(self.write_global_variable(
+                                ir_module,
+                                var,
+                                ResolveGlobal::ExternalTextureParams,
+                            )?),
+                        };
+                        self.external_textures.insert(handle, info);
+                    } else {
+                        let id =
+                            self.write_global_variable(ir_module, var, ResolveGlobal::Variable)?;
+                        self.global_variables
+                            .insert(handle, GlobalVariable::new(id));
+                    }
                 }
-            };
-            self.global_variables.insert(handle, gvar);
+            }
         }
 
         // write all functions
@@ -4132,6 +4473,75 @@ impl Writer {
             print_id,
             &operands,
         ));
+    }
+}
+
+/// Set `forwarded[i]` for each argument `i` of a function that `block` passes,
+/// unchanged, as an argument of a call.
+fn mark_forwarded_arguments(
+    block: &crate::Block,
+    expressions: &crate::Arena<crate::Expression>,
+    forwarded: &mut [bool],
+) {
+    for statement in block.iter() {
+        match *statement {
+            crate::Statement::Call { ref arguments, .. } => {
+                for &argument in arguments {
+                    if let crate::Expression::FunctionArgument(index) = expressions[argument] {
+                        forwarded[index as usize] = true;
+                    }
+                }
+            }
+            crate::Statement::Block(ref block) => {
+                mark_forwarded_arguments(block, expressions, forwarded)
+            }
+            crate::Statement::If {
+                ref accept,
+                ref reject,
+                ..
+            } => {
+                mark_forwarded_arguments(accept, expressions, forwarded);
+                mark_forwarded_arguments(reject, expressions, forwarded);
+            }
+            crate::Statement::Switch { ref cases, .. } => {
+                for case in cases {
+                    mark_forwarded_arguments(&case.body, expressions, forwarded);
+                }
+            }
+            crate::Statement::Loop {
+                ref body,
+                ref continuing,
+                ..
+            } => {
+                mark_forwarded_arguments(body, expressions, forwarded);
+                mark_forwarded_arguments(continuing, expressions, forwarded);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Returns `true` if `ty` is, or contains, a `bool`.
+///
+/// Such a type is not host-shareable, so it can never be the type of a buffer
+/// and never needs the explicit layout decorations (`ArrayStride`, `Offset`,
+/// `MatrixStride`) that SPIR-V requires there. It must not have them either:
+/// they come from Naga's own layout, in which a `bool` takes one byte, while
+/// SPIR-V gives `OpTypeBool` no size. Arm's proprietary Mali driver (seen with
+/// `r20p0` on a Mali-G52) lays variables out by these decorations but reads
+/// and writes a `bool` as a wider value, so the elements of an
+/// `array<bool, N>` with `ArrayStride 1` overlap and `a[i]` reads as
+/// `a[i] || a[i + 1]`.
+fn contains_bool(ty: &crate::TypeInner, bool_types: &HandleVec<crate::Type, bool>) -> bool {
+    match *ty {
+        crate::TypeInner::Scalar(scalar) | crate::TypeInner::Vector { scalar, .. } => {
+            scalar.kind == crate::ScalarKind::Bool
+        }
+        crate::TypeInner::Array { base, .. } => bool_types[base],
+        crate::TypeInner::Struct { ref members, .. } => {
+            members.iter().any(|member| bool_types[member.ty])
+        }
+        _ => false,
     }
 }
 

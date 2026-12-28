@@ -125,8 +125,8 @@ OpDecorate %141 BuiltIn LocalInvocationIndex
 %74 = OpTypePointer Function %23
 %76 = OpTypePointer StorageBuffer %8
 %78 = OpTypePointer StorageBuffer %4
-%100 = OpTypeFunction %20 %27
-%109 = OpTypeFunction %15 %26
+%101 = OpTypeFunction %20 %27
+%110 = OpTypeFunction %15 %26
 %119 = OpTypePointer StorageBuffer %11
 %121 = OpTypePointer Uniform %13
 %123 = OpTypePointer Uniform %8
@@ -199,22 +199,22 @@ OpStore %82 %71
 %98 = OpVectorTimesScalar  %8  %97 %70
 OpReturn
 OpFunctionEnd
-%99 = OpFunction  %20  None %100
-%101 = OpFunctionParameter  %27
+%99 = OpFunction  %20  None %101
+%100 = OpFunctionParameter  %27
 %102 = OpLabel
-%103 = OpCompositeExtract  %10  %101 0
-%104 = OpCompositeExtract  %10  %101 1
-%105 = OpCompositeExtract  %10  %101 2
-%106 = OpCompositeExtract  %10  %101 3
+%103 = OpCompositeExtract  %10  %100 0
+%104 = OpCompositeExtract  %10  %100 1
+%105 = OpCompositeExtract  %10  %100 2
+%106 = OpCompositeExtract  %10  %100 3
 %107 = OpCompositeConstruct  %20  %103 %104 %105 %106
 OpReturnValue %107
 OpFunctionEnd
-%108 = OpFunction  %15  None %109
-%110 = OpFunctionParameter  %26
+%108 = OpFunction  %15  None %110
+%109 = OpFunctionParameter  %26
 %111 = OpLabel
-%112 = OpCompositeExtract  %10  %110 0
-%113 = OpCompositeExtract  %10  %110 1
-%114 = OpCompositeExtract  %10  %110 2
+%112 = OpCompositeExtract  %10  %109 0
+%113 = OpCompositeExtract  %10  %109 1
+%114 = OpCompositeExtract  %10  %109 2
 %115 = OpCompositeConstruct  %15  %112 %113 %114
 OpReturnValue %115
 OpFunctionEnd

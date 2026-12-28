@@ -15,8 +15,10 @@ mod as_aabb;
 mod as_build;
 mod as_create;
 mod as_use_after_free;
+mod current_t_max;
 mod limits;
 mod pipelines;
+mod ray_query;
 mod scene;
 mod shader;
 mod trace_rays_indirect;
@@ -26,11 +28,13 @@ pub fn all_tests(tests: &mut Vec<wgpu_test::GpuTestInitializer>) {
     as_build::all_tests(tests);
     as_create::all_tests(tests);
     as_use_after_free::all_tests(tests);
+    current_t_max::all_tests(tests);
     limits::all_tests(tests);
     scene::all_tests(tests);
     shader::all_tests(tests);
     pipelines::all_tests(tests);
     trace_rays_indirect::all_tests(tests);
+    ray_query::all_tests(tests);
 }
 
 fn acceleration_structure_limits() -> wgpu::Limits {
@@ -44,6 +48,9 @@ pub struct AsBuildContext {
     // Putting this last, forces the BLAS to die before the TLAS.
     tlas: Tlas,
 }
+
+/// A triangle that is +1.0 on the z axis.
+const Z_TRIANGLE: [[f32; 3]; 3] = [[1.0f32, 0.0, 1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, 1.0]];
 
 impl AsBuildContext {
     pub fn new(

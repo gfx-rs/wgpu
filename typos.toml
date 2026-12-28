@@ -38,6 +38,8 @@ REASY = "REASY"
 canva = "canva"
 
 [type.rust.extend-identifiers]
+# A D3D12 debug layer message ID, misspelled by Microsoft
+RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED = "RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED"
 ANDed = "ANDed"
 D3DCOLORtoUBYTE4 = "D3DCOLORtoUBYTE4"
 Derivate = "Derivate"

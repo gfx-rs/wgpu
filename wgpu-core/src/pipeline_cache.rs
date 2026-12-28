@@ -326,6 +326,7 @@ mod tests {
         subgroup_min_size: 32,
         subgroup_max_size: 32,
         transient_saves_memory: Some(true),
+        queue_families: Vec::new(),
         limit_bucket: None,
     };
 

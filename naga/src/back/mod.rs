@@ -307,6 +307,8 @@ impl crate::Expression {
             // More info - https://github.com/gfx-rs/naga/pull/914
             // And https://github.com/gfx-rs/naga/issues/910
             crate::Expression::Load { .. } => 1,
+            // the value changes as the ray query advances
+            crate::Expression::RayQueryGetCurrentTMax { .. } => 1,
             // cache expressions that are referenced multiple times
             _ => 2,
         }

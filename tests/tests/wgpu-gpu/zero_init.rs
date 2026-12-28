@@ -1140,6 +1140,11 @@ static RENDER_PASS_STORE_INITS_ONLY_TARGET_3D_MIP: GpuTestConfiguration =
                 .expect_fail(
                     FailureCase::molten_vk()
                         .validation_error("VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT"),
+                )
+                // Exposed by https://github.com/gfx-rs/wgpu/pull/11225
+                .expect_fail(
+                    FailureCase::backend(wgpu::Backends::DX12)
+                        .validation_error("RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED"),
                 ),
         )
         .run_async(|ctx| async move {
@@ -1166,6 +1171,11 @@ static RENDER_PASS_LOAD_INITS_WHOLE_3D_MIP: GpuTestConfiguration = GpuTestConfig
             .expect_fail(
                 FailureCase::molten_vk()
                     .validation_error("VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT"),
+            )
+            // Exposed by https://github.com/gfx-rs/wgpu/pull/11225
+            .expect_fail(
+                FailureCase::backend(wgpu::Backends::DX12)
+                    .validation_error("RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED"),
             ),
     )
     .run_async(|ctx| async move {
@@ -1385,6 +1395,11 @@ static RENDER_PASS_STORE_TO_3D_DEPTH_SLICE_INITS_OTHER_SLICES: GpuTestConfigurat
                 .expect_fail(
                     FailureCase::molten_vk()
                         .validation_error("VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT"),
+                )
+                // Exposed by https://github.com/gfx-rs/wgpu/pull/11225
+                .expect_fail(
+                    FailureCase::backend(wgpu::Backends::DX12)
+                        .validation_error("RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED"),
                 ),
         )
         .run_async(|ctx| async move {
@@ -2967,7 +2982,12 @@ static MARK_EXTERNALLY_INITIALIZED_SKIPS_LAZY_CLEAR: GpuTestConfiguration =
                 // exercised below for the desktop-native backends.
                 .skip(FailureCase::backend(
                     Backends::all() - (Backends::VULKAN | Backends::METAL | Backends::DX12),
-                )),
+                ))
+                // Exposed by https://github.com/gfx-rs/wgpu/pull/11225
+                .expect_fail(
+                    FailureCase::backend(Backends::DX12)
+                        .validation_error("RESOURCE_BARRIER_BEFORE_AFTER_MISMATCH"),
+                ),
         )
         .run_async(|ctx| async move {
             match ctx.adapter_info.backend {

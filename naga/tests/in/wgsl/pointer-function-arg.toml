@@ -1,1 +1,2 @@
+capabilities = "UNRESTRICTED_POINTER_PARAMETERS"
 targets = "METAL | GLSL | HLSL | WGSL"

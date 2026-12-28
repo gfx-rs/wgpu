@@ -18,7 +18,7 @@ impl<T> HResult<T> for windows::core::Result<T> {
                     crate::DeviceError::Lost
                 }
                 _ => {
-                    #[cfg(feature = "internal_error_panic")]
+                    #[cfg(feature = "unexpected_error_panic")]
                     panic!("{description} failed: {err}");
                     crate::DeviceError::Unexpected
                 }

@@ -1580,7 +1580,7 @@ impl PipelineLayout {
         bgl.entries.get(binding)
     }
 
-    pub(crate) fn invalid(device: Arc<Device>, label: String) -> Arc<Self> {
+    pub fn invalid(device: Arc<Device>, label: String) -> Arc<Self> {
         Arc::new(Self {
             raw: ResourceState::Invalid,
             device,

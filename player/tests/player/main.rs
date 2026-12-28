@@ -213,7 +213,6 @@ mod tests {
     #[cfg_attr(miri, ignore)]
     #[test]
     fn test_api() {
-        // Millisecond timestamps; see <https://github.com/gfx-rs/wgpu/issues/9248>.
         env_logger::builder().format_timestamp_millis().init();
 
         Corpus::run_from(

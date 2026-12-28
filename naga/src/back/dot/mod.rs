@@ -309,9 +309,7 @@ impl StatementGraph {
                     }
                 }
                 S::SubgroupBallot { result, predicate } => {
-                    if let Some(predicate) = predicate {
-                        self.dependencies.push((id, predicate, "predicate"));
-                    }
+                    self.dependencies.push((id, predicate, "predicate"));
                     self.emits.push((id, result));
                     "SubgroupBallot"
                 }
@@ -828,6 +826,10 @@ fn write_function_expressions(
                 edges.insert("", query);
                 let ty = if committed { "Committed" } else { "Candidate" };
                 (format!("rayQueryGet{ty}Intersection").into(), 4)
+            }
+            E::RayQueryGetCurrentTMax { query } => {
+                edges.insert("", query);
+                ("rayQueryGetCurrentTMax".into(), 4)
             }
             E::SubgroupBallotResult => ("SubgroupBallotResult".into(), 4),
             E::SubgroupOperationResult { .. } => ("SubgroupOperationResult".into(), 4),

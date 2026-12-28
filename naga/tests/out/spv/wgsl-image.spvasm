@@ -253,8 +253,8 @@ OpName %62 "image_2d_depth"
 OpName %64 "image_2d_array_depth"
 OpName %66 "image_cube_depth"
 OpName %68 "naga_mod"
-OpName %70 "lhs"
-OpName %71 "rhs"
+OpName %69 "lhs"
+OpName %70 "rhs"
 OpName %93 "local_id"
 OpName %96 "main"
 OpName %195 "local_id"
@@ -387,7 +387,7 @@ OpDecorate %603 Location 0
 %64 = OpVariable  %65  UniformConstant
 %67 = OpTypePointer UniformConstant %27
 %66 = OpVariable  %67  UniformConstant
-%69 = OpTypeFunction %14 %14 %14
+%71 = OpTypeFunction %14 %14 %14
 %74 = OpTypeBool
 %73 = OpTypeVector %74 2
 %75 = OpConstant  %15  0
@@ -452,19 +452,19 @@ OpDecorate %603 Location 0
 %591 = OpTypeVector %15 4
 %592 = OpTypeSampledImage %18
 %603 = OpVariable  %219  Output
-%68 = OpFunction  %14  None %69
+%68 = OpFunction  %14  None %71
+%69 = OpFunctionParameter  %14
 %70 = OpFunctionParameter  %14
-%71 = OpFunctionParameter  %14
 %72 = OpLabel
-%77 = OpIEqual  %73  %71 %76
-%82 = OpIEqual  %73  %70 %80
-%83 = OpIEqual  %73  %71 %81
+%77 = OpIEqual  %73  %70 %76
+%82 = OpIEqual  %73  %69 %80
+%83 = OpIEqual  %73  %70 %81
 %84 = OpLogicalAnd  %73  %82 %83
 %85 = OpLogicalOr  %73  %77 %84
-%88 = OpSelect  %14  %85 %87 %71
-%89 = OpSDiv  %14  %70 %88
+%88 = OpSelect  %14  %85 %87 %70
+%89 = OpSDiv  %14  %69 %88
 %90 = OpIMul  %14  %89 %88
-%91 = OpISub  %14  %70 %90
+%91 = OpISub  %14  %69 %90
 OpReturnValue %91
 OpFunctionEnd
 %96 = OpFunction  %2  None %97

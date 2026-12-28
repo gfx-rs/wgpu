@@ -48,6 +48,14 @@ Commands:
                                 work in Deno, but some CTS tests for shaders and
                                 pipeline layouts are able to pass.
     --disable-external-texture  Disable the external-texture feature.
+    --bin <path>                Run this `cts_runner` binary and do not build one.
+    --shard <index>/<count>     Run one part of the selected tests. `index` starts
+                                at 1.
+    --timings <file>            Times from `--save-timings`. `--shard` uses them to
+                                give each shard about the same run time, and to keep
+                                each test in the shard that ran it before. A test
+                                with no time goes to a shard chosen by hash.
+    --save-timings <file>       Write the run time and shard of each test to this file.
 
   run-wasm
     Build and run web examples

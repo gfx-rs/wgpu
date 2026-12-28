@@ -2496,7 +2496,7 @@ impl super::Instance {
             vk::PhysicalDeviceType::CPU => wgt::DeviceType::Cpu,
             _ => wgt::DeviceType::Other,
         };
-        let info = wgt::AdapterInfo {
+        let mut info = wgt::AdapterInfo {
             name: {
                 phd_capabilities
                     .properties
@@ -2622,6 +2622,34 @@ impl super::Instance {
             return None;
         }
 
+        info.queue_families = queue_families
+            .iter()
+            .map(|family| {
+                let mut capabilities = wgt::QueueFlags::empty();
+                capabilities.set(
+                    wgt::QueueFlags::GRAPHICS,
+                    family.queue_flags.contains(vk::QueueFlags::GRAPHICS),
+                );
+                capabilities.set(
+                    wgt::QueueFlags::COMPUTE,
+                    family.queue_flags.contains(vk::QueueFlags::COMPUTE),
+                );
+                // Graphics and compute families support transfer without having to report it.
+                capabilities.set(
+                    wgt::QueueFlags::TRANSFER,
+                    family.queue_flags.intersects(
+                        vk::QueueFlags::TRANSFER
+                            | vk::QueueFlags::GRAPHICS
+                            | vk::QueueFlags::COMPUTE,
+                    ),
+                );
+                wgt::QueueFamilyInfo {
+                    capabilities,
+                    num_queues: family.queue_count,
+                }
+            })
+            .collect();
+
         let (available_features, mut downlevel_flags) = phd_features.to_wgpu(
             &self.shared.raw,
             phd,
@@ -2646,6 +2674,15 @@ impl super::Instance {
 
         let alignments = phd_capabilities.to_hal_alignments(has_robust_buffer_access2);
 
+        // Some of the bits in this struct are computed from `supports_extension` tests.
+        // Using `supports_extension` this way is not correct in general, because extensions
+        // must be enabled, not just supported. However, `enabled_extensions` on the device
+        // cannot be tested here because the device has not been created yet. For a
+        // `supports_extension` test to be correct here, the extension must be enabled
+        // unconditionally whenever it is supported (in particular, must not be enabled
+        // based on the requested wgpu features), and there must not be any other state
+        // (e.g. `PhysicalDeviceFeatures`) that can end up inconsistent with the computed
+        // `PrivateCapabilities`.
         let private_caps = super::PrivateCapabilities {
             image_view_usage: phd_capabilities.device_api_version >= vk::API_VERSION_1_1
                 || phd_capabilities.supports_extension(khr::maintenance2::NAME),
@@ -2709,6 +2746,7 @@ impl super::Instance {
             zero_initialize_workgroup_memory: phd_features
                 .zero_initialize_workgroup_memory
                 .is_some_and(|ext| ext.shader_zero_initialize_workgroup_memory == vk::TRUE),
+            // See important note above re: `supports_extension` tests.
             image_format_list: phd_capabilities.device_api_version >= vk::API_VERSION_1_2
                 || phd_capabilities.supports_extension(khr::image_format_list::NAME),
             maximum_samplers: phd_capabilities
@@ -2732,6 +2770,7 @@ impl super::Instance {
                 .unwrap_or(false),
             ray_tracing_pipeline_group_data_size: alignments.ray_tracing_pipeline_group_data_size,
             shader_binding_table_alignment: alignments.ray_tracing_pipeline_data_offset_alignment,
+            // See important note above re: `supports_extension` tests.
             store_op_none: phd_capabilities.device_api_version >= vk::API_VERSION_1_3
                 || (phd_capabilities.device_api_version >= vk::API_VERSION_1_2
                     && phd_capabilities.supports_extension(khr::dynamic_rendering::NAME))
@@ -2740,6 +2779,34 @@ impl super::Instance {
                 || phd_capabilities.supports_extension(ext::load_store_op_none::NAME),
             incremental_present: phd_capabilities
                 .supports_extension(khr::incremental_present::NAME),
+            #[cfg(unix)]
+            dmabuf_import: {
+                // In principle, this could be supported on Vulkan 1.0 with five additional
+                // extensions, but there are few (if any) such devices.
+                if phd_capabilities.device_api_version < vk::API_VERSION_1_1 {
+                    Err(
+                        crate::vulkan::ImportTextureError::UnsupportedVulkanVersion {
+                            available: phd_capabilities.device_api_version,
+                            required: vk::API_VERSION_1_1,
+                        },
+                    )
+                } else if !phd_capabilities.supports_extension(ext::external_memory_dma_buf::NAME) {
+                    Err(crate::vulkan::ImportTextureError::MissingExtension(
+                        ext::external_memory_dma_buf::NAME,
+                    ))
+                } else if !phd_capabilities.supports_extension(ext::image_drm_format_modifier::NAME)
+                {
+                    Err(crate::vulkan::ImportTextureError::MissingExtension(
+                        ext::image_drm_format_modifier::NAME,
+                    ))
+                } else if !phd_capabilities.supports_extension(khr::external_memory_fd::NAME) {
+                    Err(crate::vulkan::ImportTextureError::MissingExtension(
+                        khr::external_memory_fd::NAME,
+                    ))
+                } else {
+                    Ok(())
+                }
+            },
         };
         let capabilities = crate::Capabilities {
             limits: phd_capabilities.to_wgpu_limits(),
@@ -2766,7 +2833,6 @@ impl super::Instance {
         let adapter = super::Adapter {
             raw: phd,
             instance: Arc::clone(&self.shared),
-            //queue_families,
             known_memory_flags: vk::MemoryPropertyFlags::DEVICE_LOCAL
                 | vk::MemoryPropertyFlags::HOST_VISIBLE
                 | vk::MemoryPropertyFlags::HOST_COHERENT
@@ -3111,6 +3177,13 @@ impl super::Adapter {
                 self.phd_capabilities.properties.vendor_id != crate::auxil::db::qualcomm::VENDOR,
             );
             flags.set(
+                spv::WriterFlags::COPY_MATRIX_PARAMETERS,
+                // Adreno device IDs hold the GPU generation in the top byte.
+                self.phd_capabilities
+                    .is_driver(vk::DriverId::QUALCOMM_PROPRIETARY)
+                    && self.phd_capabilities.properties.device_id >> 24 == 5,
+            );
+            flags.set(
                 spv::WriterFlags::FORCE_POINT_SIZE,
                 //Note: we could technically disable this when we are compiling separate entry points,
                 // and we know exactly that the primitive topology is not `PointList`.
@@ -3344,14 +3417,14 @@ impl super::Adapter {
         features: wgt::Features,
         limits: &wgt::Limits,
         memory_hints: &wgt::MemoryHints,
+        queue_family: u32,
         callback: Option<Box<super::CreateDeviceCallback<'a>>>,
     ) -> Result<crate::OpenDevice<super::Api>, crate::DeviceError> {
         let mut enabled_extensions = self.required_device_extensions(features);
         let mut enabled_phd_features = self.physical_device_features(&enabled_extensions, features);
 
-        let default_family_index = 0;
         let mut family_infos = vec![vk::DeviceQueueCreateInfo::default()
-            .queue_family_index(default_family_index)
+            .queue_family_index(queue_family)
             .queue_priorities(&[1.0])];
 
         let mut pre_info = vk::DeviceCreateInfo::default();
@@ -3421,8 +3494,9 @@ impl crate::Adapter for super::Adapter {
         features: wgt::Features,
         limits: &wgt::Limits,
         memory_hints: &wgt::MemoryHints,
+        queue_family: u32,
     ) -> Result<crate::OpenDevice<super::Api>, crate::DeviceError> {
-        unsafe { self.open_with_callback(features, limits, memory_hints, None) }
+        unsafe { self.open_with_callback(features, limits, memory_hints, queue_family, None) }
     }
 
     unsafe fn texture_format_capabilities(

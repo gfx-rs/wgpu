@@ -260,6 +260,7 @@ pub(super) const fn is_statement_result(expression: &crate::Expression) -> bool 
         | Ex::Bitcast { .. }
         | Ex::ArrayLength(_)
         | Ex::RayQueryVertexPositions { .. }
+        | Ex::RayQueryGetCurrentTMax { .. }
         | Ex::RayQueryGetIntersection { .. }
         | Ex::HitObjectQuery { .. }
         | Ex::CooperativeLoad { .. }

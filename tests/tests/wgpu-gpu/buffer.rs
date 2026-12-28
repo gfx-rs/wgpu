@@ -126,7 +126,15 @@ async fn test_empty_buffer_range_with_usage(
 
 #[apply(gpu_test!)]
 static EMPTY_BUFFER_READ: GpuTestConfiguration = GpuTestConfiguration::new()
-    .parameters(TestParameters::default().enable_noop())
+    .parameters(
+        TestParameters::default()
+            .enable_noop()
+            // Exposed by https://github.com/gfx-rs/wgpu/pull/11225
+            .expect_fail(
+                FailureCase::backend(wgpu::Backends::DX12)
+                    .validation_error("RESOURCE_UNMAP_NOTMAPPED"),
+            ),
+    )
     .run_async(|ctx| async move {
         let usage = wgpu::BufferUsages::MAP_READ;
         test_empty_buffer_range_with_usage(&ctx, 2048, "regular buffer", usage).await;

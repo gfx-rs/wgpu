@@ -124,6 +124,13 @@ pub enum TypeError {
     InvalidArrayBaseType(Handle<crate::Type>),
     #[error("Matrix elements must always be floating-point types")]
     MatrixElementNotFloat,
+    #[error("cooperative matrix {columns}x{rows} with component type {scalar:?} and role {role:?} is not part of a supported configuration")]
+    UnsupportedCooperativeMatrixType {
+        columns: u32,
+        rows: u32,
+        scalar: crate::Scalar,
+        role: crate::CooperativeRole,
+    },
     #[error("The constant {0:?} is specialized, and cannot be used as an array size")]
     UnsupportedSpecializedArrayLength(Handle<crate::Constant>),
     #[error("{} of dimensionality {dim:?} and class {class:?} are not supported", if *.arrayed {"Arrayed images"} else {"Images"})]
@@ -380,6 +387,42 @@ impl super::Validator {
         self.layouter.clear();
     }
 
+    /// Checks the component type of a cooperative matrix type, and that the
+    /// type is the `A`, `B` or `C` matrix of an allowed configuration.
+    pub(super) fn validate_cooperative_matrix_type(
+        &self,
+        columns: crate::CooperativeSize,
+        rows: crate::CooperativeSize,
+        scalar: crate::Scalar,
+        role: crate::CooperativeRole,
+    ) -> Result<(), TypeError> {
+        // Allow f16 (width 2) and f32 (width 4) for cooperative matrices
+        if scalar.kind != crate::ScalarKind::Float || (scalar.width != 2 && scalar.width != 4) {
+            return Err(TypeError::MatrixElementNotFloat);
+        }
+        let Some(ref configurations) = self.cooperative_matrix_configurations else {
+            return Ok(());
+        };
+        let ty = (columns as u32, rows as u32, scalar);
+        let supported = configurations.iter().any(|config| {
+            ty == match role {
+                crate::CooperativeRole::A => (config.k, config.m, config.ab_scalar),
+                crate::CooperativeRole::B => (config.n, config.k, config.ab_scalar),
+                crate::CooperativeRole::C => (config.n, config.m, config.c_scalar),
+            }
+        });
+        if supported {
+            Ok(())
+        } else {
+            Err(TypeError::UnsupportedCooperativeMatrixType {
+                columns: columns as u32,
+                rows: rows as u32,
+                scalar,
+                role,
+            })
+        }
+    }
+
     pub(super) fn validate_type(
         &self,
         handle: Handle<crate::Type>,
@@ -450,18 +493,13 @@ impl super::Validator {
                 type_info
             }
             Ti::CooperativeMatrix {
-                columns: _,
-                rows: _,
+                columns,
+                rows,
                 scalar,
-                role: _,
+                role,
             } => {
                 self.require_type_capability(Capabilities::COOPERATIVE_MATRIX)?;
-                // Allow f16 (width 2) and f32 (width 4) for cooperative matrices
-                if scalar.kind != crate::ScalarKind::Float
-                    || (scalar.width != 2 && scalar.width != 4)
-                {
-                    return Err(TypeError::MatrixElementNotFloat);
-                }
+                self.validate_cooperative_matrix_type(columns, rows, scalar, role)?;
                 TypeInfo::new(
                     TypeFlags::DATA
                         | TypeFlags::SIZED

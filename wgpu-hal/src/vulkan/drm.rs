@@ -103,6 +103,10 @@ impl super::Instance {
 
     /// Creates a new surface from the given drm configuration.
     ///
+    /// # Panics
+    ///
+    /// On a Vulkan 1.0 instance.
+    ///
     /// # Safety
     ///
     /// - All parameters must point to valid DRM values.

@@ -326,7 +326,11 @@ pub static TEST: crate::framework::ExampleTestParams = crate::framework::Example
     width: 1024,
     height: 768,
     optional_features: wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
-    base_test_parameters: wgpu_test::TestParameters::default(),
+    // Exposed by https://github.com/gfx-rs/wgpu/pull/11225
+    base_test_parameters: wgpu_test::TestParameters::default().expect_fail(
+        wgpu_test::FailureCase::backend(wgpu::Backends::DX12)
+            .validation_error("RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED"),
+    ),
     // There's a lot of natural variance so we check the weighted median too to differentiate
     // real failures from variance.
     comparisons: &[

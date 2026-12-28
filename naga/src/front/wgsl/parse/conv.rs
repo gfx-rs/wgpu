@@ -561,9 +561,17 @@ pub fn map_predeclared_type(
         "ray_query" => TypeGenerator::RayQuery.into(),
         // hit object
         "hit_object" => TypeGenerator::HitObject.into(),
-        // cooperative matrix
+        // cooperative matrix, named `coop_mat{columns}x{rows}` like WGSL's `mat{c}x{r}`
         "coop_mat8x8" => TypeGenerator::CooperativeMatrix {
             columns: crate::CooperativeSize::Eight,
+            rows: crate::CooperativeSize::Eight,
+        }.into(),
+        "coop_mat8x16" => TypeGenerator::CooperativeMatrix {
+            columns: crate::CooperativeSize::Eight,
+            rows: crate::CooperativeSize::Sixteen,
+        }.into(),
+        "coop_mat16x8" => TypeGenerator::CooperativeMatrix {
+            columns: crate::CooperativeSize::Sixteen,
             rows: crate::CooperativeSize::Eight,
         }.into(),
         "coop_mat16x16" => TypeGenerator::CooperativeMatrix {
@@ -584,6 +592,9 @@ pub fn map_predeclared_type(
         }
         PredeclaredType::TypeInner(ref ty) if matches!(ty.scalar(), Some(s) if s == Sc::I16 || s == Sc::U16) => {
             Some(&[ImplementedEnableExtension::WgpuInt16])
+        }
+        PredeclaredType::TypeInner(ref ty) if matches!(ty.scalar(), Some(s) if s == Sc::I64 || s == Sc::U64) => {
+            Some(&[ImplementedEnableExtension::WgpuInt64])
         }
         PredeclaredType::RayDesc
         | PredeclaredType::RayIntersection

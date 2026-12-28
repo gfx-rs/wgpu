@@ -191,12 +191,13 @@ portable-atomic = ["wgpu-sync/portable-atomic"]
 # Panic when running into a device lost error (for debugging purposes).
 # Only affects the d3d12 and vulkan backends.
 device_lost_panic = []
-# Panic on unexpected errors (does _not_ include out-of-memory errors or device
-# loss) from platform APIs, for debugging purposes. Such errors likely indicate
-# bug(s) in wgpu, platform components, or drivers. Despite the name, this is not
-# related to the spec's `GPUInternalError`. Only affects the d3d12 and vulkan
+# Panic on unexpected errors from platform APIs (for debugging purposes).
+# WebGPU validation should prevent applications from seeing these errors when
+# using `wgpu-hal` via `wgpu-core`, and if they do occur, it likely indicates
+# bug(s) in wgpu, platform components, or drivers. Out-of-memory and device
+# loss are not considered unexpected errors. Only affects the d3d12 and vulkan
 # backends.
-internal_error_panic = []
+unexpected_error_panic = []
 # Tracks validation errors in a `VALIDATION_CANARY` static.
 validation_canary = [
     "wgpu-sync/std", # Required for send/sync

@@ -1,4 +1,7 @@
-use wgpu_test::{apply, gpu_test, image, GpuTestConfiguration, GpuTestInitializer, TestingContext};
+use wgpu_test::{
+    apply, gpu_test, image, FailureCase, GpuTestConfiguration, GpuTestInitializer, TestParameters,
+    TestingContext,
+};
 
 pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
     vec.extend([
@@ -190,8 +193,16 @@ static SCISSOR_TEST_CUSTOM_RECT: GpuTestConfiguration =
 // A scissor rect clips draws, not the resolve: the whole multisampled attachment must be
 // resolved even when the pass ends with a small scissor rect.
 #[apply(gpu_test!)]
-static SCISSOR_TEST_MSAA_RESOLVE: GpuTestConfiguration =
-    GpuTestConfiguration::new().run_async(|ctx| async move {
+static SCISSOR_TEST_MSAA_RESOLVE: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            // Exposed by https://github.com/gfx-rs/wgpu/pull/11225
+            .expect_fail(
+                FailureCase::backend(wgpu::Backends::DX12)
+                    .validation_error("RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED"),
+            ),
+    )
+    .run_async(|ctx| async move {
         let size = wgpu::Extent3d {
             width: TEXTURE_WIDTH,
             height: TEXTURE_HEIGHT,
