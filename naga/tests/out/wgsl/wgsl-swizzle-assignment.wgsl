@@ -48,18 +48,32 @@ fn swizzle_views(i: i32) -> vec4<u32> {
     let _e30 = v.z;
     v.z = (_e30 + 1u);
     v.y = 50u;
-    v[select(3i, 0i, (i == 1i))] = 7u;
-    v[i] = 8u;
-    let _e43 = v;
-    let _e46 = (_e43.xz * 3u);
-    let _e47 = v;
-    v = vec4<u32>(_e46.x, _e47.y, _e46.y, _e47.w);
-    let _e53 = v;
-    let _e58 = (_e53.yw << vec2<u32>(1u, 2u));
-    let _e59 = v;
-    v = vec4<u32>(_e59.x, _e58.x, _e59.z, _e58.y);
-    let _e65 = v;
-    return (_e65 + u.xyzx);
+    switch i {
+        default: {
+            v.w = 7u;
+        }
+        case 1: {
+            v.x = 7u;
+        }
+    }
+    switch i {
+        default: {
+            v.x = 8u;
+        }
+        case 1: {
+            v.y = 8u;
+        }
+    }
+    let _e40 = v;
+    let _e43 = (_e40.xz * 3u);
+    let _e44 = v;
+    v = vec4<u32>(_e43.x, _e44.y, _e43.y, _e44.w);
+    let _e50 = v;
+    let _e55 = (_e50.yw << vec2<u32>(1u, 2u));
+    let _e56 = v;
+    v = vec4<u32>(_e56.x, _e55.x, _e56.z, _e55.y);
+    let _e62 = v;
+    return (_e62 + u.xyzx);
 }
 
 fn via_pointer(p: ptr<function, vec4<u32>>) {

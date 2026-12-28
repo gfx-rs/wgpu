@@ -60,6 +60,8 @@ fn cases() -> Vec<Case> {
         u("vec4u", "{v}.wx[input.one] = 7u;", &[7, 2, 3, 4]),
         u("vec4u", "{v}.xy[input.one] = 7u;", &[1, 7, 3, 4]),
         u("vec4u", "{v}.wzy[i32(input.one) + 1] = 7u;", &[1, 7, 3, 4]),
+        u("vec4u", "{v}.yx[input.one]++;", &[2, 2, 3, 4]),
+        u("vec4u", "{v}.wzyx[input.one]--;", &[1, 2, 2, 4]),
         u("vec4u", "{v}.wzyx[input.one] += 7u;", &[1, 2, 10, 4]),
         // Compound assignments.
         u("vec4u", "{v}.xz += vec2u(10, 20);", &[11, 2, 23, 4]),

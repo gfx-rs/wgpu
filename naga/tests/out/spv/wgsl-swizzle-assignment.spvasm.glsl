@@ -9,13 +9,13 @@ layout(set = 0, binding = 0, std430) buffer _19_18
 uvec4 _15[1] = uvec4[](uvec4(0u));
 shared mat2x4 _21;
 
-void _150(inout uvec4 _149)
+void _152(inout uvec4 _151)
 {
-    _149 = uvec4(_149.x, 1u, 2u, _149.w);
-    uvec4 _157 = _149;
-    _149 = uvec4(_149.x, 100u, 99u, _149.w);
-    _149.y = 50u;
-    _149 = uvec4(_157.wyz.xy.x, _149.yz, _157.wyz.xy.y);
+    _151 = uvec4(_151.x, 1u, 2u, _151.w);
+    uvec4 _159 = _151;
+    _151 = uvec4(_151.x, 100u, 99u, _151.w);
+    _151.y = 50u;
+    _151 = uvec4(_159.wyz.xy.x, _151.yz, _159.wyz.xy.y);
 }
 
 uint _24()
@@ -48,37 +48,61 @@ uvec4 _51()
 
 uvec4 _88(int _87)
 {
-    uvec4 _100 = uvec4(0u);
-    _100 = uvec4(_100.x, 1u, 2u, _100.w);
-    uvec4 _107 = _100;
-    _100 = uvec4(1u, 2u, 3u, 4u);
-    _100 = uvec4(4u, 3u, 2u, 1u);
-    _100 = uvec4(_100.x, 100u, 99u, _100.w);
-    _100.z = 99u;
-    _100.z++;
-    _100.y = 50u;
-    _100[(_87 == 1) ? 0 : 3] = 7u;
-    _100[_87] = 8u;
-    uvec2 _128 = _100.xz * uvec2(3u);
-    _100 = uvec4(_128.x, _100.y, _128.y, _100.w);
-    uvec2 _138 = _100.yw << uvec2(1u, 2u);
-    _100 = uvec4(_100.x, _138.x, _100.z, _138.y);
-    return _100 + _107.wyz.xyzx;
+    uvec4 _97 = uvec4(0u);
+    _97 = uvec4(_97.x, 1u, 2u, _97.w);
+    uvec4 _104 = _97;
+    _97 = uvec4(1u, 2u, 3u, 4u);
+    _97 = uvec4(4u, 3u, 2u, 1u);
+    _97 = uvec4(_97.x, 100u, 99u, _97.w);
+    _97.z = 99u;
+    _97.z++;
+    _97.y = 50u;
+    switch (_87)
+    {
+        case 1:
+        {
+            _97.x = 7u;
+            break;
+        }
+        default:
+        {
+            _97.w = 7u;
+            break;
+        }
+    }
+    switch (_87)
+    {
+        case 1:
+        {
+            _97.y = 8u;
+            break;
+        }
+        default:
+        {
+            _97.x = 8u;
+            break;
+        }
+    }
+    uvec2 _130 = _97.xz * uvec2(3u);
+    _97 = uvec4(_130.x, _97.y, _130.y, _97.w);
+    uvec2 _140 = _97.yw << uvec2(1u, 2u);
+    _97 = uvec4(_97.x, _140.x, _97.z, _140.y);
+    return _97 + _104.wyz.xyzx;
 }
 
 void main()
 {
-    uvec4 _186 = uvec4(0u);
+    uvec4 _189 = uvec4(0u);
     if (gl_LocalInvocationIndex == 0u)
     {
         _21 = mat2x4(vec4(0.0), vec4(0.0));
     }
     barrier();
-    _150(_186);
+    _152(_189);
     _18._m0[gl_LocalInvocationIndex] = vec3(2.0, _18._m0[gl_LocalInvocationIndex].y, 1.0);
     _18._m0[gl_LocalInvocationIndex] = vec3(_18._m0[gl_LocalInvocationIndex].x, _18._m0[gl_LocalInvocationIndex].yz - vec2(1.0));
     _21[1u] = vec4(_21[1u].x, 4.0, _21[1u].z, 3.0);
-    uvec4 _219 = _51();
-    _18._m0[0u] = vec3(((_219 + _88(1)) + _186).xyz) + _21[1u].xyz;
+    uvec4 _223 = _51();
+    _18._m0[0u] = vec3(((_223 + _88(1)) + _189).xyz) + _21[1u].xyz;
 }
 

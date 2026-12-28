@@ -56,18 +56,36 @@ uvec4 swizzle_views(int i) {
     uint _e30 = v.z;
     v.z = (_e30 + 1u);
     v.y = 50u;
-    v[((i == 1) ? 0 : 3)] = 7u;
-    v[i] = 8u;
-    uvec4 _e43 = v;
-    uvec2 _e46 = (_e43.xz * 3u);
-    uvec4 _e47 = v;
-    v = uvec4(_e46.x, _e47.y, _e46.y, _e47.w);
-    uvec4 _e53 = v;
-    uvec2 _e58 = (_e53.yw << uvec2(1u, 2u));
-    uvec4 _e59 = v;
-    v = uvec4(_e59.x, _e58.x, _e59.z, _e58.y);
-    uvec4 _e65 = v;
-    return (_e65 + u.xyzx);
+    switch(i) {
+        default: {
+            v.w = 7u;
+            break;
+        }
+        case 1: {
+            v.x = 7u;
+            break;
+        }
+    }
+    switch(i) {
+        default: {
+            v.x = 8u;
+            break;
+        }
+        case 1: {
+            v.y = 8u;
+            break;
+        }
+    }
+    uvec4 _e40 = v;
+    uvec2 _e43 = (_e40.xz * 3u);
+    uvec4 _e44 = v;
+    v = uvec4(_e43.x, _e44.y, _e43.y, _e44.w);
+    uvec4 _e50 = v;
+    uvec2 _e55 = (_e50.yw << uvec2(1u, 2u));
+    uvec4 _e56 = v;
+    v = uvec4(_e56.x, _e55.x, _e56.z, _e55.y);
+    uvec4 _e62 = v;
+    return (_e62 + u.xyzx);
 }
 
 void via_pointer(inout uvec4 p) {

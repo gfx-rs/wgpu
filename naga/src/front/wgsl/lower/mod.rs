@@ -1209,6 +1209,43 @@ enum LoweredAccess {
     SwizzleView(SwizzleView),
 }
 
+/// A dynamically indexed swizzle can be read through its computed pointer,
+/// but a store must select a statically addressable component on some targets.
+struct IndexedSwizzle {
+    selector: Handle<ir::Expression>,
+    components: Vec<(ir::SwitchValue, Handle<ir::Expression>)>,
+}
+
+impl IndexedSwizzle {
+    fn store(
+        indexed: Option<Self>,
+        pointer: Handle<ir::Expression>,
+        value: Handle<ir::Expression>,
+        span: Span,
+    ) -> ir::Statement {
+        let Some(Self {
+            selector,
+            components,
+        }) = indexed
+        else {
+            return ir::Statement::Store { pointer, value };
+        };
+        let cases = components
+            .into_iter()
+            .map(|(case, pointer)| {
+                let mut body = crate::Block::new();
+                body.push(ir::Statement::Store { pointer, value }, span);
+                ir::SwitchCase {
+                    value: case,
+                    body,
+                    fall_through: false,
+                }
+            })
+            .collect();
+        ir::Statement::Switch { selector, cases }
+    }
+}
+
 /// An `ast::GlobalDecl` for which we have built the Naga IR equivalent.
 enum LoweredGlobalDecl {
     Function {
@@ -2277,7 +2314,8 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                 let target_span = ctx.ast_expressions.get_span(ast_target);
 
                 let mut ectx = ctx.as_expression(block, &mut emitter);
-                let target = match self.expression_for_swizzle_view(ast_target, &mut ectx)? {
+                let (target, indexed) = self.assignment_target(ast_target, &mut ectx)?;
+                let target = match target {
                     LoweredAccess::Typed(target) => target,
                     LoweredAccess::SwizzleView(view) => {
                         let value = self.swizzle_assignment_value(
@@ -2355,10 +2393,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                 };
                 block.extend(emitter.finish(&ctx.function.expressions));
 
-                ir::Statement::Store {
-                    pointer: target_handle,
-                    value,
-                }
+                IndexedSwizzle::store(indexed, target_handle, value, stmt.span)
             }
             ast::StatementKind::Increment(value) | ast::StatementKind::Decrement(value) => {
                 let mut emitter = proc::Emitter::default();
@@ -2371,8 +2406,11 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                 };
 
                 let value_span = ctx.ast_expressions.get_span(value);
-                let target = self
-                    .expression_for_reference(value, &mut ctx.as_expression(block, &mut emitter))?;
+                let (target, indexed) =
+                    self.assignment_target(value, &mut ctx.as_expression(block, &mut emitter))?;
+                let LoweredAccess::Typed(target) = target else {
+                    return Err(Box::new(Error::BadIncrDecrReferenceType(value_span)));
+                };
                 let target_handle = target.ref_or(Error::BadIncrDecrReferenceType(value_span))?;
 
                 let mut ectx = ctx.as_expression(block, &mut emitter);
@@ -2411,10 +2449,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                     .insert(value, proc::ExpressionKind::Runtime);
 
                 block.extend(emitter.finish(&ctx.function.expressions));
-                ir::Statement::Store {
-                    pointer: target_handle,
-                    value,
-                }
+                IndexedSwizzle::store(indexed, target_handle, value, stmt.span)
             }
             ast::StatementKind::ConstAssert(condition) => {
                 let mut emitter = proc::Emitter::default();
@@ -2666,6 +2701,61 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
         }
     }
 
+    // FXC rejects dynamic stores to local and private vectors, and some DX12
+    // drivers write the wrong component. Keep the computed reference for loads
+    // (including compound assignments), but switch only the final scalar store.
+    fn assignment_target(
+        &mut self,
+        expr: Handle<ast::Expression<'source>>,
+        ctx: &mut ExpressionContext<'source, '_, '_>,
+    ) -> Result<'source, (LoweredAccess, Option<IndexedSwizzle>)> {
+        let ast::Expression::Index { base, index } = ctx.ast_expressions[expr] else {
+            return Ok((self.expression_for_swizzle_view(expr, ctx)?, None));
+        };
+        let span = ctx.ast_expressions.get_span(expr);
+        let base = self.expression_for_swizzle_view(base, ctx)?;
+        let index = self.expression(index, ctx)?;
+        let mut indexed = None;
+        if let LoweredAccess::SwizzleView(view) = base {
+            let space = resolve_inner!(ctx, view.pointer).pointer_space();
+            if matches!(
+                space,
+                Some(ir::AddressSpace::Function | ir::AddressSpace::Private)
+            ) && ctx.get_const_val::<u32>(index).is_err()
+            {
+                let signed = matches!(
+                    *resolve_inner!(ctx, index),
+                    ir::TypeInner::Scalar(ir::Scalar::I32)
+                );
+                let mut components = Vec::new();
+                for (i, &component) in view.selected().iter().enumerate() {
+                    let pointer = ctx.append_expression(
+                        ir::Expression::AccessIndex {
+                            base: view.pointer,
+                            index: component as u32,
+                        },
+                        span,
+                    )?;
+                    // Match the load's fallback to the first component.
+                    let case = if i == 0 {
+                        ir::SwitchValue::Default
+                    } else if signed {
+                        ir::SwitchValue::I32(i as i32)
+                    } else {
+                        ir::SwitchValue::U32(i as u32)
+                    };
+                    components.push((case, pointer));
+                }
+                indexed = Some(IndexedSwizzle {
+                    selector: index,
+                    components,
+                });
+            }
+        }
+        let target = self.index_access(base, index, span, ctx)?;
+        Ok((LoweredAccess::Typed(target), indexed))
+    }
+
     /// Lower the member access `base.field`, where `base` is already lowered.
     fn member_access(
         &mut self,
@@ -2869,9 +2959,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
         }
 
         // The index is only known at runtime. Map it to the component of the
-        // underlying vector with a chain of `select`s, which, unlike indexing
-        // a vector of the selected components, all backends accept as part of
-        // the pointer of a store.
+        // underlying vector with a chain of `select`s.
         //
         // An index outside the view picks the first selected component. That
         // is allowed, since the result is an invalid memory reference, which
