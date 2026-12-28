@@ -416,6 +416,13 @@ impl crate::Device for Context {
         Ok(Resource)
     }
     unsafe fn destroy_pipeline_layout(&self, pipeline_layout: Resource) {}
+    fn naga_binding_options(
+        &self,
+        pipeline_layout: &Resource,
+        vertex_buffers: &[Option<crate::VertexBufferLayout<'_>>],
+    ) -> crate::NagaBindingOptions {
+        crate::NagaBindingOptions::None
+    }
     unsafe fn create_bind_group(
         &self,
         desc: &crate::BindGroupDescriptor<Resource, Buffer, Resource, Resource, Resource>,

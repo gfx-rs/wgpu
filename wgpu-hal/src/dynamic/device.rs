@@ -92,6 +92,13 @@ pub trait DynDevice: DynResource {
     /// Dynamic version of [Device::destroy_pipeline_layout]
     unsafe fn destroy_pipeline_layout(&self, pipeline_layout: Box<dyn DynPipelineLayout>);
 
+    /// Dynamic version of [Device::naga_binding_options]
+    fn naga_binding_options(
+        &self,
+        pipeline_layout: &dyn DynPipelineLayout,
+        vertex_buffers: &[Option<crate::VertexBufferLayout<'_>>],
+    ) -> crate::NagaBindingOptions;
+
     /// Dynamic version of [Device::create_bind_group]
     unsafe fn create_bind_group(
         &self,
@@ -371,6 +378,14 @@ impl<D: Device + DynResource> DynDevice for D {
 
     unsafe fn destroy_pipeline_layout(&self, pipeline_layout: Box<dyn DynPipelineLayout>) {
         unsafe { D::destroy_pipeline_layout(self, pipeline_layout.unbox()) };
+    }
+
+    fn naga_binding_options(
+        &self,
+        pipeline_layout: &dyn DynPipelineLayout,
+        vertex_buffers: &[Option<crate::VertexBufferLayout<'_>>],
+    ) -> crate::NagaBindingOptions {
+        D::naga_binding_options(self, pipeline_layout.expect_downcast_ref(), vertex_buffers)
     }
 
     unsafe fn create_bind_group(

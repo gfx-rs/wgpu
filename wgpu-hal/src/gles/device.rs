@@ -165,6 +165,25 @@ impl CompilationContext<'_> {
     }
 }
 
+/// The bounds check policies this backend compiles shaders with.
+fn bounds_check_policies(version: &glow::Version) -> naga::proc::BoundsCheckPolicies {
+    use naga::proc::BoundsCheckPolicy;
+    // The image bounds checks require the TEXTURE_LEVELS feature available in GL core 4.3+.
+    let image_check = if !version.is_embedded && (version.major, version.minor) >= (4, 3) {
+        BoundsCheckPolicy::ReadZeroSkipWrite
+    } else {
+        BoundsCheckPolicy::Unchecked
+    };
+
+    // Other bounds check are either provided by glsl or not implemented yet.
+    naga::proc::BoundsCheckPolicies {
+        index: BoundsCheckPolicy::Unchecked,
+        buffer: BoundsCheckPolicy::Unchecked,
+        image_load: image_check,
+        binding_array: BoundsCheckPolicy::Unchecked,
+    }
+}
+
 impl super::Device {
     /// # Safety
     ///
@@ -718,22 +737,7 @@ impl super::Device {
                 .position(|ep| ep.name.as_str() == stage.entry_point)
                 .ok_or(crate::PipelineError::EntryPoint(naga_stage))?;
 
-            use naga::proc::BoundsCheckPolicy;
-            // The image bounds checks require the TEXTURE_LEVELS feature available in GL core 4.3+.
-            let version = gl.version();
-            let image_check = if !version.is_embedded && (version.major, version.minor) >= (4, 3) {
-                BoundsCheckPolicy::ReadZeroSkipWrite
-            } else {
-                BoundsCheckPolicy::Unchecked
-            };
-
-            // Other bounds check are either provided by glsl or not implemented yet.
-            let policies = naga::proc::BoundsCheckPolicies {
-                index: BoundsCheckPolicy::Unchecked,
-                buffer: BoundsCheckPolicy::Unchecked,
-                image_load: image_check,
-                binding_array: BoundsCheckPolicy::Unchecked,
-            };
+            let policies = bounds_check_policies(gl.version());
 
             let mut output = String::new();
             let needs_temp_options = stage.zero_initialize_workgroup_memory
@@ -1784,6 +1788,17 @@ impl crate::Device for super::Device {
 
     unsafe fn destroy_pipeline_layout(&self, _pipeline_layout: super::PipelineLayout) {
         self.counters.pipeline_layouts.sub(1);
+    }
+
+    fn naga_binding_options(
+        &self,
+        pipeline_layout: &super::PipelineLayout,
+        _vertex_buffers: &[Option<crate::VertexBufferLayout<'_>>],
+    ) -> crate::NagaBindingOptions {
+        crate::NagaBindingOptions::Glsl {
+            options: pipeline_layout.naga_options.clone(),
+            bounds_check_policies: bounds_check_policies(self.shared.context.lock().version()),
+        }
     }
 
     unsafe fn create_bind_group(

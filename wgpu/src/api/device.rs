@@ -857,6 +857,39 @@ impl Device {
         unsafe { device.as_hal::<A>() }
     }
 
+    /// Returns the naga backend options wgpu uses to compile shaders for `layout`, and vertex
+    /// shaders for `vertex_buffers`, with the runtime checks of
+    /// [`ShaderRuntimeChecks::checked`](crate::ShaderRuntimeChecks::checked).
+    ///
+    /// A passthrough shader module compiled for `layout` must use the resource slots these
+    /// options give.
+    ///
+    /// Returns `None` if the device is not from `wgpu-core`, if `layout` is invalid or belongs
+    /// to another device, or if there are more `vertex_buffers` than the device allows or they
+    /// use a format it doesn't support.
+    #[cfg(wgpu_core)]
+    pub fn passthrough_binding_options(
+        &self,
+        layout: &PipelineLayout,
+        vertex_buffers: &[Option<VertexBufferLayout<'_>>],
+    ) -> Option<hal::NagaBindingOptions> {
+        let device = self.inner.as_core_opt()?;
+        let layout = layout.inner.as_core_opt()?;
+        let vertex_buffers = vertex_buffers
+            .iter()
+            .map(|vb| {
+                vb.as_ref().map(|vb| wgc::pipeline::VertexBufferLayout {
+                    array_stride: vb.array_stride,
+                    step_mode: vb.step_mode,
+                    attributes: alloc::borrow::Cow::Borrowed(vb.attributes),
+                })
+            })
+            .collect::<alloc::vec::Vec<_>>();
+        device
+            .wgpu_device
+            .passthrough_binding_options(&layout.wgpu_pipeline_layout, &vertex_buffers)
+    }
+
     /// Destroy this device.
     ///
     /// Panics if there is any [`BufferView`] or [`BufferViewMut`] alive.

@@ -1120,6 +1120,14 @@ pub trait Device: WasmNotSendSync {
     ) -> Result<<Self::A as Api>::PipelineLayout, DeviceError>;
     unsafe fn destroy_pipeline_layout(&self, pipeline_layout: <Self::A as Api>::PipelineLayout);
 
+    /// The naga backend options used to compile shaders for `pipeline_layout`, and vertex
+    /// shaders for `vertex_buffers`.
+    fn naga_binding_options(
+        &self,
+        pipeline_layout: &<Self::A as Api>::PipelineLayout,
+        vertex_buffers: &[Option<VertexBufferLayout<'_>>],
+    ) -> NagaBindingOptions;
+
     #[allow(clippy::type_complexity)]
     unsafe fn create_bind_group(
         &self,
@@ -2766,6 +2774,39 @@ pub enum ShaderInput<'a> {
         /// that aren't in the layout are skipped.
         entry_point: &'a wgt::PassthroughShaderEntryPoint<'a>,
     },
+}
+
+/// The naga backend options used to compile shaders for a pipeline layout, with
+/// [`wgt::ShaderRuntimeChecks::checked`].
+///
+/// A passthrough shader compiled with these options follows the conventions of the layout.
+#[derive(Clone, Debug)]
+pub enum NagaBindingOptions {
+    #[cfg(vulkan)]
+    SpirV(naga::back::spv::Options<'static>),
+    /// `options` has no entry points: add the resources of each entry point's stage to its
+    /// `per_entry_point_map`. Vertex shaders that read vertex attributes must use
+    /// `vertex_pulling_transform` with `vertex_buffer_mappings`.
+    #[cfg(metal)]
+    Msl {
+        options: naga::back::msl::Options,
+        vertex_buffer_mappings: Vec<naga::back::msl::VertexBufferMapping>,
+        vertex: naga::back::msl::EntryPointResources,
+        fragment: naga::back::msl::EntryPointResources,
+        compute: naga::back::msl::EntryPointResources,
+        task: naga::back::msl::EntryPointResources,
+        mesh: naga::back::msl::EntryPointResources,
+    },
+    #[cfg(dx12)]
+    Hlsl(naga::back::hlsl::Options),
+    /// Pass `bounds_check_policies` to the writer.
+    #[cfg(gles)]
+    Glsl {
+        options: naga::back::glsl::Options,
+        bounds_check_policies: naga::proc::BoundsCheckPolicies,
+    },
+    /// The backend runs no shaders.
+    None,
 }
 
 impl fmt::Debug for ShaderInput<'_> {

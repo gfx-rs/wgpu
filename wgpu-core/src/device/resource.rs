@@ -5824,6 +5824,51 @@ impl Device {
     pub fn generate_allocator_report(&self) -> Option<wgt::AllocatorReport> {
         self.raw().generate_allocator_report()
     }
+
+    /// Return the naga backend options used to compile shaders for `layout`, and vertex shaders
+    /// for `vertex_buffers`, with [`wgt::ShaderRuntimeChecks::checked`].
+    ///
+    /// A passthrough shader module compiled for `layout` must use the resource slots these
+    /// options give. Returns `None` if `layout` is invalid or belongs to another device, or if
+    /// there are more `vertex_buffers` than the device allows or they use a format it doesn't
+    /// support.
+    pub fn passthrough_binding_options(
+        self: &Arc<Self>,
+        layout: &binding_model::PipelineLayout,
+        vertex_buffers: &[Option<pipeline::VertexBufferLayout>],
+    ) -> Option<hal::NagaBindingOptions> {
+        layout.same_device(self).ok()?;
+        let raw = layout.raw().ok()?;
+        if vertex_buffers.len() > self.limits.max_vertex_buffers as usize {
+            return None;
+        }
+        let mut hal_vertex_buffers = Vec::with_capacity(vertex_buffers.len());
+        for vb in vertex_buffers {
+            let vb = vb.as_ref().filter(|vb| !vb.attributes.is_empty());
+            let float64 = vb.into_iter().flat_map(|vb| vb.attributes.iter()).any(|a| {
+                matches!(
+                    a.format,
+                    wgt::VertexFormat::Float64
+                        | wgt::VertexFormat::Float64x2
+                        | wgt::VertexFormat::Float64x3
+                        | wgt::VertexFormat::Float64x4
+                )
+            });
+            if float64
+                && !self
+                    .features
+                    .contains(wgt::Features::VERTEX_ATTRIBUTE_64BIT)
+            {
+                return None;
+            }
+            hal_vertex_buffers.push(vb.map(|vb| hal::VertexBufferLayout {
+                array_stride: vb.array_stride,
+                step_mode: vb.step_mode,
+                attributes: &vb.attributes,
+            }));
+        }
+        Some(self.raw().naga_binding_options(raw, &hal_vertex_buffers))
+    }
 }
 
 crate::impl_resource_type!(Device);
