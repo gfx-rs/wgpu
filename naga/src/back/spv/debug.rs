@@ -1207,7 +1207,10 @@ impl Writer {
         prelude.body.insert(2, entry_line);
 
         for (idx, debug_local_variable_id) in argument_local_variable_ids.into_iter().enumerate() {
-            // external textures are lowered to 4 params,
+            // external textures are lowered to 4 SPIR-V parameters, with no single
+            // SSA id to bind to; we just skip emitting DebugValue. note that theyre
+            // still emitted in DebugTypeFunction and DebugLocalVariable, but only as
+            // one opaque texture_external type (matching WGSL)
             if ir_module.types[ir_function.arguments[idx].ty]
                 .inner
                 .is_external_image()

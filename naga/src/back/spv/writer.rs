@@ -1814,7 +1814,14 @@ impl Writer {
                 if interface.is_some() {
                     ep_context.argument_ids[index]
                 } else {
-                    function.parameter_id(index as u32)
+                    // function.parameter_id(index as u32); but safe
+                    let offset = function.parameter_offsets[index] as usize;
+                    let param = &function.parameters[offset];
+                    if param.handle_id != 0 {
+                        param.handle_id
+                    } else {
+                        param.instruction.result_id.unwrap()
+                    }
                 }
             },
         );

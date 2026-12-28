@@ -1205,6 +1205,7 @@ bitflags::bitflags! {
         /// `OpSource` and `OpLine` will not be emitted if this is used.
         ///
         /// Note: VK_KHR_shader_non_semantic_info must be enabled.
+        /// (core in Vulkan 1.3 / SPIR-V 1.6)
         const DEBUG_INFO_NON_SEMANTIC = 0x200;
     }
 }
