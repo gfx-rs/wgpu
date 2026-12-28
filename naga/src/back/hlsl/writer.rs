@@ -9,6 +9,7 @@ use core::{
 };
 
 use super::{
+    conv::ToHlslStr as _,
     help,
     help::{
         WrappedArrayLength, WrappedConstructor, WrappedImageQuery, WrappedStructMatrixAccess,
