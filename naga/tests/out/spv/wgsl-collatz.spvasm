@@ -139,7 +139,7 @@ OpBranchConditional %53 %40 %54
 OpStore %49 %59
 OpBranch %41
 %41 = OpLabel
-OpLine %3 1 1
+OpLine %3 17 11
 %60 = OpLoad  %4  %34
 OpLine %3 17 11
 %61 = OpUGreaterThan  %15  %60 %18
@@ -151,7 +151,7 @@ OpBranch %40
 %62 = OpLabel
 OpBranch %64
 %64 = OpLabel
-OpLine %3 1 1
+OpLine %3 18 12
 %66 = OpLoad  %4  %34
 OpLine %3 18 12
 %67 = OpFunctionCall  %4  %10 %66 %32
@@ -161,7 +161,7 @@ OpLine %3 18 9
 OpSelectionMerge %69 None
 OpBranchConditional %68 %70 %71
 %70 = OpLabel
-OpLine %3 1 1
+OpLine %3 19 17
 %72 = OpLoad  %4  %34
 OpLine %3 19 17
 %73 = OpFunctionCall  %4  %21 %72 %32
@@ -178,7 +178,7 @@ OpLine %3 22 13
 OpStore %34 %76
 OpBranch %69
 %69 = OpLabel
-OpLine %3 1 1
+OpLine %3 24 13
 %77 = OpLoad  %4  %37
 OpLine %3 24 13
 %78 = OpIAdd  %4  %77 %18
@@ -190,7 +190,7 @@ OpBranch %42
 %42 = OpLabel
 OpBranch %39
 %40 = OpLabel
-OpLine %3 1 1
+OpLine %3 26 12
 %79 = OpLoad  %4  %37
 OpReturnValue %79
 OpFunctionEnd

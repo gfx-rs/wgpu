@@ -285,7 +285,7 @@ OpLine %3 37 4
 OpLine %3 37 4
 %86 = OpAccessChain  %70  %58 %37
 OpStore %86 %57
-OpLine %3 1 1
+OpLine %3 39 11
 %87 = OpLoad  %9  %58
 %88 = OpCompositeExtract  %5  %87 0
 OpStore %11 %88
