@@ -1186,6 +1186,7 @@ impl Writer {
             })
             .collect::<Vec<_>>();
 
+        // index 0 is after variables and ahead of prelude
         self.emit_debug_function_definition(
             Some(debug_info),
             Some(debug_function_id),
@@ -1193,6 +1194,17 @@ impl Writer {
             prelude,
             0,
         );
+
+        // nothing else emits line info in prelude so its fine not to use
+        // the deduplicating function (we would need the blockcontext for that)
+        let entry_line = if function_span.is_defined() {
+            let location = self.make_debug_sourceloc(debug_info, non_semantic, function_span);
+            self.debug_line_instruction(non_semantic, location)
+        } else {
+            self.debug_no_line_instruction(non_semantic)
+        };
+        // after emit_debug_function_definition
+        prelude.body.insert(2, entry_line);
 
         for (idx, debug_local_variable_id) in argument_local_variable_ids.into_iter().enumerate() {
             // external textures are lowered to 4 params,

@@ -807,7 +807,7 @@ impl super::Writer {
                     None,
                 ),
             );
-            let insert_at = block.body.len();
+            let insert_at = block.body.len(); // same as push
             debug_wrapper_id = self.emit_debug_wrapper_function(
                 debug_info.as_ref(),
                 out_id,
@@ -864,6 +864,7 @@ impl super::Writer {
         let debug_wrapper_id;
         {
             let mut block = Block::new(self.id_gen.next());
+            // same as push (new block)
             debug_wrapper_id = self.emit_debug_wrapper_function(
                 debug_info.as_ref(),
                 out_id,

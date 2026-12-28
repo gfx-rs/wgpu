@@ -3662,7 +3662,7 @@ impl BlockContext<'_> {
         self.emit_lexical_block_debug_info(debug_info, span);
 
         let result =
-            self.write_block_unscoped(label_id, naga_block, exit, loop_context, debug_info);
+            self.write_block_unscoped(label_id, naga_block, exit, loop_context, debug_info, None);
 
         self.debug_scope_id = old_scope;
         result
@@ -3676,24 +3676,26 @@ impl BlockContext<'_> {
         exit: BlockExit,
         loop_context: LoopContext,
         debug_info: Option<&DebugInfoInner>,
+        initial_span: Option<crate::Span>,
     ) -> Result<BlockExitDisposition, Error> {
         let mut block = self.start_block(label_id);
 
         let is_non_semantic =
             debug_info.is_some_and(|info| matches!(info.mode, DebugInfoMode::NonSemantic(_)));
 
+        if let Some(span) = initial_span.filter(|_| is_non_semantic) {
+            self.emit_debug_line(&mut block, debug_info, span);
+        }
+
         for (statement, span) in naga_block.span_iter() {
-            if !matches!(
-                statement,
-                Statement::Block(..)
-                    | Statement::Break
-                    | Statement::Continue
-                    | Statement::Kill
-                    | Statement::Return { .. }
-                    | Statement::Loop { .. }
-                    | Statement::Emit(..)
-            ) {
-                self.emit_debug_line(&mut block, debug_info, *span);
+            match statement {
+                Statement::Block(..) | Statement::Loop { .. } | Statement::Emit(..) => {}
+                Statement::Break
+                | Statement::Continue
+                | Statement::Kill
+                | Statement::Return { .. }
+                    if !is_non_semantic => {}
+                _ => self.emit_debug_line(&mut block, debug_info, *span),
             }
 
             match *statement {
@@ -4526,7 +4528,15 @@ impl BlockContext<'_> {
         &mut self,
         entry_id: Word,
         debug_info: Option<&DebugInfoInner>,
+        function_span: crate::Span,
     ) -> Result<(), Error> {
+        let entry_span = self
+            .ir_function
+            .body
+            .span_iter()
+            .find_map(|(_, span)| span.is_defined().then_some(*span))
+            .unwrap_or(function_span);
+
         // We can ignore the `BlockExitDisposition` returned here because
         // `BlockExit::Return` doesn't refer to a block.
         //
@@ -4539,6 +4549,7 @@ impl BlockContext<'_> {
             BlockExit::Return,
             LoopContext::default(),
             debug_info,
+            Some(entry_span),
         )?;
 
         Ok(())

@@ -2088,7 +2088,7 @@ impl Writer {
             next_id
         };
 
-        context.write_function_body(main_id, debug_info.as_ref())?;
+        context.write_function_body(main_id, debug_info.as_ref(), function_span)?;
 
         // Consume the `BlockContext`, ending its borrows and letting the
         // `Writer` steal back its cached expression table and temp_list.
