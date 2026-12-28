@@ -35,7 +35,9 @@ use crate::{
         bgl, create_validator,
         life::WaitIdleError,
         map_buffer,
-        stage_compiler::{check_passthrough_layouts, StageCompiler},
+        stage_compiler::{
+            check_passthrough_layouts, check_passthrough_vertex_buffers, StageCompiler,
+        },
         AttachmentData, BufferMapPendingClosure, DeviceLostInvocation, MapMode,
         MissingDownlevelFlags, MissingFeatures, RenderPassContext,
     },
@@ -2870,8 +2872,12 @@ impl Device {
                     validation::PassthroughInterfaceError::DuplicateMetalEntryPointName,
                 ));
             }
-            validation::validate_passthrough_backend_info(entry_point, &self.limits)
-                .map_err(invalid)?;
+            validation::validate_passthrough_backend_info(
+                entry_point,
+                &self.limits,
+                has_metal_code,
+            )
+            .map_err(invalid)?;
             if let (Some(interface), Some(layout)) = (&entry_point.interface, &descriptor.layout) {
                 validation::check_passthrough_bindings_in_layout(interface, layout)
                     .map_err(invalid)?;
@@ -2974,6 +2980,17 @@ impl Device {
                         .collect(),
                     described,
                     layout,
+                    metal_vertex_buffers: descriptor
+                        .entry_points
+                        .iter()
+                        .filter(|e| !e.metal.vertex_buffers.is_empty())
+                        .map(|e| {
+                            (
+                                e.name.to_string(),
+                                pipeline::PassthroughVertexBuffers::new(&e.metal.vertex_buffers),
+                            )
+                        })
+                        .collect(),
                 }),
             }),
             device: self.clone(),
@@ -5229,7 +5246,13 @@ impl Device {
                     topology: desc.primitive.topology,
                     compare_function: desc.depth_stencil.as_ref().and_then(|d| d.depth_compare),
                 };
-                vertex_stage = Some(compiler.compile(&vertex.stage, stage)?);
+                let compiled = compiler.compile(&vertex.stage, stage)?;
+                check_passthrough_vertex_buffers(
+                    &vertex.stage.module,
+                    &compiled.entry_point,
+                    &vertex.buffers,
+                )?;
+                vertex_stage = Some(compiled);
                 task_stage = None;
                 mesh_stage = None;
             }

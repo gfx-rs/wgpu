@@ -1174,6 +1174,7 @@ fn action_to_owned(action: Action<'_, PointerReferences>) -> Action<'static, Poi
                         threadgroup_memory_lengths: Cow::Owned(
                             ep.metal.threadgroup_memory_lengths.to_vec(),
                         ),
+                        vertex_buffers: Cow::Owned(ep.metal.vertex_buffers.to_vec()),
                     },
                     gl: wgt::PassthroughGlInfo {
                         resource_names: Cow::Owned(ep.gl.resource_names.to_vec()),

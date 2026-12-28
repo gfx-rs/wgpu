@@ -28,7 +28,7 @@ use crate::{
     },
     pipeline_cache,
     resource::{InvalidResourceError, Labeled, ResourceState, TrackingData},
-    resource_log, validation, FastHashSet, Label, LabelHelpers as _,
+    resource_log, validation, FastHashMap, FastHashSet, Label, LabelHelpers as _,
 };
 
 /// Information about buffer bindings, which
@@ -73,6 +73,8 @@ pub struct PassthroughInterface {
     pub described: Option<validation::Interface>,
     /// The pipeline layout the module was compiled for, if given.
     pub layout: Option<PassthroughLayout>,
+    /// The vertex buffers each vertex entry point was compiled for on Metal, if given.
+    pub metal_vertex_buffers: FastHashMap<String, PassthroughVertexBuffers>,
 }
 
 impl PassthroughInterface {
@@ -143,6 +145,39 @@ impl PassthroughLayout {
             bind_group_layouts,
             immediate_size,
         }
+    }
+}
+
+/// Vertex buffer layouts in the form wgpu-hal receives them: a layout without attributes is
+/// `None`, and trailing ones are removed.
+#[derive(Debug, PartialEq)]
+pub struct PassthroughVertexBuffers(Vec<Option<wgt::PassthroughVertexBufferLayout>>);
+
+impl PassthroughVertexBuffers {
+    pub(crate) fn new(layouts: &[wgt::PassthroughVertexBufferLayout]) -> Self {
+        Self::trimmed(layouts.iter().cloned().map(Some))
+    }
+
+    pub(crate) fn from_pipeline(layouts: &[Option<VertexBufferLayout>]) -> Self {
+        Self::trimmed(layouts.iter().map(|layout| {
+            layout
+                .as_ref()
+                .map(|layout| wgt::PassthroughVertexBufferLayout {
+                    array_stride: layout.array_stride,
+                    step_mode: layout.step_mode,
+                    attributes: layout.attributes.to_vec(),
+                })
+        }))
+    }
+
+    fn trimmed(layouts: impl Iterator<Item = Option<wgt::PassthroughVertexBufferLayout>>) -> Self {
+        let mut layouts = layouts
+            .map(|layout| layout.filter(|layout| !layout.attributes.is_empty()))
+            .collect::<Vec<_>>();
+        while let Some(None) = layouts.last() {
+            layouts.pop();
+        }
+        Self(layouts)
     }
 }
 
@@ -596,6 +631,8 @@ pub enum CreatePipelineError {
     RayTracing(#[from] RayTracingPipelineError),
     #[error("The pipeline layout is not the layout the {stage:?} passthrough shader module was compiled for")]
     PassthroughLayoutMismatch { stage: wgt::ShaderStages },
+    #[error("The vertex buffers are not the ones the passthrough vertex entry point was compiled for on Metal")]
+    PassthroughVertexBuffersMismatch,
 }
 
 impl From<ColorAttachmentError> for CreatePipelineError {
@@ -694,7 +731,9 @@ impl WebGpuError for CreatePipelineError {
             Self::PipelineConstants { .. } => ErrorType::Validation,
             Self::Render(e) => e.webgpu_error_type(),
             Self::RayTracing(e) => e.webgpu_error_type(),
-            Self::PassthroughLayoutMismatch { .. } => ErrorType::Validation,
+            Self::PassthroughLayoutMismatch { .. } | Self::PassthroughVertexBuffersMismatch => {
+                ErrorType::Validation
+            }
         }
     }
 }
@@ -1486,6 +1525,7 @@ mod tests {
                 .collect(),
             described: None,
             layout: None,
+            metal_vertex_buffers: FastHashMap::default(),
         }
     }
 

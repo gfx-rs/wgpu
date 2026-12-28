@@ -154,6 +154,7 @@ macro_rules! include_spirv_raw {
                     metal: $crate::PassthroughMetalInfo {
                         sized_buffers: $crate::__macro_helpers::Cow::Borrowed(&[]),
                         threadgroup_memory_lengths: $crate::__macro_helpers::Cow::Borrowed(&[]),
+                        vertex_buffers: $crate::__macro_helpers::Cow::Borrowed(&[]),
                     },
                     gl: $crate::PassthroughGlInfo {
                         resource_names: $crate::__macro_helpers::Cow::Borrowed(&[]),

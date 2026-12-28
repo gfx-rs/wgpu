@@ -310,6 +310,26 @@ pub(super) fn check_passthrough_layouts(
     Ok(())
 }
 
+/// Check that `buffers` are the vertex buffers the passthrough vertex `entry_point` of `module`
+/// was compiled for on Metal, if it gives them.
+pub(super) fn check_passthrough_vertex_buffers(
+    module: &pipeline::ShaderModule,
+    entry_point: &str,
+    buffers: &[Option<pipeline::VertexBufferLayout>],
+) -> Result<(), CreatePipelineError> {
+    let Ok(ShaderModuleState::Passthrough { ref interface, .. }) = module.state() else {
+        return Ok(());
+    };
+    match interface.metal_vertex_buffers.get(entry_point) {
+        Some(expected)
+            if *expected != pipeline::PassthroughVertexBuffers::from_pipeline(buffers) =>
+        {
+            Err(CreatePipelineError::PassthroughVertexBuffersMismatch)
+        }
+        _ => Ok(()),
+    }
+}
+
 impl CompiledStage<'_> {
     pub fn to_hal(&self) -> hal::ProgrammableStage<'_, dyn hal::DynShaderModule> {
         let module = match self.module {

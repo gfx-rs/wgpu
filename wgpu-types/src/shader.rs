@@ -1,4 +1,4 @@
-use alloc::{borrow::Cow, string::String};
+use alloc::{borrow::Cow, string::String, vec::Vec};
 
 /// Describes how shader bound checks should be performed.
 #[derive(Copy, Clone, Debug)]
@@ -138,6 +138,22 @@ pub struct PassthroughMetalInfo<'a> {
     /// The byte length of each `[[threadgroup(n)]]` argument of a compute entry point, in order
     /// of `n`. There can be at most 31.
     pub threadgroup_memory_lengths: Cow<'a, [u32]>,
+    /// The vertex buffer layouts a vertex entry point was compiled for, if it reads vertex
+    /// attributes. Render pipelines using the entry point must have these vertex buffers. A
+    /// layout without attributes stands for an unused slot.
+    pub vertex_buffers: Cow<'a, [PassthroughVertexBufferLayout]>,
+}
+
+/// A vertex buffer layout that a Metal passthrough vertex entry point was compiled for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PassthroughVertexBufferLayout {
+    /// The stride, in bytes, between elements of the buffer.
+    pub array_stride: crate::BufferAddress,
+    /// How often the buffer is stepped forward.
+    pub step_mode: crate::VertexStepMode,
+    /// The attributes of each element.
+    pub attributes: Vec<crate::VertexAttribute>,
 }
 
 /// What GL needs to run a passthrough shader entry point.
@@ -195,8 +211,14 @@ pub struct PassthroughPipelineLayout<'a> {
 ///   its index on DX12, `[[user(locN)]]` on Metal, and the name `_vs2fs_locationN` on GL.
 /// - A vertex entry point used with a point list topology writes a point size of 1, as naga
 ///   does with the options on Vulkan and GL, and with `allow_and_force_point_size` on Metal.
-/// - Metal: the sizes buffer holds the sizes of [`PassthroughMetalInfo::sized_buffers`].
-///   Threadgroup memory is described by [`PassthroughMetalInfo::threadgroup_memory_lengths`].
+/// - Metal: a vertex entry point that reads vertex attributes must fetch them from the vertex
+///   buffers itself, checking each fetch against the buffer's size, as naga does with
+///   `vertex_pulling_transform` and the vertex buffer mappings in the options.
+///   `[[stage_in]]` attributes are not bounds-checked, so they can't be used. The sizes buffer
+///   holds the sizes of [`PassthroughMetalInfo::sized_buffers`], then those of the vertex buffers
+///   with attributes in [`PassthroughMetalInfo::vertex_buffers`], in slot order. Threadgroup
+///   memory is described by
+///   [`PassthroughMetalInfo::threadgroup_memory_lengths`].
 /// - DX12: vertex attributes use the semantic `LOC` with the location as its index. The first
 ///   vertex, first instance and workgroup count are in the special constants.
 /// - GL: vertex attributes and fragment outputs use `layout(location = ...)`. Names and immediate

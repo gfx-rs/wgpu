@@ -708,6 +708,8 @@ pub enum PassthroughInterfaceError {
     },
     #[error("There are {count} GL immediates, but at most {max} are allowed")]
     TooManyGlImmediates { count: usize, max: u32 },
+    #[error("This vertex entry point reads vertex attributes, so on Metal it must give the vertex buffers it was compiled for")]
+    MissingMetalVertexBuffers,
     #[error("There are {count} Metal threadgroup memory arguments, but at most {max} are allowed")]
     TooManyThreadgroupMemoryArguments { count: usize, max: usize },
     #[error("GL name {0:?} contains a NUL character")]
@@ -2842,7 +2844,19 @@ fn passthrough_built_in_allowed(
 pub(crate) fn validate_passthrough_backend_info(
     entry_point: &wgt::PassthroughShaderEntryPoint,
     limits: &wgt::Limits,
+    has_metal_code: bool,
 ) -> Result<(), PassthroughInterfaceError> {
+    if let Some(ref interface) = entry_point.interface {
+        let reads_attributes = interface.stage == wgt::ShaderStage::Vertex
+            && interface
+                .inputs
+                .iter()
+                .any(|input| matches!(input, wgt::PassthroughVarying::UserDefined { .. }));
+        if has_metal_code && reads_attributes && entry_point.metal.vertex_buffers.is_empty() {
+            return Err(PassthroughInterfaceError::MissingMetalVertexBuffers);
+        }
+    }
+
     if entry_point.clip_distance_count > 8 {
         return Err(PassthroughInterfaceError::InvalidClipDistanceCount(
             entry_point.clip_distance_count,
