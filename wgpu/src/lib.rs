@@ -64,10 +64,12 @@
 extern crate alloc;
 #[cfg(any(std, test))]
 extern crate std;
-#[cfg(wgpu_core)]
+#[cfg(all(wgpu_core, not(native)))]
 pub extern crate wgpu_core as wgc;
-#[cfg(wgpu_core)]
+#[cfg(all(wgpu_core, not(native)))]
 pub extern crate wgpu_hal as hal;
+#[cfg(all(wgpu_core, native))]
+pub use wgpu_deps_native::{wgpu_core as wgc, wgpu_hal as hal};
 pub extern crate wgpu_types as wgt;
 
 //
@@ -141,7 +143,7 @@ pub use wgt::{CopyExternalImageSourceInfo, ExternalImageSource};
 #[cfg(wgpu_core)]
 #[cfg_attr(docsrs, doc(cfg(any(wgpu_core, naga))))]
 // We re-export wgpu-core's re-export of naga, as we may not have direct access to it.
-pub use ::wgc::naga;
+pub use crate::wgc::naga;
 /// Re-export of our `naga` dependency.
 ///
 #[cfg(all(not(wgpu_core), naga))]

@@ -1,3 +1,5 @@
+#[cfg(wgpu_core)]
+use crate::{hal, wgc};
 use alloc::borrow::ToOwned;
 use alloc::{
     borrow::Cow::{self, Borrowed},

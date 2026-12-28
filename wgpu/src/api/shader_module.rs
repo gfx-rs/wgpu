@@ -1,3 +1,5 @@
+#[cfg(wgpu_core)]
+use crate::wgc;
 use core::{future::Future, marker::PhantomData};
 pub use wgt::{CompilationInfo, CompilationMessage, CompilationMessageType, SourceLocation};
 

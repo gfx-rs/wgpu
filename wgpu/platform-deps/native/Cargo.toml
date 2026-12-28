@@ -1,0 +1,43 @@
+[package]
+name = "wgpu-deps-native"
+version.workspace = true
+edition.workspace = true
+description = "Optional native wgpu-core dependency of wgpu"
+homepage.workspace = true
+repository.workspace = true
+keywords.workspace = true
+license.workspace = true
+readme = "README.md"
+
+# Keep in sync with `wgpu`.
+rust-version = "1.87.0"
+
+[features]
+angle = ["wgpu-core/angle"]
+counters = ["wgpu-core/counters"]
+drm = ["wgpu-core/drm"]
+dx12 = ["wgpu-core/dx12"]
+gles = ["wgpu-core/gles"]
+glsl = ["wgpu-core/glsl"]
+metal = ["wgpu-core/metal"]
+noop = ["wgpu-core/noop"]
+serde = ["wgpu-core/serde"]
+spirv = ["wgpu-core/spirv"]
+static-dxc = ["wgpu-core/static-dxc"]
+strict_asserts = ["wgpu-core/strict_asserts"]
+trace = ["wgpu-core/trace"]
+vulkan = ["wgpu-core/vulkan"]
+vulkan-portability = ["wgpu-core/vulkan-portability"]
+webgl = ["wgpu-core/webgl"]
+wgsl = ["wgpu-core/wgsl"]
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+wgpu-core = { workspace = true, default-features = true, features = [
+    "renderdoc",
+    "wgsl", # needed for indirect draw/dispatch validation
+    "portable-atomic",
+] }
+wgpu-hal = { workspace = true, default-features = true, features = ["portable-atomic"] }
+
+[lints]
+workspace = true

@@ -29,6 +29,7 @@ members = [
     "wgpu-sync",
     "wgpu-types",
     "wgpu",
+    "wgpu/platform-deps/*",
     "xtask",
 ]
 exclude = []
@@ -57,6 +58,7 @@ default-members = [
     "wgpu-sync",
     "wgpu-types",
     "wgpu",
+    "wgpu/platform-deps/*",
     "xtask",
 ]
 
@@ -98,6 +100,7 @@ wgpu = { version = "31.0.0", path = "./wgpu", default-features = false, features
 wgpu-core = { version = "31.0.0", path = "./wgpu-core", default-features = false }
 wgpu-core-remote = { version = "31.0.0", path = "./wgpu-core-remote" }
 wgpu-core-remote-types = { version = "31.0.0", path = "./wgpu-core-remote-types" }
+wgpu-deps-native = { version = "31.0.0", path = "./wgpu/platform-deps/native" }
 wgpu-hal = { version = "31.0.0", path = "./wgpu-hal", default-features = false }
 wgpu-naga-bridge = { version = "31.0.0", path = "./wgpu-naga-bridge" }
 wgpu-sync = { version = "31.0.0", path = "./wgpu-sync", default-features = false }

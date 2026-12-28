@@ -37,8 +37,19 @@ fn main() {
 
         wgpu_core: {
             any(
-                // On native, wgpu_core is currently always enabled, even if there's no backend enabled at all.
-                native,
+                // On native, any backend feature pulls in wgpu_core, even one unsupported by the platform.
+                // Keep in sync with `dep:wgpu-deps-native` in `Cargo.toml`.
+                all(native, any(
+                    feature = "dx12",
+                    feature = "metal",
+                    feature = "vulkan",
+                    feature = "vulkan-portability",
+                    feature = "gles",
+                    feature = "angle",
+                    feature = "drm",
+                    feature = "webgl",
+                    feature = "noop"
+                )),
                 // `wgpu_core` is implied if any backend other than WebGPU is enabled.
                 // (this is redundant except for `gles` and `noop`)
                 webgl, dx12, metal, vulkan, gles, noop

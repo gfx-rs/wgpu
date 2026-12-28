@@ -1,4 +1,6 @@
 #[cfg(wgpu_core)]
+use crate::hal;
+#[cfg(wgpu_core)]
 use core::ops::Deref;
 
 use alloc::{boxed::Box, vec::Vec};
@@ -241,9 +243,9 @@ impl Blas {
         self.handle
     }
 
-    /// Get the [`wgpu_hal`] acceleration structure from this `Blas`.
+    /// Get the [`wgpu_hal`](crate::hal) acceleration structure from this `Blas`.
     ///
-    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`],
+    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`](crate::hal::api),
     /// and pass that struct to the to the `A` type parameter.
     ///
     /// Returns a guard that dereferences to the type of the hal backend

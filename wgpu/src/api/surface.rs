@@ -1,3 +1,5 @@
+#[cfg(wgpu_core)]
+use crate::{hal, wgc};
 use alloc::{boxed::Box, string::String, vec, vec::Vec};
 #[cfg(wgpu_core)]
 use core::ops::Deref;
@@ -192,9 +194,9 @@ impl Surface<'_> {
         }
     }
 
-    /// Get the [`wgpu_hal`] surface from this `Surface`.
+    /// Get the [`wgpu_hal`](crate::hal) surface from this `Surface`.
     ///
-    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`],
+    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`](crate::hal::api),
     /// and pass that struct to the to the `A` type parameter.
     ///
     /// Returns a guard that dereferences to the type of the hal backend
@@ -503,7 +505,7 @@ pub struct CreateSurfaceError {
 }
 #[derive(Clone, Debug)]
 pub(crate) enum CreateSurfaceErrorKind {
-    /// Error from [`wgpu_hal`].
+    /// Error from [`wgpu_hal`](crate::hal).
     #[cfg(wgpu_core)]
     Hal(wgc::instance::CreateSurfaceError),
 

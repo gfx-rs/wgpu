@@ -1,3 +1,5 @@
+#[cfg(wgpu_core)]
+use crate::{hal, wgc};
 use alloc::{
     boxed::Box,
     string::String,
@@ -251,9 +253,9 @@ impl Buffer {
         }
     }
 
-    /// Get the [`wgpu_hal`] buffer from this `Buffer`.
+    /// Get the [`wgpu_hal`](crate::hal) buffer from this `Buffer`.
     ///
-    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`],
+    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`](crate::hal::api),
     /// and pass that struct to the to the `A` type parameter.
     ///
     /// Returns a guard that dereferences to the type of the hal backend

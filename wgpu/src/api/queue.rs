@@ -1,3 +1,5 @@
+#[cfg(wgpu_core)]
+use crate::{hal, wgc};
 use alloc::boxed::Box;
 use core::fmt;
 use core::mem::ManuallyDrop;
@@ -329,9 +331,9 @@ impl Queue {
         self.inner.on_submitted_work_done(Box::new(callback));
     }
 
-    /// Get the [`wgpu_hal`] device from this `Queue`.
+    /// Get the [`wgpu_hal`](crate::hal) device from this `Queue`.
     ///
-    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`],
+    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`](crate::hal::api),
     /// and pass that struct to the to the `A` type parameter.
     ///
     /// Returns a guard that dereferences to the type of the hal backend

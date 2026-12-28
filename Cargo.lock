@@ -4677,6 +4677,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu-core",
+ "wgpu-deps-native",
  "wgpu-hal",
  "wgpu-sync",
  "wgpu-types",
@@ -4819,6 +4820,14 @@ dependencies = [
  "naga-types",
  "serde",
  "wgpu-types",
+]
+
+[[package]]
+name = "wgpu-deps-native"
+version = "31.0.0"
+dependencies = [
+ "wgpu-core",
+ "wgpu-hal",
 ]
 
 [[package]]
