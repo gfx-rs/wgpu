@@ -2,6 +2,7 @@ use alloc::{borrow::ToOwned as _, boxed::Box, ffi::CString, string::String, sync
 use core::{
     ffi::{c_void, CStr},
     marker::PhantomData,
+    num::NonZeroU32,
     slice,
     str::FromStr,
 };
@@ -417,6 +418,7 @@ impl super::Instance {
         has_nv_optimus: bool,
         swapchain_kind: wgt::VulkanSwapchainKind,
         #[cfg_attr(not(windows), allow(unused))] agility_sdk: Option<wgt::Dx12AgilitySDK>,
+        command_pool_trim_window: NonZeroU32,
         drop_callback: Option<crate::DropCallback>,
     ) -> Result<Self, crate::InstanceError> {
         log::debug!(
@@ -486,6 +488,7 @@ impl super::Instance {
                 drop_guard,
                 flags,
                 memory_budget_thresholds,
+                command_pool_trim_window,
                 debug_utils,
                 get_physical_device_properties,
                 entry,
@@ -1126,6 +1129,7 @@ impl super::Instance {
                 has_nv_optimus,
                 swapchain_kind,
                 agility_sdk,
+                desc.backend_options.vulkan.command_pool_trim_window,
                 None,
             )
         }
