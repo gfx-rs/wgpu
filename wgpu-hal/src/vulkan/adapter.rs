@@ -1340,9 +1340,17 @@ pub struct PhysicalDeviceProperties {
 
     /// The device API version.
     ///
-    /// Which is the version of Vulkan supported for device-level functionality.
+    /// The device API version indicates the supported device-level Vulkan APIs. It is
+    /// associated with a `VkPhysicalDevice` and its children. The supported device API
+    /// version is the lower of `device_api_version` and [`vk::ApplicationInfo::api_version`].
+    /// [`instance_api_version`], even if lower, does not limit device API support.
     ///
-    /// It is associated with a `VkPhysicalDevice` and its children.
+    /// More information about API compatibility can be found in the [`VkApplicationInfo`]
+    /// documentation.
+    ///
+    /// [`vk::ApplicationInfo::api_version`]: `field@vk::ApplicationInfo::api_version`
+    /// [`instance_api_version`]: `field@super::InstanceShared::instance_api_version`
+    /// [`VkApplicationInfo`]: https://docs.vulkan.org/refpages/latest/refpages/source/VkApplicationInfo.html
     device_api_version: u32,
 
     /// Supported cooperative matrix configurations.
@@ -2078,9 +2086,13 @@ impl super::InstanceShared {
                     || capabilities.supports_extension(khr::maintenance3::NAME);
                 let supports_maintenance4 = capabilities.device_api_version >= vk::API_VERSION_1_3
                     || capabilities.supports_extension(khr::maintenance4::NAME);
-                let supports_maintenance5 = capabilities.device_api_version
-                    >= vk::make_api_version(0, 1, 4, 0) // TODO: Use `vk::API_VERSION_1_4` after `ash` is updated.
-                    || capabilities.supports_extension(khr::maintenance5::NAME);
+
+                // VK_KHR_maintenance5 is promoted to Vulkan 1.4, but:
+                // 1. `ash` does not offer `vk::API_VERSION_1_4` yet,
+                // 2. we cannot use Vulkan 1.4 APIs while we only request 1.3 in
+                //    `vk::ApplicationInfo::api_version`.
+                let supports_maintenance5 =
+                    capabilities.supports_extension(khr::maintenance5::NAME);
                 let supports_descriptor_indexing = capabilities.device_api_version
                     >= vk::API_VERSION_1_2
                     || capabilities.supports_extension(ext::descriptor_indexing::NAME);
