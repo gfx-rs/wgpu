@@ -277,6 +277,7 @@ impl Player {
                 data,
                 label,
                 entry_points,
+                layout,
             } => {
                 let spirv = data.iter().find_map(|a| {
                     if a.kind() == DataKind::Spv {
@@ -315,6 +316,7 @@ impl Player {
                 let desc = wgt::CreateShaderModuleDescriptorPassthrough {
                     label,
                     entry_points,
+                    layout,
 
                     spirv,
                     dxil,

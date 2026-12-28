@@ -1,7 +1,7 @@
 use alloc::{string::ToString, sync::Arc, vec::Vec};
 use core::mem::{size_of, ManuallyDrop};
 
-use crate::device::stage_compiler::StageCompiler;
+use crate::device::stage_compiler::{check_passthrough_layouts, StageCompiler};
 #[cfg(feature = "trace")]
 use crate::device::trace::{Action, IntoTrace};
 use crate::device::{DeviceError, ENTRYPOINT_FAILURE_ERROR};
@@ -482,7 +482,11 @@ impl Device {
             });
         }
 
-        let StageCompiler { resources, .. } = compiler;
+        let StageCompiler {
+            resources,
+            passthrough_layouts,
+            ..
+        } = compiler;
 
         let pipeline_layout = match resources.layout {
             validation::BindingLayoutSource::Provided(layout) => layout,
@@ -490,6 +494,7 @@ impl Device {
                 self.create_derived_pipeline_layout(entries, resources.immediates.size())?
             }
         };
+        check_passthrough_layouts(&passthrough_layouts, &pipeline_layout)?;
 
         let late_sized_buffer_groups = Device::make_late_sized_buffer_groups(
             &resources.minimum_binding_sizes,

@@ -32,7 +32,10 @@ use crate::{
     },
     command, conv,
     device::{
-        bgl, create_validator, life::WaitIdleError, map_buffer, stage_compiler::StageCompiler,
+        bgl, create_validator,
+        life::WaitIdleError,
+        map_buffer,
+        stage_compiler::{check_passthrough_layouts, StageCompiler},
         AttachmentData, BufferMapPendingClosure, DeviceLostInvocation, MapMode,
         MissingDownlevelFlags, MissingFeatures, RenderPassContext,
     },
@@ -2831,6 +2834,7 @@ impl Device {
                 data: file_names,
                 label: desc.label.clone(),
                 entry_points: desc.entry_points.clone(),
+                layout: desc.layout.clone(),
             });
         };
         api_log!(
@@ -2869,6 +2873,11 @@ impl Device {
             validation::validate_passthrough_backend_info(entry_point, &self.limits)
                 .map_err(invalid)?;
         }
+        let layout = descriptor
+            .layout
+            .as_ref()
+            .map(pipeline::PassthroughLayout::new)
+            .transpose()?;
 
         let hal_shader = match self.backend() {
             wgt::Backend::Vulkan => hal::ShaderInput::SpirV(
@@ -2937,13 +2946,14 @@ impl Device {
         let module = pipeline::ShaderModule {
             state: ResourceState::Valid(pipeline::ShaderModuleState::Passthrough {
                 raw,
-                interface: PassthroughInterface {
+                interface: Box::new(PassthroughInterface {
                     entry_point_names: descriptor
                         .entry_points
                         .iter()
                         .map(|e| e.name.to_string())
                         .collect(),
-                },
+                    layout,
+                }),
             }),
             device: self.clone(),
             label: descriptor.label.to_string(),
@@ -4639,7 +4649,11 @@ impl Device {
         let compute_stage =
             compiler.compile(&desc.stage, validation::ShaderStageForValidation::Compute)?;
 
-        let resources = compiler.resources;
+        let StageCompiler {
+            resources,
+            passthrough_layouts,
+            ..
+        } = compiler;
 
         let pipeline_layout = match resources.layout {
             validation::BindingLayoutSource::Provided(pipeline_layout) => pipeline_layout,
@@ -4647,6 +4661,7 @@ impl Device {
                 self.create_derived_pipeline_layout(entries, resources.immediates.size())?
             }
         };
+        check_passthrough_layouts(&passthrough_layouts, &pipeline_layout)?;
 
         let naga::valid::ImmediateUsage::Valid {
             slots: immediate_slots_required,
@@ -5231,6 +5246,7 @@ impl Device {
             resources,
             io,
             validated: validated_stages,
+            passthrough_layouts,
             ..
         } = compiler;
 
@@ -5271,6 +5287,7 @@ impl Device {
                 self.create_derived_pipeline_layout(entries, resources.immediates.size())?
             }
         };
+        check_passthrough_layouts(&passthrough_layouts, &pipeline_layout)?;
 
         let naga::valid::ImmediateUsage::Valid {
             slots: immediate_slots_required,

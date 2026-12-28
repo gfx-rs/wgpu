@@ -160,6 +160,7 @@ macro_rules! include_spirv_raw {
                         immediates: $crate::__macro_helpers::Cow::Borrowed(&[]),
                     },
                 }]),
+                layout: None,
                 dxil: None,
                 metallib: None,
                 msl: None,

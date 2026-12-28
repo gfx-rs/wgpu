@@ -155,12 +155,22 @@ pub struct PassthroughGlImmediate {
     pub offset: u32,
 }
 
+/// The pipeline layout a passthrough shader module was compiled for.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PassthroughPipelineLayout<'a> {
+    /// The entries of each bind group layout. An empty list means the group has none.
+    pub bind_group_layouts: Cow<'a, [Cow<'a, [crate::BindGroupLayoutEntry]>]>,
+    /// The number of bytes of immediate data the layout allocates.
+    pub immediate_size: u32,
+}
+
 /// Descriptor for a shader module given by any of several sources.
 /// These shaders are passed through directly to the underlying api.
 /// At least one shader type that may be used by the backend must be `Some` or a panic is raised.
 ///
-/// Note that you shouldn't expect this to work with bindings except on SPIR-V, and even on SPIR-V
-/// there will be some caveats.
+/// Resource slots depend on the pipeline layout, so a shader is only correct for the layout it
+/// was compiled for.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CreateShaderModuleDescriptorPassthrough<'a, L> {
@@ -168,6 +178,10 @@ pub struct CreateShaderModuleDescriptorPassthrough<'a, L> {
     pub label: L,
     /// The list of entry points and their corresponding workgroup sizes.
     pub entry_points: Cow<'a, [PassthroughShaderEntryPoint<'a>]>,
+    /// The pipeline layout the shader was compiled for. Pipelines using the module must have an
+    /// equal layout, explicit or derived: the same bind group layout entries in each group, and
+    /// the same immediate size.
+    pub layout: Option<PassthroughPipelineLayout<'a>>,
 
     /// Binary SPIR-V data, in 4-byte words.
     pub spirv: Option<Cow<'a, [u32]>>,
@@ -192,6 +206,7 @@ impl<'a, L: Default> Default for CreateShaderModuleDescriptorPassthrough<'a, L> 
         Self {
             label: Default::default(),
             entry_points: Cow::Borrowed(&[]),
+            layout: None,
             spirv: None,
             dxil: None,
             metallib: None,
@@ -212,6 +227,7 @@ impl<'a, L> CreateShaderModuleDescriptorPassthrough<'a, L> {
         CreateShaderModuleDescriptorPassthrough {
             label: fun(&self.label),
             entry_points: self.entry_points.clone(),
+            layout: self.layout.clone(),
             spirv: self.spirv.clone(),
             metallib: self.metallib.clone(),
             dxil: self.dxil.clone(),

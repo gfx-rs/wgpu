@@ -23,7 +23,7 @@ use crate::{
     },
     command::ColorAttachmentError,
     device::{
-        AttachmentData, Device, DeviceError, MissingDownlevelFlags, MissingFeatures,
+        bgl, AttachmentData, Device, DeviceError, MissingDownlevelFlags, MissingFeatures,
         RenderPassContext,
     },
     pipeline_cache,
@@ -69,6 +69,70 @@ pub type ShaderModuleDescriptorPassthrough<'a> =
 #[derive(Debug)]
 pub struct PassthroughInterface {
     pub entry_point_names: FastHashSet<String>,
+    /// The pipeline layout the module was compiled for, if given.
+    pub layout: Option<PassthroughLayout>,
+}
+
+/// A [`wgt::PassthroughPipelineLayout`] in the form wgpu-core compares pipeline layouts in.
+///
+/// Groups without entries are `None`, as in [`PipelineLayout::bind_group_layouts`], and trailing
+/// ones are removed.
+#[derive(Debug, PartialEq)]
+pub struct PassthroughLayout {
+    bind_group_layouts: ArrayVec<Option<bgl::EntryMap>, { hal::MAX_BIND_GROUPS }>,
+    immediate_size: u32,
+}
+
+impl PassthroughLayout {
+    pub(crate) fn new(
+        desc: &wgt::PassthroughPipelineLayout,
+    ) -> Result<Self, CreateShaderModuleError> {
+        if desc.bind_group_layouts.len() > hal::MAX_BIND_GROUPS {
+            return Err(CreateShaderModuleError::TooManyPassthroughLayoutGroups {
+                actual: desc.bind_group_layouts.len(),
+                max: hal::MAX_BIND_GROUPS,
+            });
+        }
+        let bind_group_layouts = desc
+            .bind_group_layouts
+            .iter()
+            .enumerate()
+            .map(|(group, entries)| {
+                let map = bgl::EntryMap::from_entries(entries).map_err(|error| {
+                    CreateShaderModuleError::InvalidPassthroughLayout {
+                        group: group as u32,
+                        error,
+                    }
+                })?;
+                Ok((!map.is_empty()).then_some(map))
+            })
+            .collect::<Result<_, CreateShaderModuleError>>()?;
+        Ok(Self::trimmed(bind_group_layouts, desc.immediate_size))
+    }
+
+    pub(crate) fn from_pipeline_layout(layout: &PipelineLayout) -> Self {
+        Self::trimmed(
+            layout
+                .bind_group_layouts
+                .iter()
+                .map(|bgl| bgl.as_ref().map(|bgl| bgl.entries.clone()))
+                .collect(),
+            layout.immediate_size,
+        )
+    }
+
+    fn trimmed(
+        mut bind_group_layouts: ArrayVec<Option<bgl::EntryMap>, { hal::MAX_BIND_GROUPS }>,
+        immediate_size: u32,
+    ) -> Self {
+        while let Some(None) = bind_group_layouts.last() {
+            bind_group_layouts.pop();
+        }
+        Self {
+            bind_group_layouts,
+            immediate_size,
+        }
+    }
 }
 
 // Most shaders will use a standard interface which is very large.
@@ -85,7 +149,7 @@ pub enum ShaderModuleState {
     },
     Passthrough {
         raw: Box<dyn hal::DynShaderModule>,
-        interface: PassthroughInterface,
+        interface: Box<PassthroughInterface>,
     },
 }
 
@@ -292,6 +356,18 @@ pub enum CreateShaderModuleError {
         #[source]
         error: validation::PassthroughInterfaceError,
     },
+
+    #[error(
+        "Passthrough shader module layout has {actual} bind groups, but at most {max} are allowed"
+    )]
+    TooManyPassthroughLayoutGroups { actual: usize, max: usize },
+
+    #[error("Bind group {group} of the passthrough shader module layout is invalid")]
+    InvalidPassthroughLayout {
+        group: u32,
+        #[source]
+        error: CreateBindGroupLayoutError,
+    },
 }
 
 impl WebGpuError for CreateShaderModuleError {
@@ -306,6 +382,8 @@ impl WebGpuError for CreateShaderModuleError {
             | Self::InvalidGroupIndex { .. }
             | Self::IncorrectPassthroughEntryPointCount
             | Self::InvalidPassthroughInterface { .. }
+            | Self::TooManyPassthroughLayoutGroups { .. }
+            | Self::InvalidPassthroughLayout { .. }
             | Self::NotCompiledForBackend => ErrorType::Validation,
             #[cfg(feature = "wgsl")]
             Self::Parsing(..) => ErrorType::Validation,
@@ -493,6 +571,8 @@ pub enum CreatePipelineError {
     Render(#[from] RenderError),
     #[error(transparent)]
     RayTracing(#[from] RayTracingPipelineError),
+    #[error("The pipeline layout is not the layout the {stage:?} passthrough shader module was compiled for")]
+    PassthroughLayoutMismatch { stage: wgt::ShaderStages },
 }
 
 impl From<ColorAttachmentError> for CreatePipelineError {
@@ -591,6 +671,7 @@ impl WebGpuError for CreatePipelineError {
             Self::PipelineConstants { .. } => ErrorType::Validation,
             Self::Render(e) => e.webgpu_error_type(),
             Self::RayTracing(e) => e.webgpu_error_type(),
+            Self::PassthroughLayoutMismatch { .. } => ErrorType::Validation,
         }
     }
 }
@@ -1380,6 +1461,7 @@ mod tests {
                 .iter()
                 .map(|name| (*name).to_owned())
                 .collect(),
+            layout: None,
         }
     }
 

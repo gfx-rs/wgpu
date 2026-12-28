@@ -5,6 +5,7 @@ use alloc::{
     boxed::Box,
     string::{String, ToString as _},
     sync::Arc,
+    vec::Vec,
 };
 use core::mem::ManuallyDrop;
 
@@ -53,6 +54,10 @@ pub(super) struct StageCompiler<'d> {
 
     /// Stages checked against their Naga module's interface.
     pub validated: wgt::ShaderStages,
+
+    /// Passthrough modules compiled for a declared pipeline layout, which the pipeline's layout
+    /// must match. See [`check_passthrough_layouts`].
+    pub passthrough_layouts: Vec<(wgt::ShaderStages, Arc<pipeline::ShaderModule>)>,
 }
 
 /// A validated pipeline stage, ready to be passed to `wgpu_hal`.
@@ -117,6 +122,7 @@ impl<'d> StageCompiler<'d> {
             resources: validation::PipelineResources::new(layout),
             io: inputs,
             validated: wgt::ShaderStages::empty(),
+            passthrough_layouts: Vec::new(),
         }
     }
 
@@ -244,7 +250,14 @@ impl<'d> StageCompiler<'d> {
                     zero_initialize_workgroup_memory: desc.zero_initialize_workgroup_memory,
                 })
             }
-            ShaderModuleState::Passthrough { ref raw, .. } => {
+            ShaderModuleState::Passthrough {
+                ref raw,
+                ref interface,
+            } => {
+                if interface.layout.is_some() {
+                    self.passthrough_layouts
+                        .push((stage_bit, Arc::clone(shader_module)));
+                }
                 if let validation::BindingLayoutSource::Derived(_) = self.resources.layout {
                     return Err(CreatePipelineError::Implicit(
                         pipeline::ImplicitLayoutError::Passthrough(stage_bit),
@@ -259,6 +272,27 @@ impl<'d> StageCompiler<'d> {
             }
         }
     }
+}
+
+/// Check that `layout` is the pipeline layout each passthrough module in `modules` was compiled
+/// for.
+pub(super) fn check_passthrough_layouts(
+    modules: &[(wgt::ShaderStages, Arc<pipeline::ShaderModule>)],
+    layout: &PipelineLayout,
+) -> Result<(), CreatePipelineError> {
+    if modules.is_empty() {
+        return Ok(());
+    }
+    let layout = pipeline::PassthroughLayout::from_pipeline_layout(layout);
+    for (stage, module) in modules {
+        let Ok(ShaderModuleState::Passthrough { ref interface, .. }) = module.state() else {
+            unreachable!("only valid passthrough modules are recorded");
+        };
+        if interface.layout.as_ref() != Some(&layout) {
+            return Err(CreatePipelineError::PassthroughLayoutMismatch { stage: *stage });
+        }
+    }
+    Ok(())
 }
 
 impl CompiledStage<'_> {

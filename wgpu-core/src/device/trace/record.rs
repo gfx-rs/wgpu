@@ -1149,10 +1149,19 @@ fn action_to_owned(action: Action<'_, PointerReferences>) -> Action<'static, Poi
             data,
             label,
             entry_points,
+            layout,
         } => A::CreateShaderModulePassthrough {
             id,
             data,
             label: owned_label(&label),
+            layout: layout.map(|layout| wgt::PassthroughPipelineLayout {
+                bind_group_layouts: layout
+                    .bind_group_layouts
+                    .iter()
+                    .map(|entries| Cow::Owned(entries.to_vec()))
+                    .collect(),
+                immediate_size: layout.immediate_size,
+            }),
             entry_points: entry_points
                 .iter()
                 .map(|ep| wgt::PassthroughShaderEntryPoint {
