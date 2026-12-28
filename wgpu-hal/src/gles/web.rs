@@ -287,6 +287,9 @@ impl Surface {
             "need to configure surface before presenting",
         ))?;
 
+        // Disable scissor test for both sRGB draw and non-sRGB blit_framebuffer.
+        unsafe { gl.disable(glow::SCISSOR_TEST) };
+
         if swapchain.format.has_srgb_suffix() {
             // Important to set the viewport since we don't know in what state the user left it.
             unsafe {
@@ -304,7 +307,6 @@ impl Surface {
             unsafe { gl.use_program(*self.srgb_present_program.lock()) };
             unsafe { gl.disable(glow::DEPTH_TEST) };
             unsafe { gl.disable(glow::STENCIL_TEST) };
-            unsafe { gl.disable(glow::SCISSOR_TEST) };
             unsafe { gl.disable(glow::BLEND) };
             unsafe { gl.disable(glow::CULL_FACE) };
             unsafe { gl.draw_buffers(&[glow::BACK]) };
