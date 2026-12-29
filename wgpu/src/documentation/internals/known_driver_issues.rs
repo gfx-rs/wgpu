@@ -42,8 +42,9 @@ the same issue.
   | Driver Version   | Mesa 21.2.3     |
 
   Using a "relay" semaphore confuses the Intel driver in Mesa. Reported in
-  <https://gitlab.freedesktop.org/mesa/mesa/-/issues/5508>. Can be worked
-  around by only doing one submission per frame.
+  <https://gitlab.freedesktop.org/mesa/mesa/-/issues/5508>; fixed in
+  Mesa 22.0. `wgpu-hal` versions from 0.11.5 to 0.31.x worked around this
+  by alternating between a pair of relay semaphores.
 
 - **`cmd_begin_debug_utils_label_ext` pointer is NULL**
 
