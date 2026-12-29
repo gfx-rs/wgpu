@@ -762,6 +762,50 @@ impl Instance {
 #[cfg(send_sync)]
 static_assertions::assert_impl_all!(Instance: Send, Sync);
 
+/// Calls `ANativeWindow_setBuffersGeometry` from `libandroid.so`, loading the
+/// shared library lazily on first window-surface creation so Android builds
+/// with the `gles` feature enabled for offscreen/headless use do not record a
+/// hard `DT_NEEDED` dependency on `libandroid.so`.
+///
+/// # Safety
+///
+/// `window` must be a valid `ANativeWindow*` pointer.
+#[cfg(target_os = "android")]
+unsafe fn android_set_buffers_geometry(
+    window: *mut ffi::c_void,
+    width: i32,
+    height: i32,
+    format: i32,
+) -> Result<i32, crate::InstanceError> {
+    type SetBuffersGeometryFn = unsafe extern "C" fn(*mut ffi::c_void, i32, i32, i32) -> i32;
+
+    static LIBANDROID: Lazy<Result<libloading::Library, String>> = Lazy::new(|| {
+        // SAFETY: `libandroid.so` is the standard Android NDK shared library;
+        // opening it has no Rust-side preconditions beyond dynamic linker rules.
+        unsafe { libloading::Library::new("libandroid.so") }
+            .map_err(|err| format!("failed to load libandroid.so: {err}"))
+    });
+
+    let lib = LIBANDROID
+        .as_ref()
+        .map_err(|msg| crate::InstanceError::new(msg.clone()))?;
+
+    // SAFETY: `ANativeWindow_setBuffersGeometry` has the C ABI signature
+    // `int32_t(ANativeWindow*, int32_t, int32_t, int32_t)` per Android NDK
+    // `<android/native_window.h>`, and `lib` lives for `'static`.
+    let func: libloading::Symbol<'_, SetBuffersGeometryFn> = unsafe {
+        lib.get(b"ANativeWindow_setBuffersGeometry\0")
+            .map_err(|err| {
+                crate::InstanceError::new(format!(
+                    "failed to resolve ANativeWindow_setBuffersGeometry from libandroid.so: {err}"
+                ))
+            })?
+    };
+
+    // SAFETY: Caller guarantees `window` is a valid `ANativeWindow*`.
+    Ok(unsafe { func(window, width, height, format) })
+}
+
 impl crate::Instance for Instance {
     type A = super::Api;
 
@@ -1014,16 +1058,10 @@ impl crate::Instance for Instance {
                     )
                     .map_err(instance_err("failed to get config NATIVE_VISUAL_ID"))?;
 
+                // SAFETY: `handle.a_native_window` is a valid `ANativeWindow*`
+                // supplied by the caller of `Instance::create_surface`.
                 let ret = unsafe {
-                    ndk_sys::ANativeWindow_setBuffersGeometry(
-                        handle
-                            .a_native_window
-                            .as_ptr()
-                            .cast::<ndk_sys::ANativeWindow>(),
-                        0,
-                        0,
-                        format,
-                    )
+                    android_set_buffers_geometry(handle.a_native_window.as_ptr(), 0, 0, format)?
                 };
 
                 if ret != 0 {

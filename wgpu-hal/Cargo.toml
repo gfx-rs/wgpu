@@ -126,7 +126,6 @@ gles = [
     "dep:js-sys",
     "dep:khronos-egl",
     "dep:libloading",
-    "dep:ndk-sys",
     "dep:objc2",
     "dep:profiling",
     "dep:wasm-bindgen",
@@ -320,7 +319,6 @@ raw-window-metal = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_system_properties = { workspace = true, optional = true }
-ndk-sys = { workspace = true, optional = true }
 
 #############################
 ### Platform: Webassembly ###
