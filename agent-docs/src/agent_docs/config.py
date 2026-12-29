@@ -1,0 +1,88 @@
+"""The list of the docs, `docs.toml`."""
+
+import re
+import shutil
+import tomllib
+from dataclasses import dataclass, field
+from importlib import resources
+from pathlib import PurePosixPath
+from urllib.parse import urlparse
+
+# The suffix of the text of a file of `urls`, by the suffix of the file.
+SUFFIXES = {".pdf": ".txt", ".html": ".html", ".htm": ".html", ".json": ".md"}
+# A source file keeps its text and its suffix.
+SUFFIXES |= {suffix: suffix for suffix in (".cpp", ".rs", ".toml", ".webidl")}
+
+
+@dataclass
+class Doc:
+    """A spec or a set of docs.
+
+    A doc is a branch of a GitHub repository (`repo` and `ref`), a list of files (`urls`),
+    headers of the macOS SDK (`sdk`) or pages of Apple's docs (`apple`).
+    """
+
+    name: str
+    description: str
+    repo: str | None = None
+    """The repository as `owner/name`."""
+    ref: str | None = None
+    """The branch."""
+    paths: list[str] = field(default_factory=list)
+    """Globs of the files of `repo` to keep. Empty: all. A glob that starts with `!` leaves files
+    out."""
+    urls: list[str] = field(default_factory=list)
+    """The https URLs of PDFs, HTML pages, Vulkan's `validusage.json` and source files. A source
+    file has the URL `https://github.com/<owner>/<name>/raw/<ref>/<path>`."""
+    sdk: list[str] = field(default_factory=list)
+    """Globs of headers in the frameworks directory of the macOS SDK."""
+    apple: list[str] = field(default_factory=list)
+    """Globs of pages below `developer.apple.com/documentation/`, in lower case. Each starts with a
+    framework."""
+    site: str | None = None
+    """The URL to cite for a Markdown or HTML file, if it is not the source. `{}` is the path of the
+    file with no suffix."""
+    root: str = ""
+    """The start of the paths of `repo` to leave out of the names of the files."""
+
+    def url_names(self) -> list[str]:
+        """Return the file name of the text of each file of `urls`."""
+        paths = [PurePosixPath(urlparse(url).path) for url in self.urls]
+        return [p.stem + SUFFIXES[p.suffix] for p in paths if p.suffix in SUFFIXES]
+
+    def available(self) -> bool:
+        """False for headers of the macOS SDK on another OS. macOS always has `xcrun`."""
+        return not self.sdk or shutil.which("xcrun") is not None
+
+
+def load(text: str | None = None) -> list[Doc]:
+    """Return the docs of `text`, by default of `docs.toml`. A bad doc raises `ValueError`."""
+    if text is None:
+        text = resources.files("agent_docs").joinpath("docs.toml").read_text(encoding="utf-8")
+    docs = [Doc(**doc) for doc in tomllib.loads(text)["doc"]]
+    for doc in docs:
+        _check(doc)
+    if len({d.name for d in docs}) != len(docs):
+        raise ValueError("two docs have the same name")
+    return docs
+
+
+def _check(doc: Doc) -> None:
+    one = sum(map(bool, (doc.repo, doc.urls, doc.sdk, doc.apple))) == 1
+    if not one or bool(doc.repo) != bool(doc.ref) or (doc.paths and not doc.repo):
+        raise ValueError(
+            f"doc {doc.name}: give repo and ref, urls, sdk, or apple; paths needs repo"
+        )
+    # `sdk` globs read files of this computer.
+    if any(".." in g.split("/") or g.startswith("/") for g in doc.sdk):
+        raise ValueError(f"doc {doc.name}: an sdk glob must stay in the SDK")
+    if any(not re.fullmatch(r"[a-z-]+/[^A-Z]+", g) for g in doc.apple):
+        raise ValueError(f"doc {doc.name}: an apple glob must be framework/..., in lower case")
+    if doc.repo and not re.fullmatch(r"[\w.-]+/[\w.-]+", doc.repo):
+        raise ValueError(f"doc {doc.name}: repo must be owner/name")
+    https = all(url.startswith("https://") for url in doc.urls)
+    if not https or len(set(doc.url_names())) != len(doc.urls):
+        raise ValueError(
+            f"doc {doc.name}: each URL must be https, with its own file name that ends in"
+            f" {', '.join(SUFFIXES)}"
+        )

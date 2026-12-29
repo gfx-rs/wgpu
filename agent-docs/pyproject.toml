@@ -1,0 +1,33 @@
+[project]
+name = "agent-docs"
+version = "0.1.0"
+description = "Fetches the specs and API docs that wgpu depends on, as text files for agents."
+requires-python = ">=3.13"
+license = "MIT OR Apache-2.0"
+dependencies = [
+    "httpx>=0.28",
+    "pdfplumber>=0.11",
+]
+
+[project.scripts]
+agent-docs = "agent_docs.fetch:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.11",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]

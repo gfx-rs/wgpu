@@ -1,0 +1,603 @@
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import tarfile
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from datetime import date
+from pathlib import Path
+from urllib.parse import quote
+
+import httpx
+import pytest
+
+from agent_docs import config, fetch, markup, pdf
+from agent_docs.config import Doc
+
+
+def tarball(members, commit="c" * 40):
+    """A GitHub tarball with `(name, data)` files, `(name, None)` directories and
+    `(name, "->target")` symlinks."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz", pax_headers={"comment": commit}) as tar:
+        for name, data in members:
+            info = tarfile.TarInfo(f"repo-main/{name}")
+            if data is None:
+                info.type = tarfile.DIRTYPE
+                tar.addfile(info)
+            elif isinstance(data, str):
+                info.type, info.linkname = tarfile.SYMTYPE, data[2:]
+                tar.addfile(info)
+            else:
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+    return out.getvalue()
+
+
+def test_tarball_files(monkeypatch):
+    monkeypatch.setattr(fetch, "FILE_LIMIT", 10)
+    data = tarball(
+        [
+            ("dir", None),
+            ("dir/a.md", "é\n".encode()),
+            ("bin.png", b"\0x"),
+            ("big.txt", b"x" * 11),
+            ("link", "->/etc/passwd"),
+            ("bad.txt", b"\xff\n"),
+        ]
+    )
+    assert fetch.tarball_files(data, []) == ("c" * 40, {"dir/a.md": "é\n", "bad.txt": "�\n"})
+
+
+def test_wrap(monkeypatch):
+    monkeypatch.setattr(fetch, "WRAP", 10)
+    assert fetch._wrap("short") == ["short"]
+    assert fetch._wrap("one two three four") == ["one two", "three four"]
+    assert fetch._wrap("  a" + "b" * 20 + " c") == [" ", "abbbbbbbbb", "bbbbbbbbbb", "b c"]
+    # No part of a line comes before its slug.
+    text = "one two three {#a} {#b}\nshort {#c}\n"
+    assert fetch._lines(text) == "{#a} {#b}\none two\nthree\nshort {#c}\n"
+
+
+class Response:
+    def __init__(self, url, status=200, chunks=()):
+        self.url = httpx.URL(url)
+        self.request = httpx.Request("GET", url)
+        self.status_code, self.chunks = status, chunks
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise httpx.HTTPStatusError("bad", request=self.request, response=None)
+
+    def iter_bytes(self):
+        yield from self.chunks
+
+
+@pytest.mark.parametrize(
+    "response,error",
+    [
+        (Response("https://a.example/x", chunks=[b"ab", b"c"]), None),
+        (Response("https://a.example/x", status=404), httpx.HTTPStatusError),
+        (Response("http://a.example/x"), ValueError),
+        (Response("https://a.example/x", chunks=[b"abc", b"de"]), ValueError),
+    ],
+)
+def test_download(monkeypatch, response, error):
+    monkeypatch.setattr(fetch, "DOWNLOAD_LIMIT", 4)
+    monkeypatch.setattr(httpx, "stream", lambda *a, **kw: contextlib.nullcontext(response))
+    if error:
+        with pytest.raises(error):
+            fetch.download("https://a.example/x")
+    else:
+        assert fetch.download("https://a.example/x") == b"abc"
+
+
+def test_fetch_of_a_repository_reads_its_tarball(monkeypatch):
+    urls, long = [], "x" * 400
+    files = {"r/a b.md": "A\n", "c.adoc": "= C\n\nx\n\n", "d.h": "1\r\n2", "e.xml": f"{long}\n"}
+    files["f.rst"] = "F\n"
+
+    def download(url):
+        urls.append(url)
+        return tarball([(name, text.encode()) for name, text in files.items()])
+
+    monkeypatch.setattr(fetch, "download", download)
+    blob = f"https://github.com/o/r/blob/{'c' * 40}"
+    doc = Doc("a", "A", repo="o/r", ref="main")
+    assert fetch.fetch(doc) == (
+        "c" * 40,
+        {
+            "r/a b.md": f"Source: {blob}/r/a%20b.md\n\nA\n",
+            # The lines have the numbers of the original.
+            "c.adoc": f"= C\n\nx\n\n\nSource: {blob}/c.adoc?plain=1#L\n",
+            "d.h": f"1\n2\n\nSource: {blob}/d.h#L\n",
+            "e.xml": f"{'x' * 300}\n{'x' * 100}\n\nSource: {blob}/e.xml\n",
+            "f.rst": f"F\n\nSource: {blob}/f.rst?plain=1#L\n",
+        },
+    )
+    assert urls == ["https://codeload.github.com/o/r/tar.gz/refs/heads/main"]
+    doc.site, doc.root = "https://a.example/{}.html", "r/"
+    assert fetch.fetch(doc)[1]["a b.md"] == "Source: https://a.example/a%20b.html\n\nA\n"
+
+
+def test_fetch_of_a_source_file(monkeypatch):
+    monkeypatch.setattr(fetch, "download", lambda url: b"a<b>c\n")
+    doc = Doc("a", "A", urls=["https://github.com/o/r/raw/main/raw/x.rs"])
+    source = "Source: https://github.com/o/r/blob/main/raw/x.rs#L\n"
+    assert fetch.fetch(doc)[1] == {"x.rs": f"a<b>c\n\n{source}"}
+
+
+@pytest.fixture
+def pool(monkeypatch):
+    """A pool of threads, which see the fakes of a test."""
+    monkeypatch.setattr(fetch, "_pool", lambda: ThreadPoolExecutor(2))
+
+
+def test_build_fetches_only_the_docs_that_changed(tmp_path, monkeypatch, pool):
+    names = ["a", "b", "c"]
+    docs = [Doc(n, f"About {n}.") for n in names]
+    states, fetched, down = dict.fromkeys(names, "1"), [], {"c"}
+
+    def get(doc):
+        fetched.append(doc.name)
+        if doc.name in down:
+            raise httpx.ConnectError("down")
+        return f"v{states[doc.name]}", {"d/f:1.txt": f"{doc.name}{states[doc.name]}\n"}
+
+    def texts():
+        files = [tmp_path / n / "d/f_1.txt" for n in names]
+        return [f.read_text() if f.exists() else None for f in files]
+
+    monkeypatch.setattr(fetch, "_state", lambda doc: states[doc.name])
+    monkeypatch.setattr(fetch, "fetch", get)
+    # A doc that fails does not stop the others.
+    assert fetch.build(tmp_path, docs) == ["c"]
+    assert texts() == ["a1\n", "b1\n", None]
+    index = (tmp_path / "INDEX.md").read_text()
+    checked = f"Checked: {date.today()}"
+    assert f"## a/\n\nAbout a.\n\nVersion: v1\n{checked}\n" in index and "## c/" not in index
+    fetched.clear()
+    down.clear()
+    states["a"] = "2"
+    os.utime(tmp_path / "b" / fetch.STATE, (1, 1))
+    assert fetch.build(tmp_path, docs) == [] and sorted(fetched) == ["a", "c"]
+    assert texts() == ["a2\n", "b1\n", "c1\n"]
+    # A check counts also with no change.
+    assert fetch.stored(tmp_path)["b"]["checked"] > 1
+    # Another run can remove a doc at this moment.
+    (tmp_path / "gone").mkdir()
+    (tmp_path / "gone" / fetch.STATE).symlink_to(tmp_path / "none")
+    assert set(fetch.stored(tmp_path)) == {"a", "b", "c"}
+    shutil.rmtree(tmp_path / "gone")
+    # A doc with a damaged state is fetched again.
+    (tmp_path / "b" / fetch.STATE).write_text("")
+    fetched.clear()
+    assert fetch.build(tmp_path, docs) == [] and fetched == ["b"]
+    # A changed doc that fails keeps its files, and the next build tries again.
+    fetched.clear()
+    down.add("b")
+    states["b"] = "2"
+    assert fetch.build(tmp_path, docs) == ["b"] and fetch.build(tmp_path, docs) == ["b"]
+    assert fetched == ["b", "b"] and texts() == ["a2\n", "b1\n", "c1\n"]
+    down.clear()
+    states["a"] = "3"
+    assert fetch.build(tmp_path, docs, ["a"]) == [] and texts() == ["a3\n", "b1\n", "c1\n"]
+    assert "## b/" in (tmp_path / "INDEX.md").read_text()
+    # Nothing temporary stays.
+    assert {p.name for p in tmp_path.iterdir()} == {"a", "b", "c", "INDEX.md"}
+
+
+def test_a_write_that_fails_keeps_the_old_files(tmp_path, monkeypatch):
+    doc = Doc("a", "A")
+    fetch._write(tmp_path, doc, "v", "s", {"f.txt": "old"})
+    # Two names that are one on Windows.
+    with pytest.raises(FileExistsError):
+        fetch._write(tmp_path, doc, "v", "s", {"a:b": "1", "a?b": "2"})
+    rename = Path.rename
+
+    def fail(path, target):
+        if path.name == "new":
+            raise PermissionError("in use")
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", fail)
+    with pytest.raises(PermissionError):
+        fetch._write(tmp_path, doc, "v", "s", {"f.txt": "new"})
+    assert (tmp_path / "a/f.txt").read_text() == "old"
+
+
+def die(root, doc):
+    os._exit(1)
+
+
+def test_a_worker_that_dies_does_not_hang_the_build(tmp_path, monkeypatch):
+    monkeypatch.setattr(fetch, "_refresh", die)
+    with pytest.raises(BrokenProcessPool):
+        fetch.build(tmp_path, [Doc("a", "A")])
+
+
+def test_an_sdk_doc_needs_a_mac(tmp_path, monkeypatch, pool):
+    docs = [Doc("a", "A"), Doc("m", "M", sdk=["A.h"])]
+    monkeypatch.setattr(fetch, "_state", lambda doc: "1")
+    monkeypatch.setattr(fetch, "fetch", lambda doc: ("v", {"f.txt": "x"}))
+    for xcrun, names in ((None, ["a"]), ("/usr/bin/xcrun", ["a", "m"])):
+        monkeypatch.setattr(config.shutil, "which", lambda name, xcrun=xcrun: xcrun)
+        assert fetch.build(tmp_path, docs) == [] and list(fetch.stored(tmp_path)) == names
+
+
+def test_state(monkeypatch):
+    marks = {"etag": "1"}
+    seen = []
+
+    def head(url, **kw):
+        seen.append(url)
+        request = httpx.Request("HEAD", url)
+        return httpx.Response(200, headers=marks, request=request)
+
+    monkeypatch.setattr(httpx, "head", head)
+    doc = Doc("a", "A", repo="o/r", ref="main")
+    first = fetch._state(doc)
+    assert fetch._state(doc) == first
+    assert seen[0] == "https://codeload.github.com/o/r/tar.gz/refs/heads/main"
+    marks["etag"] = "2"
+    second = fetch._state(doc)
+    doc.paths = ["x/*"]
+    assert len({first, second, fetch._state(doc)}) == 3
+    # An archived file has only the date of its original.
+    marks.clear()
+    marks["x-archive-orig-last-modified"] = "3"
+    assert fetch._state(doc) != second
+    seen.clear()
+    fetch._state(Doc("a", "A", apple=["b/x", "a/y", "a/z"]))
+    index = "https://developer.apple.com/tutorials/data/index/"
+    assert seen == [f"{index}a", f"{index}b"]
+    # With no mark, the fetch cannot be skipped.
+    marks.clear()
+    with pytest.raises(ValueError, match="no ETag"):
+        fetch._state(doc)
+
+
+def test_tarball_size_limit(monkeypatch):
+    monkeypatch.setattr(fetch, "DOC_LIMIT", 5)
+    with pytest.raises(ValueError, match="more than 5 bytes"):
+        fetch.tarball_files(tarball([("a", b"abc"), ("b", b"abc")]), [])
+
+
+def test_tarball_paths():
+    data = tarball([("d/a.md", b"A\n"), ("d/e/b.md", b"B\n"), ("x/c.md", b"C\n")])
+    assert fetch.tarball_files(data, ["d/*.md"])[1] == {"d/a.md": "A\n"}
+    assert set(fetch.tarball_files(data, ["d/**/*.md", "x/c.md"])[1]) == {
+        *["d/a.md", "d/e/b.md", "x/c.md"]
+    }
+    assert set(fetch.tarball_files(data, ["d/**", "!**/b.*"])[1]) == {"d/a.md"}
+    with pytest.raises(ValueError, match="no file matches .'!gone"):
+        fetch.tarball_files(data, ["d/**", "!gone/*"])
+    with pytest.raises(ValueError, match="no file matches .'gone"):
+        fetch.tarball_files(data, ["d/*.md", "gone/*.md"])
+
+
+def test_sdk_files(tmp_path, monkeypatch):
+    headers = tmp_path / "System/Library/Frameworks/Metal.framework/Headers"
+    headers.mkdir(parents=True)
+    (headers / "A.h").write_text("a")
+    (headers / "module.map").write_text("m")
+    values = {"--show-sdk-path": str(tmp_path), "--show-sdk-version": "27.0"}
+
+    def run(args, **_):
+        return subprocess.CompletedProcess(args, 0, values[args[-1]] + "\n", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    pattern = "Metal.framework/Headers/*.h"
+    files = {"Metal.framework/Headers/A.h": "a\n"}
+    doc = Doc("m", "M", sdk=[pattern])
+    assert fetch.fetch(doc) == ("macOS SDK 27.0", files)
+    with pytest.raises(ValueError, match="no file matches"):
+        fetch.sdk_files([pattern, "Gone.framework/*.h"])
+    failed = subprocess.CompletedProcess([], 1, "", "no tools")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: failed)
+    with pytest.raises(ValueError, match="no tools"):
+        fetch.sdk_files([pattern])
+
+
+APPLE_PAGE = """<!--
+{
+  "availability" : [
+    "iOS: 8.0.0 -",
+    "macOS: 10.11.0 - 13.0.0",
+    "tvOS: -"
+  ],
+  "identifier" : "/documentation/Metal/MTLDevice/makeBuffer(length:)",
+  "symbol" : {
+    "preciseIdentifier" : "c:objc(pl)MTLDevice(im)newBufferWithLength:"
+  },
+  "title" : "makeBuffer(length:)"
+}
+-->
+
+# makeBuffer(length:)
+
+Makes a [`MTLBuffer`](/documentation/Metal/MTLBuffer). See <doc://com.apple.documentation/documentation/MetalFX>.
+
+    Set     `length`     to a multiple of     [`x(_:)`](/documentation/Metal/x(_:))     bytes.
+
+```
+a     = b<c>     [[x]]
+```
+
+|Type                                                              |
+|------------------------------------------------------------------|
+|``doc://com.apple.metal/documentation/Metal/MTLTextureType/type1D``|
+
+---
+
+Copyright &copy; 2026 Apple Inc. All rights reserved. | [Terms of Use](https://a.example)
+"""
+
+
+def test_apple_page():
+    name, text = markup.from_apple(APPLE_PAGE, "https://a.example/x")
+    assert name == "Metal/MTLDevice/makeBuffer(length:)"
+    assert [x for x in text.splitlines() if x] == [
+        "# makeBuffer(length:)",
+        "Source: https://a.example/x",
+        "Symbol: `c:objc(pl)MTLDevice(im)newBufferWithLength:`",
+        "Availability: iOS 8.0.0, macOS 10.11.0 (deprecated in 13.0.0)",
+        "Makes a `MTLBuffer`. See `MetalFX`.",
+        "    Set `length` to a multiple of `x(_:)` bytes.",
+        *["```", "a     = b<c>     [[x]]", "```"],
+        *["|Type   |", "|---|", "|`MTLTextureType/type1D`|"],
+    ]
+    # An article has no symbol and no versions.
+    article = (
+        '<!--\n{"identifier": "/documentation/Metal/an-article"}\n-->\n\n'
+        "# An article\n\n## Overview\n\n### Use a `Heap`\n\n### Inherits From\n"
+    )
+    assert markup.from_apple(article, "u") == (
+        "Metal/an-article",
+        "# An article\n\nSource: u\n\n## Overview\n\n### Use a `Heap` {#Use-a-Heap}\n"
+        "\n### Inherits From\n",
+    )
+
+
+def test_apple_files(monkeypatch):
+    site = "https://developer.apple.com"
+    makebuffer = "/documentation/metal/mtldevice/makebuffer(length:)"
+    swift = [{"path": "/documentation/metal/mtldevice", "children": [{"path": makebuffer}]}]
+    # A group has no path, and a framework can list a page of another one.
+    objc = [
+        {"children": [{"path": "/documentation/metal/mtlheap"}, {"path": "/documentation/x/y"}]}
+    ]
+    bodies = {
+        f"{site}/tutorials/data/index/metal": json.dumps(
+            {"interfaceLanguages": {"swift": swift, "occ": objc}}
+        ),
+        f"{site}/documentation/metal/mtldevice/makebuffer%28length%3A%29.md": APPLE_PAGE,
+        f"{site}/documentation/metal/mtldevice.md": APPLE_PAGE,
+        f"{site}/documentation/metal/mtlheap.md": APPLE_PAGE.replace("MTLDevice", "MTLHeap"),
+    }
+    failures = {f"{site}/documentation/metal/mtlheap.md": 2}
+    pauses = []
+
+    def download(url, client):
+        if failures.get(url):
+            failures[url] -= 1
+            raise httpx.ReadTimeout("slow")
+        return bodies[url].encode()
+
+    monkeypatch.setattr(fetch, "download", download)
+    monkeypatch.setattr(fetch.time, "sleep", pauses.append)
+    version, files = fetch.apple_files(["metal/mtldevice", "metal/mtldevice/**", "metal/mtlheap"])
+    assert len(version) == 12 and len(pauses) == 2
+    # The members of a type are in its file.
+    assert set(files) == {"Metal/MTLDevice.md", "Metal/MTLHeap.md"}
+    assert files["Metal/MTLDevice.md"].count("# makeBuffer(length:)\n\nSource: ") == 2
+    assert f"Source: {site}{quote(makebuffer)}\n" in files["Metal/MTLDevice.md"]
+    with pytest.raises(ValueError, match="no page matches .'metal/gone"):
+        fetch.apple_files(["metal/mtlheap", "metal/gone/**"])
+    failures[f"{site}/documentation/metal/mtlheap.md"] = 3
+    with pytest.raises(ValueError, match="mtlheap.md failed: ReadTimeout"):
+        fetch.apple_files(["metal/mtlheap"])
+
+
+def test_markdown():
+    text = """---
+title: "Name::F (d3d12.h)"
+ms.date: 1
+---
+
+## -returns
+
+See <a href="/x">the <b>F</b></a> and [**G**](/y(v=vs.85)), a<br/>b, `vector<float, 4>`, x &lt; y.
+At most 2<sup>27</sup>, D3D12\\_HEAP, `F<DT>[[x]](y) \\_`, a&nbsp;b, a \\| b, s\\#.
+\\# d
+
+<ul>
+<li>One</li>
+</ul>
+<table>
+<tr><th>A</th>
+<th>B</th></tr>
+<tr><td>1
+ 2</td><td></td></tr>
+</table>
+
+```cpp
+#include <d3d12.h>
+a<b>c; [x](y)
+
+
+```
+"""
+    lines = markup.clean("f.md", text).splitlines()
+    assert lines[:7] == [
+        "# Name::F (d3d12.h)",
+        "",
+        "## -returns",
+        "",
+        "See the F and **G**, a b, `vector<float, 4>`, x < y.",
+        r"At most 2^(27), D3D12_HEAP, `F<DT>[[x]](y) \_`, a b, a \| b, s#.",
+        r"\# d",
+    ]
+    assert lines[-4:] == ["a<b>c; [x](y)", "", "", "```"]
+    for line in [" - One", "A | B", "1 2 | ", "#include <d3d12.h>", "a<b>c; [x](y)"]:
+        assert line in lines, line
+    # A text with its own title keeps it, and other kinds of file do not change.
+    assert markup.clean("f.md", "---\ntitle: T\n---\n# Own\n") == "# Own\n"
+    assert markup.clean("f.adoc", text) == text
+
+
+def test_html():
+    text = """<style>x</style><h1>Spec</h1><h3 id=a></h3><p>One
+<a href=#b>two</a><sup>(3)</sup><br>three<ul><li>item<li>
+<div><p>in a block</p></div><ol><li><p>nested</p></ol><li><h4>head</h4></ul>
+<pre>
+op  dst
+  x &lt; y
+</pre>
+<table><tr><td># a<td>b
+<tr><td>c</td><td><p>d</p><p>e</p><ul><li>f</ul></table>
+<h2>Next</h2>after<table><tr><td>e<h2>Last</h2>kept"""
+    lines = [x for x in markup.clean("s.htm", text).splitlines() if x]
+    assert lines == [
+        *[
+            "# Spec",
+            # A heading with no text gives its slug to the next line.
+            "One two (3) {#a}",
+            "three",
+            "- item",
+            "- in a block",
+            "  - nested",
+            "- #### head",
+            "op  dst",
+            "  x < y",
+        ],
+        # A row or a table with no end tag keeps the text after it.
+        *[" # a | b", "c | d e - f", "## Next", "after", "e", "## Last", "kept"],
+    ]
+
+
+def test_html_cells_that_cover_more_than_one_column_or_row():
+    text = """<table><tr><th colspan=3>All</th></tr>
+<tr><th rowspan=2>F<th colspan=2>Uses<th>Note<tr><th>a<th>b<th>c
+<tr><td>x<td rowspan=2>1<td>2<td>n<tr><td>y<td>3<td>m</table>
+<table><tr><td>z<td>4</table>e<sup>(e-15)</sup><img src=a/b.png><img alt="A b">"""
+    assert markup.clean("s.htm", text).splitlines() == [
+        *["All", "F | Uses | Uses | Note", "F | a | b | c", "x | 1 | 2 | n", "y | 1 | 3 | m"],
+        *["z | 4", "e^(e-15)[image: b.png][image: A b]"],
+    ]
+
+
+def test_html_rows_of_two_cells():
+    row = "<table><tr><td colspan={}>{}<td colspan=2>{}</table>"
+    # A value of two columns, two color channels, and the name of a row before an arrow.
+    assert markup.from_html(row.format(1, "x + y", "exact")) == "x + y | exact | exact\n"
+    assert markup.from_html(row.format(2, "R", "X")) == "R | R | X | X\n"
+    assert markup.from_html(row.format(9, "A_BIT", "↓")) == "A_BIT | ↓ | ↓\n"
+    assert markup.from_html(row.format(0, "a", "b")) == "a | b | b\n"
+
+
+def test_html_scripts_and_formulas():
+    text = "<p>128 <sup>2</sup>, 2<sup>27</sup>, x<sub>0</sub>, f<sub>max</sub>"
+    assert markup.from_html(text) == "128 [^2], 2^(27), x_0, f_(max)\n"
+    simple = '<span class="katex"><span class="mord">x</span><span>≤1</span></span>'
+    # KaTeX puts the denominator first.
+    fraction = '<span class="katex"><span class="vlist"><span>2</span><span>c</span></span></span>'
+    text = f"<p>a <span>b</span> {simple} and {fraction} c"
+    assert markup.from_html(text) == "a b x≤1 and [formula] c\n"
+
+
+def pdf_chars(*runs):
+    """Characters 5 wide on one line, from runs of `(text, size, raise, gap before, font)`."""
+    out, x = [], 0.0
+    for text, size, up, gap, font in runs:
+        x += gap
+        for c in text:
+            at = {"x0": x, "x1": x + 5, "top": 90 - up, "bottom": 100 - up, "doctop": 90 - up}
+            out.append(at | {"text": c, "size": size, "fontname": f"ABCDEF+{font}"})
+            x += 5
+    return out
+
+
+@pytest.mark.parametrize(
+    ("runs", "text"),
+    [
+        ([("2", 10, 0, 0, "CMR10"), ("27", 7, 4, 0, "CMR7")], "2^(27)"),
+        ([("c", 10, 0, 0, "CMMI10"), ("s", 7, -2, 0, "CMMI7")], "c_s"),
+        # The numerator of a fraction is no exponent.
+        ([("(", 10, 0, 0, "CMR10"), ("a", 7, 4, 0, "CMMI7")], "(a"),
+        ([("i", 10, 0, 0, "CMMI10"), ("2", 7, 4, 0, "NimbusRomNo9L")], "i[^2]"),
+        # The footnote marks of Metal.
+        ([("F", 16, 0, 0, "Helvetica"), ("1", 9, 7, 3.6, "Helvetica")], "F[^1]"),
+        (
+            [
+                ("f", 10, 0, 0, "Helvetica"),
+                ("2", 6, 4, 2, "Helvetica"),
+                ("3", 6, 4, 2, "Helvetica"),
+            ],
+            "f[^2 3]",
+        ),
+    ],
+)
+def test_pdf_scripts(runs, text):
+    chars = pdf_chars(*runs)
+    pdf._scripts(chars)
+    assert "".join(c["text"] for c in chars) == text
+
+
+def test_pdf_hyphens():
+    assert pdf._join("a trans-\nlated word, translated") == "a translated\nword, translated"
+    assert pdf._join("MAX_TEXTURE-\nUNITS x") == "MAX_TEXTUREUNITS\nx"
+    # The joined digits and letters are also in the text.
+    for text in ("tables 8.10- 8.11 and 108", "f(x- 1) x1", "a- b ab", "A_EVALUA- 243, x"):
+        assert pdf._join(text) == text
+
+
+def test_markdown_tables():
+    # The dashes and spaces that align a column go, but not a minus sign.
+    assert markup.from_markdown("|     -2^31 | a      |\n|-------|") == "|   -2^31 | a   |\n|---|"
+    text = "| a      | b |\n|--------|---|\n<table>x</p>y<tr><td>1</td></tr></table>\n"
+    assert markup.clean("f.md", text) == "| a   | b |\n|---|---|\nx y1\n"
+
+
+def test_valid_usage(monkeypatch):
+    source = "Source: https://a.example/r/validusage.json\n\n"
+    listed = "If:\n<ul><li>a</li><li>b</li></ul>\nthen c"
+    rule = {"vuid": "VUID-vkCmdDraw-None-1", "text": "<code>a</code>\n<strong>must</strong> be 2"}
+    monkeypatch.setattr(
+        fetch,
+        "download",
+        lambda url: json.dumps(
+            {"validation": {"A": {"core": [{"vuid": "V", "text": listed}]}}}
+        ).encode(),
+    )
+    _, files = fetch.fetch(Doc("vuid", "V", urls=["https://a.example/r/validusage.json"]))
+    assert files == {"validusage.md": f"{source}# A\n\nV: If: - a - b; then c\n"}
+    text = json.dumps({"validation": {"vkCmdDraw": {"core": [rule]}, "B": {"core": [rule]}}})
+    monkeypatch.setattr(fetch, "download", lambda url: text.encode())
+    doc = Doc("vuid", "V", urls=["https://a.example/r/validusage.json"], site="https://b.example")
+    _, files = fetch.fetch(doc)
+    line = "VUID-vkCmdDraw-None-1: a must be 2\n"
+    assert files == {
+        "validusage.md": f"Source: https://b.example\n\n# vkCmdDraw\n\n{line}\n# B\n\n{line}"
+    }
+
+
+def test_slugs():
+    text = (
+        "# T\n\n## A `b()` & c_d <!-- x -->\n```\n# no\n```c\n# no\n```\n## A\n## A\n## -remarks\n"
+    )
+    text += "## Own {#own}\n\nE f\n---\n"
+    assert [x for x in markup.from_markdown(text).splitlines() if "{#" in x] == [
+        *["## A `b()` & c_d <!-- x --> {#a-b--c_d}", "## A {#a}", "## A {#a-1}", "## Own {#own}"],
+        "E f {#e-f}",
+    ]
+    html = """<h2 id="a b">One</h2><h3 id=b></h3><p><a id="ref-for-x"></a><a id="VUID-1"></a>two
+<dfn id=c>three</dfn> four</p><a name=d></a><table><tr><td id=no>x</td></tr></table>
+<pre>f(<dfn id=e>g</dfn>)
+h</pre><p id=no>end"""
+    assert [x for x in markup.from_html(html).splitlines() if x] == [
+        *["## One {#a%20b}", "two three four {#b} {#c}", "x {#d}", "f(g) {#e}", "h", "end"]
+    ]

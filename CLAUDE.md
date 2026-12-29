@@ -20,6 +20,8 @@ Safe `wgpu` APIs must not cause undefined behavior unless the user first accepte
 
 We use deno's webgpu bindings to run the WebGPU CTS. Change `deno_webgpu` only if the issue is specific to Deno. If the issue also affects Firefox or the `wgpu` Rust API, fix it in the shared crate that supplies the affected behavior.
 
+Do not state from memory what a spec or a graphics API requires. The `agent-docs` skill gives you the text of the WebGPU, WGSL, Vulkan, SPIR-V, D3D12, HLSL, Metal, OpenGL, WebGL, Web IDL and HTML canvas docs, with links to cite. It also has the source of the SPIR-V validator, the WebGPU CTS, Firefox's use of wgpu, and Dawn.
+
 Repository documentation exists in `docs/`. For info on where tests live, read `docs/testing.md`. For info about cargo dependencies, read `docs/managing-cargo-dependencies.md`.
 
 One of the best ways to prove that a change is correct is to write tests to prove the feature works and it errors when its supposed to.
@@ -55,7 +57,7 @@ All changes are expected to pass CI. The commands below are useful local checks,
 - Do not run tests at the `trunk` revision without explicit permission. A baseline test run can take a while.
 - For more thorough testing, you can run `cargo xtask cts --backend <backend>`. Only do this if you are explicitly asked to run the CTS.
 - Never commit anything without being asked, ever. If you are asked to make a commit, _never_ co-author yourself.
-- Use the WebGPU and WGSL specifications as a reference to determine the correct behavior. Do not assume that a behavior is correct just because the CTS expects it. Use the `webgpu-specs` skill if you need to check either spec.
+- Use the WebGPU and WGSL specifications as a reference to determine the correct behavior. Do not assume that a behavior is correct just because the CTS expects it. Use the `agent-docs` skill to read them.
 
 ### Nextest filters
 

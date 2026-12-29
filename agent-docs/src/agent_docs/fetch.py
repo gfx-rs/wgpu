@@ -1,0 +1,392 @@
+"""The download of the docs and their conversion to text files.
+
+A doc is a GitHub repository, read from its tarball, a list of files, headers of the macOS SDK of
+this computer, or pages of Apple's docs. `build` writes each doc to its own directory, and fetches
+only the docs that changed. pdfplumber parses each PDF, so each URL of `docs.toml` must be a source
+that the user trusts.
+
+A line `Source: <URL>` gives the original of a file, or of the page of Apple's docs below it.
+"""
+
+import argparse
+import contextlib
+import hashlib
+import io
+import json
+import logging
+import multiprocessing
+import re
+import signal
+import subprocess
+import tarfile
+import tempfile
+import time
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from datetime import date
+from pathlib import Path, PurePosixPath
+from urllib.parse import quote
+
+import httpx
+
+from agent_docs import config, markup, pdf
+from agent_docs.config import Doc
+
+log = logging.getLogger(__name__)
+
+# `agent-docs/docs/`, which git ignores.
+ROOT = Path(__file__).parents[2] / "docs"
+
+DOWNLOAD_LIMIT = 256 * 1024 * 1024
+# The text of one doc stops at this size.
+DOC_LIMIT = 512 * 1024 * 1024
+# A larger file of a repository is not stored.
+FILE_LIMIT = 8 * 1024 * 1024
+# The tools of an agent can cut a long line, so a longer line wraps at this width.
+WRAP = 300
+TARBALL = "https://codeload.github.com/{repo}/tar.gz/refs/heads/{ref}"
+BLOB = "https://github.com/{repo}/blob/{commit}/{path}"
+APPLE = "https://developer.apple.com"
+# The tree of all pages of one framework.
+APPLE_INDEX = APPLE + "/tutorials/data/index/{}"
+APPLE_CONNECTIONS = 8
+# The file of a doc with its version and state. Its time is the time of the last check.
+STATE = ".state.json"
+# The characters that a file name on Windows cannot have.
+NOT_IN_NAMES = re.compile(r'[<>:"|?*\\]')
+
+
+def download(url: str, client=httpx) -> bytes:
+    """Return the body at `url`. Stop at `DOWNLOAD_LIMIT` bytes."""
+    data = bytearray()
+    with client.stream("GET", url, timeout=60, follow_redirects=True) as resp:
+        resp.raise_for_status()
+        if resp.url.scheme != "https":
+            raise ValueError(f"{url} is not on https")
+        for chunk in resp.iter_bytes():
+            data += chunk
+            if len(data) > DOWNLOAD_LIMIT:
+                raise ValueError(f"{url} is larger than {DOWNLOAD_LIMIT} bytes")
+    return bytes(data)
+
+
+def tarball_files(data: bytes, paths: list[str]) -> tuple[str, dict[str, str]]:
+    """Return the commit of a GitHub tarball and the text of each of its text files, by path.
+
+    With `paths`, only the files that match one of these globs, and none that starts with `!`. A
+    file with a NUL byte or of more than `FILE_LIMIT` bytes is not text.
+    """
+    files, total, unmatched = {}, 0, set(paths)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        for member in tar:
+            # GitHub puts each file under `<name>-<ref>/`.
+            name = member.name.partition("/")[2]
+            if not member.isfile() or member.size > FILE_LIMIT:
+                continue
+            matches = {p for p in paths if PurePosixPath(name).full_match(p.removeprefix("!"))}
+            unmatched -= matches
+            if paths and (not matches or any(p.startswith("!") for p in matches)):
+                continue
+            total += member.size
+            if total > DOC_LIMIT:
+                raise ValueError(f"the tarball has more than {DOC_LIMIT} bytes of files")
+            raw = tar.extractfile(member).read()
+            if b"\0" not in raw:
+                files[name] = raw.decode(errors="replace")
+        # GitHub puts the commit in the global header.
+        commit = tar.pax_headers.get("comment", "")
+    if unmatched:
+        raise ValueError(f"no file matches {sorted(unmatched)}")
+    return commit, files
+
+
+def _xcrun(arg: str) -> str:
+    run = subprocess.run(["xcrun", "--sdk", "macosx", arg], capture_output=True, text=True)
+    if run.returncode:
+        raise ValueError(f"xcrun {arg} failed: {run.stderr.strip()}")
+    return run.stdout.strip()
+
+
+def sdk_files(patterns: list[str]) -> tuple[str, dict[str, str]]:
+    """Return the version of the macOS SDK and the text of the headers that match the globs
+    `patterns`, by path in the frameworks directory of the SDK."""
+
+    root = Path(_xcrun("--show-sdk-path")) / "System/Library/Frameworks"
+    files = {}
+    for pattern in patterns:
+        found = sorted(root.glob(pattern))
+        if not found:
+            raise ValueError(f"no file matches {[pattern]}")
+        for path in found:
+            files[path.relative_to(root).as_posix()] = path.read_text(errors="replace")
+    return f"macOS SDK {_xcrun('--show-sdk-version')}", files
+
+
+def _apple_indexes(patterns: list[str]) -> list[str]:
+    """Return the URL of the index of each framework that the globs `patterns` name."""
+    return [APPLE_INDEX.format(name) for name in sorted({p.split("/")[0] for p in patterns})]
+
+
+def _apple_page(url: str, client: httpx.Client) -> tuple[str, str]:
+    """Return the name and the text of one page. Some of the thousands of requests fail for a
+    moment, so this tries three times."""
+    for pause in (2, 10, None):
+        try:
+            return markup.from_apple(download(url, client).decode(), url.removesuffix(".md"))
+        except (httpx.HTTPError, ValueError, KeyError) as error:
+            if pause is None:
+                raise ValueError(f"{url} failed: {error!r}") from error
+            time.sleep(pause)
+
+
+def apple_files(patterns: list[str]) -> tuple[str, dict[str, str]]:
+    """Return the hashes of the indexes of Apple's docs and the text of the pages that match the
+    globs `patterns`. The pages of a type and its members are one file. An index has the paths in
+    lower case."""
+    root = "/documentation/"
+    paths, versions = set(), []
+
+    def walk(nodes: list[dict]):
+        for node in nodes:
+            paths.add(node.get("path", ""))
+            walk(node.get("children", []))
+
+    with httpx.Client() as client, ThreadPoolExecutor(APPLE_CONNECTIONS) as pool:
+        for url in _apple_indexes(patterns):
+            data = download(url, client)
+            versions.append(hashlib.sha256(data).hexdigest()[:12])
+            # Swift and Objective-C each have a tree.
+            for tree in json.loads(data)["interfaceLanguages"].values():
+                walk(tree)
+        found = set()
+        for pattern in patterns:
+            matches = {p for p in paths if PurePosixPath(p).full_match(root + pattern)}
+            if not matches:
+                raise ValueError(f"no page matches {[pattern]}")
+            found |= matches
+        urls = [f"{APPLE}{quote(path)}.md" for path in sorted(found)]
+        files = {}
+        for name, text in pool.map(lambda url: _apple_page(url, client), urls):
+            file = "/".join(name.split("/")[:2]) + ".md"
+            files[file] = f"{files[file]}\n{text}" if file in files else text
+        return " ".join(versions), files
+
+
+def _wrap(line: str) -> list[str]:
+    """Cut a line at spaces into lines of at most `WRAP` characters."""
+    out, start = [], 0
+    while len(line) - start > WRAP:
+        end = line.rfind(" ", start + 1, start + WRAP + 1)
+        if end < 0:
+            end = start + WRAP
+        out.append(line[start:end])
+        start = end + (line[end] == " ")
+    return [*out, line[start:]]
+
+
+def _repo_file(doc: Doc, commit: str, name: str, text: str) -> str:
+    """The text of a file of a repository, with its source."""
+    path = PurePosixPath(name)
+    url = BLOB.format(repo=doc.repo, commit=commit, path=quote(name))
+    if path.suffix in (".md", ".htm", ".html"):
+        if doc.site:
+            page = name.removeprefix(doc.root).removesuffix(path.suffix)
+            url = doc.site.format(quote(page))
+        return f"Source: {url}\n\n{_lines(markup.clean(name, text))}"
+    return _source_file(url, text)
+
+
+def _source_file(url: str, text: str) -> str:
+    """The text of a file that no conversion changes, with its source `url` on GitHub."""
+    lines = _lines(text)
+    # The source is at the end, so that the lines have the numbers of the original.
+    if lines.rstrip().count("\n") == text.rstrip().count("\n"):
+        # GitHub shows AsciiDoc and reStructuredText as a page, with no lines.
+        url += "?plain=1#L" if url.endswith((".adoc", ".asciidoc", ".rst")) else "#L"
+    return f"{lines}\nSource: {url}\n"
+
+
+def _lines(text: str) -> str:
+    """The text with `\\n` line breaks and no long line. The slugs of a long line go above it, so
+    that no part of it comes before its slug."""
+    out = []
+    for line in text.splitlines():
+        if len(line) > WRAP and (slugs := markup.SLUGS_AT_END.search(line)):
+            out += _wrap(slugs[0].strip())
+            line = line[: slugs.start()]
+        out += _wrap(line)
+    return "".join(f"{line}\n" for line in out)
+
+
+def fetch(doc: Doc) -> tuple[str, dict[str, str]]:
+    """Return the version and the text of each file of `doc`, by name.
+
+    The version is the commit of a repository, the first 12 hex digits of the SHA-256 of each file
+    or index, or the version of the SDK.
+    """
+    if doc.repo:
+        data = download(TARBALL.format(repo=doc.repo, ref=doc.ref))
+        commit, files = tarball_files(data, doc.paths)
+        return commit, {
+            name.removeprefix(doc.root): _repo_file(doc, commit, name, text)
+            for name, text in files.items()
+        }
+    if doc.sdk:
+        version, files = sdk_files(doc.sdk)
+        return version, {name: _lines(text) for name, text in files.items()}
+    if doc.apple:
+        version, files = apple_files(doc.apple)
+        return version, {name: _lines(text) for name, text in files.items()}
+    convert = {
+        ".txt": pdf.text,
+        ".html": lambda data: markup.from_html(data.decode()),
+        ".md": markup.from_valid_usage,
+    }
+    files, versions = {}, []
+    for url, name in zip(doc.urls, doc.url_names(), strict=True):
+        data = download(url)
+        versions.append(hashlib.sha256(data).hexdigest()[:12])
+        if to_text := convert.get(PurePosixPath(name).suffix):
+            files[name] = f"Source: {doc.site or url}\n\n{_lines(to_text(data))}"
+        else:
+            files[name] = _source_file(url.replace("/raw/", "/blob/", 1), data.decode())
+    return " ".join(versions), files
+
+
+def _state(doc: Doc) -> str:
+    """Return a hash that changes with the source of `doc`, its config, or the code of the
+    conversion. It reads only the headers of a URL."""
+    if doc.sdk:
+        marks = [_xcrun("--show-sdk-build-version")]
+    else:
+        marks = []
+        urls = [TARBALL.format(repo=doc.repo, ref=doc.ref)] if doc.repo else doc.urls
+        for url in urls or _apple_indexes(doc.apple):
+            headers = httpx.head(url, timeout=60, follow_redirects=True).raise_for_status().headers
+            # The Internet Archive gives the date of the original file under its own name.
+            modified = headers.get("last-modified") or headers.get("x-archive-orig-last-modified")
+            if not (mark := headers.get("etag") or modified):
+                raise ValueError(f"{url} has no ETag and no date")
+            marks.append(mark)
+    code = [Path(file).read_text("utf-8") for file in (__file__, markup.__file__, pdf.__file__)]
+    source = [doc.repo, doc.ref, doc.paths, doc.sdk, doc.urls, doc.apple, doc.site, doc.root]
+    return hashlib.sha256(json.dumps([marks, source, code]).encode()).hexdigest()
+
+
+def _write(root: Path, doc: Doc, version: str, state: str, files: dict[str, str]) -> None:
+    """Replace the directory of `doc` in one step."""
+    with tempfile.TemporaryDirectory(prefix=".tmp-", dir=root, ignore_cleanup_errors=True) as temp:
+        new, old, path = Path(temp, "new"), Path(temp, "old"), root / doc.name
+        for name, text in files.items():
+            file = new / NOT_IN_NAMES.sub("_", name)
+            file.parent.mkdir(parents=True, exist_ok=True)
+            with open(file, "x", encoding="utf-8", newline="\n") as out:
+                out.write(text)
+        (new / STATE).write_text(json.dumps({"version": version, "state": state}))
+        if path.exists():
+            path.rename(old)
+        try:
+            new.rename(path)
+        except OSError:
+            if old.exists():
+                old.rename(path)
+            raise
+
+
+def stored(root: Path, name: str = "*") -> dict[str, dict]:
+    """Return the `version`, `state` and time of the last check (`checked`) of the doc `name`, by
+    default of each doc, below `root`, by name."""
+    found = {}
+    for file in sorted(root.glob(f"{name}/{STATE}")):
+        # Another run can replace the directory at this moment. A damaged file is no state.
+        with contextlib.suppress(FileNotFoundError, ValueError):
+            checked = {"checked": file.stat().st_mtime}
+            found[file.parent.name] = json.loads(file.read_text()) | checked
+    return found
+
+
+def _refresh(root: Path, doc: Doc) -> str | None:
+    """Bring `doc` up to date, and return the text of an error. Some errors of httpx do not survive
+    the way between two processes."""
+    try:
+        state, old = _state(doc), stored(root, doc.name).get(doc.name)
+        if old and old["state"] == state:
+            (root / doc.name / STATE).touch()
+        else:
+            version, files = fetch(doc)
+            _write(root, doc, version, state, files)
+    except Exception as error:
+        return repr(error)
+
+
+def _index(root: Path, docs: list[Doc]) -> None:
+    """Write `INDEX.md`, the list of the docs below `root`."""
+    found = stored(root)
+    text = ""
+    for doc in docs:
+        if info := found.get(doc.name):
+            checked = date.fromtimestamp(info["checked"])
+            text += f"## {doc.name}/\n\n{_lines(doc.description)}\n"
+            text += f"Version: {info['version']}\nChecked: {checked}\n\n"
+    (root / "INDEX.md").write_text(text, encoding="utf-8")
+
+
+def _pool():
+    # Ctrl-C goes to each process of the terminal. This one stops the others.
+    return ProcessPoolExecutor(
+        mp_context=multiprocessing.get_context("spawn"),
+        initializer=signal.signal,
+        initargs=(signal.SIGINT, signal.SIG_IGN),
+    )
+
+
+def build(root: Path, docs: list[Doc], names: list[str] | None = None) -> list[str]:
+    """Bring the docs `names` (by default all) up to date below `root`, and return the names of
+    those that failed.
+
+    A doc whose `_state` did not change, or that failed, keeps its files.
+    """
+    root.mkdir(parents=True, exist_ok=True)
+    failed = []
+    with _pool() as pool:
+        jobs = {}
+        for doc in docs:
+            if names and doc.name not in names:
+                continue
+            if doc.available():
+                jobs[doc.name] = pool.submit(_refresh, root, doc)
+            else:
+                log.info("%s: skipped, it needs a Mac", doc.name)
+        try:
+            for name, job in jobs.items():
+                if error := job.result():
+                    log.warning("%s: the fetch failed: %s", name, error)
+                    failed.append(name)
+                else:
+                    log.info("%s: up to date", name)
+        except BaseException:
+            # A signal, or a worker that died. Do not wait for the other workers.
+            for worker in multiprocessing.active_children():
+                worker.terminate()
+            raise
+    _index(root, docs)
+    return failed
+
+
+def main() -> None:
+    docs = config.load()
+    parser = argparse.ArgumentParser(description="Bring the docs below agent-docs/docs up to date.")
+    parser.add_argument("docs", nargs="*", metavar="DOC", help="default: all")
+    names = parser.parse_args().docs
+    if unknown := set(names) - {doc.name for doc in docs}:
+        known = ", ".join(doc.name for doc in docs)
+        raise SystemExit(f"no doc {', '.join(sorted(unknown))}. The docs: {known}")
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    failed = build(ROOT, docs, names)
+    print(f"The docs are in {ROOT}. INDEX.md lists them.")
+    if failed:
+        raise SystemExit(f"the fetch of these docs failed: {', '.join(failed)}")
+
+
+if __name__ == "__main__":
+    main()
