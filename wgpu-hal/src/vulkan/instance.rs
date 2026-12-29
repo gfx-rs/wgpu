@@ -1035,7 +1035,7 @@ impl super::Instance {
                     }
                 }
             } else {
-                log::error!("Couldn't read Android's ro.build.version.sdk system property");
+                log::warn!("Couldn't read Android's ro.build.version.sdk system property");
                 0
             }
         };
