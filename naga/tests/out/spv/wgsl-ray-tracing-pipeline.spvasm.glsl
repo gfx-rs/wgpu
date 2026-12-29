@@ -81,6 +81,7 @@ void main()
 /////////////////////////////////////////
 #version 460
 #extension GL_EXT_ray_tracing : require
+#extension GL_EXT_spirv_intrinsics : require
 
 struct _4
 {
@@ -101,10 +102,15 @@ struct _9
 layout(location = 0) rayPayloadInEXT _4 _16;
 hitAttributeEXT vec2 _151;
 
+spirv_instruction(set = "GLSL.std.450", id = 81) float spvNClamp(float, float, float);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec2 spvNClamp(vec2, vec2, vec2);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec3 spvNClamp(vec3, vec3, vec3);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec4 spvNClamp(vec4, vec4, vec4);
+
 void main()
 {
     _16._m0++;
-    _16._m1 = uint(gl_InstanceCustomIndexEXT) + uint(clamp(_151.x + _151.y, 0.0, 4294967040.0));
+    _16._m1 = uint(gl_InstanceCustomIndexEXT) + uint(spvNClamp(_151.x + _151.y, 0.0, 4294967040.0));
 }
 
 
@@ -113,6 +119,7 @@ void main()
 /////////////////////////////////////////////
 #version 460
 #extension GL_EXT_ray_tracing : require
+#extension GL_EXT_spirv_intrinsics : require
 
 struct _4
 {
@@ -133,9 +140,14 @@ struct _9
 layout(location = 0) rayPayloadInEXT _4 _16;
 hitAttributeEXT vec2 _179;
 
+spirv_instruction(set = "GLSL.std.450", id = 81) float spvNClamp(float, float, float);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec2 spvNClamp(vec2, vec2, vec2);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec3 spvNClamp(vec3, vec3, vec3);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec4 spvNClamp(vec4, vec4, vec4);
+
 void main()
 {
-    _16._m1 = uint(clamp((1.0 - _179.x) - _179.y, 0.0, 4294967040.0));
+    _16._m1 = uint(spvNClamp((1.0 - _179.x) - _179.y, 0.0, 4294967040.0));
 }
 
 

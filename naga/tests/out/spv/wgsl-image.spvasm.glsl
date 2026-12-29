@@ -52,6 +52,7 @@ void main()
 //////////////////////////////////////
 #version 460
 #extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_spirv_intrinsics : require
 layout(local_size_x = 16, local_size_y = 1, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) uniform utexture2D image_mipmapped_src;
@@ -77,6 +78,11 @@ layout(set = 1, binding = 2) uniform texture2D image_2d_depth;
 layout(set = 1, binding = 3) uniform texture2DArray image_2d_array_depth;
 layout(set = 1, binding = 4) uniform textureCube image_cube_depth;
 
+spirv_instruction(set = "GLSL.std.450", id = 81) float spvNClamp(float, float, float);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec2 spvNClamp(vec2, vec2, vec2);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec3 spvNClamp(vec3, vec3, vec3);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec4 spvNClamp(vec4, vec4, vec4);
+
 ivec2 naga_mod(ivec2 lhs, ivec2 rhs)
 {
     bvec2 _77 = equal(rhs, ivec2(0));
@@ -90,7 +96,7 @@ ivec2 naga_mod(ivec2 lhs, ivec2 rhs)
 void main()
 {
     ivec2 _206 = naga_mod(ivec2(uvec2(imageSize(image_storage_src)) * gl_LocalInvocationID.xy), ivec2(10, 20));
-    imageStore(image_dst, _206.x, uvec4(uint(clamp(texelFetch(image_depth_multisampled_src, _206, int(gl_LocalInvocationID.z)).x, 0.0, 4294967040.0))));
+    imageStore(image_dst, _206.x, uvec4(uint(spvNClamp(texelFetch(image_depth_multisampled_src, _206, int(gl_LocalInvocationID.z)).x, 0.0, 4294967040.0))));
 }
 
 

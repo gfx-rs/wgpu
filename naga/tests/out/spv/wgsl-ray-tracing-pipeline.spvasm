@@ -224,7 +224,7 @@ OpStore %160 %159
 %161 = OpCompositeExtract  %7  %153 0
 %162 = OpCompositeExtract  %7  %153 1
 %163 = OpFAdd  %7  %161 %162
-%165 = OpExtInst  %7  %1 FClamp %163 %28 %164
+%165 = OpExtInst  %7  %1 NClamp %163 %28 %164
 %166 = OpConvertFToU  %3  %165
 %167 = OpIAdd  %3  %144 %166
 %168 = OpAccessChain  %156  %16 %96
@@ -244,7 +244,7 @@ OpBranch %182
 %184 = OpFSub  %7  %30 %183
 %185 = OpCompositeExtract  %7  %180 1
 %186 = OpFSub  %7  %184 %185
-%187 = OpExtInst  %7  %1 FClamp %186 %28 %164
+%187 = OpExtInst  %7  %1 NClamp %186 %28 %164
 %188 = OpConvertFToU  %3  %187
 %189 = OpAccessChain  %156  %16 %96
 OpStore %189 %188

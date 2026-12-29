@@ -162,7 +162,7 @@ OpFunctionEnd
 %77 = OpLabel
 OpBranch %81
 %81 = OpLabel
-%82 = OpExtInst  %3  %1 FClamp %78 %17 %18
+%82 = OpExtInst  %3  %1 NClamp %78 %17 %18
 %83 = OpConvertFToS  %6  %82
 OpReturnValue %83
 OpFunctionEnd
@@ -171,7 +171,7 @@ OpFunctionEnd
 %84 = OpLabel
 OpBranch %88
 %88 = OpLabel
-%90 = OpExtInst  %3  %1 FClamp %85 %89 %18
+%90 = OpExtInst  %3  %1 NClamp %85 %89 %18
 %91 = OpConvertFToU  %7  %90
 OpReturnValue %91
 OpFunctionEnd
@@ -180,7 +180,7 @@ OpFunctionEnd
 %92 = OpLabel
 OpBranch %96
 %96 = OpLabel
-%97 = OpExtInst  %3  %1 FClamp %93 %17 %18
+%97 = OpExtInst  %3  %1 NClamp %93 %17 %18
 %98 = OpConvertFToS  %8  %97
 OpReturnValue %98
 OpFunctionEnd
@@ -189,7 +189,7 @@ OpFunctionEnd
 %99 = OpLabel
 OpBranch %103
 %103 = OpLabel
-%104 = OpExtInst  %3  %1 FClamp %100 %89 %18
+%104 = OpExtInst  %3  %1 NClamp %100 %89 %18
 %105 = OpConvertFToU  %9  %104
 OpReturnValue %105
 OpFunctionEnd
@@ -198,7 +198,7 @@ OpFunctionEnd
 %106 = OpLabel
 OpBranch %110
 %110 = OpLabel
-%113 = OpExtInst  %4  %1 FClamp %107 %111 %112
+%113 = OpExtInst  %4  %1 NClamp %107 %111 %112
 %114 = OpConvertFToS  %6  %113
 OpReturnValue %114
 OpFunctionEnd
@@ -207,7 +207,7 @@ OpFunctionEnd
 %115 = OpLabel
 OpBranch %119
 %119 = OpLabel
-%122 = OpExtInst  %4  %1 FClamp %116 %120 %121
+%122 = OpExtInst  %4  %1 NClamp %116 %120 %121
 %123 = OpConvertFToU  %7  %122
 OpReturnValue %123
 OpFunctionEnd
@@ -216,7 +216,7 @@ OpFunctionEnd
 %124 = OpLabel
 OpBranch %128
 %128 = OpLabel
-%131 = OpExtInst  %4  %1 FClamp %125 %129 %130
+%131 = OpExtInst  %4  %1 NClamp %125 %129 %130
 %132 = OpConvertFToS  %8  %131
 OpReturnValue %132
 OpFunctionEnd
@@ -225,7 +225,7 @@ OpFunctionEnd
 %133 = OpLabel
 OpBranch %137
 %137 = OpLabel
-%139 = OpExtInst  %4  %1 FClamp %134 %120 %138
+%139 = OpExtInst  %4  %1 NClamp %134 %120 %138
 %140 = OpConvertFToU  %9  %139
 OpReturnValue %140
 OpFunctionEnd
@@ -234,7 +234,7 @@ OpFunctionEnd
 %141 = OpLabel
 OpBranch %145
 %145 = OpLabel
-%148 = OpExtInst  %5  %1 FClamp %142 %146 %147
+%148 = OpExtInst  %5  %1 NClamp %142 %146 %147
 %149 = OpConvertFToS  %6  %148
 OpReturnValue %149
 OpFunctionEnd
@@ -243,7 +243,7 @@ OpFunctionEnd
 %150 = OpLabel
 OpBranch %154
 %154 = OpLabel
-%157 = OpExtInst  %5  %1 FClamp %151 %155 %156
+%157 = OpExtInst  %5  %1 NClamp %151 %155 %156
 %158 = OpConvertFToU  %7  %157
 OpReturnValue %158
 OpFunctionEnd
@@ -252,7 +252,7 @@ OpFunctionEnd
 %159 = OpLabel
 OpBranch %163
 %163 = OpLabel
-%166 = OpExtInst  %5  %1 FClamp %160 %164 %165
+%166 = OpExtInst  %5  %1 NClamp %160 %164 %165
 %167 = OpConvertFToS  %8  %166
 OpReturnValue %167
 OpFunctionEnd
@@ -261,7 +261,7 @@ OpFunctionEnd
 %168 = OpLabel
 OpBranch %172
 %172 = OpLabel
-%174 = OpExtInst  %5  %1 FClamp %169 %155 %173
+%174 = OpExtInst  %5  %1 NClamp %169 %155 %173
 %175 = OpConvertFToU  %9  %174
 OpReturnValue %175
 OpFunctionEnd
@@ -270,7 +270,7 @@ OpFunctionEnd
 %176 = OpLabel
 OpBranch %180
 %180 = OpLabel
-%183 = OpExtInst  %10  %1 FClamp %177 %181 %182
+%183 = OpExtInst  %10  %1 NClamp %177 %181 %182
 %184 = OpConvertFToS  %11  %183
 OpReturnValue %184
 OpFunctionEnd
@@ -279,7 +279,7 @@ OpFunctionEnd
 %185 = OpLabel
 OpBranch %189
 %189 = OpLabel
-%191 = OpExtInst  %10  %1 FClamp %186 %190 %182
+%191 = OpExtInst  %10  %1 NClamp %186 %190 %182
 %192 = OpConvertFToU  %12  %191
 OpReturnValue %192
 OpFunctionEnd
@@ -288,7 +288,7 @@ OpFunctionEnd
 %193 = OpLabel
 OpBranch %197
 %197 = OpLabel
-%198 = OpExtInst  %10  %1 FClamp %194 %181 %182
+%198 = OpExtInst  %10  %1 NClamp %194 %181 %182
 %199 = OpConvertFToS  %13  %198
 OpReturnValue %199
 OpFunctionEnd
@@ -297,7 +297,7 @@ OpFunctionEnd
 %200 = OpLabel
 OpBranch %204
 %204 = OpLabel
-%205 = OpExtInst  %10  %1 FClamp %201 %190 %182
+%205 = OpExtInst  %10  %1 NClamp %201 %190 %182
 %206 = OpConvertFToU  %14  %205
 OpReturnValue %206
 OpFunctionEnd
@@ -306,7 +306,7 @@ OpFunctionEnd
 %207 = OpLabel
 OpBranch %211
 %211 = OpLabel
-%214 = OpExtInst  %15  %1 FClamp %208 %212 %213
+%214 = OpExtInst  %15  %1 NClamp %208 %212 %213
 %215 = OpConvertFToS  %11  %214
 OpReturnValue %215
 OpFunctionEnd
@@ -315,7 +315,7 @@ OpFunctionEnd
 %216 = OpLabel
 OpBranch %220
 %220 = OpLabel
-%223 = OpExtInst  %15  %1 FClamp %217 %221 %222
+%223 = OpExtInst  %15  %1 NClamp %217 %221 %222
 %224 = OpConvertFToU  %12  %223
 OpReturnValue %224
 OpFunctionEnd
@@ -324,7 +324,7 @@ OpFunctionEnd
 %225 = OpLabel
 OpBranch %229
 %229 = OpLabel
-%232 = OpExtInst  %15  %1 FClamp %226 %230 %231
+%232 = OpExtInst  %15  %1 NClamp %226 %230 %231
 %233 = OpConvertFToS  %13  %232
 OpReturnValue %233
 OpFunctionEnd
@@ -333,7 +333,7 @@ OpFunctionEnd
 %234 = OpLabel
 OpBranch %238
 %238 = OpLabel
-%240 = OpExtInst  %15  %1 FClamp %235 %221 %239
+%240 = OpExtInst  %15  %1 NClamp %235 %221 %239
 %241 = OpConvertFToU  %14  %240
 OpReturnValue %241
 OpFunctionEnd
@@ -342,7 +342,7 @@ OpFunctionEnd
 %242 = OpLabel
 OpBranch %246
 %246 = OpLabel
-%249 = OpExtInst  %16  %1 FClamp %243 %247 %248
+%249 = OpExtInst  %16  %1 NClamp %243 %247 %248
 %250 = OpConvertFToS  %11  %249
 OpReturnValue %250
 OpFunctionEnd
@@ -351,7 +351,7 @@ OpFunctionEnd
 %251 = OpLabel
 OpBranch %255
 %255 = OpLabel
-%258 = OpExtInst  %16  %1 FClamp %252 %256 %257
+%258 = OpExtInst  %16  %1 NClamp %252 %256 %257
 %259 = OpConvertFToU  %12  %258
 OpReturnValue %259
 OpFunctionEnd
@@ -360,7 +360,7 @@ OpFunctionEnd
 %260 = OpLabel
 OpBranch %264
 %264 = OpLabel
-%267 = OpExtInst  %16  %1 FClamp %261 %265 %266
+%267 = OpExtInst  %16  %1 NClamp %261 %265 %266
 %268 = OpConvertFToS  %13  %267
 OpReturnValue %268
 OpFunctionEnd
@@ -369,7 +369,7 @@ OpFunctionEnd
 %269 = OpLabel
 OpBranch %273
 %273 = OpLabel
-%275 = OpExtInst  %16  %1 FClamp %270 %256 %274
+%275 = OpExtInst  %16  %1 NClamp %270 %256 %274
 %276 = OpConvertFToU  %14  %275
 OpReturnValue %276
 OpFunctionEnd

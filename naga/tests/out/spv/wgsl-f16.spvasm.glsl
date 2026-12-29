@@ -7,6 +7,7 @@
 #error No extension available for FP16.
 #endif
 #extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_spirv_intrinsics : require
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
 struct _19
@@ -99,6 +100,19 @@ layout(set = 0, binding = 4, std430) buffer _42_41
 
 float16_t _27 = float16_t(1.0);
 
+spirv_instruction(set = "GLSL.std.450", id = 79) float16_t spvNMin(float16_t, float16_t);
+spirv_instruction(set = "GLSL.std.450", id = 79) f16vec2 spvNMin(f16vec2, f16vec2);
+spirv_instruction(set = "GLSL.std.450", id = 79) f16vec3 spvNMin(f16vec3, f16vec3);
+spirv_instruction(set = "GLSL.std.450", id = 79) f16vec4 spvNMin(f16vec4, f16vec4);
+spirv_instruction(set = "GLSL.std.450", id = 80) float16_t spvNMax(float16_t, float16_t);
+spirv_instruction(set = "GLSL.std.450", id = 80) f16vec2 spvNMax(f16vec2, f16vec2);
+spirv_instruction(set = "GLSL.std.450", id = 80) f16vec3 spvNMax(f16vec3, f16vec3);
+spirv_instruction(set = "GLSL.std.450", id = 80) f16vec4 spvNMax(f16vec4, f16vec4);
+spirv_instruction(set = "GLSL.std.450", id = 81) float16_t spvNClamp(float16_t, float16_t, float16_t);
+spirv_instruction(set = "GLSL.std.450", id = 81) f16vec2 spvNClamp(f16vec2, f16vec2, f16vec2);
+spirv_instruction(set = "GLSL.std.450", id = 81) f16vec3 spvNClamp(f16vec3, f16vec3, f16vec3);
+spirv_instruction(set = "GLSL.std.450", id = 81) f16vec4 spvNClamp(f16vec4, f16vec4, f16vec4);
+
 float16_t _46(float16_t _45)
 {
     _23 _65 = _23(float16_t(0.0), float16_t(0.0), f16vec3(float16_t(0.0)), float16_t(0.0), float16_t(0.0), 0u);
@@ -131,10 +145,10 @@ float16_t _46(float16_t _45)
     _38._m0._m16 = f16mat4(_29._m0._m22[0] + _32._m0._m16[0], _29._m0._m22[1] + _32._m0._m16[1], _29._m0._m22[2] + _32._m0._m16[2], _29._m0._m22[3] + _32._m0._m16[3]);
     _41._m0._m0 = _35._m0._m0;
     _68 += abs(_68);
-    _68 += clamp(_68, _68, _68);
+    _68 += spvNClamp(_68, _68, _68);
     _68 += dot(f16vec2(_68), f16vec2(_68));
-    _68 += max(_68, _68);
-    _68 += min(_68, _68);
+    _68 += spvNMax(_68, _68);
+    _68 += spvNMin(_68, _68);
     _68 += sign(_68);
     _68 += float16_t(1.0);
     _38._m0._m4 = f16vec2(vec2(_29._m0._m4));

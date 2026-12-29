@@ -464,7 +464,7 @@ OpLine %3 85 10
 %187 = OpLoad  %6  %40
 %188 = OpExtInst  %5  %1 Length %187
 OpLine %3 85 10
-%189 = OpExtInst  %5  %1 FClamp %188 %29 %34
+%189 = OpExtInst  %5  %1 NClamp %188 %29 %34
 %190 = OpVectorTimesScalar  %6  %186 %189
 OpLine %3 85 3
 OpStore %40 %190

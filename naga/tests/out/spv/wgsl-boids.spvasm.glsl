@@ -1,4 +1,5 @@
 #version 460
+#extension GL_EXT_spirv_intrinsics : require
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 struct Particle
@@ -32,6 +33,11 @@ layout(set = 0, binding = 2, std430) buffer particlesDst
 {
     Particle particles[];
 } particlesDst_1;
+
+spirv_instruction(set = "GLSL.std.450", id = 81) float spvNClamp(float, float, float);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec2 spvNClamp(vec2, vec2, vec2);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec3 spvNClamp(vec3, vec3, vec3);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec4 spvNClamp(vec4, vec4, vec4);
 
 void main()
 {
@@ -98,7 +104,7 @@ void main()
         cVel /= vec2(float(cVelCount));
     }
     vVel = ((vVel + (cMass * params_1._m0.rule1Scale)) + (colVel * params_1._m0.rule2Scale)) + (cVel * params_1._m0.rule3Scale);
-    vVel = normalize(vVel) * clamp(length(vVel), 0.0, 0.100000001490116119384765625);
+    vVel = normalize(vVel) * spvNClamp(length(vVel), 0.0, 0.100000001490116119384765625);
     vPos += (vVel * params_1._m0.deltaT);
     if (vPos.x < (-1.0))
     {

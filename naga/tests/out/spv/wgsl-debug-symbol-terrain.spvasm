@@ -783,7 +783,7 @@ OpLine %3 21 28
 OpLine %3 21 28
 %157 = OpFSub  %5  %79 %156
 OpLine %3 21 24
-%158 = OpExtInst  %5  %1 FMax %157 %80
+%158 = OpExtInst  %5  %1 NMax %157 %80
 OpLine %3 21 5
 OpStore %94 %158
 OpLine %3 22 9
@@ -1229,7 +1229,7 @@ OpLine %3 169 17
 %470 = OpConvertUToF  %4  %469
 %471 = OpFMul  %4  %467 %470
 %472 = OpFAdd  %4  %466 %471
-%474 = OpExtInst  %4  %1 FClamp %472 %74 %473
+%474 = OpExtInst  %4  %1 NClamp %472 %74 %473
 %475 = OpConvertFToU  %8  %474
 OpLine %3 169 17
 %476 = OpAccessChain  %393  %446 %374
@@ -1276,7 +1276,7 @@ OpLine %3 182 13
 %514 = OpConvertUToF  %4  %513
 %515 = OpFMul  %4  %508 %514
 %516 = OpFAdd  %4  %506 %515
-%517 = OpExtInst  %4  %1 FClamp %516 %74 %473
+%517 = OpExtInst  %4  %1 NClamp %516 %74 %473
 %518 = OpConvertFToU  %8  %517
 OpLine %3 182 13
 %519 = OpAccessChain  %393  %496 %374
@@ -1287,7 +1287,7 @@ OpLine %3 183 32
 OpLine %3 183 22
 %523 = OpFDiv  %4  %522 %497
 %524 = OpExtInst  %4  %1 Floor %523
-%525 = OpExtInst  %4  %1 FClamp %524 %74 %473
+%525 = OpExtInst  %4  %1 NClamp %524 %74 %473
 %526 = OpConvertFToU  %8  %525
 OpLine %3 184 22
 %527 = OpFunctionCall  %8  %427 %521 %371
@@ -1497,7 +1497,7 @@ OpLine %3 296 32
 %664 = OpCompositeExtract  %5  %607 1
 %665 = OpDot  %4  %664 %654
 OpLine %3 296 28
-%666 = OpExtInst  %4  %1 FMax %665 %74
+%666 = OpExtInst  %4  %1 NMax %665 %74
 OpLine %3 297 25
 %667 = OpAccessChain  %646  %618 %126
 %668 = OpLoad  %5  %667
@@ -1506,7 +1506,7 @@ OpLine %3 299 37
 %670 = OpCompositeExtract  %5  %607 1
 %671 = OpDot  %4  %670 %663
 OpLine %3 299 33
-%672 = OpExtInst  %4  %1 FMax %671 %74
+%672 = OpExtInst  %4  %1 NMax %671 %74
 OpLine %3 299 29
 %673 = OpExtInst  %4  %1 Pow %672 %345
 OpLine %3 300 26

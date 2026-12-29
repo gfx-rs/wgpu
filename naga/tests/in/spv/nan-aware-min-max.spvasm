@@ -1,0 +1,29 @@
+; `NMin`, `NMax` and `NClamp` must not lose their handling of NaN operands.
+               OpCapability Shader
+          %1 = OpExtInstImport "GLSL.std.450"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main" %input %output
+               OpExecutionMode %main OriginUpperLeft
+               OpDecorate %input Location 0
+               OpDecorate %output Location 0
+       %void = OpTypeVoid
+    %fn_void = OpTypeFunction %void
+      %float = OpTypeFloat 32
+    %v4float = OpTypeVector %float 4
+%_ptr_Input_v4float = OpTypePointer Input %v4float
+%_ptr_Output_v4float = OpTypePointer Output %v4float
+      %input = OpVariable %_ptr_Input_v4float Input
+     %output = OpVariable %_ptr_Output_v4float Output
+       %main = OpFunction %void None %fn_void
+      %entry = OpLabel
+      %value = OpLoad %v4float %input
+          %x = OpCompositeExtract %float %value 0
+          %y = OpCompositeExtract %float %value 1
+          %z = OpCompositeExtract %float %value 2
+        %min = OpExtInst %float %1 NMin %x %y
+        %max = OpExtInst %float %1 NMax %x %y
+      %clamp = OpExtInst %float %1 NClamp %x %y %z
+     %result = OpCompositeConstruct %v4float %min %max %clamp %x
+               OpStore %output %result
+               OpReturn
+               OpFunctionEnd

@@ -2,6 +2,7 @@
 // Entry point: "gen_terrain_compute" (comp) //
 ///////////////////////////////////////////////
 #version 460
+#extension GL_EXT_spirv_intrinsics : require
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 struct ChunkData
@@ -93,6 +94,11 @@ layout(set = 2, binding = 1) uniform sampler s_diffuse;
 layout(set = 2, binding = 2) uniform texture2D t_normal;
 layout(set = 2, binding = 3) uniform sampler s_normal;
 
+spirv_instruction(set = "GLSL.std.450", id = 80) float spvNMax(float, float);
+spirv_instruction(set = "GLSL.std.450", id = 80) vec2 spvNMax(vec2, vec2);
+spirv_instruction(set = "GLSL.std.450", id = 80) vec3 spvNMax(vec3, vec3);
+spirv_instruction(set = "GLSL.std.450", id = 80) vec4 spvNMax(vec4, vec4);
+
 uint naga_div(uint lhs, uint rhs)
 {
     return lhs / ((rhs == 0u) ? 1u : rhs);
@@ -124,7 +130,7 @@ float snoise2(vec2 v)
     i1 = mix(vec2(1.0, 0.0), vec2(0.0, 1.0), bvec2(_109.x < _109.y));
     x12 = (_109.xyxy + vec4(0.211324870586395263671875, 0.3660254180431365966796875, -0.57735025882720947265625, 0.024390242993831634521484375).xxzz) - vec4(i1, 0.0, 0.0);
     i = i - vec2(289.0) * trunc(i / vec2(289.0));
-    m = max(vec3(0.5) - vec3(dot(_109, _109), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), vec3(0.0));
+    m = spvNMax(vec3(0.5) - vec3(dot(_109, _109), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), vec3(0.0));
     m *= m;
     m *= m;
     vec3 _169 = (fract(permute3((permute3(vec3(i.y) + vec3(0.0, i1.y, 1.0)) + vec3(i.x)) + vec3(0.0, i1.x, 1.0)) * vec4(0.211324870586395263671875, 0.3660254180431365966796875, -0.57735025882720947265625, 0.024390242993831634521484375).www) * 2.0) - vec3(1.0);
@@ -198,6 +204,7 @@ void main()
 // Entry point: "gen_terrain_vertex" (vert) //
 //////////////////////////////////////////////
 #version 460
+#extension GL_EXT_spirv_intrinsics : require
 
 struct ChunkData
 {
@@ -291,6 +298,11 @@ layout(set = 2, binding = 3) uniform sampler s_normal;
 layout(location = 0) flat out uint index;
 layout(location = 1) out vec2 uv;
 
+spirv_instruction(set = "GLSL.std.450", id = 81) float spvNClamp(float, float, float);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec2 spvNClamp(vec2, vec2, vec2);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec3 spvNClamp(vec3, vec3, vec3);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec4 spvNClamp(vec4, vec4, vec4);
+
 uint naga_div(uint lhs, uint rhs)
 {
     return lhs / ((rhs == 0u) ? 1u : rhs);
@@ -304,7 +316,7 @@ uint naga_mod(uint lhs, uint rhs)
 void main()
 {
     vec2 _458 = vec2(float(naga_mod(naga_div(uint(gl_VertexIndex) + 2u, 3u), 2u)), float(naga_mod(naga_div(uint(gl_VertexIndex) + 1u, 3u), 2u)));
-    GenVertexOutput _479 = GenVertexOutput(uint(clamp((_458.x * float(gen_data_1._m0.texture_size)) + (_458.y * float(gen_data_1._m0.texture_size)), 0.0, 4294967040.0)) + gen_data_1._m0.start_index, vec4(vec2(-1.0) + (_458 * 2.0), 0.0, 1.0), _458);
+    GenVertexOutput _479 = GenVertexOutput(uint(spvNClamp((_458.x * float(gen_data_1._m0.texture_size)) + (_458.y * float(gen_data_1._m0.texture_size)), 0.0, 4294967040.0)) + gen_data_1._m0.start_index, vec4(vec2(-1.0) + (_458 * 2.0), 0.0, 1.0), _458);
     index = _479.index;
     gl_Position = _479.position;
     uv = _479.uv;
@@ -315,6 +327,7 @@ void main()
 // Entry point: "gen_terrain_fragment" (frag) //
 ////////////////////////////////////////////////
 #version 460
+#extension GL_EXT_spirv_intrinsics : require
 
 struct ChunkData
 {
@@ -410,6 +423,15 @@ layout(location = 1) in vec2 uv;
 layout(location = 0) out uint vert_component;
 layout(location = 1) out uint index_1;
 
+spirv_instruction(set = "GLSL.std.450", id = 80) float spvNMax(float, float);
+spirv_instruction(set = "GLSL.std.450", id = 80) vec2 spvNMax(vec2, vec2);
+spirv_instruction(set = "GLSL.std.450", id = 80) vec3 spvNMax(vec3, vec3);
+spirv_instruction(set = "GLSL.std.450", id = 80) vec4 spvNMax(vec4, vec4);
+spirv_instruction(set = "GLSL.std.450", id = 81) float spvNClamp(float, float, float);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec2 spvNClamp(vec2, vec2, vec2);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec3 spvNClamp(vec3, vec3, vec3);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec4 spvNClamp(vec4, vec4, vec4);
+
 uint naga_mod(uint lhs, uint rhs)
 {
     return lhs % ((rhs == 0u) ? 1u : rhs);
@@ -446,7 +468,7 @@ float snoise2(vec2 v)
     i1 = mix(vec2(1.0, 0.0), vec2(0.0, 1.0), bvec2(_109.x < _109.y));
     x12 = (_109.xyxy + vec4(0.211324870586395263671875, 0.3660254180431365966796875, -0.57735025882720947265625, 0.024390242993831634521484375).xxzz) - vec4(i1, 0.0, 0.0);
     i = i - vec2(289.0) * trunc(i / vec2(289.0));
-    m = max(vec3(0.5) - vec3(dot(_109, _109), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), vec3(0.0));
+    m = spvNMax(vec3(0.5) - vec3(dot(_109, _109), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), vec3(0.0));
     m *= m;
     m *= m;
     vec3 _169 = (fract(permute3((permute3(vec3(i.y) + vec3(0.0, i1.y, 1.0)) + vec3(i.x)) + vec3(0.0, i1.x, 1.0)) * vec4(0.211324870586395263671875, 0.3660254180431365966796875, -0.57735025882720947265625, 0.024390242993831634521484375).www) * 2.0) - vec3(1.0);
@@ -501,8 +523,8 @@ void main()
     float vert_component_1 = 0.0;
     uint index_2 = 0u;
     GenVertexOutput _484 = GenVertexOutput(index, gl_FragCoord, uv);
-    uint _521 = uint(clamp((_484.uv.x * float(gen_data_1._m0.texture_size)) + (_484.uv.y * float(gen_data_1._m0.texture_size * gen_data_1._m0.texture_size)), 0.0, 4294967040.0)) + gen_data_1._m0.start_index;
-    uint _526 = uint(clamp(floor(float(_521) / 6.0), 0.0, 4294967040.0));
+    uint _521 = uint(spvNClamp((_484.uv.x * float(gen_data_1._m0.texture_size)) + (_484.uv.y * float(gen_data_1._m0.texture_size * gen_data_1._m0.texture_size)), 0.0, 4294967040.0)) + gen_data_1._m0.start_index;
+    uint _526 = uint(spvNClamp(floor(float(_521) / 6.0), 0.0, 4294967040.0));
     uint _527 = naga_mod(_521, 6u);
     Vertex _535 = terrain_vertex(index_to_p(_526, gen_data_1._m0.chunk_size, gen_data_1._m0.chunk_corner), gen_data_1._m0.min_max_height);
     switch (_527)
@@ -693,6 +715,7 @@ void main()
 // Entry point: "fs_main" (frag) //
 ///////////////////////////////////
 #version 460
+#extension GL_EXT_spirv_intrinsics : require
 
 struct ChunkData
 {
@@ -787,6 +810,11 @@ layout(location = 0) in vec3 normal;
 layout(location = 1) in vec3 world_pos;
 layout(location = 0) out vec4 _614;
 
+spirv_instruction(set = "GLSL.std.450", id = 80) float spvNMax(float, float);
+spirv_instruction(set = "GLSL.std.450", id = 80) vec2 spvNMax(vec2, vec2);
+spirv_instruction(set = "GLSL.std.450", id = 80) vec3 spvNMax(vec3, vec3);
+spirv_instruction(set = "GLSL.std.450", id = 80) vec4 spvNMax(vec4, vec4);
+
 vec3 permute3(vec3 x)
 {
     vec3 _63 = ((x * 34.0) + vec3(1.0)) * x;
@@ -806,7 +834,7 @@ float snoise2(vec2 v)
     i1 = mix(vec2(1.0, 0.0), vec2(0.0, 1.0), bvec2(_109.x < _109.y));
     x12 = (_109.xyxy + vec4(0.211324870586395263671875, 0.3660254180431365966796875, -0.57735025882720947265625, 0.024390242993831634521484375).xxzz) - vec4(i1, 0.0, 0.0);
     i = i - vec2(289.0) * trunc(i / vec2(289.0));
-    m = max(vec3(0.5) - vec3(dot(_109, _109), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), vec3(0.0));
+    m = spvNMax(vec3(0.5) - vec3(dot(_109, _109), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), vec3(0.0));
     m *= m;
     m *= m;
     vec3 _169 = (fract(permute3((permute3(vec3(i.y) + vec3(0.0, i1.y, 1.0)) + vec3(i.x)) + vec3(0.0, i1.x, 1.0)) * vec4(0.211324870586395263671875, 0.3660254180431365966796875, -0.57735025882720947265625, 0.024390242993831634521484375).www) * 2.0) - vec3(1.0);
@@ -828,6 +856,6 @@ void main()
     color = smoothstep(vec3(0.0), vec3(0.100000001490116119384765625), fract(_607.world_pos));
     color = mix(vec3(0.5, 0.100000001490116119384765625, 0.699999988079071044921875), vec3(0.20000000298023223876953125), vec3((color.x * color.y) * color.z));
     vec3 _654 = normalize(light_1._m0.position - _607.world_pos);
-    _614 = vec4((((light_1._m0.color * 0.100000001490116119384765625) + (light_1._m0.color * max(dot(_607.normal, _654), 0.0))) + (light_1._m0.color * pow(max(dot(_607.normal, normalize(normalize(camera_1._m0.view_pos.xyz - _607.world_pos) + _654)), 0.0), 32.0))) * color, 1.0);
+    _614 = vec4((((light_1._m0.color * 0.100000001490116119384765625) + (light_1._m0.color * spvNMax(dot(_607.normal, _654), 0.0))) + (light_1._m0.color * pow(spvNMax(dot(_607.normal, normalize(normalize(camera_1._m0.view_pos.xyz - _607.world_pos) + _654)), 0.0), 32.0))) * color, 1.0);
 }
 

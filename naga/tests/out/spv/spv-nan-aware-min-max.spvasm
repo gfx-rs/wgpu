@@ -1,0 +1,49 @@
+; SPIR-V
+; Version: 1.1
+; Generator: rspirv
+; Bound: 31
+OpCapability Shader
+%1 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %27 "main" %22 %25
+OpExecutionMode %27 OriginUpperLeft
+OpDecorate %22 Location 0
+OpDecorate %25 Location 0
+%2 = OpTypeVoid
+%4 = OpTypeFloat 32
+%3 = OpTypeVector %4 4
+%6 = OpTypePointer Private %3
+%7 = OpConstantNull  %3
+%5 = OpVariable  %6  Private %7
+%8 = OpVariable  %6  Private %7
+%11 = OpTypeFunction %2
+%23 = OpTypePointer Input %3
+%22 = OpVariable  %23  Input
+%26 = OpTypePointer Output %3
+%25 = OpVariable  %26  Output
+%10 = OpFunction  %2  None %11
+%9 = OpLabel
+OpBranch %12
+%12 = OpLabel
+%13 = OpLoad  %3  %5
+%14 = OpCompositeExtract  %4  %13 0
+%15 = OpCompositeExtract  %4  %13 1
+%16 = OpCompositeExtract  %4  %13 2
+%17 = OpExtInst  %4  %1 NMin %14 %15
+%18 = OpExtInst  %4  %1 NMax %14 %15
+%19 = OpExtInst  %4  %1 NClamp %14 %15 %16
+%20 = OpCompositeConstruct  %3  %17 %18 %19 %14
+OpStore %8 %20
+OpReturn
+OpFunctionEnd
+%27 = OpFunction  %2  None %11
+%21 = OpLabel
+%24 = OpLoad  %3  %22
+OpBranch %28
+%28 = OpLabel
+OpStore %5 %24
+%29 = OpFunctionCall  %2  %10
+%30 = OpLoad  %3  %8
+OpStore %25 %30
+OpReturn
+OpFunctionEnd

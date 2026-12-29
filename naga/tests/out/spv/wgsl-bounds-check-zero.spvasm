@@ -177,7 +177,7 @@ OpBranch %99
 %101 = OpFDiv  %3  %100 %98
 %102 = OpExtInst  %3  %1 Sin %101
 %103 = OpFMul  %3  %102 %98
-%106 = OpExtInst  %3  %1 FClamp %103 %104 %105
+%106 = OpExtInst  %3  %1 NClamp %103 %104 %105
 %107 = OpConvertFToS  %11  %106
 %108 = OpULessThan  %22  %107 %5
 OpSelectionMerge %110 None
@@ -298,7 +298,7 @@ OpBranch %183
 %185 = OpFDiv  %3  %184 %98
 %186 = OpExtInst  %3  %1 Sin %185
 %187 = OpFMul  %3  %186 %98
-%188 = OpExtInst  %3  %1 FClamp %187 %104 %105
+%188 = OpExtInst  %3  %1 NClamp %187 %104 %105
 %189 = OpConvertFToS  %11  %188
 %190 = OpULessThan  %22  %189 %5
 OpSelectionMerge %192 None

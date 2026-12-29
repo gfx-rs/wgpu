@@ -4,6 +4,7 @@
 #else
 #error No extension available for 64-bit integers.
 #endif
+#extension GL_EXT_spirv_intrinsics : require
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
 struct _14
@@ -55,6 +56,11 @@ layout(set = 0, binding = 4, std430) buffer _36_35
 
 int64_t _21 = 1l;
 
+spirv_instruction(set = "GLSL.std.450", id = 81) float spvNClamp(float, float, float);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec2 spvNClamp(vec2, vec2, vec2);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec3 spvNClamp(vec3, vec3, vec3);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec4 spvNClamp(vec4, vec4, vec4);
+
 uint64_t _222(uint64_t _221)
 {
     uint64_t _232 = 20ul;
@@ -62,7 +68,7 @@ uint64_t _222(uint64_t _221)
     _232 += (_232 + 5ul);
     _232 += uint64_t(_23._m0._m0 + uint(_232));
     _232 += uint64_t(uint(_23._m0._m1 + int(_232)));
-    _232 += uint64_t(clamp(_23._m0._m2 + float(_232), 0.0, 18446742974197923840.0));
+    _232 += uint64_t(spvNClamp(_23._m0._m2 + float(_232), 0.0, 18446742974197923840.0));
     _232 += u64vec3(_23._m0._m3).z;
     _232 += uint64_t(_23._m0._m7);
     _232 += u64vec2(_23._m0._m8).y;
@@ -91,7 +97,7 @@ int64_t _40(int64_t _39)
     _57 += (_57 + 5l);
     _57 += int64_t(int(_23._m0._m0 + uint(_57)));
     _57 += int64_t(_23._m0._m1 + int(_57));
-    _57 += int64_t(clamp(_23._m0._m2 + float(_57), -9223372036854775808.0, 9223371487098961920.0));
+    _57 += int64_t(spvNClamp(_23._m0._m2 + float(_57), -9223372036854775808.0, 9223371487098961920.0));
     _57 += i64vec3(_23._m0._m7).z;
     _57 += int64_t(_23._m0._m3);
     _57 += i64vec2(_23._m0._m4).y;
