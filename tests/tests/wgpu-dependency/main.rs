@@ -304,15 +304,35 @@ fn windows_with_no_features_does_not_depend_on_glow_windows_or_ash() {
 }
 
 #[test]
-fn windows_with_no_features_depends_on_renderdoc_sys() {
+fn windows_with_no_features_does_not_depend_on_wgpu_hal_or_renderdoc_sys() {
     check_feature_dependency(Requirement {
-        human_readable_name: "windows with no features depends on renderdoc-sys",
+        human_readable_name:
+            "windows with no features does not depend on `wgpu-core`, `wgpu-hal`, `naga`, or `renderdoc-sys`",
         target: "x86_64-pc-windows-msvc",
         packages: &["wgpu"],
         features: &[],
         default_features: false,
-        search_terms: &[Search::Positive("renderdoc-sys")],
+        search_terms: &[
+            Search::Negative("wgpu-core"),
+            Search::Negative("wgpu-hal"),
+            Search::Negative("naga"),
+            Search::Negative("renderdoc-sys"),
+        ],
     });
+}
+
+#[test]
+fn windows_with_any_backend_depends_on_renderdoc_sys() {
+    for backend in ["dx12", "vulkan", "gles"] {
+        check_feature_dependency(Requirement {
+            human_readable_name: &format!("windows with `{backend}` depends on renderdoc-sys"),
+            target: "x86_64-pc-windows-msvc",
+            packages: &["wgpu"],
+            features: &[backend],
+            default_features: false,
+            search_terms: &[Search::Positive("renderdoc-sys")],
+        });
+    }
 }
 
 #[test]
