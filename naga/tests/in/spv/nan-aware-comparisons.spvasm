@@ -1,0 +1,120 @@
+; SPIR-V
+; Version: 1.0
+               OpCapability Shader
+               OpExtension "SPV_KHR_storage_buffer_storage_class"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+               OpName %main "main"
+               OpName %B "B"
+               OpName %buf "buf"
+               OpMemberName %B 0 "a"
+               OpMemberName %B 1 "b"
+               OpMemberName %B 2 "va"
+               OpMemberName %B 3 "vb"
+               OpMemberName %B 4 "scalar_out"
+               OpMemberName %B 5 "vector_out"
+               OpMemberDecorate %B 0 Offset 0
+               OpMemberDecorate %B 1 Offset 4
+               OpMemberDecorate %B 2 Offset 16
+               OpMemberDecorate %B 3 Offset 32
+               OpMemberDecorate %B 4 Offset 48
+               OpMemberDecorate %B 5 Offset 160
+               OpDecorate %arr ArrayStride 16
+               OpDecorate %B Block
+               OpDecorate %buf DescriptorSet 0
+               OpDecorate %buf Binding 0
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+       %bool = OpTypeBool
+     %v4bool = OpTypeVector %bool 4
+       %uint = OpTypeInt 32 0
+     %v4uint = OpTypeVector %uint 4
+      %float = OpTypeFloat 32
+    %v4float = OpTypeVector %float 4
+         %c0 = OpConstant %uint 0
+         %c1 = OpConstant %uint 1
+         %c2 = OpConstant %uint 2
+         %c3 = OpConstant %uint 3
+         %c4 = OpConstant %uint 4
+         %c5 = OpConstant %uint 5
+         %c6 = OpConstant %uint 6
+         %c7 = OpConstant %uint 7
+       %zero = OpConstantComposite %v4uint %c0 %c0 %c0 %c0
+        %one = OpConstantComposite %v4uint %c1 %c1 %c1 %c1
+        %arr = OpTypeArray %v4uint %c7
+          %B = OpTypeStruct %float %float %v4float %v4float %arr %arr
+        %p_B = OpTypePointer StorageBuffer %B
+        %buf = OpVariable %p_B StorageBuffer
+    %p_float = OpTypePointer StorageBuffer %float
+  %p_v4float = OpTypePointer StorageBuffer %v4float
+     %p_uint = OpTypePointer StorageBuffer %uint
+   %p_v4uint = OpTypePointer StorageBuffer %v4uint
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+      %a_ptr = OpAccessChain %p_float %buf %c0
+          %a = OpLoad %float %a_ptr
+      %b_ptr = OpAccessChain %p_float %buf %c1
+          %b = OpLoad %float %b_ptr
+     %va_ptr = OpAccessChain %p_v4float %buf %c2
+         %va = OpLoad %v4float %va_ptr
+     %vb_ptr = OpAccessChain %p_v4float %buf %c3
+         %vb = OpLoad %v4float %vb_ptr
+         %s0 = OpFUnordEqual %bool %a %b
+       %s0_u = OpSelect %uint %s0 %c1 %c0
+     %s0_ptr = OpAccessChain %p_uint %buf %c4 %c0 %c0
+               OpStore %s0_ptr %s0_u
+         %v0 = OpFUnordEqual %v4bool %va %vb
+       %v0_u = OpSelect %v4uint %v0 %one %zero
+     %v0_ptr = OpAccessChain %p_v4uint %buf %c5 %c0
+               OpStore %v0_ptr %v0_u
+         %s1 = OpFUnordNotEqual %bool %a %b
+       %s1_u = OpSelect %uint %s1 %c1 %c0
+     %s1_ptr = OpAccessChain %p_uint %buf %c4 %c1 %c0
+               OpStore %s1_ptr %s1_u
+         %v1 = OpFUnordNotEqual %v4bool %va %vb
+       %v1_u = OpSelect %v4uint %v1 %one %zero
+     %v1_ptr = OpAccessChain %p_v4uint %buf %c5 %c1
+               OpStore %v1_ptr %v1_u
+         %s2 = OpFUnordLessThan %bool %a %b
+       %s2_u = OpSelect %uint %s2 %c1 %c0
+     %s2_ptr = OpAccessChain %p_uint %buf %c4 %c2 %c0
+               OpStore %s2_ptr %s2_u
+         %v2 = OpFUnordLessThan %v4bool %va %vb
+       %v2_u = OpSelect %v4uint %v2 %one %zero
+     %v2_ptr = OpAccessChain %p_v4uint %buf %c5 %c2
+               OpStore %v2_ptr %v2_u
+         %s3 = OpFUnordGreaterThan %bool %a %b
+       %s3_u = OpSelect %uint %s3 %c1 %c0
+     %s3_ptr = OpAccessChain %p_uint %buf %c4 %c3 %c0
+               OpStore %s3_ptr %s3_u
+         %v3 = OpFUnordGreaterThan %v4bool %va %vb
+       %v3_u = OpSelect %v4uint %v3 %one %zero
+     %v3_ptr = OpAccessChain %p_v4uint %buf %c5 %c3
+               OpStore %v3_ptr %v3_u
+         %s4 = OpFUnordLessThanEqual %bool %a %b
+       %s4_u = OpSelect %uint %s4 %c1 %c0
+     %s4_ptr = OpAccessChain %p_uint %buf %c4 %c4 %c0
+               OpStore %s4_ptr %s4_u
+         %v4 = OpFUnordLessThanEqual %v4bool %va %vb
+       %v4_u = OpSelect %v4uint %v4 %one %zero
+     %v4_ptr = OpAccessChain %p_v4uint %buf %c5 %c4
+               OpStore %v4_ptr %v4_u
+         %s5 = OpFUnordGreaterThanEqual %bool %a %b
+       %s5_u = OpSelect %uint %s5 %c1 %c0
+     %s5_ptr = OpAccessChain %p_uint %buf %c4 %c5 %c0
+               OpStore %s5_ptr %s5_u
+         %v5 = OpFUnordGreaterThanEqual %v4bool %va %vb
+       %v5_u = OpSelect %v4uint %v5 %one %zero
+     %v5_ptr = OpAccessChain %p_v4uint %buf %c5 %c5
+               OpStore %v5_ptr %v5_u
+         %s6 = OpFOrdNotEqual %bool %a %b
+       %s6_u = OpSelect %uint %s6 %c1 %c0
+     %s6_ptr = OpAccessChain %p_uint %buf %c4 %c6 %c0
+               OpStore %s6_ptr %s6_u
+         %v6 = OpFOrdNotEqual %v4bool %va %vb
+       %v6_u = OpSelect %v4uint %v6 %one %zero
+     %v6_ptr = OpAccessChain %p_v4uint %buf %c5 %c6
+               OpStore %v6_ptr %v6_u
+               OpReturn
+               OpFunctionEnd

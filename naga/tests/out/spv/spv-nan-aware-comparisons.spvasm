@@ -1,0 +1,149 @@
+; SPIR-V
+; Version: 1.1
+; Generator: rspirv
+; Bound: 110
+OpCapability Shader
+OpExtension "SPV_KHR_storage_buffer_storage_class"
+%1 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %106 "main"
+OpExecutionMode %106 LocalSize 1 1 1
+OpDecorate %7 ArrayStride 16
+OpMemberDecorate %9 0 Offset 0
+OpMemberDecorate %9 1 Offset 4
+OpMemberDecorate %9 2 Offset 16
+OpMemberDecorate %9 3 Offset 32
+OpMemberDecorate %9 4 Offset 48
+OpMemberDecorate %9 5 Offset 160
+OpDecorate %19 DescriptorSet 0
+OpDecorate %19 Binding 0
+OpDecorate %20 Block
+OpMemberDecorate %20 0 Offset 0
+%2 = OpTypeVoid
+%3 = OpTypeInt 32 0
+%4 = OpTypeVector %3 4
+%5 = OpTypeFloat 32
+%6 = OpTypeVector %5 4
+%8 = OpConstant  %3  7
+%7 = OpTypeArray %4 %8
+%9 = OpTypeStruct %5 %5 %6 %6 %7 %7
+%10 = OpConstant  %3  0
+%11 = OpConstant  %3  1
+%12 = OpConstant  %3  2
+%13 = OpConstant  %3  3
+%14 = OpConstant  %3  4
+%15 = OpConstant  %3  5
+%16 = OpConstant  %3  6
+%17 = OpConstantComposite  %4  %10 %10 %10 %10
+%18 = OpConstantComposite  %4  %11 %11 %11 %11
+%20 = OpTypeStruct %9
+%21 = OpTypePointer StorageBuffer %20
+%19 = OpVariable  %21  StorageBuffer
+%24 = OpTypeFunction %2
+%25 = OpTypePointer StorageBuffer %9
+%28 = OpTypePointer StorageBuffer %5
+%33 = OpTypePointer StorageBuffer %6
+%38 = OpTypeBool
+%44 = OpTypePointer StorageBuffer %7
+%45 = OpTypePointer StorageBuffer %4
+%46 = OpTypePointer StorageBuffer %3
+%48 = OpTypeVector %38 4
+%23 = OpFunction  %2  None %24
+%22 = OpLabel
+%26 = OpAccessChain  %25  %19 %10
+OpBranch %27
+%27 = OpLabel
+%29 = OpAccessChain  %28  %26 %10
+%30 = OpLoad  %5  %29
+%31 = OpAccessChain  %28  %26 %11
+%32 = OpLoad  %5  %31
+%34 = OpAccessChain  %33  %26 %12
+%35 = OpLoad  %6  %34
+%36 = OpAccessChain  %33  %26 %13
+%37 = OpLoad  %6  %36
+%39 = OpFOrdLessThan  %38  %30 %32
+%40 = OpFOrdGreaterThan  %38  %30 %32
+%41 = OpLogicalOr  %38  %39 %40
+%42 = OpLogicalNot  %38  %41
+%43 = OpSelect  %3  %42 %11 %10
+%47 = OpAccessChain  %46  %26 %14 %10 %10
+OpStore %47 %43
+%49 = OpFOrdLessThan  %48  %35 %37
+%50 = OpFOrdGreaterThan  %48  %35 %37
+%51 = OpLogicalOr  %48  %49 %50
+%52 = OpLogicalNot  %48  %51
+%53 = OpSelect  %4  %52 %18 %17
+%54 = OpAccessChain  %45  %26 %15 %10
+OpStore %54 %53
+%55 = OpFOrdEqual  %38  %30 %32
+%56 = OpLogicalNot  %38  %55
+%57 = OpSelect  %3  %56 %11 %10
+%58 = OpAccessChain  %46  %26 %14 %11 %10
+OpStore %58 %57
+%59 = OpFOrdEqual  %48  %35 %37
+%60 = OpLogicalNot  %48  %59
+%61 = OpSelect  %4  %60 %18 %17
+%62 = OpAccessChain  %45  %26 %15 %11
+OpStore %62 %61
+%63 = OpFOrdGreaterThanEqual  %38  %30 %32
+%64 = OpLogicalNot  %38  %63
+%65 = OpSelect  %3  %64 %11 %10
+%66 = OpAccessChain  %46  %26 %14 %12 %10
+OpStore %66 %65
+%67 = OpFOrdGreaterThanEqual  %48  %35 %37
+%68 = OpLogicalNot  %48  %67
+%69 = OpSelect  %4  %68 %18 %17
+%70 = OpAccessChain  %45  %26 %15 %12
+OpStore %70 %69
+%71 = OpFOrdLessThanEqual  %38  %30 %32
+%72 = OpLogicalNot  %38  %71
+%73 = OpSelect  %3  %72 %11 %10
+%74 = OpAccessChain  %46  %26 %14 %13 %10
+OpStore %74 %73
+%75 = OpFOrdLessThanEqual  %48  %35 %37
+%76 = OpLogicalNot  %48  %75
+%77 = OpSelect  %4  %76 %18 %17
+%78 = OpAccessChain  %45  %26 %15 %13
+OpStore %78 %77
+%79 = OpFOrdGreaterThan  %38  %30 %32
+%80 = OpLogicalNot  %38  %79
+%81 = OpSelect  %3  %80 %11 %10
+%82 = OpAccessChain  %46  %26 %14 %14 %10
+OpStore %82 %81
+%83 = OpFOrdGreaterThan  %48  %35 %37
+%84 = OpLogicalNot  %48  %83
+%85 = OpSelect  %4  %84 %18 %17
+%86 = OpAccessChain  %45  %26 %15 %14
+OpStore %86 %85
+%87 = OpFOrdLessThan  %38  %30 %32
+%88 = OpLogicalNot  %38  %87
+%89 = OpSelect  %3  %88 %11 %10
+%90 = OpAccessChain  %46  %26 %14 %15 %10
+OpStore %90 %89
+%91 = OpFOrdLessThan  %48  %35 %37
+%92 = OpLogicalNot  %48  %91
+%93 = OpSelect  %4  %92 %18 %17
+%94 = OpAccessChain  %45  %26 %15 %15
+OpStore %94 %93
+%95 = OpFOrdLessThan  %38  %30 %32
+%96 = OpFOrdGreaterThan  %38  %30 %32
+%97 = OpLogicalOr  %38  %95 %96
+%98 = OpSelect  %3  %97 %11 %10
+%99 = OpAccessChain  %46  %26 %14 %16 %10
+OpStore %99 %98
+%100 = OpFOrdLessThan  %48  %35 %37
+%101 = OpFOrdGreaterThan  %48  %35 %37
+%102 = OpLogicalOr  %48  %100 %101
+%103 = OpSelect  %4  %102 %18 %17
+%104 = OpAccessChain  %45  %26 %15 %16
+OpStore %104 %103
+OpReturn
+OpFunctionEnd
+%106 = OpFunction  %2  None %24
+%105 = OpLabel
+%107 = OpAccessChain  %25  %19 %10
+OpBranch %108
+%108 = OpLabel
+%109 = OpFunctionCall  %2  %23
+OpReturn
+OpFunctionEnd

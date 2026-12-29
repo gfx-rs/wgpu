@@ -1890,22 +1890,32 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     )?;
                 }
                 Op::FOrdEqual
-                | Op::FUnordEqual
-                | Op::FOrdNotEqual
-                | Op::FUnordNotEqual
                 | Op::FOrdLessThan
-                | Op::FUnordLessThan
                 | Op::FOrdGreaterThan
-                | Op::FUnordGreaterThan
                 | Op::FOrdLessThanEqual
-                | Op::FUnordLessThanEqual
                 | Op::FOrdGreaterThanEqual
-                | Op::FUnordGreaterThanEqual
                 | Op::LogicalEqual
                 | Op::LogicalNotEqual => {
                     inst.expect(5)?;
                     let operator = map_binary_operator(inst.op)?;
                     parse_expr_op!(operator, BINARY)?;
+                }
+                Op::FOrdNotEqual
+                | Op::FUnordEqual
+                | Op::FUnordNotEqual
+                | Op::FUnordLessThan
+                | Op::FUnordGreaterThan
+                | Op::FUnordLessThanEqual
+                | Op::FUnordGreaterThanEqual => {
+                    inst.expect(5)?;
+                    self.parse_expr_nan_aware_comparison(
+                        ctx,
+                        &mut emitter,
+                        &mut block,
+                        block_id,
+                        body_idx,
+                        inst.op,
+                    )?;
                 }
                 Op::Any | Op::All | Op::IsNan | Op::IsInf | Op::IsFinite | Op::IsNormal => {
                     inst.expect(4)?;

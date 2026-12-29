@@ -1059,6 +1059,73 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         Ok(())
     }
 
+    /// Parse a float comparison whose result for NaN operands differs from the one of the operator
+    /// in the IR: unordered comparisons and `OpFOrdNotEqual`.
+    ///
+    /// They are lowered to `<`, `<=`, `>`, `>=` and `==`, which are false for NaN in all back ends,
+    /// while `!=` is true in some of them.
+    fn parse_expr_nan_aware_comparison(
+        &mut self,
+        ctx: &mut BlockContext,
+        emitter: &mut crate::proc::Emitter,
+        block: &mut crate::Block,
+        block_id: spirv::Word,
+        body_idx: usize,
+        comparison: spirv::Op,
+    ) -> Result<(), Error> {
+        let start = self.data_offset;
+        let result_type_id = self.next()?;
+        let result_id = self.next()?;
+        let p1_id = self.next()?;
+        let p2_id = self.next()?;
+        let span = self.span_from_with_op(start);
+
+        let p1_lexp = self.lookup_expression.lookup(p1_id)?;
+        let left = self.get_expr_handle(p1_id, p1_lexp, ctx, emitter, block, body_idx);
+        let p2_lexp = self.lookup_expression.lookup(p2_id)?;
+        let right = self.get_expr_handle(p2_id, p2_lexp, ctx, emitter, block, body_idx);
+
+        let mut append = |expression| ctx.expressions.append(expression, span);
+        let (expr, negate) = match map_inverted_unordered_comparison(comparison) {
+            Some(op) => (append(crate::Expression::Binary { op, left, right }), true),
+            None => {
+                let less = append(crate::Expression::Binary {
+                    op: crate::BinaryOperator::Less,
+                    left,
+                    right,
+                });
+                let greater = append(crate::Expression::Binary {
+                    op: crate::BinaryOperator::Greater,
+                    left,
+                    right,
+                });
+                let not_equal = append(crate::Expression::Binary {
+                    op: crate::BinaryOperator::InclusiveOr,
+                    left: less,
+                    right: greater,
+                });
+                (not_equal, comparison == spirv::Op::FUnordEqual)
+            }
+        };
+        let handle = if negate {
+            append(crate::Expression::Unary {
+                op: crate::UnaryOperator::LogicalNot,
+                expr,
+            })
+        } else {
+            expr
+        };
+        self.lookup_expression.insert(
+            result_id,
+            LookupExpression {
+                handle,
+                type_id: result_type_id,
+                block_id,
+            },
+        );
+        Ok(())
+    }
+
     /// A more complicated version of the unary op,
     /// where we force the operand to have the same type as the result.
     fn parse_expr_unary_op_sign_adjusted(
