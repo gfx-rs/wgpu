@@ -16,6 +16,7 @@ def test_the_list_of_the_docs_is_valid():
         "urls = []",
         'urls = ["p"]\nref = "main"',
         'urls = ["http://a.example/s.pdf"]',
+        'urls = ["https://a.example/s.pdf"]\nmirrors = { "https://a" = "http://b" }',
         'urls = ["https://a.example/s.pdf", "https://b.example/s.pdf"]',
         'urls = ["https://a.example/s.txt"]',
         'sdk = ["A.h"]\nrepo = "o/r"\nref = "main"',

@@ -44,6 +44,15 @@ class Doc:
     file with no suffix."""
     root: str = ""
     """The start of the paths of `repo` to leave out of the names of the files."""
+    mirrors: dict[str, str] = field(default_factory=dict)
+    """The start of some of the `urls`, and the start of the URLs to download these files from."""
+
+    def mirror(self, url: str) -> str:
+        """Return the URL to download the file `url` of `urls` from."""
+        for start, other in self.mirrors.items():
+            if url.startswith(start):
+                return other + url.removeprefix(start)
+        return url
 
     def url_names(self) -> list[str]:
         """Return the file name of the text of each file of `urls`."""
@@ -80,7 +89,7 @@ def _check(doc: Doc) -> None:
         raise ValueError(f"doc {doc.name}: an apple glob must be framework/..., in lower case")
     if doc.repo and not re.fullmatch(r"[\w.-]+/[\w.-]+", doc.repo):
         raise ValueError(f"doc {doc.name}: repo must be owner/name")
-    https = all(url.startswith("https://") for url in doc.urls)
+    https = all(url.startswith("https://") for url in [*doc.urls, *doc.mirrors.values()])
     if not https or len(set(doc.url_names())) != len(doc.urls):
         raise ValueError(
             f"doc {doc.name}: each URL must be https, with its own file name that ends in"

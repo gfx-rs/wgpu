@@ -97,7 +97,12 @@ def test_download(monkeypatch, response, error):
 
 def test_fetch_of_a_repository_reads_its_tarball(monkeypatch):
     urls, long = [], "x" * 400
-    files = {"r/a b.md": "A\n", "c.adoc": "= C\n\nx\n\n", "d.h": "1\r\n2", "e.xml": f"{long}\n"}
+    files = {
+        "r/a b.md": "A\n",
+        "c.adoc": "= C\n\npname:x\n\n",
+        "d.h": "1\r\n2",
+        "e.xml": f"{long}\n",
+    }
     files["f.rst"] = "F\n"
 
     def download(url):
@@ -583,6 +588,35 @@ def test_valid_usage(monkeypatch):
     assert files == {
         "validusage.md": f"Source: https://b.example\n\n# vkCmdDraw\n\n{line}\n# B\n\n{line}"
     }
+
+
+def test_a_mirror_is_only_for_the_download(monkeypatch):
+    seen = []
+
+    def head(url, **kw):
+        seen.append(url)
+        return httpx.Response(200, headers={"etag": "1"}, request=httpx.Request("HEAD", url))
+
+    def download(url):
+        seen.append(url)
+        return b"int x;\n"
+
+    monkeypatch.setattr(httpx, "head", head)
+    monkeypatch.setattr(fetch, "download", download)
+    urls = ["https://a.example/x/a.cpp", "https://b.example/b.cpp"]
+    doc = Doc("a", "A", urls=urls, mirrors={"https://a.example/": "https://m.example/r/"})
+    fetch._state(doc)
+    _, files = fetch.fetch(doc)
+    assert seen == ["https://m.example/r/x/a.cpp", "https://b.example/b.cpp"] * 2
+    assert "Source: https://a.example/x/a.cpp#L" in files["a.cpp"]
+
+
+def test_macros():
+    text = "* slink:VkA::pname:b must: be ename:VK_C or etext:VK_*, and if optional:, undefined:.\n"
+    plain = "* VkA::b must be VK_C or VK_*, and if optional, undefined.\n"
+    assert markup.drop_macros(text) == plain
+    text = "include::{generated}/a.adoc[]\n[[VUID-a-b-1]] https://a.example, such as: x\n"
+    assert markup.drop_macros(text) == text
 
 
 def test_slugs():

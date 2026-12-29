@@ -52,6 +52,11 @@ ITEM = "- "
 APPLE_LINK = re.compile(r"(?:``|<)doc://[^/`>]+/documentation/(?:[^/`>]+/)?([^`>]+)(?:``|>)")
 # The spaces that Apple's docs put around code and links in a note.
 APPLE_GAP = re.compile(r"(?<=\S) {5}(?=`|\[(?!\[))|(?<=[`)]) {5}(?=\S)")
+# The macros of the Vulkan spec: `pname:x` is the name `x`, and `must:` is the word "must".
+MACRO = re.compile(
+    r"\b(?:(?:[defpst]name|[deflst]link|[efpst]text|reflink|apiext|basetype|code):(?=[\w*{])"
+    r"|(must|may|can|cannot|should|optional|optionally|required|undefined):)"
+)
 SLUG = re.compile(r"\{#[^{}\s]+\}")
 SLUGS_AT_END = re.compile(rf"(?: {SLUG.pattern})+$")
 # The headings of Apple's docs that have no slug on the site.
@@ -71,6 +76,11 @@ def clean(name: str, text: str) -> str:
     if name.endswith(".md"):
         return from_markdown(text)
     return text
+
+
+def drop_macros(text: str) -> str:
+    """Drop the macros of the Vulkan spec from AsciiDoc, so that a search finds plain phrases."""
+    return MACRO.sub(lambda m: m[1] or "", text)
 
 
 def from_markdown(text: str, add_slugs=None) -> str:

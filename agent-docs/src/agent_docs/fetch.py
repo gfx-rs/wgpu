@@ -192,11 +192,13 @@ def _repo_file(doc: Doc, commit: str, name: str, text: str) -> str:
             page = name.removeprefix(doc.root).removesuffix(path.suffix)
             url = doc.site.format(quote(page))
         return f"Source: {url}\n\n{_lines(markup.clean(name, text))}"
+    if path.suffix == ".adoc":
+        text = markup.drop_macros(text)
     return _source_file(url, text)
 
 
 def _source_file(url: str, text: str) -> str:
-    """The text of a file that no conversion changes, with its source `url` on GitHub."""
+    """The text of a file whose lines no conversion changes, with its source `url` on GitHub."""
     lines = _lines(text)
     # The source is at the end, so that the lines have the numbers of the original.
     if lines.rstrip().count("\n") == text.rstrip().count("\n"):
@@ -243,7 +245,7 @@ def fetch(doc: Doc) -> tuple[str, dict[str, str]]:
     }
     files, versions = {}, []
     for url, name in zip(doc.urls, doc.url_names(), strict=True):
-        data = download(url)
+        data = download(doc.mirror(url))
         versions.append(hashlib.sha256(data).hexdigest()[:12])
         if to_text := convert.get(PurePosixPath(name).suffix):
             files[name] = f"Source: {doc.site or url}\n\n{_lines(to_text(data))}"
@@ -260,7 +262,7 @@ def _state(doc: Doc) -> str:
     else:
         marks = []
         urls = [TARBALL.format(repo=doc.repo, ref=doc.ref)] if doc.repo else doc.urls
-        for url in urls or _apple_indexes(doc.apple):
+        for url in map(doc.mirror, urls) if urls else _apple_indexes(doc.apple):
             headers = httpx.head(url, timeout=60, follow_redirects=True).raise_for_status().headers
             # The Internet Archive gives the date of the original file under its own name.
             modified = headers.get("last-modified") or headers.get("x-archive-orig-last-modified")

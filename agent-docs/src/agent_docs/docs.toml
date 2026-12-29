@@ -1,23 +1,17 @@
 # The docs that `agent-docs` fetches. `config.Doc` describes the keys.
 
 [[doc]]
-name = "vulkan-spec"
-urls = ["https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html"]
-description = """\
-The Vulkan spec with all extensions. In the tables of "Mandatory Format Support", the first header \
-row belongs to the last column, and ✓ means that the format must support the feature. [^1] is a \
-footnote mark. A [formula] is left out: find its LaTeX in chapters/ of vulkan-docs."""
-
-[[doc]]
 name = "vulkan-docs"
 repo = "KhronosGroup/Vulkan-Docs"
 ref = "main"
 paths = ["xml/vk.xml", "xml/video.xml", "proposals/*", "chapters/**"]
 description = """\
-The AsciiDoc source of the Vulkan spec (chapters/), the registry (xml/vk.xml), and the proposals \
-of extensions with their design (proposals/VK_EXT_shader_object.adoc). Rules are easier to find in \
-vulkan-spec and vulkan-vuids: use chapters/ for formulas. Its names have markup, so search for \
-pname:apiVersion, not VkApplicationInfo::apiVersion."""
+The Vulkan spec with all extensions, as its AsciiDoc source (chapters/), the registry (xml/vk.xml), \
+and the proposals of extensions with their design (proposals/VK_EXT_shader_object.adoc). For an \
+include::{generated} line, look in xml/vk.xml (structs, commands, formats, sync tables) or \
+vulkan-vuids (validity). In the tables of "Mandatory Format Support" (chapters/formats.adoc), the \
+first header row belongs to the last column, {sym1} means that the format must support the feature, \
+and the last rows give the conditions of the other marks."""
 
 [[doc]]
 name = "vulkan-vuids"
@@ -68,6 +62,9 @@ urls = ["https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html"]
 description = """\
 The core SPIR-V spec, with the validation rules (2.16). The line of an instruction starts with its \
 name: search for ^OpImageFetch. The next lines give its operands."""
+# registry.khronos.org refuses the requests of servers. Its files are also on GitHub.
+[doc.mirrors]
+"https://registry.khronos.org/SPIR-V/" = "https://raw.githubusercontent.com/KhronosGroup/Registry-Root-SPIR-V/main/"
 
 [[doc]]
 name = "spirv-registry"
@@ -173,6 +170,10 @@ The specs of OpenGL ES 3.0 (the base of WebGL 2) and 3.2, OpenGL 4.6 core, GLSL 
 GLSL 4.60 and EGL 1.5. The .txt files come from PDFs: x^(2) is an exponent, c_s has a subscript, \
 [^1] is a footnote mark. A fraction has no bar and its parts are out of place, so do not use a \
 formula with one."""
+# As for spirv-spec.
+[doc.mirrors]
+"https://registry.khronos.org/OpenGL/" = "https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/main/"
+"https://registry.khronos.org/EGL/" = "https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/main/"
 
 [[doc]]
 name = "gl-extensions"

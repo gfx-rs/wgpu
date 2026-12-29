@@ -27,7 +27,7 @@ keeps its old files. The names of all docs are in `agent-docs/src/agent_docs/doc
 ## Search
 
 Use your usual tools for files, and name the directory: git ignores it, so a search of the whole
-repository skips it. Some files are large (`vulkan-spec` has 16 MB), so search first, and then read
+repository skips it. Some files are large (`vulkan-vuids` has 7 MB), so search first, and then read
 the lines around a match.
 
 ```sh
