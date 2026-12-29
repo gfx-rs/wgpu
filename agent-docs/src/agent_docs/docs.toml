@@ -4,10 +4,15 @@
 name = "vulkan-docs"
 repo = "KhronosGroup/Vulkan-Docs"
 ref = "main"
-paths = ["xml/vk.xml", "xml/video.xml", "proposals/*", "chapters/**"]
+paths = ["xml/vk.xml", "xml/video.xml", "proposals/*", "chapters/**", "appendices/**"]
 description = """\
-The Vulkan spec with all extensions, as its AsciiDoc source (chapters/), the registry (xml/vk.xml), \
-and the proposals of extensions with their design (proposals/VK_EXT_shader_object.adoc). For an \
+The Vulkan spec with all extensions, as its AsciiDoc source (chapters/ and appendices/), the \
+registry (xml/vk.xml), and the proposals of extensions with their design \
+(proposals/VK_EXT_shader_object.adoc). appendices/spirvenv.adoc has the SPIR-V environment with the \
+precision of each operation, and appendices/memorymodel.adoc the memory model. \
+The mark [[features-robustBufferAccess]] is the place #features-robustBufferAccess of \
+https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html. Text below ifndef::X[] applies \
+only without X, and text for VKSC_VERSION_1_0 only to Vulkan SC. For an \
 include::{generated} line, look in xml/vk.xml (structs, commands, formats, sync tables) or \
 vulkan-vuids (validity). In the tables of "Mandatory Format Support" (chapters/formats.adoc), the \
 first header row belongs to the last column, {sym1} means that the format must support the feature, \
