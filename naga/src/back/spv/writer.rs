@@ -4229,6 +4229,7 @@ impl Writer {
             // External textures have no SPIR-V type. They are lowered to their
             // planes and params.
             if ty.inner.is_external_image() {
+                bool_types.insert(handle, false);
                 continue;
             }
             let has_bool = contains_bool(&ty.inner, &bool_types);
