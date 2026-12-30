@@ -754,6 +754,17 @@ impl Writer {
                 crate::Expression::Access { base, .. } => {
                     if let crate::TypeInner::Pointer {
                         base: base_type,
+                        space: crate::AddressSpace::Immediate,
+                    } = *info[base].ty.inner_with(&ir_module.types)
+                    {
+                        // Dynamic accesses of a matrix's columns require a
+                        // wrapper function.
+                        if let crate::TypeInner::Matrix { .. } = ir_module.types[base_type].inner {
+                            self.write_wrapped_matrix_get_column(ir_module, base_type)?;
+                        }
+                    }
+                    if let crate::TypeInner::Pointer {
+                        base: base_type,
                         space: crate::AddressSpace::Uniform,
                     } = *info[base].ty.inner_with(&ir_module.types)
                     {
@@ -1227,8 +1238,12 @@ impl Writer {
     /// struct members, so instead we load the matrix then call this function to
     /// access a column from the loaded value.
     ///
+    /// This is also used for [`Immediate`] address space pointers. See
+    /// `BlockContext::maybe_write_immediate_load`.
+    ///
     /// [`TypeInner::Matrix`]: crate::TypeInner::Matrix
     /// [`Uniform`]: crate::AddressSpace::Uniform
+    /// [`Immediate`]: crate::AddressSpace::Immediate
     fn write_wrapped_matrix_get_column(
         &mut self,
         ir_module: &crate::Module,
@@ -1241,7 +1256,7 @@ impl Writer {
 
         let crate::TypeInner::Matrix {
             columns,
-            rows: rows @ crate::VectorSize::Bi,
+            rows,
             scalar,
         } = ir_module.types[r#type].inner
         else {
