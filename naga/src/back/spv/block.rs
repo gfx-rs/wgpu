@@ -651,32 +651,27 @@ impl BlockContext<'_> {
                 r#type: matrix_type,
             }];
 
-        // Naga IR allows the index to be either an I32 or U32 but our wrapper
-        // function expects a U32 argument, so convert it if required.
-        let column_index_id = match *self.fun_info[column_index]
+        // The index can be any integer type, but our wrapper function expects a U32 argument.
+        let index_type = self.fun_info[column_index]
             .ty
-            .inner_with(&self.ir_module.types)
-        {
-            crate::TypeInner::Scalar(crate::Scalar {
-                kind: crate::ScalarKind::Uint,
-                ..
-            }) => self.cached[column_index],
-            crate::TypeInner::Scalar(crate::Scalar {
-                kind: crate::ScalarKind::Sint,
-                ..
-            }) => {
-                let cast_id = self.gen_id();
-                let u32_type_id = self.writer.get_u32_type_id();
-                block.body.push(Instruction::unary(
-                    spirv::Op::Bitcast,
-                    u32_type_id,
-                    cast_id,
-                    self.cached[column_index],
-                ));
-                cast_id
-            }
-            _ => return Err(Error::Validation("Matrix access index must be u32 or i32")),
+            .inner_with(&self.ir_module.types);
+        let cast = match index_type.scalar() {
+            Some(crate::Scalar::U32) => None,
+            Some(crate::Scalar::I32) => Some(spirv::Op::Bitcast),
+            _ => Some(spirv::Op::UConvert),
         };
+        let mut column_index_id = self.cached[column_index];
+        if let Some(op) = cast {
+            let cast_id = self.gen_id();
+            let u32_type_id = self.writer.get_u32_type_id();
+            block.body.push(Instruction::unary(
+                op,
+                u32_type_id,
+                cast_id,
+                column_index_id,
+            ));
+            column_index_id = cast_id;
+        }
         let column_id = self.gen_id();
         block.body.push(Instruction::function_call(
             column_type_id,

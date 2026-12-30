@@ -1,0 +1,5 @@
+capabilities = "SHADER_INT16 | SHADER_INT64"
+targets = "SPIRV"
+
+[spv]
+version = [1, 3]
