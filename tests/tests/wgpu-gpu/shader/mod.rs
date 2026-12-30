@@ -16,6 +16,7 @@ use wgpu::{
 use wgpu_test::{GpuTestInitializer, TestingContext};
 
 pub mod array_size_overrides;
+pub mod array_stride;
 pub mod compilation_messages;
 pub mod data_builtins;
 pub mod forwarded_matrix_parameters;
@@ -27,6 +28,7 @@ pub mod zero_init_workgroup_mem;
 
 pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     array_size_overrides::all_tests(tests);
+    array_stride::all_tests(tests);
     compilation_messages::all_tests(tests);
     data_builtins::all_tests(tests);
     forwarded_matrix_parameters::all_tests(tests);
