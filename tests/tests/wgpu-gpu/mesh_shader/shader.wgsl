@@ -94,6 +94,30 @@ fn ms_no_ts() {
     mesh_output.primitives[0].colorMask = vec4<f32>(1.0, 0.0, 1.0, 1.0);
 }
 
+// Only draws if `num_workgroups` is correct
+@mesh(mesh_output)
+@workgroup_size(1)
+fn ms_num_workgroups(@builtin(num_workgroups) num_workgroups: vec3<u32>) {
+    if any(num_workgroups != vec3(1, 2, 3)) {
+        return;
+    }
+    mesh_output.vertex_count = 3;
+    mesh_output.primitive_count = 1;
+
+    mesh_output.vertices[0].position = positions[0];
+    mesh_output.vertices[0].color = colors[0];
+
+    mesh_output.vertices[1].position = positions[1];
+    mesh_output.vertices[1].color = colors[1];
+
+    mesh_output.vertices[2].position = positions[2];
+    mesh_output.vertices[2].color = colors[2];
+
+    mesh_output.primitives[0].indices = vec3<u32>(0, 1, 2);
+    mesh_output.primitives[0].cull = false;
+    mesh_output.primitives[0].colorMask = vec4<f32>(1.0, 1.0, 1.0, 1.0);
+}
+
 @mesh(mesh_output)
 @workgroup_size(2)
 fn ms_divergent(@builtin(local_invocation_id) thread_id: vec3<u32>) {

@@ -13,6 +13,7 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
         MESH_DRAW,
         MESH_DRAW_NO_TASK,
         MESH_DRAW_DIVERGENT,
+        MESH_DRAW_NUM_WORKGROUPS,
         MESH_DRAW_INDIRECT,
         MESH_MULTI_DRAW_INDIRECT,
         MESH_MULTI_DRAW_INDIRECT_COLOR_READBACK,
@@ -523,6 +524,15 @@ pub static MESH_DRAW_DIVERGENT: GpuTestConfiguration = default_gpu_test_config(D
                 divergent: true,
             },
         );
+    });
+#[apply(gpu_test!)]
+pub static MESH_DRAW_NUM_WORKGROUPS: GpuTestConfiguration =
+    default_gpu_test_config(DrawType::Standard).run_async(|ctx| async move {
+        let rendered = mesh_draws_color(&ctx, None, "ms_num_workgroups", |pass| {
+            pass.draw_mesh_tasks(1, 2, 3);
+        })
+        .await;
+        assert!(rendered, "the mesh shader got a wrong num_workgroups");
     });
 #[apply(gpu_test!)]
 pub static MESH_DRAW_INDIRECT: GpuTestConfiguration = default_gpu_test_config(DrawType::Indirect)

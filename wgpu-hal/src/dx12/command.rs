@@ -329,6 +329,7 @@ impl super::CommandEncoder {
                             list.SetGraphicsRoot32BitConstant(index, first_vertex_or_x as u32, 0)
                         };
                         unsafe { list.SetGraphicsRoot32BitConstant(index, first_instance_or_y, 1) };
+                        unsafe { list.SetGraphicsRoot32BitConstant(index, unused_or_z, 2) };
                     }
                     Pk::Compute => {
                         unsafe {
