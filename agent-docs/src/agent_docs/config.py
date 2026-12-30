@@ -8,7 +8,7 @@ from importlib import resources
 from pathlib import PurePosixPath
 from urllib.parse import urlparse
 
-# The suffix of the text of a file of `urls`, by the suffix of the file.
+# The suffix of a converted file, by the suffix of its URL.
 SUFFIXES = {".pdf": ".txt", ".html": ".html", ".htm": ".html", ".json": ".md"}
 # A source file keeps its text and its suffix.
 SUFFIXES |= {suffix: suffix for suffix in (".cpp", ".rs", ".toml", ".webidl")}
@@ -16,14 +16,12 @@ SUFFIXES |= {suffix: suffix for suffix in (".cpp", ".rs", ".toml", ".webidl")}
 
 @dataclass
 class Doc:
-    """A spec or a set of docs.
-
-    A doc is a branch of a GitHub repository (`repo` and `ref`), a list of files (`urls`),
-    headers of the macOS SDK (`sdk`) or pages of Apple's docs (`apple`).
-    """
+    """A spec or a set of docs, from one source: a branch of a GitHub repository (`repo` and `ref`),
+    files (`urls`), headers of the macOS SDK (`sdk`) or pages of Apple's docs (`apple`)."""
 
     name: str
     description: str
+    """The first sentence is for the list. The rest is tips on how to search and cite the doc."""
     repo: str | None = None
     """The repository as `owner/name`."""
     ref: str | None = None
@@ -41,11 +39,11 @@ class Doc:
     framework."""
     site: str | None = None
     """The URL to cite for a Markdown or HTML file, if it is not the source. `{}` is the path of the
-    file with no suffix."""
+    file with no suffix, and with `-` for each space."""
     root: str = ""
-    """The start of the paths of `repo` to leave out of the names of the files."""
+    """A prefix to remove from the paths of `repo` to get the file names."""
     mirrors: dict[str, str] = field(default_factory=dict)
-    """The start of some of the `urls`, and the start of the URLs to download these files from."""
+    """URL prefixes. A file of `urls` that starts with a key downloads from the value instead."""
 
     def mirror(self, url: str) -> str:
         """Return the URL to download the file `url` of `urls` from."""
@@ -55,7 +53,7 @@ class Doc:
         return url
 
     def url_names(self) -> list[str]:
-        """Return the file name of the text of each file of `urls`."""
+        """Return the name of the text file for each of the `urls`."""
         paths = [PurePosixPath(urlparse(url).path) for url in self.urls]
         return [p.stem + SUFFIXES[p.suffix] for p in paths if p.suffix in SUFFIXES]
 
@@ -85,7 +83,7 @@ def _check(doc: Doc) -> None:
     one = sum(map(bool, (doc.repo, doc.urls, doc.sdk, doc.apple))) == 1
     if not one or bool(doc.repo) != bool(doc.ref) or (doc.paths and not doc.repo):
         raise ValueError(
-            f"doc {doc.name}: give repo and ref, urls, sdk, or apple; paths needs repo"
+            f"doc {doc.name}: give one of repo (with ref), urls, sdk or apple; paths needs repo"
         )
     # `sdk` globs read files of this computer.
     if any(".." in g.split("/") or g.startswith("/") for g in doc.sdk):

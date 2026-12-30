@@ -1,11 +1,9 @@
 """The download of the docs and their conversion to text files.
 
-A doc is a GitHub repository, read from its tarball, a list of files, headers of the macOS SDK of
-this computer, or pages of Apple's docs. `build` writes each doc to its own directory, and fetches
-only the docs that changed. Any number of builds can share a directory: each doc has a lock.
-pdfplumber parses each PDF, so each URL of `docs.toml` must be a source that the user trusts.
-
-A line `Source: <URL>` gives the original of a file, or of the page of Apple's docs below it.
+`build` writes each doc to its own directory, and fetches only the docs that changed. A doc that
+fails keeps its old files. Each doc has a lock, so any number of builds can share a directory.
+pdfplumber parses the PDFs, so `docs.toml` must list only URLs that the user trusts. A line
+`Source: <URL>` gives the original of a file, or of the page of Apple's docs below it.
 """
 
 import contextlib
@@ -36,14 +34,14 @@ from agent_docs.config import Doc
 
 log = logging.getLogger(__name__)
 
-# Runs that wait for each other also wait for the timeouts of each other.
+# A run that waits for another run also waits for its timeouts, so these are short.
 TIMEOUT = httpx.Timeout(60, connect=10)
-DOWNLOAD_LIMIT = 256 * 1024 * 1024
-# The text of one doc stops at this size.
+DOWNLOAD_LIMIT = 512 * 1024 * 1024
+# A tarball with more bytes of files than this is an error.
 DOC_LIMIT = 512 * 1024 * 1024
 # A larger file of a repository is not stored.
 FILE_LIMIT = 8 * 1024 * 1024
-# The tools of an agent can cut a long line, so a longer line wraps at this width.
+# Agent tools can cut long lines, so lines wrap at this width.
 WRAP = 300
 TARBALL = "https://codeload.github.com/{repo}/tar.gz/refs/heads/{ref}"
 BLOB = "https://github.com/{repo}/blob/{commit}/{path}"
@@ -51,7 +49,7 @@ APPLE = "https://developer.apple.com"
 # The tree of all pages of one framework.
 APPLE_INDEX = APPLE + "/tutorials/data/index/{}"
 APPLE_CONNECTIONS = 8
-# The file of a doc with its version and state. Its time is the time of the last check.
+# The file in each doc that holds its version and state. Its mtime is the time of the last check.
 STATE = ".state.json"
 # The directory of the locks, and of the new files of a doc until they are complete.
 WORK = ".work"
@@ -78,11 +76,8 @@ def download(url: str, client=httpx) -> bytes:
 
 
 def tarball_files(data: bytes, paths: list[str]) -> tuple[str, dict[str, str]]:
-    """Return the commit of a GitHub tarball and the text of each of its text files, by path.
-
-    With `paths`, only the files that match one of these globs, and none that starts with `!`. A
-    file with a NUL byte or of more than `FILE_LIMIT` bytes is not text.
-    """
+    """Return the commit of a GitHub tarball and its text files, by path. `paths` are globs of files
+    to keep, or to leave out if they start with `!`. Binary and large files are left out."""
     files, total, unmatched = {}, 0, set(paths)
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
         for member in tar:
@@ -135,8 +130,8 @@ def _apple_indexes(patterns: list[str]) -> list[str]:
 
 
 def _apple_page(url: str, client: httpx.Client) -> tuple[str, str]:
-    """Return the name and the text of one page. Some of the thousands of requests fail for a
-    moment, so this tries three times."""
+    """Return the name and the text of one page. A few of the thousands of requests fail at random,
+    so this tries three times."""
     for pause in (2, 10, None):
         try:
             return markup.from_apple(download(url, client).decode(), url.removesuffix(".md"))
@@ -147,9 +142,8 @@ def _apple_page(url: str, client: httpx.Client) -> tuple[str, str]:
 
 
 def apple_files(patterns: list[str]) -> tuple[str, dict[str, str]]:
-    """Return the hashes of the indexes of Apple's docs and the text of the pages that match the
-    globs `patterns`. The pages of a type and its members are one file. An index has the paths in
-    lower case."""
+    """Return the hashes of the indexes of Apple's docs, and the text of the pages that match the
+    globs `patterns`. The pages of a type and its members are one file."""
     root = "/documentation/"
     paths, versions = set(), []
 
@@ -202,15 +196,15 @@ def _repo_file(doc: Doc, commit: str, name: str, text: str) -> str:
     if path.suffix in (".md", ".htm", ".html"):
         if doc.site:
             page = name.removeprefix(doc.root).removesuffix(path.suffix)
-            url = doc.site.format(quote(page))
+            url = doc.site.format(quote(page.replace(" ", "-")))
         return f"Source: {url}\n\n{_lines(markup.clean(name, text))}"
     return _source_file(url, text)
 
 
 def _source_file(url: str, text: str) -> str:
-    """The text of a file whose lines no conversion changes, with its source `url` on GitHub."""
+    """Return the text of a file that is not converted, with its source `url` on GitHub."""
     lines = _lines(text)
-    # The source is at the end, so that the lines have the numbers of the original.
+    # The source is at the end, so that the line numbers match the original.
     if lines.rstrip().count("\n") == text.rstrip().count("\n"):
         # GitHub shows AsciiDoc and reStructuredText as a page, with no lines.
         url += "?plain=1#L" if url.endswith((".adoc", ".asciidoc", ".rst")) else "#L"
@@ -230,11 +224,8 @@ def _lines(text: str) -> str:
 
 
 def fetch(doc: Doc) -> tuple[str, dict[str, str]]:
-    """Return the version and the text of each file of `doc`, by name.
-
-    The version is the commit of a repository, the first 12 hex digits of the SHA-256 of each file
-    or index, or the version of the SDK.
-    """
+    """Return the version and the text of each file of `doc`, by name. The version is a commit, the
+    start of the SHA-256 of each file or index, or the version of the SDK."""
     if doc.repo:
         progress.step("downloading")
         data = download(TARBALL.format(repo=doc.repo, ref=doc.ref))
@@ -256,10 +247,11 @@ def fetch(doc: Doc) -> tuple[str, dict[str, str]]:
         ".md": markup.from_valid_usage,
     }
     files, versions = {}, []
-    for url, name in zip(doc.urls, doc.url_names(), strict=True):
-        progress.step(f"downloading {name}")
+    for n, (url, name) in enumerate(zip(doc.urls, doc.url_names(), strict=True), 1):
+        part = f" {n}/{len(doc.urls)}:" if len(doc.urls) > 1 else ""
+        progress.step(f"downloading{part}")
         data = download(doc.mirror(url))
-        progress.step(f"converting {name}")
+        progress.step(f"converting{part}")
         versions.append(hashlib.sha256(data).hexdigest()[:12])
         if to_text := convert.get(PurePosixPath(name).suffix):
             files[name] = f"Source: {doc.site or url}\n\n{_lines(to_text(data))}"
@@ -270,17 +262,18 @@ def fetch(doc: Doc) -> tuple[str, dict[str, str]]:
 
 def _state(doc: Doc) -> str:
     """Return a hash that changes with the source of `doc`, its config, or the code of the
-    conversion. It reads only the headers of a URL."""
+    conversion. This downloads only the headers of each URL."""
     if doc.sdk:
         marks = [_xcrun("--show-sdk-build-version")]
     else:
-        marks = []
+        # An index does not show that the text of a page changed, so the state changes each week.
+        marks = [date.today().isocalendar()[:2]] if doc.apple else []
         urls = [TARBALL.format(repo=doc.repo, ref=doc.ref)] if doc.repo else doc.urls
         for url in map(doc.mirror, urls) if urls else _apple_indexes(doc.apple):
             headers = (
                 httpx.head(url, timeout=TIMEOUT, follow_redirects=True).raise_for_status().headers
             )
-            # The Internet Archive gives the date of the original file under its own name.
+            # The Internet Archive puts the date of the original file in a header of its own.
             modified = headers.get("last-modified") or headers.get("x-archive-orig-last-modified")
             if not (mark := headers.get("etag") or modified):
                 raise ValueError(f"{url} has no ETag and no date")
@@ -301,6 +294,8 @@ def _write(root: Path, doc: Doc, version: str, state: str, files: dict[str, str]
     shutil.rmtree(temp, ignore_errors=True)
     try:
         for name, text in files.items():
+            if name.startswith("/") or ".." in name.split("/"):
+                raise ValueError(f"{name} is not inside the doc")
             file = new / NOT_IN_NAMES.sub("_", name)
             file.parent.mkdir(parents=True, exist_ok=True)
             with open(file, "x", encoding="utf-8", newline="\n") as out:
@@ -319,14 +314,17 @@ def _write(root: Path, doc: Doc, version: str, state: str, files: dict[str, str]
 
 
 def stored(root: Path, name: str = "*") -> dict[str, dict]:
-    """Return the `version`, `state` and time of the last check (`checked`) of the doc `name`, by
-    default of each doc, below `root`, by name."""
+    """Return what is known of each doc below `root`, by name: its `version`, its `state`, and
+    `checked`, the time of its last check. `name` limits this to one doc."""
     found = {}
     for file in sorted(root.glob(f"{name}/{STATE}")):
         # Another run can replace the directory at this moment. A damaged file is no state.
-        with contextlib.suppress(OSError, ValueError):
-            checked = {"checked": file.stat().st_mtime}
-            found[file.parent.name] = json.loads(file.read_text()) | checked
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+            info = json.loads(file.read_text())
+            found[file.parent.name] = {
+                **{key: info[key] for key in ("version", "state")},
+                "checked": file.stat().st_mtime,
+            }
     return found
 
 
@@ -338,9 +336,8 @@ def _lock(root: Path, name: str) -> FileLock:
 def _refresh(
     root: Path, doc: Doc, since: float, statuses: MutableMapping | None
 ) -> tuple[bool, str]:
-    """Bring `doc` up to date, unless another run did so after `since`. Return whether it worked,
-    and what happened. Some errors of httpx do not survive the way between two processes, so an
-    error is text."""
+    """Bring `doc` up to date, unless another run checked it after `since`. Return whether that
+    worked, and what happened as text, because some httpx errors do not survive pickling."""
     if statuses is not None:
         progress.report_to(lambda status: statuses.update({doc.name: status}))
     try:
@@ -367,7 +364,7 @@ def _refresh(
             _write(root, doc, version, state, files)
             return True, "updated"
     except Exception as error:
-        return False, repr(error)
+        return False, f"{type(error).__name__}: {error}".partition("\n")[0]
     finally:
         if statuses is not None:
             statuses.pop(doc.name, None)
@@ -412,15 +409,11 @@ def build(
     docs: list[Doc],
     names: list[str] | None = None,
     since: float | None = None,
+    # The `progress.Status` of each doc in the build, by name. The worker processes update it.
     statuses: MutableMapping | None = None,
 ) -> list[str]:
-    """Bring the docs `names` (by default all) up to date below `root`, and return the names of
-    those that failed.
-
-    A doc whose `_state` did not change, or that failed, keeps its files. A doc that another run
-    checked after the time `since`, by default the start of this call, is up to date. `statuses`
-    holds the `progress.Status` of each doc that is in work, by name. The processes share it.
-    """
+    """Bring the docs `names`, by default all, up to date below `root`, and return the names that
+    failed. A doc that was checked after `since`, by default now, is up to date."""
     since = time.time() if since is None else since
     (root / WORK).mkdir(parents=True, exist_ok=True)
     failed = []
@@ -428,7 +421,7 @@ def build(
     with _pool() as pool:
         jobs = {}
         for doc in docs:
-            if names and doc.name not in names:
+            if names is not None and doc.name not in names:
                 continue
             if doc.available():
                 jobs[pool.submit(_refresh, root, doc, since, statuses)] = doc.name
@@ -440,7 +433,7 @@ def build(
                 if worked:
                     log.info("%s: %s", jobs[job], text)
                 else:
-                    log.warning("%s: the fetch failed, so an old copy stays: %s", jobs[job], text)
+                    log.warning("%s: the fetch failed: %s", jobs[job], text)
                     failed.append(jobs[job])
         except BaseException:
             # A signal, or a worker that died. Do not wait for the other workers.

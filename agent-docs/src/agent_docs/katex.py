@@ -31,7 +31,7 @@ class Span:
         return sorted(found.parts, key=Span.top) if found else []
 
     def top(self) -> float:
-        """Return the height of a part of a `vlist`: its offset, from the strut inside it."""
+        """Return the height of a part of a `vlist`: its `top` plus the height of its strut."""
         style = self.style + "".join(p.style for p in self.parts[:1] if isinstance(p, Span))
         return round(sum(map(float, re.findall(r"\b(?:top|height):(-?[\d.]+)em", style))), 2)
 
@@ -81,7 +81,7 @@ def _text(span: Span | str) -> str:
         script = isinstance(part, Span) and part.find("msupsub") and re.search(r"[_^]\w$", more)
     if "minner" in span.classes:
         text = text.replace("[]", "[", 1).replace("[]", "]")
-        # The brace of a list of cases has no other end.
+        # The brace of a list of cases has no closing brace.
         return text + "}" * (text.count("{") > text.count("}"))
     return text
 

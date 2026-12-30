@@ -11,7 +11,8 @@ search for ^VK_FORMAT_R8_UNORM: and read the text below the table, which explain
 start of that section (features-required-format-support) adds the transfer features. To cite a \
 struct, command or enum, use its name as the slug: #VkBufferCreateInfo. Formulas are on one line, \
 with ; between rows: x_i is a subscript and x^2 an exponent."""
-# registry.khronos.org refuses the requests of servers. Its files are also on GitHub.
+
+# registry.khronos.org blocks requests from servers. Its files are also on GitHub.
 [doc.mirrors]
 "https://registry.khronos.org/vulkan/" = "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Registry/main/"
 
@@ -33,7 +34,7 @@ site = "https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html"
 description = """\
 Every Vulkan valid usage rule, grouped by command or struct. \
 Start here if you have a VUID. Each rule starts with its VUID (VUID-vkCmdDraw-None-08606), which \
-is also its slug, and long rules wrap onto the next lines. The rules for SPIR-V modules are under \
+is also its slug. Long rules wrap onto the next lines. The rules for SPIR-V modules are under \
 StandaloneSpirv and RuntimeSpirv."""
 
 [[doc]]
@@ -81,8 +82,10 @@ urls = ["https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html"]
 description = """\
 The core SPIR-V spec. \
 Validation rules are in section 2.16. An instruction's line starts with its name, so search for \
-^OpImageFetch; its operands are on the next lines."""
-# As for vulkan-spec.
+^OpImageFetch; its operands are on the next lines. If it only says Reserved, an extension usually \
+defines it: search for its name in spirv-registry."""
+
+# See the comment on the mirrors of vulkan-spec.
 [doc.mirrors]
 "https://registry.khronos.org/SPIR-V/" = "https://raw.githubusercontent.com/KhronosGroup/Registry-Root-SPIR-V/main/"
 
@@ -90,6 +93,13 @@ Validation rules are in section 2.16. An instruction's line starts with its name
 name = "spirv-registry"
 repo = "KhronosGroup/SPIRV-Registry"
 ref = "main"
+# Most of the HTML files only redirect to the site.
+paths = [
+    "extensions/**/*.adoc",
+    "extended/*.adoc",
+    "extended/TOSA*.html",
+    "nonsemantic/*.adoc",
+]
 site = "https://github.khronos.org/SPIRV-Registry/{}.html"
 description = """\
 SPIR-V extension specs and extended instruction sets. \
@@ -156,7 +166,7 @@ root = "desktop-src/"
 description = """\
 Microsoft's guides for D3D12, DXGI, D3D11 and HLSL. \
 They are in direct3d12/, direct3ddxgi/ (with the format support tables), direct3d11/ and \
-direct3dhlsl/."""
+direct3dhlsl/. In a table, a small raised number such as 40^(10) can be a footnote mark."""
 
 [[doc]]
 name = "win32-api"
@@ -179,7 +189,8 @@ Microsoft's API reference for D3D12, DXGI, DirectComposition, DXC and FXC. \
 There is one file per function, method, struct and enum \
 (d3d12/nf-d3d12-id3d12device-createheap.md). Prefixes: nf is a function, ns a struct, ne an enum, \
 nn an interface, nc a callback. DirectComposition is in dcomp/, DXC in dxcapi/, and FXC in \
-d3dcompiler/."""
+d3dcompiler/. Some rules, such as the alignment of constant buffers, are only in win32 or \
+directx-specs."""
 
 [[doc]]
 name = "gl"
@@ -194,11 +205,12 @@ urls = [
 ]
 description = """\
 The OpenGL ES 3.0 and 3.2, OpenGL 4.6, GLSL and EGL 1.5 specs. \
-OpenGL ES 3.0 is what WebGL 2 is based on. OpenGL 4.6 is the core profile, and the GLSL versions \
-are ES 3.00, ES 3.20 and 4.60. The .txt files come from PDFs: x^(2) is an exponent, c_s has a \
+WebGL 2 is based on OpenGL ES 3.0. OpenGL 4.6 is the core profile, and the GLSL versions are \
+ES 3.00, ES 3.20 and 4.60. The .txt files come from PDFs: x^(2) is an exponent, c_s has a \
 subscript, and [^1] is a footnote mark. Fractions lose their bar and their parts end up out of \
 place, so don't trust a formula that has one."""
-# As for vulkan-spec.
+
+# See the comment on the mirrors of vulkan-spec.
 [doc.mirrors]
 "https://registry.khronos.org/OpenGL/" = "https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/main/"
 "https://registry.khronos.org/EGL/" = "https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/main/"
@@ -240,6 +252,9 @@ description = "The WebGL 1 and 2 specs (specs/latest/) and the WebGL extensions 
 name = "webgpu-headers"
 repo = "webgpu-native/webgpu-headers"
 ref = "main"
+paths = ["**", "!**/README.md"]
+site = "https://webgpu-native.github.io/webgpu-headers/{}.html"
+root = "doc/articles/"
 description = "The standard webgpu.h C header that wgpu-native implements, and its YAML source."
 
 [[doc]]
@@ -267,7 +282,7 @@ families. Intel and AMD Macs are Mac2, and Apple silicon Macs report it too."""
 
 [[doc]]
 name = "metal-docs"
-# `x/**` is the pages below x, without x.
+# `x/**` matches the pages below x, but not x itself.
 apple = [
     "metal/**",
     "metalfx/**",

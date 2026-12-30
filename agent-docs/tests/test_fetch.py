@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from datetime import date
@@ -16,7 +17,7 @@ from urllib.parse import quote
 import httpx
 import pytest
 
-from agent_docs import config, fetch, markup, pdf
+from agent_docs import config, fetch, katex, markup, pdf
 from agent_docs.config import Doc
 
 
@@ -130,7 +131,7 @@ def test_fetch_of_a_repository_reads_its_tarball(monkeypatch):
     )
     assert urls == ["https://codeload.github.com/o/r/tar.gz/refs/heads/main"]
     doc.site, doc.root = "https://a.example/{}.html", "r/"
-    assert fetch.fetch(doc)[1]["a b.md"] == "Source: https://a.example/a%20b.html\n\nA\n"
+    assert fetch.fetch(doc)[1]["a b.md"] == "Source: https://a.example/a-b.html\n\nA\n"
 
 
 def test_fetch_of_a_source_file(monkeypatch):
@@ -142,7 +143,7 @@ def test_fetch_of_a_source_file(monkeypatch):
 
 @pytest.fixture
 def pool(monkeypatch):
-    """A pool of threads, which see the fakes of a test."""
+    """Use threads as workers, so that they see the monkeypatches of the test."""
     monkeypatch.setattr(fetch, "_pool", lambda: ThreadPoolExecutor(2))
 
 
@@ -163,6 +164,7 @@ def test_build_fetches_only_the_docs_that_changed(tmp_path, monkeypatch, pool):
 
     monkeypatch.setattr(fetch, "_state", lambda doc: states[doc.name])
     monkeypatch.setattr(fetch, "fetch", get)
+    assert fetch.build(tmp_path, docs, names=[]) == [] and not fetched
     # A doc that fails does not stop the others.
     assert fetch.build(tmp_path, docs) == ["c"]
     assert texts() == ["a1\n", "b1\n", None]
@@ -175,7 +177,7 @@ def test_build_fetches_only_the_docs_that_changed(tmp_path, monkeypatch, pool):
     os.utime(tmp_path / "b" / fetch.STATE, (1, 1))
     assert fetch.build(tmp_path, docs) == [] and sorted(fetched) == ["a", "c"]
     assert texts() == ["a2\n", "b1\n", "c1\n"]
-    # A check counts also with no change.
+    # A check updates the time even if nothing changed.
     assert fetch.stored(tmp_path)["b"]["checked"] > 1
     # Another run can remove a doc at this moment.
     (tmp_path / "gone").mkdir()
@@ -204,7 +206,7 @@ def test_build_fetches_only_the_docs_that_changed(tmp_path, monkeypatch, pool):
 def test_a_write_that_fails_keeps_the_old_files(tmp_path, monkeypatch):
     doc = Doc("a", "A")
     fetch._write(tmp_path, doc, "v", "s", {"f.txt": "old"})
-    # Two names that are one on Windows.
+    # Both names become `a_b`, because Windows allows neither.
     with pytest.raises(FileExistsError):
         fetch._write(tmp_path, doc, "v", "s", {"a:b": "1", "a?b": "2"})
     rename = Path.rename
@@ -250,8 +252,9 @@ def test_two_builds_of_one_doc_fetch_it_once(tmp_path, monkeypatch, pool, caplog
     with ThreadPoolExecutor(1) as other:
         first = other.submit(fetch.build, tmp_path, docs)
         assert started.wait(10)
-        # Both builds started before the end of the fetch.
-        assert fetch.build(tmp_path, docs, statuses=Statuses()) == []
+        # The time of a file can be some milliseconds behind the clock.
+        since = time.time() - 1
+        assert fetch.build(tmp_path, docs, since=since, statuses=Statuses()) == []
         assert first.result() == []
     assert fetched == ["a"]
     assert "a: another run checked it" in caplog.messages
@@ -320,14 +323,59 @@ def test_state(monkeypatch):
     marks.clear()
     marks["x-archive-orig-last-modified"] = "3"
     assert fetch._state(doc) != second
-    seen.clear()
-    fetch._state(Doc("a", "A", apple=["b/x", "a/y", "a/z"]))
-    index = "https://developer.apple.com/tutorials/data/index/"
-    assert seen == [f"{index}a", f"{index}b"]
-    # With no mark, the fetch cannot be skipped.
+    # With no mark, a change cannot be seen, so this is an error.
     marks.clear()
     with pytest.raises(ValueError, match="no ETag"):
         fetch._state(doc)
+
+
+def test_the_state_of_apple_docs_changes_each_week(monkeypatch):
+    class Day(date):
+        today = classmethod(lambda cls: cls(2027, 1, day))
+
+    etag = "1"
+    monkeypatch.setattr(fetch, "date", Day)
+    monkeypatch.setattr(
+        httpx,
+        "head",
+        lambda url, **kw: httpx.Response(
+            200, headers={"etag": etag}, request=httpx.Request("HEAD", url)
+        ),
+    )
+    doc = Doc("a", "A", apple=["a/y"])
+    day = 10
+    sunday = fetch._state(doc)
+    day = 5
+    assert fetch._state(doc) == sunday
+    etag = "2"
+    assert fetch._state(doc) != sunday
+    etag, day = "1", 11
+    assert fetch._state(doc) != sunday
+
+
+def test_the_state_changes_with_the_code(tmp_path, monkeypatch):
+    monkeypatch.setattr(fetch, "_xcrun", lambda arg: "1")
+    doc = Doc("a", "A", sdk=["A.h"])
+    first = fetch._state(doc)
+    for module in (fetch, katex, markup, pdf):
+        (tmp_path / "new.py").write_text("new")
+        with monkeypatch.context() as patch:
+            patch.setattr(module, "__file__", str(tmp_path / "new.py"))
+            assert fetch._state(doc) != first
+
+
+@pytest.mark.parametrize("name", ["../x", "/x", "a/../../x"])
+def test_a_file_stays_inside_its_doc(tmp_path, name):
+    with pytest.raises(ValueError, match="not inside"):
+        fetch._write(tmp_path, Doc("a", "A"), "v", "s", {name: "x"})
+    assert not (tmp_path / "a").exists()
+
+
+@pytest.mark.parametrize("state", ["", "[]", "null", "{}", '{"version": "v"}'])
+def test_a_damaged_state_is_no_state(tmp_path, state):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / fetch.STATE).write_text(state)
+    assert fetch.stored(tmp_path) == {}
 
 
 def test_tarball_size_limit(monkeypatch):
@@ -512,7 +560,7 @@ a<b>c; [x](y)
         r"\# d",
     ]
     assert lines[-4:] == ["a<b>c; [x](y)", "", "", "```"]
-    for line in [" - One", "A | B", "1 2 | ", "#include <d3d12.h>", "a<b>c; [x](y)"]:
+    for line in [" - One", "A | B", "1 2 |", "#include <d3d12.h>", "a<b>c; [x](y)"]:
         assert line in lines, line
     # A text with its own title keeps it, and other kinds of file do not change.
     assert markup.clean("f.md", "---\ntitle: T\n---\n# Own\n") == "# Own\n"
@@ -522,7 +570,7 @@ a<b>c; [x](y)
 def test_html():
     text = """<style>x</style><h1>Spec</h1><h3 id=a></h3><p>One
 <a href=#b>two</a><sup>(3)</sup><br>three<ul><li>item<li>
-<div><p>in a block</p></div><ol><li><p>nested</p></ol><li><h4>head</h4></ul>
+<div><p>in a block</p>more</div><ol><li><p>nested</p></ol><li><h4>head</h4></ul>
 <pre>
 op  dst
   x &lt; y
@@ -539,6 +587,7 @@ op  dst
             "three",
             "- item",
             "- in a block",
+            "  more",
             "  - nested",
             "- #### head",
             "op  dst",
@@ -579,7 +628,7 @@ def test_html_tables_with_a_staircase_of_names():
         "F2: none",
         "Text",
     ]
-    # Two rows are no staircase, and a header with no rows stays.
+    # Two rows are not a staircase, and a header with no rows stays.
     rows = "<table><tr><td>Down<td>↓<tr><td>Next<td>↓<tr><td>Up<td>↑</table>"
     assert markup.from_html(rows).splitlines() == ["Down | ↓", "Next | ↓", "Up | ↑"]
     header = "<table><tr><td>B<td>↓<tr><td>A<td>↓<td>↓</table>"
@@ -589,6 +638,57 @@ def test_html_tables_with_a_staircase_of_names():
 def test_html_scripts():
     text = "<p>128 <sup>2</sup>, 2<sup>27</sup>, x<sub>0</sub>, f<sub>max</sub>"
     assert markup.from_html(text) == "128 [^2], 2^(27), x_0, f_(max)\n"
+
+
+def test_html_of_a_vulkan_rule():
+    text = (
+        "<ul><li><p><a id=VUID-a-1></a> VUID-a-1<br>\nIf x<p>y<li>VUID-a-2<br><ul><li>z</ul></ul>"
+    )
+    assert markup.from_html(text).splitlines() == [
+        *["- VUID-a-1: If x", "  y", "- VUID-a-2", "  - z"],
+    ]
+
+
+def test_html_drops_the_index_and_the_ids_of_links():
+    text = "<p>a <a href=#x id=x:y-2>b</a><a name=c:d></a>"
+    text += "<h2 id=index>Index</h2><h3>T</h3>a<h2>Refs</h2>r<h2 id=idl-index>IDL Index</h2><p>a"
+    assert markup.from_html(text) == "a b {#c:d}\n## Refs\nr\n"
+
+
+def make_pdf(content):
+    """A PDF with one page of 200 x 200 points, and the font Courier as `/F`."""
+    font = "/Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Courier >> >>"
+    page = "/Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R"
+    objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        f"<< {page} /Resources << {font} >> >>",
+        f"<< /Length {len(content)} >>\nstream\n{content}\nendstream",
+    ]
+    out, offsets = "%PDF-1.4\n", []
+    for n, text in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{n} 0 obj\n{text}\nendobj\n"
+    rows = "".join(f"{offset:010} 00000 n \n" for offset in offsets)
+    table = f"xref\n0 5\n0000000000 65535 f \n{rows}trailer\n<< /Size 5 /Root 1 0 R >>\n"
+    return f"{out}{table}startxref\n{len(out)}\n%%EOF".encode()
+
+
+def test_pdf_text():
+    def show(x, y, text):
+        return f"BT /F 10 Tf {x} {y} Td ({text}) Tj ET"
+
+    content = [
+        # The white background of inline code.
+        *["1 1 1 rg 36 168 22 12 re f 60 168 22 12 re f 0 g", show(10, 170, "Use code here.")],
+        # The rules of a table with two rows and two columns.
+        # A table with two white cells with a border, and two gray cells with none.
+        "1 1 1 rg 10 120 50 20 re B 60 120 50 20 re B",
+        "0.9 g 10 100 50 20 re f 60 100 50 20 re f 0 g",
+        *[show(15, 125, "a"), show(65, 125, "b c"), show(15, 105, "d"), show(10, 80, "End")],
+    ]
+    text = pdf.text(make_pdf("\n".join(content)))
+    assert text == "[page 1]\nUse code here.\na | b c\nd | \nEnd\n"
 
 
 def pdf_chars(*runs):
@@ -608,7 +708,7 @@ def pdf_chars(*runs):
     [
         ([("2", 10, 0, 0, "CMR10"), ("27", 7, 4, 0, "CMR7")], "2^(27)"),
         ([("c", 10, 0, 0, "CMMI10"), ("s", 7, -2, 0, "CMMI7")], "c_s"),
-        # The numerator of a fraction is no exponent.
+        # The numerator of a fraction is not an exponent.
         ([("(", 10, 0, 0, "CMR10"), ("a", 7, 4, 0, "CMMI7")], "(a"),
         ([("i", 10, 0, 0, "CMMI10"), ("2", 7, 4, 0, "NimbusRomNo9L")], "i[^2]"),
         # The footnote marks of Metal.
@@ -641,7 +741,12 @@ def test_markdown_tables():
     # The dashes and spaces that align a column go, but not a minus sign.
     assert markup.from_markdown("|     -2^31 | a      |\n|-------|") == "|   -2^31 | a   |\n|---|"
     text = "| a      | b |\n|--------|---|\n<table>x</p>y<tr><td>1</td></tr></table>\n"
-    assert markup.clean("f.md", text) == "| a   | b |\n|---|---|\nx y1\n"
+    assert markup.clean("f.md", text) == "| a   | b |\n|---|---|\n\nx\ny\n1\n\n"
+    # A row with no end, a cell that covers two rows, and a type that looks like a tag.
+    text = """<table><tr><td rowspan=2>F<td>A&lt;x><tr><td>B<C>
+<tr><td>G<td><table><tr><td>1<td>2<table><tr><td>5</table></table><tr><td>H<td>3</table>"""
+    lines = [line for line in markup.clean("f.md", text).splitlines() if line]
+    assert lines == ["F | A<x>", "F | B<C>", "G |", "1 | 2", "5", "H | 3"]
 
 
 def test_valid_usage(monkeypatch):

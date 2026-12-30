@@ -15,8 +15,8 @@ from agent_docs.progress import Status
 
 @pytest.fixture
 def run(tmp_path, monkeypatch, capsys):
-    """Run the command on the docs `a`, `b` and `mac`. `run.down` is the names of the docs whose
-    fetch fails, and `run.checks` counts the checks of the network."""
+    """Run the command on the docs `a`, `b` and `mac`. `run.down` holds the names of the docs whose
+    fetch fails, and `run.checks` counts the network checks."""
 
     def state(doc):
         run.checks += 1
@@ -33,11 +33,12 @@ def run(tmp_path, monkeypatch, capsys):
             code = error.code
         return code, capsys.readouterr().out
 
-    run.down, run.checks, run.root = set(), 0, tmp_path
+    run.down, run.checks, run.root = set(), 0, tmp_path / "cache/docs"
     docs = [Doc("a", "The A spec. Search for x."), Doc("b", "B."), Doc("mac", "M.", sdk=["A.h"])]
     monkeypatch.setattr(config, "load", lambda: docs)
     monkeypatch.setattr(config.shutil, "which", lambda name: None)
-    monkeypatch.setattr(cli, "store", lambda: tmp_path)
+    monkeypatch.setattr(cli, "store", lambda: run.root)
+    monkeypatch.setenv("COLUMNS", "200")
     monkeypatch.setattr(fetch, "_pool", lambda: ThreadPoolExecutor(2))
     monkeypatch.setattr(fetch, "_state", state)
     monkeypatch.setattr(fetch, "fetch", lambda doc: ("v", {"f.txt": "x"}))
@@ -52,15 +53,33 @@ def make_old(run, name, days):
 def test_list(run):
     run("a")
     code, out = run()
-    assert code == 0 and [line.split(maxsplit=1) for line in out.splitlines()[:3]] == [
+    assert code == 0 and [line.split(maxsplit=1) for line in out.splitlines()[1:4]] == [
         ["a", "today        The A spec"],
         ["b", "not fetched  B"],
         ["mac", "needs a Mac  M"],
     ]
 
 
+def test_only_a_fetch_makes_the_store(run):
+    assert run()[0] == 0 and not run.root.parent.exists()
+    run("a")
+    assert (run.root.parent / ".gitignore").exists()
+
+
+def test_the_text_fits_the_terminal(run, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "36")
+    assert run()[1].splitlines()[1:3] == ["a                not fetched  The A", " " * 30 + "spec"]
+    assert max(map(len, run("a")[1].splitlines()[1:])) <= 36
+
+
+def test_get_keeps_the_other_docs_in_the_index(run):
+    run("a")
+    run("b")
+    assert "## a/" in (index := (run.root / "INDEX.md").read_text()) and "## b/" in index
+
+
 def test_get_uses_the_network_once_a_week(run):
-    expected = f"{run.root / 'a'}\n  Checked today. The A spec. Search for x.\n"
+    expected = f"{run.root / 'a/f.txt'}\n  Checked today. The A spec. Search for x.\n"
     assert run("a") == (0, expected) and run.checks == 1
     assert run("a") == (0, expected) and run.checks == 1
     assert run("--refresh", "a") == (0, expected) and run.checks == 2
@@ -74,9 +93,9 @@ def test_get_keeps_an_old_copy_if_the_fetch_fails(run, caplog):
     make_old(run, "a", 8)
     run.down = {"a", "b"}
     code, out = run("a", "b")
-    old = f"{run.root / 'a'}\n  Checked 8 days ago. The A spec. Search for x.\n"
+    old = f"{run.root / 'a/f.txt'}\n  Checked 8 days ago. The A spec. Search for x.\n"
     assert code == "could not get b" and out == old
-    assert any("a: the fetch failed" in m and "no network" in m for m in caplog.messages)
+    assert "a: the fetch failed: ValueError: no network" in caplog.messages
 
 
 @pytest.mark.parametrize("error", [PermissionError("read-only"), BrokenProcessPool("killed")])
@@ -119,6 +138,7 @@ def test_the_worktrees_share_the_store_of_the_main_checkout(tmp_path, monkeypatc
         file.parent.mkdir(parents=True)
         monkeypatch.setattr(cli, "__file__", str(file))
         root = cli.store()
+        cli.make_store(root)
         assert root.samefile(main / "agent-docs/cache/docs")
     # With `*`, ripgrep finds nothing in a doc.
     assert (main / "agent-docs/cache/.gitignore").read_text() == "/*\n"
@@ -146,7 +166,7 @@ def test_bars():
 
 
 def test_the_bars_follow_the_workers(tmp_path, monkeypatch):
-    # This doc fails with no network, in a real worker process.
+    # This URL refuses the connection, so the fetch fails in a real worker process.
     doc = Doc("a", "A", urls=["https://localhost:1/a.html"])
     monkeypatch.setattr(sys.stderr, "isatty", lambda: True, raising=False)
     with cli.display(["a"]) as statuses:

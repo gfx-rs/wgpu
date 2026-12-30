@@ -1,8 +1,8 @@
 """The conversion of a PDF to text.
 
-pdfplumber gives the text and the tables. Most of the code here restores text of the PDFs of TeX,
-such as the specs of Khronos: glyphs with no text, underscores that are lines, sideways tables,
-exponents, subscripts, footnote marks and hyphens. A fraction loses its bar.
+pdfplumber gives the text and the tables. Most of the code here repairs the text of TeX PDFs, such
+as the Khronos specs: glyphs with no text, underscores that are lines, sideways tables, exponents,
+subscripts, footnote marks and hyphens. A fraction loses its bar.
 """
 
 import io
@@ -12,10 +12,10 @@ from itertools import pairwise
 
 from agent_docs import progress
 
-# A gap of this part of the font size is a space. LaTeX puts narrow spaces in the PDFs of Khronos.
+# A gap wider than this part of the font size is a space. The Khronos PDFs have narrow spaces.
 PDF_SPACE = 0.15
-# The tolerance for the rules of a table. Metal draws double rules, which 3, the default, makes into
-# empty rows and columns. On a few pages, 5 loses text. The first wins a tie.
+# The tolerances to try for the rules of a table. With 3, the default, the double rules of Metal
+# give empty rows and columns. With 5, a few pages lose text. The first wins a tie.
 SNAPS = (5, 3)
 # A small character after one of these is a part of a fraction, not an exponent or a subscript.
 OPENERS = set("|([{⌊⌈√∂×=+−·/")
@@ -67,10 +67,15 @@ def _views(page):
             yield view.filter(lambda o: o["object_type"] != "char" or o["upright"])
 
 
+def _is_background(o: dict) -> bool:
+    white = o.get("non_stroking_color") == (1, 1, 1)
+    return o["object_type"] == "rect" and white and not o.get("stroke")
+
+
 def _repair(page):
     """Return a page with the text of `GLYPHS`, the underscores that are lines, and `_scripts`."""
-    # Some PDFs print bold text twice.
-    page = page.dedupe_chars()
+    # The white background of inline code is not a table. Some PDFs print bold text twice.
+    page = page.filter(lambda o: not _is_background(o)).dedupe_chars()
     chars = page.chars
     for c in chars:
         font = _font(c)[:4]
@@ -94,10 +99,8 @@ def _repair(page):
 
 
 def _scripts(chars: list[dict]) -> None:
-    """Put each run of small characters after a larger one on the line of that one: raised as
-    `^(...)`, or as the footnote mark `[^...]` in the text font of TeX, and lowered as `_x` or
-    `_(...)`. A raised run after a space is also a footnote mark in a PDF that is not of TeX. The
-    first character of the run gets its text."""
+    """Merge each run of small characters into its first one, on the line of the larger character
+    before it: `^(...)` if raised, `_x` or `_(...)` if lowered, `[^...]` for a footnote mark."""
     base = last = kind = None
     tex = any(_font(c).startswith("CM") for c in chars)
     run, drop = [], set()
@@ -109,6 +112,7 @@ def _scripts(chars: list[dict]) -> None:
         for a, b in pairwise(run):
             text += " " * (b["x0"] - a["x1"] > PDF_SPACE * a["size"]) + b["text"]
         spaced = first["x0"] - base["x1"] > PDF_SPACE * base["size"]
+        # A footnote mark is in the text font of TeX. In other PDFs, it comes after a space.
         if kind == "^" and (_font(first).startswith("Nimbus") or (spaced and not tex)):
             first["text"] = f"[^{text}]"
         else:
@@ -141,9 +145,8 @@ def _scripts(chars: list[dict]) -> None:
 
 
 def _join(text: str) -> str:
-    """Join the words that a hyphen splits at the end of a line, also of a line in a cell. The
-    hyphen stays if the joined word is nowhere else in the text and is no name with a `_`, and in
-    a range or an expression, such as `8.10- 8.11` or `x- 1`."""
+    """Join words that a hyphen splits at the end of a line, also in a cell. The hyphen stays in a
+    range such as `8.10- 8.11`, and if the joined word is new to the text and has no `_`."""
     words = set(re.findall(r"\w+", text))
 
     def join(match: re.Match) -> str:
@@ -197,10 +200,8 @@ def _page(page) -> list[str]:
 
 
 def text(data: bytes) -> str:
-    """Return the text of a PDF, with a line `[page N]` before each page.
-
-    Each row of a table is one line, with ` | ` between its cells.
-    """
+    """Return the text of a PDF, with a line `[page N]` before each page and each table row on one
+    line."""
     import pdfplumber
 
     out = []

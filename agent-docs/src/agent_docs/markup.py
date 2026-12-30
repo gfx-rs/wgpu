@@ -21,8 +21,8 @@ LAYOUT = (
     "|li|ol|p|pre|small|span|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|u|ul"
 )
 TAG = re.compile(rf"</?(?:{LAYOUT})(?:\s[^<>]*)?/?>", re.I)
-ROW = re.compile(r"<tr\b[^>]*>(.*?)</tr>", re.I | re.S)
-CELL = re.compile(r"<t[dh]\b[^>]*>", re.I)
+TABLE = re.compile(r"<(/?)table\b[^>]*>", re.I)
+NOT_TAG = re.compile(rf"<(?!!--|/?(?:{LAYOUT})\b)", re.I)
 LINK = re.compile(
     r"!?\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\((?:[^()\s]|\([^()\s]*\))*(?:\s\"[^\"]*\")?\)"
 )
@@ -33,11 +33,11 @@ FENCE = re.compile(r"(^[ \t]*```[^`\n]*\n.*?^[ \t]*```+[ \t]*$)", re.M | re.S)
 INLINE = re.compile(r"``[^\n]+?``(?!`)|`[^`\n]+`")
 HIDE = {ord(c): 0xE000 + ord(c) for c in "<>[]()&\\"}
 SHOW = {hidden: c for c, hidden in HIDE.items()}
-# `\|` stays, because it is inside a table row, and a `\#` that would become a heading.
 HEADING = re.compile(r"#{1,6}\s+\S")
 FENCE_LINE = re.compile(r"\s*```+([^`]*)$")
 # The line below a title.
 UNDERLINE = re.compile(r"(=+|-+)\s*")
+# `\|` stays, because it is inside a table row, and a `\#` that would become a heading.
 ESCAPE = re.compile(r"\\([!\"$%&'()*+,\-./:;<=>?@\[\\\]^_`{}~]|(?<!^\\)#)", re.M)
 # The end of a block, which can have text right after it.
 BLOCK_END = re.compile(r"</(?:p|dt|dd|li|div)>(?=\S)", re.I)
@@ -66,8 +66,8 @@ BLOCKS = {"p", "div", "table", "ul", "ol", "dl", "dt", "dd", "hr", "pre", "block
 
 
 def clean(name: str, text: str) -> str:
-    """Return the text of the file `name` as plain Markdown, or unchanged if it is of no kind that
-    this module converts."""
+    """Return the text of the file `name` as plain Markdown, or unchanged if it is not HTML or
+    Markdown."""
     if name.endswith((".htm", ".html")):
         return from_html(text)
     if name.endswith(".md"):
@@ -76,17 +76,14 @@ def clean(name: str, text: str) -> str:
 
 
 def from_markdown(text: str, add_slugs=None) -> str:
-    """Drop the front matter, the link targets and the layout tags. Code blocks do not change.
-
-    The `title` of the front matter becomes the first heading if the text has none. The
-    default of `add_slugs` is `github_slugs`.
-    """
+    """Drop the front matter, the link targets and the layout tags. The `title` of the front matter
+    becomes the first heading if the text has none. `add_slugs` is `github_slugs` by default."""
     text = text.replace("\r\n", "\n").removeprefix("\ufeff")
     title = None
     if front := FRONT_MATTER.match(text):
         text = text[front.end() :].lstrip("\n")
         title = re.search(r"^title:[ \t]*(.+)$", front[1], re.M)
-    # The odd parts are the code blocks.
+    # The odd parts are the code blocks, which do not change.
     parts = FENCE.split(text)
     parts[::2] = map(_plain, parts[::2])
     text = (add_slugs or github_slugs)("".join(parts))
@@ -96,12 +93,8 @@ def from_markdown(text: str, add_slugs=None) -> str:
 
 
 def from_apple(text: str, url: str) -> tuple[str, str]:
-    """Return the name and the text of the Markdown page `url` of Apple's docs. The name is its
-    path, for example `Metal/MTLDevice/name`.
-
-    The JSON comment at the top becomes a line with the symbol, which holds the Objective-C name,
-    and a line with the OS versions.
-    """
+    """Return the name, such as `Metal/MTLDevice/name`, and the text of the Markdown page `url` of
+    Apple's docs. The JSON at its top becomes a `Symbol` line and an `Availability` line."""
     head, _, body = text.partition("\n-->\n")
     meta = json.loads(head.removeprefix("<!--"))
     facts = [f"Source: {url}\n"]
@@ -143,7 +136,7 @@ def apple_slugs(text: str) -> str:
 
 
 def _add_slugs(text: str, slug) -> str:
-    """Add ` {#slug}` to each heading, except the title of the page and one that has it."""
+    """Add ` {#slug}` to each heading, except the title of the page and headings that have one."""
     lines, seen, fence = text.splitlines(), Counter(), False
     for n, line in enumerate(lines):
         mark = FENCE_LINE.match(line)
@@ -163,7 +156,7 @@ def _plain(text: str) -> str:
     text = INLINE.sub(lambda m: m[0].translate(HIDE), text)
     text = re.sub(r"<sup\b[^>]*>(.*?)</sup>", r"^(\1)", text, flags=re.I)
     text = re.sub(r"<sub\b[^>]*>(.*?)</sub>", r"_(\1)", text, flags=re.I)
-    text = ROW.sub(lambda m: _row(CELL.split(m[1])[1:]), text)
+    text = _tables(text)
     text = re.sub(r"<br\s*/?>", " ", text, flags=re.I)
     text = re.sub(r"<li\b[^>]*>\s*", " - ", text, flags=re.I)
     text = BLOCK_END.sub(" ", text)
@@ -173,22 +166,33 @@ def _plain(text: str) -> str:
     return _scripts(text).translate(SHOW)
 
 
+def _tables(text: str) -> str:
+    """Convert the HTML tables in Markdown. A cell can hold another table."""
+    out, depth, start, end = "", 0, 0, 0
+    for tag in TABLE.finditer(text):
+        if not tag[1]:
+            start = start if depth else tag.start()
+            depth += 1
+        elif depth:
+            depth -= 1
+            if not depth:
+                table = NOT_TAG.sub("&lt;", text[start : tag.end()])
+                out += f"{text[end:start]}\n{from_html(table)}"
+                end = tag.end()
+    return out + text[end:]
+
+
 def _scripts(text: str) -> str:
     """Write a footnote mark as `[^1]`, and a subscript of one character as `_x`."""
     return re.sub(r"_\((\w)\)", r"_\1", FOOTNOTE.sub(r"[^\1]", text))
-
-
-def _row(cells: list[str]) -> str:
-    """A table row on one line, with ` | ` between its cells."""
-    return " | ".join(" ".join(TAG.sub(" ", cell).split()) for cell in cells)
 
 
 class _Text(HTMLParser):
     def __init__(self):
         super().__init__()
         self.out, self.cells = [], None
-        # The columns and rows that each cell of the row covers, and the rows left and the text of
-        # each cell of a row above that covers more rows, by its column.
+        # `spans` has the columns and rows that each cell of the open row covers. `above` has the
+        # rows left and the text of each cell that reaches down from a row above, by column.
         self.spans, self.above = [], {}
         self.pre = self.skip = self.lists = 0
         # The slugs for the end of the line. The slugs of an empty line go to the next one.
@@ -214,9 +218,8 @@ class _Text(HTMLParser):
         self.cells = None
 
     def _columns(self) -> list[str]:
-        """The text of each column of the open row. A cell that covers more than one column or row
-        repeats in each, so that a value stays below its header. A long text does not, and the first
-        of two cells only if it is as short as the name of a color channel."""
+        """Return the text of each column of the open row. A cell that covers more than one column
+        or row repeats in each, so that a value stays below its header, unless its text is long."""
         row = []
 
         def add_above():
@@ -228,7 +231,7 @@ class _Text(HTMLParser):
         for n, (cell, (columns, rows)) in enumerate(zip(self.cells, self.spans, strict=True), 1):
             add_above()
             text = " ".join(cell.split())
-            # A cell across the whole table is a title.
+            # A lone cell or the first of two is a title, unless it is as short as a color channel.
             limit = SPAN_CHARS if len(self.cells) > 2 or n == 2 else 2
             for _ in range(columns if len(text) <= limit else 1):
                 self.above[len(row)] = rows - 1, text
@@ -281,7 +284,10 @@ class _Text(HTMLParser):
             self.out.append("  " * (self.lists - 1) + ITEM)
         elif tag == "br" or tag in BLOCKS:
             self._line()
-        self.slugs += [re.sub(r"\s", "%20", s) for s in slugs if not s.startswith(NO_SLUG)]
+        # The HTML spec gives each link to a term an id, such as `text-styles:inline-box-10`.
+        link = tag == "a" and "href" in dict(attrs)
+        slugs = [s for s in slugs if not (s.startswith(NO_SLUG) or (link and ":" in s))]
+        self.slugs += [re.sub(r"\s", "%20", s) for s in slugs]
         self.pre += tag == "pre"
         self.lists += tag in ("ul", "ol")
 
@@ -318,7 +324,11 @@ class _Text(HTMLParser):
             self.out.append(data)
         else:
             text = re.sub(r"\s+", " ", data)
-            if not self.out or self.out[-1].endswith("\n") or self.out[-1].lstrip() == ITEM:
+            if not self.out or self.out[-1].endswith("\n"):
+                text = text.lstrip()
+                # Text of a list item that is not on its first line.
+                text = "  " * self.lists * bool(text) + text
+            elif self.out[-1].lstrip() == ITEM:
                 text = text.lstrip()
             if text:
                 self.out.append(text)
@@ -361,9 +371,13 @@ def from_html(text: str) -> str:
         # A heading with no text is only an anchor.
         if not re.fullmatch(rf"{HEAD}#+\s*", line):
             out.append(line.replace(HEAD, "").rstrip())
-    out = _name_the_columns(out)
-    # A raised link to a section is no exponent.
-    text = re.sub(r"\^\(\((\d+(?:\.\d+)*)\)\)", r" (\1)", "\n".join(out))
+    text = "\n".join(_name_the_columns(out))
+    # The two indexes of a W3C spec repeat its terms and its IDL.
+    text = re.sub(r"\n## (IDL )?Index \{#(idl-)?index\}\n.*?(?=\n## |\Z)", "", text, flags=re.S)
+    # The Vulkan spec has a line break between the VUID and its rule.
+    text = re.sub(r"^( *- VUID-\S+)\n *(?! |- )", r"\1: ", text, flags=re.M)
+    # A raised link to a section is not an exponent.
+    text = re.sub(r"\^\(\((\d+(?:\.\d+)*)\)\)", r" (\1)", text)
     return _scripts(re.sub(r"\^\((\([^()]*\))\)", r"^\1", text)) + "\n"
 
 

@@ -9,7 +9,8 @@ def span(classes, *parts, top=None, style=""):
 
 
 def stack(*rows, below=True):
-    """A list of `(height, text)`. A list with a part below the line has a second, empty one."""
+    """Build a `vlist` from `(height, text)` rows. One with a part below the line has a second,
+    empty `vlist`."""
     parts = [span("", span("pstrut"), text, top=top) for top, text in rows]
     second = span("vlist-r", span("vlist", "<span></span>")) if below else ""
     one = span("vlist-r", span("vlist", *parts))
