@@ -16,6 +16,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         LARGER_LAYOUT_AFTER_DRAW,
         PIPELINE_SWITCH_COMPUTE,
         PIPELINE_SWITCH_RENDER,
+        EXPLICIT_LAYOUT,
     ]);
 }
 
@@ -125,6 +126,7 @@ fn create_point_pipeline(
     module: &ShaderModule,
     layout: &PipelineLayout,
     fs_entry_point: &str,
+    format: TextureFormat,
 ) -> RenderPipeline {
     ctx.device
         .create_render_pipeline(&RenderPipelineDescriptor {
@@ -139,7 +141,7 @@ fn create_point_pipeline(
             fragment: Some(FragmentState {
                 module,
                 entry_point: Some(fs_entry_point),
-                targets: &[Some(TARGET_FORMAT.into())],
+                targets: &[Some(format.into())],
                 compilation_options: Default::default(),
             }),
             primitive: PrimitiveState {
@@ -155,23 +157,7 @@ fn create_point_pipeline(
 
 /// Creates a 1x1 render target.
 fn create_target(ctx: &TestingContext) -> TextureView {
-    ctx.device
-        .create_texture(&TextureDescriptor {
-            label: None,
-            size: Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D2,
-            format: TARGET_FORMAT,
-            usage: TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        })
-        .create_view(&Default::default())
+    create_readable_target(ctx, 1, TARGET_FORMAT).1
 }
 
 fn begin_render_pass<'a>(encoder: &'a mut CommandEncoder, view: &TextureView) -> RenderPass<'a> {
@@ -340,7 +326,7 @@ async fn render_pass_test(ctx: &TestingContext, use_render_bundle: bool) {
     let module = create_wgsl_module(ctx, SHADER2);
     let output = Output::new(ctx, ShaderStages::VERTEX_FRAGMENT, 32);
     let layout = create_pipeline_layout(ctx, &[Some(&output.bind_group_layout)], 32);
-    let pipeline = create_point_pipeline(ctx, &module, &layout, "fragment");
+    let pipeline = create_point_pipeline(ctx, &module, &layout, "fragment", TARGET_FORMAT);
 
     let data: Vec<i32> = (0..8).map(|i| (i * i) - 1).collect();
 
@@ -486,7 +472,8 @@ async fn beyond_layout_size_test(ctx: TestingContext) {
     for immediate_size in [0, 4] {
         let layout = create_pipeline_layout(&ctx, &[], immediate_size);
         let compute_pipeline = create_compute_pipeline(&ctx, &module, &layout);
-        let render_pipeline = create_point_pipeline(&ctx, &module, &layout, "fs_empty");
+        let render_pipeline =
+            create_point_pipeline(&ctx, &module, &layout, "fs_empty", TARGET_FORMAT);
 
         for data in [&data[..0], &data[..]] {
             let mut bundle_encoder = create_bundle_encoder(&ctx);
@@ -540,8 +527,10 @@ async fn larger_layout_after_draw_test(ctx: &TestingContext, use_render_bundle: 
     let output = Output::new(ctx, ShaderStages::FRAGMENT, 8);
     let small_layout = create_pipeline_layout(ctx, &[], 4);
     let large_layout = create_pipeline_layout(ctx, &[Some(&output.bind_group_layout)], 8);
-    let small_pipeline = create_point_pipeline(ctx, &module, &small_layout, "fs_empty");
-    let large_pipeline = create_point_pipeline(ctx, &module, &large_layout, "fs_write");
+    let small_pipeline =
+        create_point_pipeline(ctx, &module, &small_layout, "fs_empty", TARGET_FORMAT);
+    let large_pipeline =
+        create_point_pipeline(ctx, &module, &large_layout, "fs_write", TARGET_FORMAT);
 
     fn do_encoding<'a>(
         encoder: &mut dyn RenderEncoder<'a>,
@@ -689,8 +678,8 @@ async fn pipeline_switch_render_test(ctx: &TestingContext, use_render_bundle: bo
         ",
     );
     let layout = create_pipeline_layout(ctx, &[], 4);
-    let pipelines =
-        ["fs_0", "fs_1"].map(|entry| create_point_pipeline(ctx, &module, &layout, entry));
+    let pipelines = ["fs_0", "fs_1"]
+        .map(|entry| create_point_pipeline(ctx, &module, &layout, entry, TARGET_FORMAT));
     let target = ctx.device.create_texture(&TextureDescriptor {
         label: None,
         size: Extent3d {
@@ -742,3 +731,167 @@ async fn pipeline_switch_render_test(ctx: &TestingContext, use_render_bundle: bo
         .assert_buffer_contents(ctx, expected.as_flattened())
         .await;
 }
+
+/// A 32-bit component of a type, as a WGSL expression suffix and a byte offset.
+type Component = (String, u32);
+
+/// Each immediate type that needs a different upload path, with its size and its components.
+fn immediate_types() -> Vec<(String, u32, Vec<Component>)> {
+    let mut types = Vec::new();
+    for scalar in ["f32", "i32", "u32"] {
+        types.push((scalar.to_string(), 4, vec![(String::new(), 0)]));
+        for size in 2..=4 {
+            let components = (0..size).map(|i| (format!("[{i}]"), i * 4)).collect();
+            types.push((format!("vec{size}<{scalar}>"), size * 4, components));
+        }
+    }
+    for columns in 2..=4 {
+        for rows in 2..=4_u32 {
+            let stride = rows.next_power_of_two() * 4;
+            let components = (0..columns)
+                .flat_map(|c| (0..rows).map(move |r| (format!("[{c}][{r}]"), c * stride + r * 4)))
+                .collect();
+            types.push((
+                format!("mat{columns}x{rows}<f32>"),
+                columns * stride,
+                components,
+            ));
+        }
+    }
+    types
+}
+
+/// Draws one point for each of `components` and checks that both the vertex and the fragment
+/// stage read the immediate word at the offset of the component.
+async fn check_components(
+    ctx: &TestingContext,
+    declarations: &str,
+    components: &[Component],
+    immediate_size: u32,
+) {
+    let count = components.len() as u32;
+    let expressions: String = components
+        .iter()
+        .map(|(expression, _)| format!("bitcast<u32>({expression}), "))
+        .collect();
+    let module = create_wgsl_module(
+        ctx,
+        &format!(
+            "
+            {declarations}
+
+            struct Varying {{
+                @builtin(position) position: vec4f,
+                @location(0) @interpolate(flat, either) index: u32,
+                @location(1) @interpolate(flat, either) value: u32,
+            }}
+
+            @vertex
+            fn vs_main(@builtin(vertex_index) index: u32) -> Varying {{
+                var values = array<u32, {count}>({expressions});
+                let x = (f32(index) + 0.5) / {count}.0 * 2.0 - 1.0;
+                return Varying(vec4f(x, 0.0, 0.0, 1.0), index, values[index]);
+            }}
+
+            @fragment
+            fn fs_main(in: Varying) -> @location(0) vec4u {{
+                var values = array<u32, {count}>({expressions});
+                return vec4u(in.value, values[in.index], 0, 0);
+            }}
+            "
+        ),
+    );
+    let layout = create_pipeline_layout(ctx, &[], immediate_size);
+    let format = TextureFormat::Rgba32Uint;
+    let pipeline = create_point_pipeline(ctx, &module, &layout, "fs_main", format);
+    let (target, view) = create_readable_target(ctx, count, format);
+    let readback = ReadbackBuffers::new(&ctx.device, &target);
+
+    // A different float in each word.
+    let data: Vec<u32> = (0..immediate_size / 4)
+        .map(|i| (i as f32 + 1.0).to_bits())
+        .collect();
+
+    let mut encoder = create_command_encoder(ctx);
+    {
+        let mut rpass = begin_render_pass(&mut encoder, &view);
+        rpass.set_pipeline(&pipeline);
+        rpass.set_immediates(0, bytemuck::cast_slice(&data));
+        rpass.draw(0..count, 0..1);
+    }
+    readback.copy_from(&ctx.device, &mut encoder, &target);
+    ctx.queue.submit([encoder.finish()]);
+
+    let expected: Vec<[u32; 4]> = components
+        .iter()
+        .map(|&(_, offset)| data[offset as usize / 4])
+        .map(|word| [word, word, 0, 0])
+        .collect();
+    let actual = readback.retrieve(ctx, TextureAspect::All).await;
+    let actual: &[u32] = bytemuck::cast_slice(actual.all());
+    assert_eq!(actual, expected.as_flattened(), "{declarations}");
+}
+
+/// Creates a `width`x1 render target that can be copied to a buffer.
+fn create_readable_target(
+    ctx: &TestingContext,
+    width: u32,
+    format: TextureFormat,
+) -> (Texture, TextureView) {
+    let texture = ctx.device.create_texture(&TextureDescriptor {
+        label: None,
+        size: Extent3d {
+            width,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let view = texture.create_view(&Default::default());
+    (texture, view)
+}
+
+/// `@size` and `@align` change the member offsets, in the struct and in a nested struct.
+#[apply(gpu_test!)]
+static EXPLICIT_LAYOUT: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .features(Features::IMMEDIATES)
+            .limits(Limits {
+                max_immediate_size: 128,
+                ..Limits::downlevel_webgl2_defaults()
+            }),
+    )
+    .run_async(|ctx| async move {
+        for (ty, size, components) in immediate_types() {
+            let declarations = format!(
+                "
+                struct Inner {{ @size(8) a: u32, b: u32 }}
+                struct Data {{
+                    @size(16) head: u32,
+                    value: {ty},
+                    @align(32) inner: Inner,
+                    tail: u32,
+                }}
+                var<immediate> data: Data;
+                "
+            );
+            let inner = (16 + size).next_multiple_of(32);
+            let mut all = vec![("data.head".to_string(), 0)];
+            all.extend(
+                components
+                    .into_iter()
+                    .map(|(suffix, offset)| (format!("data.value{suffix}"), 16 + offset)),
+            );
+            all.push(("data.inner.a".to_string(), inner));
+            all.push(("data.inner.b".to_string(), inner + 8));
+            all.push(("data.tail".to_string(), inner + 12));
+            check_components(&ctx, &declarations, &all, inner + 32).await;
+        }
+    });

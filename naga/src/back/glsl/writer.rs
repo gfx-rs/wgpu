@@ -4656,24 +4656,11 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
         let mut immediates_items = vec![];
 
         if let Some((name, ty)) = immediates_info {
-            // We don't have a layouter available to us, so we need to create one.
-            //
-            // This is potentially a bit wasteful, but the set of types in the program
-            // shouldn't be too large.
-            let mut layouter = proc::Layouter::default();
-            layouter.update(self.module.to_ctx()).unwrap();
-
             // We start with the name of the binding itself.
             immediates_segments.push(name);
 
             // We then recursively collect all the uniform fields of the immediate data.
-            self.collect_immediates_items(
-                ty,
-                &mut immediates_segments,
-                &layouter,
-                &mut 0,
-                &mut immediates_items,
-            );
+            self.collect_immediates_items(ty, &mut immediates_segments, 0, &mut immediates_items);
         }
 
         Ok(ReflectionInfo {
@@ -4689,15 +4676,12 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
         &mut self,
         ty: Handle<crate::Type>,
         segments: &mut Vec<String>,
-        layouter: &proc::Layouter,
-        offset: &mut u32,
+        offset: u32,
         items: &mut Vec<ImmediateItem>,
     ) {
         // At this point in the recursion, `segments` contains the path
         // needed to access `ty` from the root.
 
-        let layout = &layouter[ty];
-        *offset = layout.alignment.round_up(*offset);
         match self.module.types[ty].inner {
             // All these types map directly to GL uniforms.
             TypeInner::Scalar { .. } | TypeInner::Vector { .. } | TypeInner::Matrix { .. } => {
@@ -4705,14 +4689,13 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                 let name: String = segments.iter().map(String::as_str).collect();
                 items.push(ImmediateItem {
                     access_path: name,
-                    offset: *offset,
+                    offset,
                     ty: (&self.module.types[ty].inner).try_into().unwrap(),
-                    size_bytes: layout.size,
+                    size_bytes: self.module.types[ty].inner.size(self.module.to_ctx()),
                 });
-                *offset += layout.size;
             }
             // Arrays are recursed into.
-            TypeInner::Array { base, size, .. } => {
+            TypeInner::Array { base, size, stride } => {
                 let crate::ArraySize::Constant(count) = size else {
                     unreachable!("Cannot have dynamic arrays in immediates");
                 };
@@ -4720,12 +4703,9 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                 for i in 0..count.get() {
                     // Add the array accessor and recurse.
                     segments.push(format!("[{i}]"));
-                    self.collect_immediates_items(base, segments, layouter, offset, items);
+                    self.collect_immediates_items(base, segments, offset + i * stride, items);
                     segments.pop();
                 }
-
-                // Ensure the stride is kept by rounding up to the alignment.
-                *offset = layout.alignment.round_up(*offset)
             }
             TypeInner::Struct { ref members, .. } => {
                 for (index, member) in members.iter().enumerate() {
@@ -4734,12 +4714,14 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                         ".{}",
                         self.names[&NameKey::StructMember(ty, index as u32)]
                     ));
-                    self.collect_immediates_items(member.ty, segments, layouter, offset, items);
+                    self.collect_immediates_items(
+                        member.ty,
+                        segments,
+                        offset + member.offset,
+                        items,
+                    );
                     segments.pop();
                 }
-
-                // Ensure ending padding is kept by rounding up to the alignment.
-                *offset = layout.alignment.round_up(*offset)
             }
             _ => unreachable!(),
         }
