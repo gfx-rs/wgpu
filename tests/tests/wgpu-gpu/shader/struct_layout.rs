@@ -768,6 +768,46 @@ fn create_64bit_struct_layout_tests(no_array_types: bool) -> Vec<ShaderTest> {
         ));
     }
 
+    // Vec3 alignment tests: the scalar is directly after the 24 bytes of the vector.
+    for ty in ["u64", "i64"] {
+        tests.push(ShaderTest::new(
+            format!("vec3<{ty}>, u32 alignment - read"),
+            format!("vector: vec3<{ty}>, scalar: u32,"),
+            String::from(
+                "\
+                let loaded = input.vector;
+                for (var i = 0u; i < 3u; i += 1u) {
+                    output[i * 2] = u32(input.vector[i]);
+                    output[i * 2 + 1] = u32(loaded[i] >> 32);
+                }
+                output[6] = input.scalar;
+            ",
+            ),
+            &input_values,
+            &[0, 1, 2, 3, 4, 5, 6],
+        ));
+
+        tests.push(
+            ShaderTest::new(
+                format!("vec3<{ty}>, u32 alignment - write"),
+                String::from("value: u32,"),
+                format!(
+                    "\
+                    output.vector = vec3<{ty}>(1, 2, 3) + {ty}(input.value);
+                    output.vector.y = 7;
+                    output.scalar = 9;
+                "
+                ),
+                &input_values,
+                &[1, 0, 7, 0, 3, 0, 9],
+            )
+            .header(format!(
+                "struct Output {{ vector: vec3<{ty}>, scalar: u32 }}"
+            ))
+            .output_type(String::from("Output")),
+        );
+    }
+
     // Nested struct and array test.
     //
     // This tries to exploit all the weird edge cases of the struct layout algorithm.
