@@ -268,4 +268,13 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn internal_error_has_message() -> Result<(), Error> {
+        check_js_stdout(
+            r#"console.log(new GPUInternalError("reason").message);"#,
+            "reason\n",
+            "",
+        )
+    }
 }

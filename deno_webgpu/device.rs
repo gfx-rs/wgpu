@@ -15,6 +15,7 @@ use wgpu_core::binding_model::BindingResource;
 use wgpu_core::error::EmptyErrorScopeStack;
 use wgpu_core::pipeline::ProgrammableStageDescriptor;
 use wgpu_core::resource::Labeled;
+use wgpu_types::error::WebGpuError as _;
 
 use super::bind_group::GPUBindGroup;
 use super::bind_group::GPUBindingResource;
@@ -30,8 +31,8 @@ use crate::adapter::GPUSupportedFeatures;
 use crate::adapter::GPUSupportedLimits;
 use crate::buffer::BufferMapState;
 use crate::command_encoder::GPUCommandEncoder;
+use crate::error::GPUGenericError;
 use crate::error::{fmt_err, make_pipeline_error, GPUError};
-use crate::error::{GPUGenericError, GPUPipelineErrorReason};
 use crate::query_set::GPUQuerySet;
 use crate::render_bundle::GPURenderBundleEncoder;
 use crate::render_pipeline::GPURenderPipeline;
@@ -568,7 +569,7 @@ impl GPUDevice {
       Err(err) => {
         let err = make_pipeline_error(
           scope,
-          GPUPipelineErrorReason::Validation,
+          err.webgpu_error_type().into(),
           &fmt_err(&err),
         );
         resolver.reject(scope, err.into());
@@ -608,7 +609,7 @@ impl GPUDevice {
       Err(err) => {
         let err = make_pipeline_error(
           scope,
-          GPUPipelineErrorReason::Validation,
+          err.webgpu_error_type().into(),
           &fmt_err(&err),
         );
         resolver.reject(scope, err.into());
