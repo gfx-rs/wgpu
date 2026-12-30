@@ -1139,11 +1139,13 @@ features! {
         ///
         /// Supported platforms:
         /// - Metal (with MSL 2.3+ and Apple7+/Mac2+, using simdgroup matrix operations)
-        /// - Vulkan (with [VK_KHR_cooperative_matrix](https://registry.khronos.org/vulkan/specs/latest/man/html/VK_KHR_cooperative_matrix.html))
+        /// - Vulkan 1.3+ (with [VK_KHR_cooperative_matrix](https://registry.khronos.org/vulkan/specs/latest/man/html/VK_KHR_cooperative_matrix.html))
         ///
-        /// A shader may use only the configurations reported by the adapter's
-        /// [`CooperativeMatrixProperties`](crate::CooperativeMatrixProperties). `wgpu`
-        /// passes that set to shader validation.
+        /// A WGSL/Naga shader may use only the non-saturating `f16`/`f32` configurations
+        /// reported by the adapter's
+        /// [`CooperativeMatrixProperties`](crate::CooperativeMatrixProperties) that are
+        /// enabled on the device (including `Features::SHADER_F16` for `f16` entries).
+        /// `wgpu` passes that filtered set to shader validation.
         ///
         /// This is a native only feature.
         #[name("wgpu-cooperative-matrix")]

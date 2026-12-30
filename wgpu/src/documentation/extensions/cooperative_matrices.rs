@@ -58,7 +58,7 @@ Each `CooperativeMatrixProperties` describes a single supported configuration. F
 - `ab_type`: scalar element type for A and B (type: [`CooperativeScalarType`])
 - `cr_type`: scalar element type for C and the result (type: [`CooperativeScalarType`])
 - `saturating_accumulation`: `bool` indicating whether overflow clamping on accumulation
-  is supported for this configuration
+  is required for this configuration (WGSL/Naga shader validation currently rejects `true`)
 
 Example usage:
 
@@ -76,9 +76,10 @@ for prop in &coop_props {
 
 You **must**:
 
-1. Enable [`Features::EXPERIMENTAL_COOPERATIVE_MATRIX`] on the `Device`.
-2. Query `adapter.cooperative_matrix_properties()` and ensure that the configuration(s) you intend
-   to use in WGSL are actually available on the running adapter/backend.
+1. Enable [`Features::EXPERIMENTAL_COOPERATIVE_MATRIX`] (and [`Features::SHADER_F16`] if using `f16`
+   matrices) on the `Device`.
+2. Query `adapter.cooperative_matrix_properties()` and ensure that the non-saturating `f16`/`f32`
+   configuration(s) you intend to use in WGSL are actually available on the running adapter/backend.
 3. Treat the sizes and types as a contract between your shaders and the underlying hardware implementation.
    Using unsupported configurations is an error.
 
@@ -103,7 +104,7 @@ These are general guidelines, not a complete compatibility matrix:
   - Implementation is based on SIMD-group matrix operations.
 
 - **Vulkan**:
-  - Requires the `VK_KHR_cooperative_matrix` extension.
+  - Requires Vulkan 1.3+ and the `VK_KHR_cooperative_matrix` extension.
   - Many NVIDIA and AMD GPUs support `f16` at 16×16 tile sizes and similar.
   - 8×8 `f32` support is hardware-dependent.
   - Exact configurations are enumerated by [`Adapter::cooperative_matrix_properties()`].
@@ -125,7 +126,10 @@ This section summarizes the host-side API elements related to cooperative matric
 
 - `Adapter::cooperative_matrix_properties() -> Vec<CooperativeMatrixProperties>`
 
-Returns all cooperative matrix configurations supported by the adapter/backend.
+Returns the cooperative matrix configurations supported by the adapter/backend (empty if
+`EXPERIMENTAL_COOPERATIVE_MATRIX` is unsupported, and omitting `f16` entries if `SHADER_F16` is
+unavailable). WGSL/Naga shader validation further restricts shaders to non-saturating `f16`/`f32`
+configurations enabled on the device.
 
 ### Structures
 
@@ -332,9 +336,10 @@ fn matmul_tile(
 }
 ```
 
-If `saturating_accumulation` is true for the chosen configuration, then overflow during accumulation
-is clamped (e.g. saturating arithmetic). If false, overflow behavior for the accumulator follows the
-underlying scalar type semantics (e.g. IEEE-754 for floats).
+If `saturating_accumulation` is true, the hardware configuration requires saturating accumulation;
+WGSL/Naga shader validation currently rejects `saturating_accumulation: true` configurations
+because Naga always emits non-saturating multiply-add instructions. When false, overflow behavior
+for the accumulator follows the underlying scalar type semantics (e.g. IEEE-754 for floats).
 
 ### Workgroup cooperation and execution model
 
@@ -410,10 +415,11 @@ Implementations must validate the following where possible:
 
 - The `wgpu_cooperative_matrix` WGSL extension is enabled if any cooperative matrix types
   or builtins are used.
-- Tile sizes `(M, N, K)` and scalar types `(ab_type, cr_type)` match at least one
-  [`CooperativeMatrixProperties`] entry for the current adapter/backend. Shader module
-  creation rejects a cooperative matrix type that is not the A, B or C matrix of an entry,
-  and a `coopMultiplyAdd` whose operands are not all from one entry.
+- Tile sizes `(M, N, K)` and scalar types `(ab_type, cr_type)` match at least one non-saturating
+  `f16`/`f32` [`CooperativeMatrixProperties`] entry for the current adapter/backend (with
+  [`Features::SHADER_F16`] enabled on the `Device` for `f16` entries). Shader module creation
+  rejects a cooperative matrix type that is not the A, B or C matrix of an enabled entry, and a
+  `coopMultiplyAdd` whose operands are not all from one entry.
 - Workgroup size, shader stage, and other pipeline configuration constraints required
   by the backend are satisfied.
 - The operands of `coopMultiplyAdd` have matching roles and are shaped M×K, K×N and M×N.

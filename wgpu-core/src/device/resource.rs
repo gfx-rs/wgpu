@@ -456,22 +456,46 @@ impl Drop for Device {
     }
 }
 
-fn map_cooperative_matrix_properties(
-    properties: wgt::CooperativeMatrixProperties,
-) -> naga::valid::CooperativeMatrixConfiguration {
-    let scalar = |ty| match ty {
-        wgt::CooperativeScalarType::F16 => naga::Scalar::F16,
-        wgt::CooperativeScalarType::F32 => naga::Scalar::F32,
-        wgt::CooperativeScalarType::I32 => naga::Scalar::I32,
-        wgt::CooperativeScalarType::U32 => naga::Scalar::U32,
+/// Filter adapter cooperative matrix properties down to configurations that
+/// are enabled on this device and that Naga can validly emit.
+///
+/// - Without `Features::EXPERIMENTAL_COOPERATIVE_MATRIX` on the device, return
+///   an empty set so `Expression::CooperativeLoad` cannot bypass capability
+///   checks when no `CooperativeMatrix` type is in the type arena, and so
+///   disabled devices incur zero allocations.
+/// - Drop `i32`/`u32` entries because `naga::valid` only accepts `f16`/`f32`.
+/// - Require `Features::SHADER_F16` for `f16` configurations because
+///   `naga::valid` does not check `Capabilities::SHADER_FLOAT16` on
+///   `TypeInner::CooperativeMatrix`, so `ShaderModuleSource::Naga` modules
+///   could otherwise emit `f16` ops without device `f16` support.
+/// - Exclude `saturating_accumulation == true` because Naga always emits
+///   non-saturating multiply-add instructions.
+fn supported_cooperative_matrix_configurations(
+    properties: &[wgt::CooperativeMatrixProperties],
+    device_features: wgt::Features,
+) -> impl Iterator<Item = naga::valid::CooperativeMatrixConfiguration> + '_ {
+    let enabled = device_features.contains(wgt::Features::EXPERIMENTAL_COOPERATIVE_MATRIX);
+    let supports_f16 = device_features.contains(wgt::Features::SHADER_F16);
+    let properties = if enabled { properties } else { &[] };
+    let map_scalar = move |ty| match ty {
+        wgt::CooperativeScalarType::F32 => Some(naga::Scalar::F32),
+        wgt::CooperativeScalarType::F16 if supports_f16 => Some(naga::Scalar::F16),
+        wgt::CooperativeScalarType::F16
+        | wgt::CooperativeScalarType::I32
+        | wgt::CooperativeScalarType::U32 => None,
     };
-    naga::valid::CooperativeMatrixConfiguration {
-        m: properties.m_size,
-        n: properties.n_size,
-        k: properties.k_size,
-        ab_scalar: scalar(properties.ab_type),
-        c_scalar: scalar(properties.cr_type),
-    }
+    properties.iter().copied().filter_map(move |prop| {
+        if prop.saturating_accumulation {
+            return None;
+        }
+        Some(naga::valid::CooperativeMatrixConfiguration {
+            m: prop.m_size,
+            n: prop.n_size,
+            k: prop.k_size,
+            ab_scalar: map_scalar(prop.ab_type)?,
+            c_scalar: map_scalar(prop.cr_type)?,
+        })
+    })
 }
 
 impl Device {
@@ -2743,12 +2767,10 @@ impl Device {
             self.downlevel.flags,
             naga::valid::ValidationFlags::all(),
         )
-        .cooperative_matrix_configurations(
-            self.adapter
-                .cooperative_matrix_properties()
-                .into_iter()
-                .map(map_cooperative_matrix_properties),
-        )
+        .cooperative_matrix_configurations(supported_cooperative_matrix_configurations(
+            &self.adapter.raw.capabilities.cooperative_matrix_properties,
+            self.features,
+        ))
         .validate(&module)
         .map_err(|inner| {
             pipeline::CreateShaderModuleError::Validation(naga::error::ShaderError {
@@ -5820,3 +5842,110 @@ impl Device {
 crate::impl_resource_type!(Device);
 crate::impl_labeled!(Device);
 crate::impl_storage_item!(Device);
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use super::supported_cooperative_matrix_configurations;
+
+    #[test]
+    fn supported_cooperative_matrix_configurations_filters_by_device_features_and_support() {
+        let f32_non_sat = wgt::CooperativeMatrixProperties {
+            m_size: 8,
+            n_size: 16,
+            k_size: 32,
+            ab_type: wgt::CooperativeScalarType::F32,
+            cr_type: wgt::CooperativeScalarType::F32,
+            saturating_accumulation: false,
+        };
+        let f32_sat = wgt::CooperativeMatrixProperties {
+            saturating_accumulation: true,
+            ..f32_non_sat
+        };
+        let f16_ab = wgt::CooperativeMatrixProperties {
+            m_size: 8,
+            n_size: 16,
+            k_size: 16,
+            ab_type: wgt::CooperativeScalarType::F16,
+            cr_type: wgt::CooperativeScalarType::F32,
+            saturating_accumulation: false,
+        };
+        let f16_cr = wgt::CooperativeMatrixProperties {
+            m_size: 16,
+            n_size: 8,
+            k_size: 16,
+            ab_type: wgt::CooperativeScalarType::F32,
+            cr_type: wgt::CooperativeScalarType::F16,
+            saturating_accumulation: false,
+        };
+        let i32_non_sat = wgt::CooperativeMatrixProperties {
+            m_size: 16,
+            n_size: 16,
+            k_size: 16,
+            ab_type: wgt::CooperativeScalarType::I32,
+            cr_type: wgt::CooperativeScalarType::I32,
+            saturating_accumulation: false,
+        };
+        let u32_non_sat = wgt::CooperativeMatrixProperties {
+            ab_type: wgt::CooperativeScalarType::U32,
+            cr_type: wgt::CooperativeScalarType::U32,
+            ..i32_non_sat
+        };
+
+        let all = [
+            f32_sat,
+            f32_non_sat,
+            f16_ab,
+            f16_cr,
+            i32_non_sat,
+            u32_non_sat,
+        ];
+        let coop = wgt::Features::EXPERIMENTAL_COOPERATIVE_MATRIX;
+        let f16 = wgt::Features::SHADER_F16;
+
+        let disabled: Vec<_> = supported_cooperative_matrix_configurations(&all, f16).collect();
+        assert_eq!(disabled, []);
+
+        let without_f16: Vec<_> = supported_cooperative_matrix_configurations(&all, coop).collect();
+        assert_eq!(
+            without_f16,
+            [naga::valid::CooperativeMatrixConfiguration {
+                m: 8,
+                n: 16,
+                k: 32,
+                ab_scalar: naga::Scalar::F32,
+                c_scalar: naga::Scalar::F32,
+            }]
+        );
+
+        let with_f16: Vec<_> =
+            supported_cooperative_matrix_configurations(&all, coop | f16).collect();
+        assert_eq!(
+            with_f16,
+            [
+                naga::valid::CooperativeMatrixConfiguration {
+                    m: 8,
+                    n: 16,
+                    k: 32,
+                    ab_scalar: naga::Scalar::F32,
+                    c_scalar: naga::Scalar::F32,
+                },
+                naga::valid::CooperativeMatrixConfiguration {
+                    m: 8,
+                    n: 16,
+                    k: 16,
+                    ab_scalar: naga::Scalar::F16,
+                    c_scalar: naga::Scalar::F32,
+                },
+                naga::valid::CooperativeMatrixConfiguration {
+                    m: 16,
+                    n: 8,
+                    k: 16,
+                    ab_scalar: naga::Scalar::F32,
+                    c_scalar: naga::Scalar::F16,
+                },
+            ]
+        );
+    }
+}
