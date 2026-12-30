@@ -1309,7 +1309,12 @@ impl Player {
                 query_index,
             },
             C::EndPipelineStatisticsQuery => C::EndPipelineStatisticsQuery,
-            C::ExecuteBundle(bundle) => C::ExecuteBundle(self.resolve_render_bundle_id(bundle)),
+            C::ExecuteBundles(bundles) => C::ExecuteBundles(
+                bundles
+                    .into_iter()
+                    .map(|bundle| self.resolve_render_bundle_id(bundle))
+                    .collect(),
+            ),
         }
     }
 
