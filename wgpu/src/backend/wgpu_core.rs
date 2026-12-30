@@ -3043,18 +3043,6 @@ impl dispatch::RenderBundleEncoderInterface for CoreRenderBundleEncoder {
     }
 
     fn set_immediates(&mut self, offset: u32, data: &[u8]) {
-        if !data
-            .len()
-            .is_multiple_of(wgt::IMMEDIATE_DATA_ALIGNMENT as usize)
-        {
-            self.encoder.device().handle_error(
-                wgc::binding_model::ImmediateUploadError::SizeUnaligned(data.len()),
-                self.encoder.label(),
-                "RenderBundleEncoder::set_immediates",
-            );
-            return;
-        }
-
         self.encoder.set_immediates(offset, data);
     }
 
