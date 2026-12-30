@@ -2483,3 +2483,89 @@ fn cooperative_matrix_configurations_come_from_the_caller() {
         &square_multiply_add("f16", "f32"),
     )));
 }
+
+/// SPIR-V can give any array type a stride, but backends can't add padding to entry point I/O.
+#[cfg(feature = "wgsl-in")]
+#[test]
+fn entry_point_io_array_stride() {
+    let validate_with_stride = |source, new_stride| {
+        let mut module = naga::front::wgsl::parse_str(source).unwrap();
+        let (handle, ty) = module
+            .types
+            .iter()
+            .find(|(_, ty)| matches!(ty.inner, naga::TypeInner::Array { .. }))
+            .unwrap();
+        let mut ty = ty.clone();
+        let naga::TypeInner::Array { ref mut stride, .. } = ty.inner else {
+            unreachable!()
+        };
+        *stride = new_stride;
+        module.types.replace(handle, ty);
+        valid::Validator::new(Default::default(), valid::Capabilities::all())
+            .validate(&module)
+            .err()
+            .map(|err| err.into_inner())
+    };
+
+    let clip_distances = "
+        enable clip_distances;
+        struct Output {
+            @builtin(position) position: vec4<f32>,
+            @builtin(clip_distances) distances: array<f32, 1>,
+        }
+        @vertex fn main() -> Output { return Output(); }
+    ";
+    assert!(matches!(
+        validate_with_stride(clip_distances, 8),
+        Some(valid::ValidationError::EntryPoint {
+            source: valid::EntryPointError::Result(valid::VaryingError::UnsupportedArrayStride {
+                stride: 8,
+                max: 4,
+            }),
+            ..
+        })
+    ));
+
+    let per_vertex = "
+        enable wgpu_per_vertex;
+        @fragment fn main(@location(0) @interpolate(per_vertex) v: array<vec3<f32>, 3>) {}
+    ";
+    assert!(matches!(
+        validate_with_stride(per_vertex, 32),
+        Some(valid::ValidationError::EntryPoint {
+            source: valid::EntryPointError::Argument(
+                0,
+                valid::VaryingError::UnsupportedArrayStride {
+                    stride: 32,
+                    max: 16,
+                }
+            ),
+            ..
+        })
+    ));
+    assert!(validate_with_stride(per_vertex, 12).is_none());
+
+    let mesh_vertices = "
+        enable wgpu_mesh_shader;
+        struct Vertex { @builtin(position) position: vec4<f32> }
+        struct Primitive { @builtin(point_index) index: u32 }
+        struct Output {
+            @builtin(vertices) @size(32) vertices: array<Vertex, 1>,
+            @builtin(primitives) primitives: array<Primitive, 1>,
+            @builtin(vertex_count) vertex_count: u32,
+            @builtin(primitive_count) primitive_count: u32,
+        }
+        var<workgroup> output: Output;
+        @mesh(output) @workgroup_size(1) fn main() {}
+    ";
+    assert!(matches!(
+        validate_with_stride(mesh_vertices, 32),
+        Some(valid::ValidationError::EntryPoint {
+            source: valid::EntryPointError::Result(valid::VaryingError::UnsupportedArrayStride {
+                stride: 32,
+                max: 16,
+            }),
+            ..
+        })
+    ));
+}

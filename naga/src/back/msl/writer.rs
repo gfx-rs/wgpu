@@ -584,6 +584,8 @@ pub struct Writer<W> {
     /// padding inserted **before** that field (i.e. between fields at index - 1
     /// and index). An index equal to the member count denotes trailing padding.
     struct_member_pads: FastHashMap<(Handle<crate::Type>, u32), u32>,
+    /// The layouts of all types in the module.
+    layouter: proc::Layouter,
     needs_object_memory_barriers: bool,
 }
 
@@ -1036,6 +1038,7 @@ impl<W: Write> Writer<W> {
             wrapped_functions: FastHashSet::default(),
             emit_int_div_checks: true,
             struct_member_pads: FastHashMap::default(),
+            layouter: proc::Layouter::default(),
             needs_object_memory_barriers: false,
         }
     }
@@ -2108,6 +2111,19 @@ impl<W: Write> Writer<W> {
         Ok(())
     }
 
+    /// Return the padding after each element of the array type `ty`, in bytes.
+    ///
+    /// This is 0 if `ty` is not an array, or if Metal gives it the correct stride. Otherwise,
+    /// each element is wrapped in a struct that has the element in [`WRAPPED_ARRAY_FIELD`].
+    fn array_element_pad(&self, ty: &crate::TypeInner) -> u32 {
+        match *ty {
+            crate::TypeInner::Array { base, stride, .. } => {
+                stride.saturating_sub(self.layouter[base].to_stride())
+            }
+            _ => 0,
+        }
+    }
+
     /// Write an initializer for a `char _padN[size]` struct member.
     ///
     /// Metal rejects `{}` or omitted padding in a `constant` initializer that
@@ -2189,11 +2205,20 @@ impl<W: Write> Writer<W> {
                         // Naga Arrays are Metal arrays wrapped in structs, so
                         // we need two levels of braces.
                         write!(self.out, " {{{{")?;
+                        let pad = self.array_element_pad(&module.types[ty].inner);
                         for (index, &component) in components.iter().enumerate() {
                             if index != 0 {
                                 write!(self.out, ", ")?;
                             }
+                            if pad != 0 {
+                                write!(self.out, "{{")?;
+                            }
                             put_expression(self, ctx, component)?;
+                            if pad != 0 {
+                                write!(self.out, ", ")?;
+                                self.put_padding_zeros(pad)?;
+                                write!(self.out, "}}")?;
+                            }
                         }
                         write!(self.out, "}}}}")?;
                     }
@@ -3778,7 +3803,7 @@ impl<W: Write> Writer<W> {
 
         write!(self.out, "]")?;
 
-        if accessing_wrapped_binding_array {
+        if accessing_wrapped_binding_array || self.array_element_pad(base_ty) != 0 {
             write!(self.out, ".{WRAPPED_ARRAY_FIELD}")?;
         }
 
@@ -4921,6 +4946,8 @@ impl<W: Write> Writer<W> {
         );
         self.wrapped_functions.clear();
         self.struct_member_pads.clear();
+        self.layouter.clear();
+        self.layouter.update(module.to_ctx()).unwrap();
 
         writeln!(
             self.out,
@@ -5110,6 +5137,14 @@ impl<W: Write> Writer<W> {
                         access: crate::StorageAccess::empty(),
                         first_time: false,
                     };
+                    let element = match self.array_element_pad(&ty.inner) {
+                        0 => base_name.to_string(),
+                        pad => {
+                            format!(
+                                "struct {{ {base_name} {WRAPPED_ARRAY_FIELD}; char _pad[{pad}]; }}"
+                            )
+                        }
+                    };
 
                     match size.resolve(module.to_ctx())? {
                         proc::IndexableLength::Known(size) => {
@@ -5118,14 +5153,14 @@ impl<W: Write> Writer<W> {
                                 self.out,
                                 "{}{} {}[{}];",
                                 back::INDENT,
-                                base_name,
+                                element,
                                 WRAPPED_ARRAY_FIELD,
                                 size
                             )?;
                             writeln!(self.out, "}};")?;
                         }
                         proc::IndexableLength::Dynamic => {
-                            writeln!(self.out, "typedef {base_name} {name}[1];")?;
+                            writeln!(self.out, "typedef {element} {name}[1];")?;
                         }
                     }
                 }
@@ -8803,7 +8838,8 @@ mod workgroup_mem_init {
     enum Access {
         GlobalVariable(Handle<crate::GlobalVariable>),
         StructMember(Handle<crate::Type>, u32),
-        Array(usize),
+        /// The loop depth, and whether each element is wrapped in a struct with padding.
+        Array(usize, bool),
     }
 
     impl Access {
@@ -8819,7 +8855,13 @@ mod workgroup_mem_init {
                 Access::StructMember(handle, index) => {
                     write!(writer, ".{}", names[&NameKey::StructMember(handle, index)])
                 }
-                Access::Array(depth) => write!(writer, ".{WRAPPED_ARRAY_FIELD}[__i{depth}]"),
+                Access::Array(depth, has_pad) => {
+                    write!(writer, ".{WRAPPED_ARRAY_FIELD}[__i{depth}]")?;
+                    if has_pad {
+                        write!(writer, ".{WRAPPED_ARRAY_FIELD}")?;
+                    }
+                    Ok(())
+                }
             }
         }
     }
@@ -8837,9 +8879,9 @@ mod workgroup_mem_init {
             }
         }
 
-        fn enter_array<R>(&mut self, cb: impl FnOnce(&mut Self, usize) -> R) -> R {
+        fn enter_array<R>(&mut self, has_pad: bool, cb: impl FnOnce(&mut Self, usize) -> R) -> R {
             let array_depth = self.array_depth;
-            self.stack.push(Access::Array(array_depth));
+            self.stack.push(Access::Array(array_depth, has_pad));
             self.array_depth += 1;
             let res = cb(self, array_depth);
             self.stack.pop();
@@ -8954,7 +8996,8 @@ mod workgroup_mem_init {
                             proc::IndexableLength::Dynamic => unreachable!(),
                         };
 
-                        access_stack.enter_array(|access_stack, array_depth| {
+                        let has_pad = self.array_element_pad(&module.types[ty].inner) != 0;
+                        access_stack.enter_array(has_pad, |access_stack, array_depth| {
                             writeln!(
                                 self.out,
                                 "{level}for (int __i{array_depth} = 0; __i{array_depth} < {count}; __i{array_depth}++) {{"
