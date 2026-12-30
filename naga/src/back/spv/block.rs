@@ -531,7 +531,7 @@ impl BlockContext<'_> {
     /// from the vector too.
     ///
     /// [`Uniform`]: crate::AddressSpace::Uniform
-    /// [`wrapper function`]: super::Writer::write_wrapped_matcx2_get_column
+    /// [`wrapper function`]: super::Writer::write_wrapped_matrix_get_column
     fn maybe_write_uniform_matcx2_dynamic_access(
         &mut self,
         pointer: Handle<crate::Expression>,
@@ -599,12 +599,7 @@ impl BlockContext<'_> {
             rows,
             scalar,
         });
-        let column_type_id = self.get_numeric_type_id(NumericType::Vector { size: rows, scalar });
         let component_type_id = self.get_numeric_type_id(NumericType::Scalar(scalar));
-        let get_column_function_id = self.writer.wrapped_functions
-            [&WrappedFunction::MatCx2GetColumn {
-                r#type: matrix_pointer_base_type,
-            }];
 
         let matrix_load_id = self.write_checked_load(
             matrix_pointer,
@@ -612,6 +607,49 @@ impl BlockContext<'_> {
             AccessTypeAdjustment::None,
             matrix_type_id,
         )?;
+
+        let column_id = self.write_matrix_column_access(
+            matrix_pointer_base_type,
+            matrix_load_id,
+            column_index,
+            block,
+        )?;
+        let result_id = match component_index {
+            Some(index) => self.write_vector_access(
+                component_type_id,
+                column_pointer,
+                Some(column_id),
+                index,
+                block,
+            )?,
+            None => column_id,
+        };
+
+        Ok(Some(result_id))
+    }
+
+    /// Write code to get the column at the dynamic index `column_index` from
+    /// `matrix_id`, a loaded value of the matrix type `matrix_type`.
+    ///
+    /// The caller must emit the [`wrapper function`] for `matrix_type` first.
+    ///
+    /// [`wrapper function`]: super::Writer::write_wrapped_matrix_get_column
+    fn write_matrix_column_access(
+        &mut self,
+        matrix_type: Handle<crate::Type>,
+        matrix_id: Word,
+        column_index: Handle<crate::Expression>,
+        block: &mut Block,
+    ) -> Result<Word, Error> {
+        let crate::TypeInner::Matrix { rows, scalar, .. } = self.ir_module.types[matrix_type].inner
+        else {
+            return Err(Error::Validation("Column access base must be a matrix"));
+        };
+        let column_type_id = self.get_numeric_type_id(NumericType::Vector { size: rows, scalar });
+        let get_column_function_id = self.writer.wrapped_functions
+            [&WrappedFunction::MatrixGetColumn {
+                r#type: matrix_type,
+            }];
 
         // Naga IR allows the index to be either an I32 or U32 but our wrapper
         // function expects a U32 argument, so convert it if required.
@@ -644,20 +682,9 @@ impl BlockContext<'_> {
             column_type_id,
             column_id,
             get_column_function_id,
-            &[matrix_load_id, column_index_id],
+            &[matrix_id, column_index_id],
         ));
-        let result_id = match component_index {
-            Some(index) => self.write_vector_access(
-                component_type_id,
-                column_pointer,
-                Some(column_id),
-                index,
-                block,
-            )?,
-            None => column_id,
-        };
-
-        Ok(Some(result_id))
+        Ok(column_id)
     }
 
     /// If `pointer` refers to two-row matrix that is a member of a struct in

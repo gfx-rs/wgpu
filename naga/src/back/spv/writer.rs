@@ -764,7 +764,7 @@ impl Writer {
                             ..
                         } = ir_module.types[base_type].inner
                         {
-                            self.write_wrapped_matcx2_get_column(ir_module, base_type)?;
+                            self.write_wrapped_matrix_get_column(ir_module, base_type)?;
                             // If the matrix is *not* directly a member of a struct, then
                             // we additionally require a wrapper function to convert from
                             // the std140 compat type to the regular type.
@@ -1229,12 +1229,12 @@ impl Writer {
     ///
     /// [`TypeInner::Matrix`]: crate::TypeInner::Matrix
     /// [`Uniform`]: crate::AddressSpace::Uniform
-    fn write_wrapped_matcx2_get_column(
+    fn write_wrapped_matrix_get_column(
         &mut self,
         ir_module: &crate::Module,
         r#type: Handle<crate::Type>,
     ) -> Result<(), Error> {
-        let wrapped = WrappedFunction::MatCx2GetColumn { r#type };
+        let wrapped = WrappedFunction::MatrixGetColumn { r#type };
         if self.wrapped_functions.contains_key(&wrapped) {
             return Ok(());
         }

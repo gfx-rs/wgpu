@@ -72,7 +72,7 @@ to access from the containing struct instead, in `BlockContext::write_access_cha
 Whenever a column of a uniform buffer two-row matrix is [`dynamically accessed`]
 we must first load the matrix type, converting it from its std140 compatible
 type as described above, then access the column using the wrapper function
-defined by `Writer::write_wrapped_matcx2_get_column`. This is handled by
+defined by `Writer::write_wrapped_matrix_get_column`. This is handled by
 `BlockContext::maybe_write_uniform_matcx2_dynamic_access`.
 
 Note that this approach differs somewhat from the equivalent code in the HLSL
@@ -686,7 +686,7 @@ enum WrappedFunction {
     ConvertFromStd140CompatType {
         r#type: Handle<crate::Type>,
     },
-    MatCx2GetColumn {
+    MatrixGetColumn {
         r#type: Handle<crate::Type>,
     },
 }
