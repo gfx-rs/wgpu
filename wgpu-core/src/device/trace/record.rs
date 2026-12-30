@@ -16,7 +16,7 @@ use crate::{
 
 use super::{
     Action, TraceBindGroupDescriptor, TraceComputePipelineDescriptor,
-    TraceGeneralRenderPipelineDescriptor, FILE_NAME,
+    TraceGeneralRenderPipelineDescriptor, FILE_NAME, RECORD_SEPARATOR,
 };
 
 pub(crate) fn new_render_bundle_encoder_descriptor(
@@ -50,6 +50,12 @@ pub trait Trace: Any + Send + Sync {
         for<'a> Action<'a, PointerReferences>: serde::Serialize;
 }
 
+/// Records a trace into a directory.
+///
+/// Each action is written to [`FILE_NAME`] followed by a [`RECORD_SEPARATOR`], so a
+/// trace that is cut short (for example, because the traced program crashed) can
+/// still be replayed up to its last complete action. A comment is written as the
+/// last line when the trace is dropped, to show that the file was closed cleanly.
 #[derive(Debug)]
 pub struct DiskTrace {
     path: std::path::PathBuf,
@@ -61,8 +67,7 @@ pub struct DiskTrace {
 impl DiskTrace {
     pub fn new(path: std::path::PathBuf) -> Result<Self, std::io::Error> {
         log::debug!("Tracing into '{path:?}'");
-        let mut file = std::fs::File::create(path.join(FILE_NAME))?;
-        file.write_all(b"[\n")?;
+        let file = std::fs::File::create(path.join(FILE_NAME))?;
         Ok(Self {
             path,
             file,
@@ -98,7 +103,7 @@ impl Trace for DiskTrace {
     {
         match ron::ser::to_string_pretty(&action, self.config.clone()) {
             Ok(string) => {
-                let _ = writeln!(self.file, "{string},");
+                let _ = writeln!(self.file, "{string}\n{RECORD_SEPARATOR}");
             }
             Err(e) => {
                 log::warn!("RON serialization failure: {e:?}");
@@ -109,7 +114,7 @@ impl Trace for DiskTrace {
 
 impl Drop for DiskTrace {
     fn drop(&mut self) {
-        let _ = self.file.write_all(b"]");
+        let _ = writeln!(self.file, "// End of trace");
     }
 }
 

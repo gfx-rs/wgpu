@@ -24,6 +24,10 @@ type FileName = String;
 
 pub const FILE_NAME: &str = "trace.ron";
 
+/// Written after each action in [`FILE_NAME`], so actions can be pretty-printed
+/// over several lines and a trace that is cut short can still be read.
+pub const RECORD_SEPARATOR: char = '\u{1e}';
+
 #[derive(Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Data {

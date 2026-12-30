@@ -136,15 +136,12 @@ cd player
 cargo run --features winit -- <trace_folder_path>
 ```
 
-If the program crashed or was interrupted in the midst of recording, you may
-need to edit the trace folder's `trace.ron` file and add a closing `]`
-bracket to the end. When that bracket is missing, the player exits with a
-message like:
-
-```text
-thread 'main' panicked at 'called `Result::unwrap()` on an `Err` value:
-Error { code: Eof, position: Position { line: 96233, col: 1 } }', player/src/bin/play.rs:28:70
-```
+Each action in the trace is followed by an ASCII record separator character
+(`0x1E`) on its own line, so if the program crashed or was interrupted in the
+midst of recording, the player still replays the trace up to the last action
+that was completely written. Keep these separators when editing a trace by hand.
+A finished trace ends with an `// End of trace` comment, and you can use RON
+comments to annotate a trace.
 
 ### Running in Gecko
 
