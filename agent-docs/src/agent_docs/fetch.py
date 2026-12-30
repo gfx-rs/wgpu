@@ -31,7 +31,7 @@ from urllib.parse import quote
 import httpx
 from filelock import FileLock, Timeout
 
-from agent_docs import markup, pdf, progress
+from agent_docs import katex, markup, pdf, progress
 from agent_docs.config import Doc
 
 log = logging.getLogger(__name__)
@@ -204,8 +204,6 @@ def _repo_file(doc: Doc, commit: str, name: str, text: str) -> str:
             page = name.removeprefix(doc.root).removesuffix(path.suffix)
             url = doc.site.format(quote(page))
         return f"Source: {url}\n\n{_lines(markup.clean(name, text))}"
-    if path.suffix == ".adoc":
-        text = markup.drop_macros(text)
     return _source_file(url, text)
 
 
@@ -287,7 +285,10 @@ def _state(doc: Doc) -> str:
             if not (mark := headers.get("etag") or modified):
                 raise ValueError(f"{url} has no ETag and no date")
             marks.append(mark)
-    code = [Path(file).read_text("utf-8") for file in (__file__, markup.__file__, pdf.__file__)]
+    code = [
+        Path(file).read_text("utf-8")
+        for file in (__file__, katex.__file__, markup.__file__, pdf.__file__)
+    ]
     source = [doc.repo, doc.ref, doc.paths, doc.sdk, doc.urls, doc.apple, doc.site, doc.root]
     return hashlib.sha256(json.dumps([marks, source, code]).encode()).hexdigest()
 

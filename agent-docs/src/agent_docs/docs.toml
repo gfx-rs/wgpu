@@ -1,23 +1,30 @@
 # The docs that `agent-docs` fetches. `config.Doc` describes the keys.
 
 [[doc]]
+name = "vulkan-spec"
+urls = ["https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html"]
+description = """\
+The Vulkan spec with every extension. \
+It's one big file, so search it. It has the text, structs, limits, required formats, valid usage \
+rules, the SPIR-V environment and the memory model. For the features that a format must support, \
+search for ^VK_FORMAT_R8_UNORM: and read the text below the table, which explains the marks. The \
+start of that section (features-required-format-support) adds the transfer features. To cite a \
+struct, command or enum, use its name as the slug: #VkBufferCreateInfo. Formulas are on one line, \
+with ; between rows: x_i is a subscript and x^2 an exponent."""
+# registry.khronos.org refuses the requests of servers. Its files are also on GitHub.
+[doc.mirrors]
+"https://registry.khronos.org/vulkan/" = "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Registry/main/"
+
+[[doc]]
 name = "vulkan-docs"
 repo = "KhronosGroup/Vulkan-Docs"
 ref = "main"
-paths = ["xml/vk.xml", "xml/video.xml", "proposals/*", "chapters/**", "appendices/**"]
+paths = ["xml/vk.xml", "xml/video.xml", "proposals/*"]
 description = """\
-The Vulkan spec with every extension, as AsciiDoc source. \
-The spec text is in chapters/ and appendices/, the registry is xml/vk.xml, and proposals/ explains \
-why extensions are designed the way they are (proposals/VK_EXT_shader_object.adoc). \
-appendices/spirvenv.adoc has the SPIR-V environment and the precision of each operation; \
-appendices/memorymodel.adoc has the memory model. To cite an anchor like \
-[[features-robustBufferAccess]], use \
-https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#features-robustBufferAccess. \
-Text under ifndef::X[] applies only without X, and VKSC_VERSION_1_0 text only to Vulkan SC. An \
-include::{generated} line stands for generated text: look in xml/vk.xml (structs, commands, \
-formats, sync tables) or vulkan-vuids (validity). In the "Mandatory Format Support" tables \
-(chapters/formats.adoc), the first header row belongs to the last column, {sym1} means the format \
-must support the feature, and the last rows explain the other marks."""
+The Vulkan registry and the extension proposals. \
+xml/vk.xml is the registry: every command, struct, enum, format and extension as XML. \
+proposals/ explains why extensions are designed the way they are \
+(proposals/VK_EXT_shader_object.adoc). For the rules, use vulkan-spec."""
 
 [[doc]]
 name = "vulkan-vuids"
@@ -75,7 +82,7 @@ description = """\
 The core SPIR-V spec. \
 Validation rules are in section 2.16. An instruction's line starts with its name, so search for \
 ^OpImageFetch; its operands are on the next lines."""
-# registry.khronos.org refuses the requests of servers. Its files are also on GitHub.
+# As for vulkan-spec.
 [doc.mirrors]
 "https://registry.khronos.org/SPIR-V/" = "https://raw.githubusercontent.com/KhronosGroup/Registry-Root-SPIR-V/main/"
 
@@ -191,7 +198,7 @@ OpenGL ES 3.0 is what WebGL 2 is based on. OpenGL 4.6 is the core profile, and t
 are ES 3.00, ES 3.20 and 4.60. The .txt files come from PDFs: x^(2) is an exponent, c_s has a \
 subscript, and [^1] is a footnote mark. Fractions lose their bar and their parts end up out of \
 place, so don't trust a formula that has one."""
-# As for spirv-spec.
+# As for vulkan-spec.
 [doc.mirrors]
 "https://registry.khronos.org/OpenGL/" = "https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/main/"
 "https://registry.khronos.org/EGL/" = "https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/main/"

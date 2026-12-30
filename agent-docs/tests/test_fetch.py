@@ -104,7 +104,7 @@ def test_fetch_of_a_repository_reads_its_tarball(monkeypatch):
     urls, long = [], "x" * 400
     files = {
         "r/a b.md": "A\n",
-        "c.adoc": "= C\n\npname:x\n\n",
+        "c.adoc": "= C\n\nx\n\n",
         "d.h": "1\r\n2",
         "e.xml": f"{long}\n",
     }
@@ -569,14 +569,26 @@ def test_html_rows_of_two_cells():
     assert markup.from_html(row.format(0, "a", "b")) == "a | b | b\n"
 
 
-def test_html_scripts_and_formulas():
+def test_html_tables_with_a_staircase_of_names():
+    text = """<table><tr><td colspan=3>B_BIT<td rowspan=3>↓<tr><td colspan=2>A_BIT<td rowspan=2>↓
+<tr><td>Format<td>Planes<tr><td>F1<td>2<td>✓<td>†<tr><td>F2<td><td><td></table><p>Text"""
+    assert markup.from_html(text).splitlines() == [
+        "F1: Planes 2",
+        "F1: A_BIT ✓",
+        "F1: B_BIT †",
+        "F2: none",
+        "Text",
+    ]
+    # Two rows are no staircase, and a header with no rows stays.
+    rows = "<table><tr><td>Down<td>↓<tr><td>Next<td>↓<tr><td>Up<td>↑</table>"
+    assert markup.from_html(rows).splitlines() == ["Down | ↓", "Next | ↓", "Up | ↑"]
+    header = "<table><tr><td>B<td>↓<tr><td>A<td>↓<td>↓</table>"
+    assert markup.from_html(header).splitlines() == ["B | ↓", "A | ↓ | ↓"]
+
+
+def test_html_scripts():
     text = "<p>128 <sup>2</sup>, 2<sup>27</sup>, x<sub>0</sub>, f<sub>max</sub>"
     assert markup.from_html(text) == "128 [^2], 2^(27), x_0, f_(max)\n"
-    simple = '<span class="katex"><span class="mord">x</span><span>≤1</span></span>'
-    # KaTeX puts the denominator first.
-    fraction = '<span class="katex"><span class="vlist"><span>2</span><span>c</span></span></span>'
-    text = f"<p>a <span>b</span> {simple} and {fraction} c"
-    assert markup.from_html(text) == "a b x≤1 and [formula] c\n"
 
 
 def pdf_chars(*runs):
@@ -674,14 +686,6 @@ def test_a_mirror_is_only_for_the_download(monkeypatch):
     _, files = fetch.fetch(doc)
     assert seen == ["https://m.example/r/x/a.cpp", "https://b.example/b.cpp"] * 2
     assert "Source: https://a.example/x/a.cpp#L" in files["a.cpp"]
-
-
-def test_macros():
-    text = "* slink:VkA::pname:b must: be ename:VK_C or etext:VK_*, and if optional:, undefined:.\n"
-    plain = "* VkA::b must be VK_C or VK_*, and if optional, undefined.\n"
-    assert markup.drop_macros(text) == plain
-    text = "include::{generated}/a.adoc[]\n[[VUID-a-b-1]] https://a.example, such as: x\n"
-    assert markup.drop_macros(text) == text
 
 
 def test_slugs():

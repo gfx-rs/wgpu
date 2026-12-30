@@ -12,6 +12,8 @@ from collections import Counter
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
 
+from agent_docs import katex
+
 # The HTML tags that Markdown files use for layout. Other text in `<>`, such as `<d3d12.h>` or the
 # type of a template, is content.
 LAYOUT = (
@@ -52,11 +54,6 @@ ITEM = "- "
 APPLE_LINK = re.compile(r"(?:``|<)doc://[^/`>]+/documentation/(?:[^/`>]+/)?([^`>]+)(?:``|>)")
 # The spaces that Apple's docs put around code and links in a note.
 APPLE_GAP = re.compile(r"(?<=\S) {5}(?=`|\[(?!\[))|(?<=[`)]) {5}(?=\S)")
-# The macros of the Vulkan spec: `pname:x` is the name `x`, and `must:` is the word "must".
-MACRO = re.compile(
-    r"\b(?:(?:[defpst]name|[deflst]link|[efpst]text|reflink|apiext|basetype|code):(?=[\w*{])"
-    r"|(must|may|can|cannot|should|optional|optionally|required|undefined):)"
-)
 SLUG = re.compile(r"\{#[^{}\s]+\}")
 SLUGS_AT_END = re.compile(rf"(?: {SLUG.pattern})+$")
 # The headings of Apple's docs that have no slug on the site.
@@ -76,11 +73,6 @@ def clean(name: str, text: str) -> str:
     if name.endswith(".md"):
         return from_markdown(text)
     return text
-
-
-def drop_macros(text: str) -> str:
-    """Drop the macros of the Vulkan spec from AsciiDoc, so that a search finds plain phrases."""
-    return MACRO.sub(lambda m: m[1] or "", text)
 
 
 def from_markdown(text: str, add_slugs=None) -> str:
@@ -201,8 +193,8 @@ class _Text(HTMLParser):
         self.pre = self.skip = self.lists = 0
         # The slugs for the end of the line. The slugs of an empty line go to the next one.
         self.slugs = []
-        # The depth in the `span`s of a KaTeX formula, its text, and whether it is only one line.
-        self.depth, self.formula, self.flat = 0, "", True
+        # The open `span`s of a KaTeX formula.
+        self.formula = []
 
     def _line(self):
         """End the line, if it has text. The text of a list item can be in a block of its own."""
@@ -246,10 +238,13 @@ class _Text(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         if tag == "span":
-            name = dict(attrs).get("class") or ""
-            if self.depth or name == "katex":
-                self.depth += 1
-                self.flat = self.flat and "vlist" not in name
+            style = {key: value or "" for key, value in attrs}
+            classes = set(style.get("class", "").split())
+            if self.formula or "katex" in classes:
+                span = katex.Span(classes, style.get("style", ""))
+                if self.formula:
+                    self.formula[-1].parts.append(span)
+                self.formula.append(span)
         if SLUGS.fullmatch(tag):
             slugs = [value for key, value in attrs if key in ("id", "name") and value]
         else:
@@ -291,12 +286,10 @@ class _Text(HTMLParser):
         self.lists += tag in ("ul", "ol")
 
     def handle_endtag(self, tag):
-        if tag == "span" and self.depth:
-            self.depth -= 1
-            if not self.depth:
-                # The order of the text of a fraction or an exponent is not its order on the page.
-                self.handle_data(self.formula if self.flat else "[formula]")
-                self.formula, self.flat = "", True
+        if tag == "span" and self.formula:
+            span = self.formula.pop()
+            if not self.formula:
+                self.handle_data(katex.line(span))
         if tag in ("style", "script"):
             self.skip = max(0, self.skip - 1)
         elif tag in ("sup", "sub"):
@@ -313,8 +306,8 @@ class _Text(HTMLParser):
     def handle_data(self, data):
         if self.skip:
             return
-        if self.depth:
-            self.formula += data
+        if self.formula:
+            self.formula[-1].parts.append(data)
             return
         if self.cells is not None:
             if self.cells:
@@ -331,6 +324,30 @@ class _Text(HTMLParser):
                 self.out.append(text)
 
 
+def _name_the_columns(lines: list[str]) -> list[str]:
+    """Convert the tables of the Vulkan spec whose header is a staircase of rows, each with an arrow
+    to its column, from right to left. Each mark gets a line that names its row and column."""
+    out, names, steps = [], [], []
+    for line in lines:
+        cells = [cell.strip() for cell in line.split(" |")]
+        others = [cell for cell in cells if cell != "↓"]
+        if len(others) == 1 and len(cells) == len(steps) + 2:
+            steps.append(cells[0])
+            out.append(line)
+        elif len(steps) > 1 and len(cells) - len(others) == len(steps):
+            # The last row of the header can also name columns, before the ones with an arrow.
+            del out[-len(steps) :]
+            names, steps = others[1:] + steps[::-1], []
+        elif names and len(cells) == len(names) + 1:
+            pairs = zip(names, cells[1:], strict=True)
+            marks = [f"{cells[0]}: {name} {mark}" for name, mark in pairs if mark]
+            out += marks or [f"{cells[0]}: none"]
+        else:
+            names, steps = [], []
+            out.append(line)
+    return out
+
+
 def from_html(text: str) -> str:
     """Return the text of an HTML page, with Markdown headings and list items."""
     parser = _Text()
@@ -344,6 +361,7 @@ def from_html(text: str) -> str:
         # A heading with no text is only an anchor.
         if not re.fullmatch(rf"{HEAD}#+\s*", line):
             out.append(line.replace(HEAD, "").rstrip())
+    out = _name_the_columns(out)
     # A raised link to a section is no exponent.
     text = re.sub(r"\^\(\((\d+(?:\.\d+)*)\)\)", r" (\1)", "\n".join(out))
     return _scripts(re.sub(r"\^\((\([^()]*\))\)", r"^\1", text)) + "\n"
