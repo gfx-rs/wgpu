@@ -11,6 +11,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         PARTIAL_UPDATE,
         RENDER_PASS_TEST,
         NESTED_STRUCT,
+        TIGHT_LAYOUT_COMPUTE,
         BEYOND_LAYOUT_SIZE,
         LARGER_LAYOUT_AFTER_DRAW,
     ]);
@@ -429,6 +430,47 @@ async fn nested_struct_test(ctx: TestingContext) {
     }
     assert_eq!(output.read::<u32>(&ctx, encoder).await, [0, 1, 2, 3]);
 }
+
+/// The immediate size of the layout is exactly 12 bytes, though a `vec3u` fills 16 bytes in MSL.
+#[apply(gpu_test!)]
+static TIGHT_LAYOUT_COMPUTE: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .features(Features::IMMEDIATES)
+            .limits(Limits {
+                max_immediate_size: 12,
+                ..Limits::downlevel_defaults()
+            }),
+    )
+    .run_async(|ctx| async move {
+        let output = Output::new(&ctx, ShaderStages::COMPUTE, 16);
+        let module = create_wgsl_module(
+            &ctx,
+            "
+            var<immediate> data: vec3u;
+
+            @group(0) @binding(0)
+            var<storage, read_write> output: vec4u;
+
+            @compute @workgroup_size(1)
+            fn main() {
+                output = vec4u(data, 4);
+            }
+            ",
+        );
+        let layout = create_pipeline_layout(&ctx, &[Some(&output.bind_group_layout)], 12);
+        let pipeline = create_compute_pipeline(&ctx, &module, &layout);
+
+        let mut encoder = create_command_encoder(&ctx);
+        {
+            let mut cpass = encoder.begin_compute_pass(&ComputePassDescriptor::default());
+            cpass.set_pipeline(&pipeline);
+            cpass.set_bind_group(0, &output.bind_group, &[]);
+            cpass.set_immediates(0, bytemuck::bytes_of(&[1_u32, 2, 3]));
+            cpass.dispatch_workgroups(1, 1, 1);
+        }
+        assert_eq!(output.read::<u32>(&ctx, encoder).await, [1, 2, 3, 4]);
+    });
 
 /// Shader for tests that write more immediates than a pipeline layout holds.
 ///

@@ -1235,8 +1235,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
         data: &[u32],
     ) {
         let state_pc = &mut self.state.immediates;
-        if state_pc.len() < layout.total_immediates as usize {
-            state_pc.resize(layout.total_immediates as usize, 0);
+        // MSL types can be larger than in WGSL: a `float3` fills 16 bytes, not 12.
+        let length = (layout.immediate_size as usize).next_multiple_of(16);
+        if state_pc.len() < length / WORD_SIZE {
+            state_pc.resize(length / WORD_SIZE, 0);
         }
         debug_assert_eq!(offset_bytes as usize % WORD_SIZE, 0);
 
@@ -1248,49 +1250,31 @@ impl crate::CommandEncoder for super::CommandEncoder {
             unsafe {
                 compute.setBytes_length_atIndex(
                     bytes,
-                    layout.total_immediates as usize * WORD_SIZE,
+                    length,
                     layout.immediates_infos.cs.unwrap().buffer_index as usize,
                 )
             };
         }
         if let Some(ref render) = self.state.render {
             if let Some(vs) = layout.immediates_infos.vs {
-                unsafe {
-                    render.setVertexBytes_length_atIndex(
-                        bytes,
-                        layout.total_immediates as usize * WORD_SIZE,
-                        vs.buffer_index as _,
-                    )
-                }
+                unsafe { render.setVertexBytes_length_atIndex(bytes, length, vs.buffer_index as _) }
             }
             if let Some(fs) = layout.immediates_infos.fs {
                 unsafe {
-                    render.setFragmentBytes_length_atIndex(
-                        bytes,
-                        layout.total_immediates as usize * WORD_SIZE,
-                        fs.buffer_index as _,
-                    )
+                    render.setFragmentBytes_length_atIndex(bytes, length, fs.buffer_index as _)
                 }
             }
             if let Some(ts) = layout.immediates_infos.ts {
                 if self.shared.private_caps.mesh_shaders {
                     unsafe {
-                        render.setObjectBytes_length_atIndex(
-                            bytes,
-                            layout.total_immediates as usize * WORD_SIZE,
-                            ts.buffer_index as _,
-                        )
+                        render.setObjectBytes_length_atIndex(bytes, length, ts.buffer_index as _)
                     }
                 }
             }
             if let Some(ms) = layout.immediates_infos.ms {
                 if self.shared.private_caps.mesh_shaders {
                     unsafe {
-                        render.setMeshBytes_length_atIndex(
-                            bytes,
-                            layout.total_immediates as usize * WORD_SIZE,
-                            ms.buffer_index as _,
-                        )
+                        render.setMeshBytes_length_atIndex(bytes, length, ms.buffer_index as _)
                     }
                 }
             }
