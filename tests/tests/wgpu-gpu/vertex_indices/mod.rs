@@ -26,6 +26,15 @@ struct Draw {
 }
 
 impl Draw {
+    /// The same draw call, but with one vertex and one instance
+    fn first_vertex_only(&self) -> Self {
+        Self {
+            vertex: self.vertex.start..self.vertex.start + 1,
+            instance: self.instance.start..self.instance.start + 1,
+            base_vertex: self.base_vertex,
+        }
+    }
+
     /// Directly execute the draw call
     fn execute(&self, rpass: &mut dyn RenderEncoder<'_>) {
         if let Some(base_vertex) = self.base_vertex {
@@ -159,6 +168,8 @@ enum IdSource {
 enum DrawCallKind {
     Direct,
     Indirect,
+    /// A direct draw after a direct and an indirect draw with the same first vertex and instance
+    DirectAfterIndirect,
 }
 
 #[derive(Debug, Copy, Clone, strum::EnumIter)]
@@ -421,6 +432,28 @@ async fn vertex_index_common(ctx: TestingContext) {
                     let mut offset = 0;
                     for draw in draws {
                         draw.execute_indirect(render_encoder, &indirect_buffer, &mut offset);
+                    }
+                }
+                DrawCallKind::DirectAfterIndirect => {
+                    // The setup draws have only one vertex, so they cannot hide a wrong final draw.
+                    let setup_draws = draws
+                        .iter()
+                        .map(Draw::first_vertex_only)
+                        .collect::<Vec<_>>();
+                    let mut indirect_bytes = Vec::new();
+                    for draw in &setup_draws {
+                        draw.add_to_buffer(&mut indirect_bytes, features);
+                    }
+                    indirect_buffer = ctx.device.create_buffer_init(&BufferInitDescriptor {
+                        label: Some("indirect"),
+                        contents: &indirect_bytes,
+                        usage: wgpu::BufferUsages::INDIRECT,
+                    });
+                    let mut offset = 0;
+                    for (setup_draw, draw) in setup_draws.iter().zip(draws) {
+                        setup_draw.execute(render_encoder);
+                        setup_draw.execute_indirect(render_encoder, &indirect_buffer, &mut offset);
+                        draw.execute(render_encoder);
                     }
                 }
             }
