@@ -1,9 +1,10 @@
 use std::num::NonZeroU64;
 
-use wgpu::util::RenderEncoder;
+use wgpu::util::{DeviceExt as _, RenderEncoder};
 use wgpu::*;
 use wgpu_test::{
-    apply, gpu_test, GpuTestConfiguration, GpuTestInitializer, TestParameters, TestingContext,
+    apply, gpu_test, image::ReadbackBuffers, GpuTestConfiguration, GpuTestInitializer,
+    TestParameters, TestingContext,
 };
 
 pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
@@ -13,6 +14,8 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         NESTED_STRUCT,
         BEYOND_LAYOUT_SIZE,
         LARGER_LAYOUT_AFTER_DRAW,
+        PIPELINE_SWITCH_COMPUTE,
+        PIPELINE_SWITCH_RENDER,
     ]);
 }
 
@@ -577,4 +580,165 @@ async fn larger_layout_after_draw_test(ctx: &TestingContext, use_render_bundle: 
         }
     }
     assert_eq!(output.read::<u32>(ctx, encoder).await, [1, 2]);
+}
+
+/// Immediates set before a switch to a pipeline of the same layout must reach that pipeline, also
+/// when it ran before with other immediates.
+#[apply(gpu_test!)]
+static PIPELINE_SWITCH_COMPUTE: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .features(Features::IMMEDIATES)
+            .downlevel_flags(DownlevelFlags::INDIRECT_EXECUTION)
+            .limits(Limits {
+                max_immediate_size: 4,
+                ..Default::default()
+            }),
+    )
+    .run_async(|ctx| async move {
+        for indirect in [false, true] {
+            pipeline_switch_compute_test(&ctx, indirect).await;
+        }
+    });
+
+async fn pipeline_switch_compute_test(ctx: &TestingContext, indirect: bool) {
+    let output = Output::new(ctx, ShaderStages::COMPUTE, 8);
+    let layout = create_pipeline_layout(ctx, &[Some(&output.bind_group_layout)], 4);
+    let pipelines = [0, 1].map(|index| {
+        let module = create_wgsl_module(
+            ctx,
+            &format!(
+                "
+                var<immediate> data: u32;
+
+                @group(0) @binding(0)
+                var<storage, read_write> output: vec2u;
+
+                @compute @workgroup_size(1)
+                fn main() {{
+                    output[{index}] = output[{index}] * 10 + data;
+                }}
+                "
+            ),
+        );
+        create_compute_pipeline(ctx, &module, &layout)
+    });
+
+    let group_count = ctx.device.create_buffer_init(&util::BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::bytes_of(&[1_u32; 3]),
+        usage: BufferUsages::INDIRECT,
+    });
+
+    let mut encoder = create_command_encoder(ctx);
+    {
+        let mut cpass = encoder.begin_compute_pass(&ComputePassDescriptor::default());
+        cpass.set_bind_group(0, &output.bind_group, &[]);
+        for (value, order) in [(7_u32, [0, 1]), (9, [1, 0])] {
+            cpass.set_immediates(0, bytemuck::bytes_of(&value));
+            for index in order {
+                cpass.set_pipeline(&pipelines[index]);
+                if indirect {
+                    cpass.dispatch_workgroups_indirect(&group_count, 0);
+                } else {
+                    cpass.dispatch_workgroups(1, 1, 1);
+                }
+            }
+        }
+    }
+    assert_eq!(output.read::<u32>(ctx, encoder).await, [79, 79]);
+}
+
+/// The same as [`PIPELINE_SWITCH_COMPUTE`], for draws.
+#[apply(gpu_test!)]
+static PIPELINE_SWITCH_RENDER: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .features(Features::IMMEDIATES)
+            .limits(Limits {
+                max_immediate_size: 4,
+                ..Limits::downlevel_webgl2_defaults()
+            }),
+    )
+    .run_async(|ctx| async move {
+        for use_render_bundle in [false, true] {
+            pipeline_switch_render_test(&ctx, use_render_bundle).await;
+        }
+    });
+
+async fn pipeline_switch_render_test(ctx: &TestingContext, use_render_bundle: bool) {
+    let module = create_wgsl_module(
+        ctx,
+        "
+        var<immediate> data: u32;
+
+        @vertex
+        fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+            return vec4f((f32(index) + 0.5) / 2.0 - 1.0, 0.0, 0.0, 1.0);
+        }
+
+        @fragment
+        fn fs_0() -> @location(0) vec4f {
+            return vec4f(f32(data), 0.0, 0.0, 255.0) / 255.0;
+        }
+
+        @fragment
+        fn fs_1() -> @location(0) vec4f {
+            return vec4f(f32(data), 1.0, 0.0, 255.0) / 255.0;
+        }
+        ",
+    );
+    let layout = create_pipeline_layout(ctx, &[], 4);
+    let pipelines =
+        ["fs_0", "fs_1"].map(|entry| create_point_pipeline(ctx, &module, &layout, entry));
+    let target = ctx.device.create_texture(&TextureDescriptor {
+        label: None,
+        size: Extent3d {
+            width: 4,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TARGET_FORMAT,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let readback = ReadbackBuffers::new(&ctx.device, &target);
+
+    fn do_encoding<'a>(encoder: &mut dyn RenderEncoder<'a>, pipelines: &'a [RenderPipeline; 2]) {
+        for (vertex, value, index) in [(0, 7_u32, 0), (1, 7, 1), (2, 9, 1), (3, 9, 0)] {
+            if vertex % 2 == 0 {
+                encoder.set_immediates(0, bytemuck::bytes_of(&value));
+            }
+            encoder.set_pipeline(&pipelines[index]);
+            encoder.draw(vertex..vertex + 1, 0..1);
+        }
+    }
+
+    let mut encoder = create_command_encoder(ctx);
+    {
+        let mut rpass = begin_render_pass(&mut encoder, &target.create_view(&Default::default()));
+        if use_render_bundle {
+            let mut bundle_encoder = create_bundle_encoder(ctx);
+            do_encoding(&mut bundle_encoder, &pipelines);
+            let bundle = bundle_encoder.finish(&RenderBundleDescriptor::default());
+            rpass.execute_bundles([&bundle]);
+        } else {
+            do_encoding(&mut rpass, &pipelines);
+        }
+    }
+    readback.copy_from(&ctx.device, &mut encoder, &target);
+    ctx.queue.submit([encoder.finish()]);
+    let expected = [
+        [7, 0, 0, 255],
+        [7, 1, 0, 255],
+        [9, 1, 0, 255],
+        [9, 0, 0, 255],
+    ];
+    readback
+        .assert_buffer_contents(ctx, expected.as_flattened())
+        .await;
 }

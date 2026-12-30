@@ -19,6 +19,8 @@ concurrency:
 jobs:
   parse-dota2:
     name: "Validate Shaders: Dota2"
+    # runtime is normally 1-2 minutes
+    timeout-minutes: 15
     runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-26.04' }}
     permissions: {}
     steps:
@@ -48,6 +50,8 @@ jobs:
 
   parse-vulkan-tutorial-shaders:
     name: "Validate Shaders: Sascha Willems Vulkan Tutorial"
+    # runtime is normally 1-2 minutes
+    timeout-minutes: 15
     runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-26.04' }}
     permissions: {}
     steps:
@@ -86,6 +90,8 @@ jobs:
 
   dneto0_spirv-samples:
     name: "Validate Shaders: dneto0 spirv-samples"
+    # runtime is normally 1-2 minutes
+    timeout-minutes: 15
     runs-on: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-26.04' }}
     permissions: {}
     steps:

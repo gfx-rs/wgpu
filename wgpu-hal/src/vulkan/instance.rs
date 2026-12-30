@@ -351,15 +351,14 @@ impl super::Instance {
         if cfg!(target_os = "macos") {
             // VK_EXT_metal_surface
             extensions.push(ext::metal_surface::NAME);
-            extensions.push(khr::portability_enumeration::NAME);
         }
         if cfg!(drm) {
             // VK_EXT_acquire_drm_display -> VK_EXT_direct_mode_display -> VK_KHR_display
             extensions.push(ext::acquire_drm_display::NAME);
             extensions.push(ext::direct_mode_display::NAME);
             extensions.push(khr::display::NAME);
-            extensions.push(khr::get_physical_device_properties2::NAME);
             extensions.push(khr::get_display_properties2::NAME);
+            // VK_KHR_get_physical_device_properties2 is requested unconditionally below
         }
 
         if flags.intersects(wgt::InstanceFlags::DEBUG | wgt::InstanceFlags::DEBUG_PRINTF) {
@@ -374,7 +373,14 @@ impl super::Instance {
         // VK_KHR_get_physical_device_properties2
         // Even though the extension was promoted to Vulkan 1.1, we still require the extension
         // so that we don't have to conditionally use the functions provided by the 1.1 instance
+        // TODO(https://github.com/gfx-rs/wgpu/issues/11465#issuecomment-7783381728): don't require the extension
         extensions.push(khr::get_physical_device_properties2::NAME);
+
+        // VK_KHR_portability_enumeration
+        // This requests enumeration of non-conformant devices (e.g. MoltenVK, Honeykrisp).
+        // `InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER` must be set for
+        // `expose_adapter` to offer non-conformant adapters other than MoltenVK.
+        extensions.push(khr::portability_enumeration::NAME);
 
         // Only keep available extensions.
         extensions.retain(|&ext| {
@@ -395,8 +401,10 @@ impl super::Instance {
     ///
     /// - `raw_instance` must be created from `entry`
     /// - `raw_instance` must be created respecting `instance_api_version`, `extensions` and `flags`
+    /// - `raw_instance` must be created with the same `vk::ApplicationInfo::apiVersion`
+    ///   that `wgpu` would use (and which may be different from `instance_api_version`)
     /// - `extensions` must be a superset of `desired_extensions()` and must be created from the
-    ///   same entry, `instance_api_version`` and flags.
+    ///   same entry, `instance_api_version` and flags.
     /// - `android_sdk_version` is ignored and can be `0` for all platforms besides Android
     /// - If `drop_callback` is [`None`], wgpu-hal will take ownership of `raw_instance`. If
     ///   `drop_callback` is [`Some`], `raw_instance` must be valid until the callback is called.
@@ -418,7 +426,10 @@ impl super::Instance {
         #[cfg_attr(not(windows), allow(unused))] agility_sdk: Option<wgt::Dx12AgilitySDK>,
         drop_callback: Option<crate::DropCallback>,
     ) -> Result<Self, crate::InstanceError> {
-        log::debug!("Instance version: 0x{instance_api_version:x}");
+        log::debug!(
+            "Instance Vulkan version: {}",
+            super::VkVersion(instance_api_version)
+        );
 
         let debug_utils = if let Some(debug_utils_create_info) = debug_utils_create_info {
             if extensions.contains(&ext::debug_utils::NAME) {

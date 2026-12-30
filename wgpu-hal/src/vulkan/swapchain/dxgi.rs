@@ -776,7 +776,11 @@ impl Surface for DxgiSurface {
                     vk::ExternalMemoryHandleTypeFlags::D3D12_RESOURCE,
                     &desc,
                 )
-            }?;
+            }
+            .map_err(|err| {
+                log::error!("Unable to import swapchain texture: {err}");
+                crate::SurfaceError::Other("texture import error")
+            })?;
             // `destroy_back_buffers` uses `destroy_texture`, which decrements the counter.
             unsafe { device.add_raw_texture(&texture) };
 
@@ -1265,7 +1269,7 @@ impl SwapchainSubmissionSemaphoreGuard for DxgiSwapchainSubmissionSemaphoreGuard
     fn get_acquire_wait_semaphore(&mut self) -> Option<SemaphoreType> {
         // Stage 1's cross-API wait (see module docs). Consume the value so only the first
         // submission of the frame waits; later submissions are ordered after it by the relay
-        // semaphores.
+        // semaphore.
         let value = core::mem::take(&mut self.sync.interop_progress_value);
         (value != 0).then_some(SemaphoreType::Timeline(self.interop_progress, value))
     }
