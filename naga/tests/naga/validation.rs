@@ -884,6 +884,74 @@ fn no_linear_interpolation_in_glsl_es() {
     );
 }
 
+/// Write `source` as HLSL with no `immediates_target`, and with no compaction of the module.
+#[cfg(all(feature = "wgsl-in", hlsl_out))]
+fn write_hlsl_without_immediates_target(source: &str) -> Result<String, naga::back::hlsl::Error> {
+    use naga::back::hlsl;
+
+    let module = naga::front::wgsl::parse_str(source).unwrap();
+    let info = valid::Validator::new(ValidationFlags::all(), Capabilities::IMMEDIATES)
+        .validate(&module)
+        .unwrap();
+    let options = hlsl::Options::default();
+    assert_eq!(options.immediates_target, None);
+
+    let mut out = String::new();
+    hlsl::Writer::new(&mut out, &options, &Default::default()).write(&module, &info, None)?;
+    Ok(out)
+}
+
+/// Functions that no entry point calls are written too, so the immediate stays declared.
+#[cfg(all(feature = "wgsl-in", hlsl_out))]
+#[test]
+fn hlsl_unused_immediates_need_no_target() {
+    let hlsl = write_hlsl_without_immediates_target(
+        "
+        var<immediate> data: u32;
+        fn uncalled() -> u32 { return data; }
+        @compute @workgroup_size(1) fn main() {}
+        ",
+    )
+    .unwrap();
+
+    assert_eq!(
+        hlsl,
+        "\
+static uint data;
+
+uint uncalled()
+{
+    uint _e1 = data;
+    return _e1;
+}
+
+[numthreads(1, 1, 1)]
+void main()
+{
+    return;
+}
+"
+    );
+}
+
+#[cfg(all(feature = "wgsl-in", hlsl_out))]
+#[test]
+fn hlsl_used_immediates_need_a_target() {
+    let err = write_hlsl_without_immediates_target(
+        "
+        var<immediate> data: u32;
+        fn called() -> u32 { return data; }
+        @compute @workgroup_size(1) fn main() { _ = called(); }
+        ",
+    )
+    .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "`immediates_target` is not set, but an entry point uses the immediate `data`"
+    );
+}
+
 mod dummy_interpolation_shader {
     pub struct DummyInterpolationShader {
         pub source: String,

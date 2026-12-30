@@ -59,44 +59,45 @@ impl<W: Write> super::Writer<'_, W> {
     /// Writes the declarations for an [`Immediate`] global.
     ///
     /// This declares the raw `cbuffer` that the root constants are bound to,
-    /// and the `static` variable that holds the typed value.
+    /// and the `static` variable that holds the typed value. With no
+    /// [`immediates_target`], it declares only the `static` variable, because
+    /// functions that no entry point calls can still name it.
     /// See the [module documentation](self) for background.
     ///
     /// [`Immediate`]: crate::AddressSpace::Immediate
+    /// [`immediates_target`]: super::Options::immediates_target
     pub(super) fn write_global_immediate(
         &mut self,
         module: &crate::Module,
         handle: Handle<crate::GlobalVariable>,
         global: &crate::GlobalVariable,
     ) -> BackendResult {
-        let target = self
-            .options
-            .immediates_target
-            .as_ref()
-            .expect("No bind target was defined for the immediates block");
-        let (register, space) = (target.register, target.space);
-
-        let word_count = module.types[global.ty]
-            .inner
-            .size(module.to_ctx())
-            .div_ceil(4);
-        let register_count = word_count.div_ceil(WORDS_PER_REGISTER);
-
         let name = self.names[&NameKey::GlobalVariable(handle)].clone();
-        let block_name = self.namer.call(&format!("{name}_block"));
-        let raw_name = self.namer.call(&format!("{name}_raw"));
 
-        write!(self.out, "cbuffer {block_name} : register(b{register}")?;
-        if space != 0 {
-            write!(self.out, ", space{space}")?;
+        if let Some(target) = self.options.immediates_target {
+            let (register, space) = (target.register, target.space);
+
+            let word_count = module.types[global.ty]
+                .inner
+                .size(module.to_ctx())
+                .div_ceil(4);
+            let register_count = word_count.div_ceil(WORDS_PER_REGISTER);
+
+            let block_name = self.namer.call(&format!("{name}_block"));
+            let raw_name = self.namer.call(&format!("{name}_raw"));
+
+            write!(self.out, "cbuffer {block_name} : register(b{register}")?;
+            if space != 0 {
+                write!(self.out, ", space{space}")?;
+            }
+            writeln!(self.out, ") {{ uint4 {raw_name}[{register_count}]; }};")?;
+
+            self.immediate_raw_names.insert(handle, raw_name);
         }
-        writeln!(self.out, ") {{ uint4 {raw_name}[{register_count}]; }};")?;
 
         write!(self.out, "static ")?;
         self.write_type(module, global.ty)?;
         writeln!(self.out, " {name};")?;
-
-        self.immediate_raw_names.insert(handle, raw_name);
 
         Ok(())
     }
@@ -129,7 +130,11 @@ impl<W: Write> super::Writer<'_, W> {
             }
 
             let name = self.names[&NameKey::GlobalVariable(handle)].clone();
-            let raw = self.immediate_raw_names[&handle].clone();
+            let Some(raw) = self.immediate_raw_names.get(&handle).cloned() else {
+                return Err(Error::Custom(format!(
+                    "`immediates_target` is not set, but an entry point uses the immediate `{name}`"
+                )));
+            };
 
             write!(self.out, "{}{name} = ", back::INDENT)?;
             self.write_immediate_load(module, &raw, global.ty, 0)?;
