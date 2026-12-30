@@ -11,6 +11,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
     vec.extend([
         PARTIAL_UPDATE,
         RENDER_PASS_TEST,
+        NON_UNIFORM_MATRIX_INDEX,
         NESTED_STRUCT,
         BEYOND_LAYOUT_SIZE,
         LARGER_LAYOUT_AFTER_DRAW,
@@ -378,6 +379,72 @@ async fn render_pass_test(ctx: &TestingContext, use_render_bundle: bool) {
     }
     let result = output.read::<i32>(ctx, encoder).await;
     assert_eq!(&result, &data);
+}
+
+/// Each invocation reads a different column and row of the matrices in the immediates.
+///
+/// The validation layers do not detect an index that is not dynamically uniform, so this
+/// can only fail on a driver that relies on the rule.
+#[apply(gpu_test!)]
+static NON_UNIFORM_MATRIX_INDEX: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .features(Features::IMMEDIATES)
+            .downlevel_flags(DownlevelFlags::COMPUTE_SHADERS)
+            .limits(Limits {
+                max_immediate_size: 96,
+                ..Limits::downlevel_defaults()
+            }),
+    )
+    .run_async(non_uniform_matrix_index_test);
+
+const NON_UNIFORM_MATRIX_INDEX_SHADER: &str = "
+    struct Immediates {
+        square: mat4x4f,
+        narrow: mat3x2f,
+    }
+
+    var<immediate> im: Immediates;
+
+    @group(0) @binding(0) var<storage, read_write> output: array<array<f32, 16>, 4>;
+
+    @compute @workgroup_size(16)
+    fn main(@builtin(local_invocation_index) i: u32) {
+        let column = i / 4;
+        let row = i % 4;
+        output[0][i] = im.square[column][row];
+        output[1][i] = im.square[column][2];
+        output[2][i] = im.square[2][row];
+        output[3][i] = dot(im.narrow[i % 3], vec2f(1, 100));
+    }
+";
+
+async fn non_uniform_matrix_index_test(ctx: TestingContext) {
+    let module = create_wgsl_module(&ctx, NON_UNIFORM_MATRIX_INDEX_SHADER);
+    let output = Output::new(&ctx, ShaderStages::COMPUTE, 256);
+    let layout = create_pipeline_layout(&ctx, &[Some(&output.bind_group_layout)], 96);
+    let pipeline = create_compute_pipeline(&ctx, &module, &layout);
+
+    let immediates: [f32; 24] = std::array::from_fn(|i| i as f32);
+
+    let mut encoder = create_command_encoder(&ctx);
+    {
+        let mut cpass = encoder.begin_compute_pass(&ComputePassDescriptor::default());
+        cpass.set_pipeline(&pipeline);
+        cpass.set_bind_group(0, &output.bind_group, &[]);
+        cpass.set_immediates(0, bytemuck::bytes_of(&immediates));
+        cpass.dispatch_workgroups(1, 1, 1);
+    }
+
+    let square = |column: usize, row: usize| immediates[column * 4 + row];
+    let narrow = |column: usize, row: usize| immediates[16 + column * 2 + row];
+    let expected: [[f32; 16]; 4] = [
+        std::array::from_fn(|i| square(i / 4, i % 4)),
+        std::array::from_fn(|i| square(i / 4, 2)),
+        std::array::from_fn(|i| square(2, i % 4)),
+        std::array::from_fn(|i| narrow(i % 3, 0) + narrow(i % 3, 1) * 100.0),
+    ];
+    assert_eq!(output.read::<[f32; 16]>(&ctx, encoder).await, expected);
 }
 
 /// Immediates have the same layout as storage buffers, so a struct-typed member is not
