@@ -1,5 +1,6 @@
 use wgpu_test::{
-    apply, fail, gpu_test, valid, GpuTestConfiguration, GpuTestInitializer, TestParameters,
+    apply, fail, gpu_test, valid, FailureCase, GpuTestConfiguration, GpuTestInitializer,
+    TestParameters,
 };
 
 pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
@@ -13,6 +14,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         RENDER_PIPELINE_DEFAULT_LAYOUT_BAD_BGL_INDEX,
         NO_TARGETLESS_RENDER,
         DEPTH_BIAS_CLAMP,
+        DX12_LARGEST_PIPELINE_LAYOUT,
     ]);
 }
 
@@ -415,4 +417,69 @@ static DEPTH_BIAS_CLAMP: GpuTestConfiguration = GpuTestConfiguration::new()
                 multiview_mask: None,
                 cache: None,
             });
+    });
+
+/// A pipeline layout that uses the maximum of each limit in the root signature budget of
+/// `wgpu_hal::dx12::Adapter::expose` must fit in a D3D12 root signature.
+#[apply(gpu_test!)]
+static DX12_LARGEST_PIPELINE_LAYOUT: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .features(wgpu::Features::IMMEDIATES)
+            .skip(FailureCase::backend(
+                wgpu::Backends::all() - wgpu::Backends::DX12,
+            )),
+    )
+    .run_async(|ctx| async move {
+        let limits = ctx.adapter.limits();
+        let (device, _queue) =
+            wgpu_test::initialize_device(&ctx.adapter, wgpu::Features::IMMEDIATES, limits.clone())
+                .await;
+
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty,
+            count: None,
+        };
+        let dynamic_buffer = |ty| wgpu::BindingType::Buffer {
+            ty,
+            has_dynamic_offset: true,
+            min_binding_size: None,
+        };
+        let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+        let uniform = dynamic_buffer(wgpu::BufferBindingType::Uniform);
+        let storage = dynamic_buffer(wgpu::BufferBindingType::Storage { read_only: false });
+
+        let uniform_count = limits.max_dynamic_uniform_buffers_per_pipeline_layout;
+        let storage_count = limits.max_dynamic_storage_buffers_per_pipeline_layout;
+
+        // Each group needs a descriptor table, and samplers need one more for the whole layout.
+        let mut entries = vec![entry(0, sampler)];
+        let sampler_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &entries,
+        });
+        entries.extend((0..uniform_count).map(|i| entry(1 + i, uniform)));
+        entries.extend((0..storage_count).map(|i| entry(1 + uniform_count + i, storage)));
+        let full_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &entries,
+        });
+
+        let mut bind_group_layouts = vec![Some(&sampler_layout); limits.max_bind_groups as usize];
+        bind_group_layouts[0] = Some(&full_layout);
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &bind_group_layouts,
+            immediate_size: limits.max_immediate_size,
+        });
+        let _pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: Some(&layout),
+            module: &device.create_shader_module(TRIVIAL_COMPUTE_SHADER_DESC),
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
     });
