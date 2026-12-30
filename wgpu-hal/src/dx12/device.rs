@@ -1010,6 +1010,9 @@ impl crate::Device for super::Device {
         // Sampler descriptor tables: Space=0
         //   SamplerState Array: Space=0, Register=0-2047
         //   SamplerComparisonState Array: Space=0, Register=2048-4095
+        //
+        // If you add a root parameter, add it to the budget in `Adapter::expose` and to the GPU
+        // test `DX12_LARGEST_PIPELINE_LAYOUT`.
 
         //TODO: put lower bind group indices further down the root signature. See:
         // https://microsoft.github.io/DirectX-Specs/d3d/ResourceBinding.html#binding-model

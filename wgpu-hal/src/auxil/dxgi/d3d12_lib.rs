@@ -109,9 +109,7 @@ impl D3D12Lib {
 
         let mut blob: Option<Direct3D::ID3DBlob> = None;
         let mut error: Option<Direct3D::ID3DBlob> = None;
-        unsafe { func(&desc, version, (&mut blob).into(), (&mut error).into()) }
-            .ok()
-            .into_device_result("Root signature serialization")?;
+        let result = unsafe { func(&desc, version, (&mut blob).into(), (&mut error).into()) }.ok();
 
         if let Some(error) = error {
             let slice = unsafe {
@@ -125,8 +123,8 @@ impl D3D12Lib {
                 Err(_) => alloc::string::String::from_utf8_lossy(slice),
             };
             log::error!("Root signature serialization error: {message:?}");
-            return Err(crate::DeviceError::Unexpected); // could be hal_usage_error or hal_internal_error
         }
+        result.into_device_result("Root signature serialization")?;
 
         blob.ok_or(crate::DeviceError::Unexpected)
     }
