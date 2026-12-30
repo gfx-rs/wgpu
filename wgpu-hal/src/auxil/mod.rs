@@ -216,6 +216,7 @@ pub(crate) fn adjust_raw_limits(mut limits: wgt::Limits) -> wgt::Limits {
 
     limits.max_storage_buffer_binding_size &= !(u64::from(wgt::STORAGE_BINDING_SIZE_ALIGNMENT) - 1);
     limits.max_vertex_buffer_array_stride &= !(wgt::VERTEX_ALIGNMENT as u32 - 1);
+    limits.max_immediate_size &= !(wgt::IMMEDIATE_DATA_ALIGNMENT - 1);
 
     let x = limits.max_compute_workgroup_size_x;
     let y = limits.max_compute_workgroup_size_y;

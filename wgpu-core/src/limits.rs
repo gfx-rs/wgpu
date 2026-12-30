@@ -325,7 +325,7 @@ const UPLEVEL: Bucket = Bucket {
         // use default max_vertex_buffers
         // use default min_storage_buffer_offset_alignment
         // use default min_uniform_buffer_offset_alignment
-        ..Limits::defaults()
+        ..Limits::defaults().using_minimum_supported_immediate_values()
     },
     info: BucketedAdapterInfo {
         is_fallback_adapter: false,
@@ -588,6 +588,13 @@ mod tests {
             difference.is_empty(),
             "New WebGPU features should be assigned to appropriate limit buckets; missing {difference:?}"
         );
+    }
+
+    #[test]
+    fn immediates_have_a_limit() {
+        for bucket in buckets().filter(|b| b.features.contains(Features::IMMEDIATES)) {
+            assert!(bucket.limits.max_immediate_size >= 64, "{}", bucket.name());
+        }
     }
 
     #[test]
