@@ -16,8 +16,20 @@ use crate::{
         wgsl::{address_space_str, ToWgsl, TryToWgsl},
     },
     proc::{self, NameKey},
-    valid, Handle, Module, ShaderStage, TypeInner,
+    valid::{self, TypeFlags},
+    Handle, Module, ShaderStage, TypeInner,
 };
+
+/// The member that holds the element in the struct that wraps each element of a padded array.
+const PADDED_ELEMENT_FIELD: &str = "inner";
+
+/// Return whether `ty` is an array whose stride is larger than the default stride in WGSL.
+///
+/// The writer wraps each element of such an array in a struct with the size of the stride.
+/// The struct has the name of the array type, which WGSL output does not use otherwise.
+fn is_padded_array(layouter: &proc::Layouter, ty: &TypeInner) -> bool {
+    matches!(*ty, TypeInner::Array { base, stride, .. } if stride > layouter[base].to_stride())
+}
 
 /// Shorthand result used internally by the backend
 type BackendResult = Result<(), Error>;
@@ -37,6 +49,7 @@ enum Attribute {
     TaskPayload(String),
     PerPrimitive,
     IncomingRayPayload(String),
+    Size(u32),
 }
 
 /// The WGSL form that `write_expr_with_indirection` should use to render a Naga
@@ -86,6 +99,8 @@ pub struct Writer<W> {
     namer: proc::Namer,
     named_expressions: crate::NamedExpressions,
     required_polyfills: crate::FastIndexSet<InversePolyfill>,
+    /// The layouts of all types in the module.
+    layouter: proc::Layouter,
 }
 
 impl<W: Write> Writer<W> {
@@ -97,6 +112,7 @@ impl<W: Write> Writer<W> {
             namer: proc::Namer::default(),
             named_expressions: crate::NamedExpressions::default(),
             required_polyfills: crate::FastIndexSet::default(),
+            layouter: proc::Layouter::default(),
         }
     }
 
@@ -113,6 +129,8 @@ impl<W: Write> Writer<W> {
         );
         self.named_expressions.clear();
         self.required_polyfills.clear();
+        self.layouter.clear();
+        self.layouter.update(module.to_ctx()).unwrap();
     }
 
     /// Determine if `ty` is the Naga IR presentation of a WGSL builtin type.
@@ -148,10 +166,20 @@ impl<W: Write> Writer<W> {
 
         // Write all structs
         for (handle, ty) in module.types.iter() {
-            if let TypeInner::Struct { ref members, .. } = ty.inner {
+            if let TypeInner::Array { base, stride, .. } = ty.inner {
+                if is_padded_array(&self.layouter, &ty.inner) {
+                    writeln!(self.out, "struct {} {{", self.names[&NameKey::Type(handle)])?;
+                    write!(self.out, "{}", back::INDENT)?;
+                    self.write_attributes(&[Attribute::Size(stride)])?;
+                    write!(self.out, "{PADDED_ELEMENT_FIELD}: ")?;
+                    self.write_type(module, base)?;
+                    writeln!(self.out, ",\n}}\n")?;
+                }
+            }
+            if let TypeInner::Struct { ref members, span } = ty.inner {
                 {
                     if !self.is_builtin_wgsl_struct(module, handle) {
-                        self.write_struct(module, handle, members)?;
+                        self.write_struct(module, info, handle, members, span)?;
                         writeln!(self.out)?;
                     }
                 }
@@ -665,6 +693,7 @@ impl<W: Write> Writer<W> {
                 Attribute::IncomingRayPayload(ref payload_name) => {
                     write!(out, "@incoming_payload({payload_name}) ")?;
                 }
+                Attribute::Size(size) => write!(out, "@size({size}) ")?,
             };
         }
         Ok(())
@@ -696,20 +725,52 @@ impl<W: Write> Writer<W> {
     /// Use `members` as the list of `handle`'s members. (This
     /// function is usually called after matching a `TypeInner`, so
     /// the callers already have the members at hand.)
+    ///
+    /// If the first member is not at offset 0, write a padding member before it.
+    /// If the struct is host-shareable, write a `@size` attribute on each member
+    /// that is followed by more padding than WGSL adds by default.
     fn write_struct(
         &mut self,
         module: &Module,
+        info: &valid::ModuleInfo,
         handle: Handle<crate::Type>,
         members: &[crate::StructMember],
+        span: u32,
     ) -> BackendResult {
         write!(self.out, "struct {}", self.names[&NameKey::Type(handle)])?;
         write!(self.out, " {{")?;
         writeln!(self.out)?;
+        if members[0].offset != 0 {
+            let offset = members[0].offset;
+            // The padding is a `u32`, so it must not increase the alignment of the struct, and
+            // its size must be a multiple of 4.
+            if self.layouter[handle].alignment < proc::Alignment::FOUR || !offset.is_multiple_of(4)
+            {
+                return Err(Error::Custom(format!(
+                    "Cannot pad the first member of a struct to offset {offset}"
+                )));
+            }
+            write!(self.out, "{}", back::INDENT)?;
+            self.write_attributes(&[Attribute::Size(offset)])?;
+            writeln!(self.out, "_naga_pad: u32,")?;
+        }
         for (index, member) in members.iter().enumerate() {
             // The indentation is only for readability
             write!(self.out, "{}", back::INDENT)?;
             if let Some(ref binding) = member.binding {
                 self.write_attributes(&map_binding_to_attribute(binding))?;
+            }
+            // An unsized array cannot have a `@size` attribute.
+            if info[handle].contains(TypeFlags::HOST_SHAREABLE)
+                && info[member.ty].contains(TypeFlags::SIZED)
+            {
+                let (alignment, end) = match members.get(index + 1) {
+                    Some(next) => (self.layouter[next.ty].alignment, next.offset),
+                    None => (self.layouter[handle].alignment, span),
+                };
+                if alignment.round_up(member.offset + self.layouter[member.ty].size) < end {
+                    self.write_attributes(&[Attribute::Size(end - member.offset)])?;
+                }
             }
             // Write struct member name and type
             let member_name = &self.names[&NameKey::StructMember(handle, index as u32)];
@@ -731,6 +792,7 @@ impl<W: Write> Writer<W> {
         let type_context = WriterTypeContext {
             module,
             names: &self.names,
+            layouter: &self.layouter,
         };
         type_context.write_type(ty, &mut self.out)?;
 
@@ -748,6 +810,7 @@ impl<W: Write> Writer<W> {
         let type_context = WriterTypeContext {
             module,
             names: &self.names,
+            layouter: &self.layouter,
         };
         type_context.write_type_resolution(resolution, &mut self.out)?;
 
@@ -1626,11 +1689,23 @@ impl<W: Write> Writer<W> {
             Expression::Compose { ty, ref components } => {
                 self.write_type(module, ty)?;
                 write!(self.out, "(")?;
+                if let TypeInner::Struct { ref members, .. } = module.types[ty].inner {
+                    if members[0].offset != 0 {
+                        write!(self.out, "0u, ")?;
+                    }
+                }
+                let is_padded = is_padded_array(&self.layouter, &module.types[ty].inner);
                 for (index, component) in components.iter().enumerate() {
                     if index != 0 {
                         write!(self.out, ", ")?;
                     }
+                    if is_padded {
+                        write!(self.out, "{}(", self.names[&NameKey::Type(ty)])?;
+                    }
                     write_expression(self, *component)?;
+                    if is_padded {
+                        write!(self.out, ")")?;
+                    }
                 }
                 write!(self.out, ")")?
             }
@@ -1712,7 +1787,15 @@ impl<W: Write> Writer<W> {
                 self.write_expr_with_indirection(module, base, func_ctx, indirection)?;
                 write!(self.out, "[")?;
                 self.write_expr(module, index, func_ctx)?;
-                write!(self.out, "]")?
+                write!(self.out, "]")?;
+
+                let mut base_ty = func_ctx.resolve_type(base, &module.types);
+                if let TypeInner::Pointer { base, .. } = *base_ty {
+                    base_ty = &module.types[base].inner;
+                }
+                if is_padded_array(&self.layouter, base_ty) {
+                    write!(self.out, ".{PADDED_ELEMENT_FIELD}")?;
+                }
             }
             Expression::AccessIndex { base, index } => {
                 let base_ty_res = &func_ctx.info[base].ty;
@@ -1736,7 +1819,12 @@ impl<W: Write> Writer<W> {
                     TypeInner::Matrix { .. }
                     | TypeInner::Array { .. }
                     | TypeInner::BindingArray { .. }
-                    | TypeInner::ValuePointer { .. } => write!(self.out, "[{index}]")?,
+                    | TypeInner::ValuePointer { .. } => {
+                        write!(self.out, "[{index}]")?;
+                        if is_padded_array(&self.layouter, resolved) {
+                            write!(self.out, ".{PADDED_ELEMENT_FIELD}")?;
+                        }
+                    }
                     TypeInner::Struct { .. } => {
                         // This will never panic in case the type is a `Struct`, this is not true
                         // for other types so we can only check while inside this match arm
@@ -2286,6 +2374,7 @@ impl<W: Write> Writer<W> {
 struct WriterTypeContext<'m> {
     module: &'m Module,
     names: &'m crate::FastHashMap<NameKey, String>,
+    layouter: &'m proc::Layouter,
 }
 
 impl TypeContext for WriterTypeContext<'_> {
@@ -2295,6 +2384,26 @@ impl TypeContext for WriterTypeContext<'_> {
 
     fn type_name(&self, handle: Handle<crate::Type>) -> &str {
         self.names[&NameKey::Type(handle)].as_str()
+    }
+
+    fn write_type<W: Write>(&self, handle: Handle<crate::Type>, out: &mut W) -> core::fmt::Result {
+        let name = self.type_name(handle);
+        match self.module.types[handle].inner {
+            TypeInner::Struct { .. } => out.write_str(name),
+            ref inner @ TypeInner::Array { size, .. } if is_padded_array(self.layouter, inner) => {
+                write!(out, "array<{name}")?;
+                match size {
+                    crate::ArraySize::Constant(len) => write!(out, ", {len}")?,
+                    crate::ArraySize::Pending(r#override) => {
+                        write!(out, ", ")?;
+                        self.write_override(r#override, out)?;
+                    }
+                    crate::ArraySize::Dynamic => {}
+                }
+                write!(out, ">")
+            }
+            ref inner => self.write_type_inner(inner, out),
+        }
     }
 
     fn write_unnamed_struct<W: Write>(&self, _: &TypeInner, _: &mut W) -> core::fmt::Result {
@@ -2365,6 +2474,8 @@ fn map_binding_to_attribute(binding: &crate::Binding) -> Vec<Attribute> {
 
 #[cfg(all(test, feature = "wgsl-in"))]
 mod tests {
+    use alloc::{string::String, vec::Vec};
+
     use crate::{
         back::wgsl::{write_string, WriterFlags},
         front::wgsl::parse_str,
@@ -2437,5 +2548,67 @@ fn miss_main() {}
                 AddressSpace::IncomingRayPayload,
             );
         }
+    }
+
+    /// Return the member offsets and the span of each named struct, sorted by name.
+    fn struct_layouts(module: &crate::Module) -> Vec<(String, Vec<u32>, u32)> {
+        let mut layouts: Vec<_> = module
+            .types
+            .iter()
+            .filter_map(|(_, ty)| match ty.inner {
+                crate::TypeInner::Struct { ref members, span } => {
+                    let offsets = members.iter().map(|member| member.offset).collect();
+                    Some((ty.name.clone().unwrap(), offsets, span))
+                }
+                _ => None,
+            })
+            .collect();
+        layouts.sort();
+        layouts
+    }
+
+    #[test]
+    fn struct_layouts_round_trip() {
+        let module = parse_str(
+            r#"
+enable f16;
+
+struct Natural { a: vec3<f32>, b: f32, c: mat3x3<f32>, d: vec2<f16>, e: f16 }
+struct Inner { a: u32, @size(12) b: u32 }
+struct Aligned { @align(32) a: f32 }
+struct Padded {
+    @size(20) a: u32,
+    inner: Inner,
+    @align(64) b: vec3<f32>,
+    c: f32,
+    @size(24) d: mat2x2<f32>,
+    aligned: Aligned,
+    @size(100) e: f16,
+}
+struct RuntimeSized {
+    count: atomic<u32>,
+    @align(16) elements: array<Inner>,
+}
+
+var<immediate> immediates: Padded;
+@group(0) @binding(0) var<storage> natural: Natural;
+@group(0) @binding(1) var<storage, read_write> runtime_sized: RuntimeSized;
+"#,
+        )
+        .unwrap();
+        let mut validator = Validator::new(ValidationFlags::all(), Capabilities::all());
+        let info = validator.validate(&module).unwrap();
+        let source = write_string(&module, &info, WriterFlags::empty()).unwrap();
+
+        let reparsed = parse_str(&source).unwrap();
+        validator.validate(&reparsed).unwrap();
+        assert_eq!(
+            struct_layouts(&module),
+            struct_layouts(&reparsed),
+            "{source}"
+        );
+
+        let natural = source.split("struct Inner").next().unwrap();
+        assert!(!natural.contains("@size"), "{natural}");
     }
 }

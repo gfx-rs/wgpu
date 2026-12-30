@@ -13,11 +13,19 @@ struct TestStruct {
     b: f32,
 }
 
+struct type_11 {
+    @size(16) inner: f32,
+}
+
+struct type_12 {
+    @size(16) inner: f32,
+}
+
 struct LightScatteringParams {
-    BetaRay: f32,
-    BetaMie: array<f32, 3>,
-    HGg: f32,
-    DistanceMul: array<f32, 4>,
+    @size(16) BetaRay: f32,
+    BetaMie: array<type_11, 3>,
+    @size(16) HGg: f32,
+    DistanceMul: array<type_12, 4>,
     BlendCoeff: f32,
     SunDirection: vec3<f32>,
     SunColor: vec3<f32>,

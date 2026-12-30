@@ -1,0 +1,49 @@
+; A push constant block whose first member is not at offset 0, as in
+; `layout(push_constant) uniform Block { layout(offset = 16) vec4 color; float scale; };`
+; SPIR-V
+; Version: 1.0
+; Bound: 30
+; Schema: 0
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main" %output
+               OpExecutionMode %main OriginUpperLeft
+               OpName %main "main"
+               OpName %output "output"
+               OpName %Block "Block"
+               OpMemberName %Block 0 "color"
+               OpMemberName %Block 1 "scale"
+               OpName %block "block"
+               OpName %copy "copy"
+               OpDecorate %output Location 0
+               OpDecorate %Block Block
+               OpMemberDecorate %Block 0 Offset 16
+               OpMemberDecorate %Block 1 Offset 32
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+      %float = OpTypeFloat 32
+    %v4float = OpTypeVector %float 4
+        %int = OpTypeInt 32 1
+      %int_0 = OpConstant %int 0
+      %int_1 = OpConstant %int 1
+      %Block = OpTypeStruct %v4float %float
+%ptr_PushConstant_Block = OpTypePointer PushConstant %Block
+%ptr_PushConstant_v4float = OpTypePointer PushConstant %v4float
+%ptr_PushConstant_float = OpTypePointer PushConstant %float
+%ptr_Function_Block = OpTypePointer Function %Block
+%ptr_Output_v4float = OpTypePointer Output %v4float
+      %block = OpVariable %ptr_PushConstant_Block PushConstant
+     %output = OpVariable %ptr_Output_v4float Output
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+       %copy = OpVariable %ptr_Function_Block Function
+  %color_ptr = OpAccessChain %ptr_PushConstant_v4float %block %int_0
+      %color = OpLoad %v4float %color_ptr
+  %scale_ptr = OpAccessChain %ptr_PushConstant_float %block %int_1
+      %scale = OpLoad %float %scale_ptr
+     %scaled = OpVectorTimesScalar %v4float %color %scale
+      %value = OpCompositeConstruct %Block %scaled %scale
+               OpStore %copy %value
+               OpStore %output %scaled
+               OpReturn
+               OpFunctionEnd

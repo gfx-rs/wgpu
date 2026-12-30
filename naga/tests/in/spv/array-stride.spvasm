@@ -1,0 +1,75 @@
+; Arrays with the std140 stride of 16 bytes, which is more than the size of their elements.
+; SPIR-V
+; Version: 1.0
+; Bound: 60
+; Schema: 0
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main" %id
+               OpExecutionMode %main LocalSize 1 1 1
+               OpName %main "main"
+               OpName %Input "Input"
+               OpMemberName %Input 0 "nested"
+               OpMemberName %Input 1 "last"
+               OpName %input "input"
+               OpName %Output "Output"
+               OpMemberName %Output 0 "constructed"
+               OpMemberName %Output 1 "runtime"
+               OpName %output "output"
+               OpDecorate %id BuiltIn GlobalInvocationId
+               OpDecorate %floats ArrayStride 16
+               OpDecorate %nested ArrayStride 48
+               OpDecorate %uints ArrayStride 16
+               OpDecorate %Input Block
+               OpMemberDecorate %Input 0 Offset 0
+               OpMemberDecorate %Input 1 Offset 96
+               OpDecorate %input DescriptorSet 0
+               OpDecorate %input Binding 0
+               OpDecorate %Output BufferBlock
+               OpMemberDecorate %Output 0 Offset 0
+               OpMemberDecorate %Output 1 Offset 48
+               OpDecorate %output DescriptorSet 0
+               OpDecorate %output Binding 1
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+      %float = OpTypeFloat 32
+       %uint = OpTypeInt 32 0
+     %v3uint = OpTypeVector %uint 3
+     %uint_0 = OpConstant %uint 0
+     %uint_1 = OpConstant %uint 1
+     %uint_2 = OpConstant %uint 2
+     %uint_3 = OpConstant %uint 3
+     %floats = OpTypeArray %float %uint_3
+     %nested = OpTypeArray %floats %uint_2
+      %uints = OpTypeRuntimeArray %uint
+      %Input = OpTypeStruct %nested %float
+     %Output = OpTypeStruct %floats %uints
+%ptr_Input_v3uint = OpTypePointer Input %v3uint
+%ptr_Input_uint = OpTypePointer Input %uint
+%ptr_Uniform_Input = OpTypePointer Uniform %Input
+%ptr_Uniform_Output = OpTypePointer Uniform %Output
+%ptr_Uniform_floats = OpTypePointer Uniform %floats
+%ptr_Uniform_float = OpTypePointer Uniform %float
+%ptr_Uniform_uint = OpTypePointer Uniform %uint
+         %id = OpVariable %ptr_Input_v3uint Input
+      %input = OpVariable %ptr_Uniform_Input Uniform
+     %output = OpVariable %ptr_Uniform_Output Uniform
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+     %id_ptr = OpAccessChain %ptr_Input_uint %id %uint_0
+      %index = OpLoad %uint %id_ptr
+%element_ptr = OpAccessChain %ptr_Uniform_float %input %uint_0 %uint_1 %index
+    %element = OpLoad %float %element_ptr
+   %last_ptr = OpAccessChain %ptr_Uniform_float %input %uint_1
+       %last = OpLoad %float %last_ptr
+  %array_ptr = OpAccessChain %ptr_Uniform_floats %input %uint_0 %uint_0
+      %array = OpLoad %floats %array_ptr
+  %extracted = OpCompositeExtract %float %array 2
+%constructed = OpCompositeConstruct %floats %element %last %extracted
+ %output_ptr = OpAccessChain %ptr_Uniform_floats %output %uint_0
+               OpStore %output_ptr %constructed
+     %length = OpArrayLength %uint %output 1
+%runtime_ptr = OpAccessChain %ptr_Uniform_uint %output %uint_1 %index
+               OpStore %runtime_ptr %length
+               OpReturn
+               OpFunctionEnd

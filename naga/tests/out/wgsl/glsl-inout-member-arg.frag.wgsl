@@ -1,6 +1,10 @@
+struct type_1 {
+    @size(16) inner: f32,
+}
+
 struct S {
-    a: f32,
-    b: array<f32, 4>,
+    @size(16) a: f32,
+    b: array<type_1, 4>,
 }
 
 fn f(x: ptr<function, f32>) {
@@ -33,26 +37,26 @@ fn main_1() {
     var local_5: vec2<f32>;
 
     s.a = 0f;
-    s.b[2i] = 0f;
+    s.b[2i].inner = 0f;
     let _e8 = s.a;
     local = _e8;
     f((&local));
     let _e10 = local;
     s.a = _e10;
-    let _e14 = s.b[2i];
+    let _e14 = s.b[2i].inner;
     local_1 = _e14;
     f((&local_1));
     let _e16 = local_1;
-    s.b[2i] = _e16;
+    s.b[2i].inner = _e16;
     g((&local_2));
     let _e19 = local_2;
     s.a = _e19;
     let _e22 = i;
-    let _e25 = s.b[_e22];
+    let _e25 = s.b[_e22].inner;
     local_3 = _e25;
     f((&local_3));
     let _e27 = local_3;
-    s.b[_e22] = _e27;
+    s.b[_e22].inner = _e27;
     let _e32 = v_1.x;
     local_4 = _e32;
     f((&local_4));
