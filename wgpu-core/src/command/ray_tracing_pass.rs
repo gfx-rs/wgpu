@@ -246,12 +246,6 @@ pub enum RayTracingPassErrorInner {
     Bind(#[from] BindError),
     #[error(transparent)]
     ImmediateData(#[from] ImmediateUploadError),
-    #[error("Immediate data offset must be aligned to 4 bytes")]
-    ImmediateOffsetAlignment,
-    #[error("Immediate data size must be aligned to 4 bytes")]
-    ImmediateDataizeAlignment,
-    #[error("Ran out of immediate data space. Don't set 4gb of immediates per RayTracingPass.")]
-    ImmediateOutOfMemory,
     #[error(transparent)]
     MissingFeatures(#[from] MissingFeatures),
     #[error(transparent)]
@@ -319,9 +313,6 @@ impl WebGpuError for RayTracingPassError {
             | RayTracingPassErrorInner::BindGroupIndexOutOfRange { .. }
             | RayTracingPassErrorInner::UnalignedIndirectBufferOffset(_)
             | RayTracingPassErrorInner::IndirectBufferOverrun { .. }
-            | RayTracingPassErrorInner::ImmediateOffsetAlignment
-            | RayTracingPassErrorInner::ImmediateDataizeAlignment
-            | RayTracingPassErrorInner::ImmediateOutOfMemory
             | RayTracingPassErrorInner::PassEnded => ErrorType::Validation,
         }
     }
