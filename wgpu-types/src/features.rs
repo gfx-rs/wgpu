@@ -1553,7 +1553,7 @@ features! {
         /// var<immediate> c: Immediates;
         /// ```
         ///
-        /// In GLSL, this corresponds to `layout(immediates) uniform Name {..}`.
+        /// In GLSL, this corresponds to `layout(push_constant) uniform Name {..}`.
         ///
         /// Supported platforms:
         /// - DX12

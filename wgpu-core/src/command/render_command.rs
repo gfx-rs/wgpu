@@ -41,7 +41,7 @@ pub enum RenderCommand<R: ReferenceType> {
     },
     SetScissor(Rect<u32>),
 
-    /// Set a range of immediates to values stored in [`BasePass::immediates_data`].
+    /// Set a range of immediate data to `data`.
     ///
     /// See [`wgpu::RenderPass::set_immediates`] for a detailed explanation
     /// of the restrictions these commands must satisfy.

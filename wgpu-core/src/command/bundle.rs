@@ -1602,7 +1602,8 @@ impl RenderBundle {
                 Cmd::SetImmediate { offset, data } => {
                     let pipeline_layout = pipeline_layout.as_ref().unwrap();
 
-                    // SAFETY: The range of immediates written was validated in `is_ready` before each `flush_immediates`.
+                    // SAFETY: `take_dirty` limited the data to the immediate size of this layout, and
+                    // `is_ready` checked that all immediates that the pipeline uses are set.
                     unsafe { raw.set_immediates(pipeline_layout.raw().unwrap(), *offset, data) }
                 }
                 Cmd::Draw {
