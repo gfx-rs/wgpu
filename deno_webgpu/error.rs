@@ -86,16 +86,15 @@ pub enum GPUError {
   #[class("GPUOutOfMemoryError")]
   OutOfMemory,
   #[class("GPUInternalError")]
-  Internal,
+  Internal(String),
 }
 
 impl Display for GPUError {
   fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
     match self {
       GPUError::Lost => Ok(()),
-      GPUError::Validation(s) => f.write_str(s),
+      GPUError::Validation(s) | GPUError::Internal(s) => f.write_str(s),
       GPUError::OutOfMemory => f.write_str("not enough memory left"),
-      GPUError::Internal => Ok(()),
     }
   }
 }
@@ -105,7 +104,7 @@ impl std::error::Error for GPUError {}
 impl GPUError {
   pub(crate) fn from_webgpu(e: impl WebGpuError) -> Self {
     match e.webgpu_error_type() {
-      ErrorType::Internal => GPUError::Internal,
+      ErrorType::Internal => GPUError::Internal(fmt_err(&e)),
       ErrorType::DeviceLost => GPUError::Lost, // this will be ignored by handle_error in wgpu-core
       ErrorType::OutOfMemory => GPUError::OutOfMemory,
       ErrorType::Validation => GPUError::Validation(fmt_err(&e)),
@@ -127,7 +126,16 @@ impl From<wgpu_types::error::Error> for GPUError {
         }
       }
       wgpu_types::error::Error::OutOfMemory { .. } => GPUError::OutOfMemory,
-      wgpu_types::error::Error::Internal { .. } => GPUError::Internal,
+      wgpu_types::error::Error::Internal {
+        description,
+        source,
+      } => {
+        if let Some(e) = source.source() {
+          GPUError::Internal(fmt_err(e))
+        } else {
+          GPUError::Internal(description)
+        }
+      }
     }
   }
 }
@@ -138,7 +146,7 @@ impl WebGpuError for GPUError {
       GPUError::Lost => ErrorType::DeviceLost,
       GPUError::Validation(_) => ErrorType::Validation,
       GPUError::OutOfMemory => ErrorType::OutOfMemory,
-      GPUError::Internal => ErrorType::Internal,
+      GPUError::Internal(_) => ErrorType::Internal,
     }
   }
 }
@@ -318,8 +326,16 @@ pub enum GPUGenericError {
 
 pub enum GPUPipelineErrorReason {
   Validation,
-  #[expect(dead_code)]
   Internal,
+}
+
+impl From<ErrorType> for GPUPipelineErrorReason {
+  fn from(ty: ErrorType) -> Self {
+    match ty {
+      ErrorType::Validation => Self::Validation,
+      _ => Self::Internal,
+    }
+  }
 }
 
 impl Display for GPUPipelineErrorReason {
