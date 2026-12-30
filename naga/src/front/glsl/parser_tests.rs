@@ -877,3 +877,20 @@ fn expressions() {
         )
         .unwrap();
 }
+
+/// `GL_KHR_vulkan_glsl` makes std430 the default layout of `push_constant` blocks.
+#[test]
+fn push_constant_default_layout() {
+    // std430 packs the columns of a `mat2`. std140 pads each column to 16 bytes.
+    let module = parse_and_validate(
+        "#version 450
+        layout(push_constant) uniform Block { float a; mat2 b; };
+        void main() {}",
+        ShaderStage::Compute,
+    );
+    let (_, block) = module.global_variables.iter().next().unwrap();
+    let crate::TypeInner::Struct { ref members, span } = module.types[block.ty].inner else {
+        panic!("expected a struct");
+    };
+    assert_eq!((members[1].offset, span), (8, 24));
+}
