@@ -1,0 +1,49 @@
+; SPIR-V
+; Version: 1.1
+; Generator: rspirv
+; Bound: 26
+OpCapability Shader
+OpCapability Float16
+OpCapability StorageBuffer16BitAccess
+OpCapability UniformAndStorageBuffer16BitAccess
+OpCapability StorageInputOutput16
+OpExtension "SPV_KHR_storage_buffer_storage_class"
+OpExtension "SPV_KHR_16bit_storage"
+%1 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %12 "cast_float" %9
+OpExecutionMode %12 LocalSize 1 1 1
+OpDecorate %4 ArrayStride 4
+OpDecorate %5 DescriptorSet 0
+OpDecorate %5 Binding 0
+OpDecorate %6 Block
+OpMemberDecorate %6 0 Offset 0
+OpDecorate %9 BuiltIn LocalInvocationIndex
+%2 = OpTypeVoid
+%3 = OpTypeInt 32 0
+%4 = OpTypeRuntimeArray %3
+%6 = OpTypeStruct %4
+%7 = OpTypePointer StorageBuffer %6
+%5 = OpVariable  %7  StorageBuffer
+%10 = OpTypePointer Input %3
+%9 = OpVariable  %10  Input
+%13 = OpTypeFunction %2
+%14 = OpTypePointer StorageBuffer %4
+%15 = OpConstant  %3  0
+%18 = OpTypePointer StorageBuffer %3
+%19 = OpTypeFloat 16
+%21 = OpConstant  %19  0
+%22 = OpConstant  %19  0.000000000000000000000000000000000000000044481
+%12 = OpFunction  %2  None %13
+%8 = OpLabel
+%11 = OpLoad  %3  %9
+%16 = OpAccessChain  %14  %5 %15
+OpBranch %17
+%17 = OpLabel
+%20 = OpConvertUToF  %19  %11
+%23 = OpExtInst  %19  %1 FClamp %20 %21 %22
+%24 = OpConvertFToU  %3  %23
+%25 = OpAccessChain  %18  %16 %15
+OpStore %25 %24
+OpReturn
+OpFunctionEnd

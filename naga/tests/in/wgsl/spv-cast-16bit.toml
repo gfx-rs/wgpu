@@ -1,0 +1,6 @@
+capabilities = "SHADER_FLOAT16 | SHADER_INT16"
+targets = "SPIRV"
+
+[spv]
+separate_entry_points = true
+version = [1, 1]
