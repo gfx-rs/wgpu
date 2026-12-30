@@ -50,10 +50,13 @@ use objc2_metal::{
     MTLAccelerationStructure, MTLAccelerationStructureCommandEncoder, MTLArgumentBuffersTier,
     MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandQueue, MTLComputeCommandEncoder,
     MTLComputePipelineState, MTLCounterSampleBuffer, MTLCullMode, MTLDepthClipMode,
-    MTLDepthStencilState, MTLDevice, MTLDrawable, MTLIndexType, MTLLanguageVersion, MTLLibrary,
-    MTLPrimitiveType, MTLReadWriteTextureTier, MTLRenderCommandEncoder, MTLRenderPipelineState,
-    MTLRenderStages, MTLResource, MTLResourceUsage, MTLSamplerState, MTLSharedEvent, MTLSize,
-    MTLTexture, MTLTextureType, MTLTriangleFillMode, MTLWinding,
+    MTLDepthStencilState, MTLDevice, MTLDrawable, MTLFunction, MTLIndexType, MTLLanguageVersion,
+    MTLLibrary, MTLMeshRenderPipelineDescriptor, MTLPipelineBufferDescriptorArray,
+    MTLPipelineOption, MTLPixelFormat, MTLPrimitiveType, MTLReadWriteTextureTier,
+    MTLRenderCommandEncoder, MTLRenderPipelineColorAttachmentDescriptorArray,
+    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLRenderStages, MTLResource,
+    MTLResourceUsage, MTLSamplerState, MTLSharedEvent, MTLSize, MTLTexture, MTLTextureType,
+    MTLTriangleFillMode, MTLWinding,
 };
 use objc2_quartz_core::CAMetalLayer;
 use wgpu_sync::{atomic, Condvar, Mutex, OnceCell, RwLock};
@@ -1300,13 +1303,143 @@ impl PipelineStageInfo {
     }
 }
 
+pub(super) enum MetalGenericRenderPipelineDescriptor {
+    Standard(Retained<MTLRenderPipelineDescriptor>),
+    Mesh(Retained<MTLMeshRenderPipelineDescriptor>),
+}
+
+macro_rules! descriptor_fn {
+    ($descriptor:ident . $method:ident $( ( $($args:expr),* ) )? ) => {
+        match $descriptor {
+            MetalGenericRenderPipelineDescriptor::Standard(ref inner) => inner.$method$(($($args),*))?,
+            MetalGenericRenderPipelineDescriptor::Mesh(ref inner) => inner.$method$(($($args),*))?,
+        }
+    };
+}
+
+#[allow(non_snake_case)]
+impl MetalGenericRenderPipelineDescriptor {
+    pub(super) unsafe fn setFragmentFunction(
+        &self,
+        function: Option<&ProtocolObject<dyn MTLFunction>>,
+    ) {
+        unsafe { descriptor_fn!(self.setFragmentFunction(function)) };
+    }
+    pub(super) fn fragmentBuffers(&self) -> Retained<MTLPipelineBufferDescriptorArray> {
+        descriptor_fn!(self.fragmentBuffers())
+    }
+    pub(super) fn setDepthAttachmentPixelFormat(&self, pixel_format: MTLPixelFormat) {
+        descriptor_fn!(self.setDepthAttachmentPixelFormat(pixel_format));
+    }
+    pub(super) fn colorAttachments(
+        &self,
+    ) -> Retained<MTLRenderPipelineColorAttachmentDescriptorArray> {
+        descriptor_fn!(self.colorAttachments())
+    }
+    pub(super) fn setStencilAttachmentPixelFormat(&self, pixel_format: MTLPixelFormat) {
+        descriptor_fn!(self.setStencilAttachmentPixelFormat(pixel_format));
+    }
+    pub(super) fn setAlphaToCoverageEnabled(&self, enabled: bool) {
+        descriptor_fn!(self.setAlphaToCoverageEnabled(enabled));
+    }
+    pub(super) fn setLabel(&self, label: Option<&NSString>) {
+        descriptor_fn!(self.setLabel(label));
+    }
+    pub(super) fn setSupportIndirectCommandBuffers(&self, enabled: bool) {
+        descriptor_fn!(self.setSupportIndirectCommandBuffers(enabled));
+    }
+    pub(super) unsafe fn setMaxVertexAmplificationCount(
+        &self,
+        count: objc2_foundation::NSUInteger,
+    ) {
+        unsafe { descriptor_fn!(self.setMaxVertexAmplificationCount(count)) }
+    }
+    pub(super) fn create(
+        &self,
+        device: &ProtocolObject<dyn MTLDevice>,
+    ) -> Result<
+        Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+        Retained<objc2_foundation::NSError>,
+    > {
+        match self {
+            Self::Standard(d) => device.newRenderPipelineStateWithDescriptor_error(d),
+            Self::Mesh(d) => device
+                .newRenderPipelineStateWithMeshDescriptor_options_reflection_error(
+                    d,
+                    MTLPipelineOption::empty(),
+                    None,
+                ),
+        }
+    }
+}
+
+/// Defers compiling the `supportIndirectCommandBuffers = true` render PSO variant
+/// until the pipeline actually records an ICB-eligible multi-draw.
+pub(super) struct LazyIcbPipeline {
+    device: Retained<ProtocolObject<dyn MTLDevice>>,
+    compiled: OnceCell<Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>>,
+    pending: Mutex<Option<MetalGenericRenderPipelineDescriptor>>,
+    label: Option<String>,
+}
+
+impl fmt::Debug for LazyIcbPipeline {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LazyIcbPipeline")
+            .field("compiled", &self.compiled.get().is_some())
+            .field("label", &self.label)
+            .finish()
+    }
+}
+
+// SAFETY: `pending` is only accessed exclusively via `Mutex` to build `MTLRenderPipelineState`
+// once on `device`, and `MTLDevice`/`MTLRenderPipelineState` are thread-safe.
+unsafe impl Send for LazyIcbPipeline {}
+unsafe impl Sync for LazyIcbPipeline {}
+
+impl LazyIcbPipeline {
+    pub(super) fn new(
+        device: Retained<ProtocolObject<dyn MTLDevice>>,
+        descriptor: MetalGenericRenderPipelineDescriptor,
+        label: Option<String>,
+    ) -> Self {
+        Self {
+            device,
+            compiled: OnceCell::new(),
+            pending: Mutex::new(Some(descriptor)),
+            label,
+        }
+    }
+
+    pub(super) fn get_or_compile(
+        &self,
+    ) -> Option<&Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
+        self.compiled
+            .get_or_init(|| {
+                let descriptor = self.pending.lock().take()?;
+                autoreleasepool(|_| {
+                    descriptor
+                        .create(&self.device)
+                        .inspect_err(|error| {
+                            log::debug!(
+                                "Metal rejected the ICB-capable variant of render pipeline {:?}, \
+                                 so its multi-draws will use the per-draw loop. Fragment shaders \
+                                 that access textures cause this. Metal error: {error:?}",
+                                self.label,
+                            );
+                        })
+                        .ok()
+                })
+            })
+            .as_ref()
+    }
+}
 #[derive(Debug)]
 pub struct RenderPipeline {
     raw: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
-    /// ICB-capable variant of `raw`, used only to execute multi-draws lowered
-    /// to ICBs; `None` when the device doesn't lower multi-draws or Metal
-    /// rejects the variant.
-    icb_raw: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
+    /// Lazily compiled ICB-capable variant of `raw`, compiled on first
+    /// multi-draw lowered to ICBs; `None` when the device doesn't lower
+    /// multi-draws or Metal rejects the variant.
+    icb_raw: Option<Arc<LazyIcbPipeline>>,
     vs_info: Option<PipelineStageInfo>,
     fs_info: Option<PipelineStageInfo>,
     ts_info: Option<PipelineStageInfo>,
@@ -1403,7 +1536,7 @@ struct CommandState {
     render: Option<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>>,
     compute: Option<Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>>,
     render_pipeline: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
-    render_pipeline_icb: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
+    render_pipeline_icb: Option<Arc<LazyIcbPipeline>>,
     raw_primitive_type: MTLPrimitiveType,
     index: Option<IndexState>,
     stage_infos: MultiStageData<PipelineStageInfo>,

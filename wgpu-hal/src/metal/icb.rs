@@ -633,12 +633,15 @@ impl super::CommandEncoder {
         if draw_count < ICB_MIN_DRAW_COUNT {
             return false;
         }
-        // Both are fixed when the device and the pipeline are created; see
-        // `IcbContext::new` and `create_render_pipeline`.
         let Some(context) = self.icb.clone() else {
             return false;
         };
-        let Some(icb_pipeline_state) = self.state.render_pipeline_icb.clone() else {
+        let Some(icb_pipeline_state) = self
+            .state
+            .render_pipeline_icb
+            .as_ref()
+            .and_then(|lazy| lazy.get_or_compile().cloned())
+        else {
             return false;
         };
 
