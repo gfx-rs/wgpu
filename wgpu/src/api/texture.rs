@@ -71,6 +71,11 @@ impl Texture {
     /// The returned handle is the same JS object wgpu uses internally; it can
     /// be passed to other WebGPU-aware JS APIs, used for identity comparison,
     /// or fed back into [`Device::create_texture_from_webgpu_handle`].
+    ///
+    /// If the texture was created with [`Device::create_texture`], wgpu calls
+    /// `GpuTexture.destroy()` when nothing in wgpu uses it any more. Keep this `Texture` for as
+    /// long as you use the handle or textures made from it with
+    /// [`Device::create_texture_from_webgpu_handle`].
     #[cfg(webgpu)]
     pub fn as_webgpu(&self) -> Option<&webgpu::GpuTexture> {
         self.inner.as_webgpu_opt().map(|wt| &wt.inner)
