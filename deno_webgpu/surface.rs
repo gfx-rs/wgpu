@@ -107,7 +107,11 @@ impl GPUCanvasContext {
 
     let device = configuration.device;
 
-    let result = self.wgpu_surface.configure(&device.wgpu_device, &conf);
+    let result = self.wgpu_surface.configure(
+      &device.wgpu_device,
+      &conf,
+      Default::default(),
+    );
 
     device.error_handler.push_error(result.err());
 
@@ -193,9 +197,11 @@ impl GPUCanvasContext {
     config.surface_config.width = width;
     config.surface_config.height = height;
 
-    let result = self
-      .wgpu_surface
-      .configure(&config.device.wgpu_device, &config.surface_config);
+    let result = self.wgpu_surface.configure(
+      &config.device.wgpu_device,
+      &config.surface_config,
+      Default::default(),
+    );
 
     config.device.error_handler.push_error(result.err());
   }

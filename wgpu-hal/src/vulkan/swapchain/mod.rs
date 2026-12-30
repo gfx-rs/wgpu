@@ -42,6 +42,7 @@ pub(super) trait Surface: Send + Sync + 'static {
         &self,
         device: &super::Device,
         config: &crate::SurfaceConfiguration,
+        backend_config: wgt::BackendSurfaceConfiguration,
         provided_old_swapchain: Option<Box<dyn Swapchain>>,
     ) -> Result<Box<dyn Swapchain>, crate::SurfaceError>;
 

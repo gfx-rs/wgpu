@@ -251,6 +251,7 @@ impl crate::Surface for super::Surface {
         &self,
         device: &super::Device,
         config: &crate::SurfaceConfiguration,
+        _backend_config: wgt::BackendSurfaceConfiguration,
     ) -> Result<(), crate::SurfaceError> {
         log::debug!("build swapchain {config:?}");
 

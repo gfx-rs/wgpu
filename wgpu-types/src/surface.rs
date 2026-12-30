@@ -905,6 +905,12 @@ impl<V: Clone> SurfaceConfiguration<V> {
     }
 }
 
+/// Backend-defined surface configuration options
+pub trait DynBackendSurfaceConfiguration {}
+
+/// A [`crate::BackendItem`] containing backend-defined surface configuration.
+pub type BackendSurfaceConfiguration = crate::BackendItem<dyn DynBackendSurfaceConfiguration>;
+
 /// Status of the received surface image.
 #[repr(C)]
 #[derive(Debug)]

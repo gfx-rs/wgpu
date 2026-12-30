@@ -70,7 +70,8 @@ impl State {
             desired_maximum_frame_latency: 2,
             present_mode: wgpu::PresentMode::AutoVsync,
         };
-        self.surface.configure(&self.device, &surface_config);
+        self.surface
+            .configure(&self.device, &surface_config, Default::default());
     }
 
     fn resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {

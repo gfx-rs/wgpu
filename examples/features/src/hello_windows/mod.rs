@@ -36,7 +36,7 @@ impl ViewportDesc {
             .surface
             .get_default_config(adapter, size.width, size.height)
             .unwrap();
-        self.surface.configure(device, &config);
+        self.surface.configure(device, &config, Default::default());
         Viewport { desc: self, config }
     }
 }
@@ -45,7 +45,9 @@ impl Viewport {
     fn resize(&mut self, device: &wgpu::Device, size: winit::dpi::PhysicalSize<u32>) {
         self.config.width = size.width;
         self.config.height = size.height;
-        self.desc.surface.configure(device, &self.config);
+        self.desc
+            .surface
+            .configure(device, &self.config, Default::default());
     }
 
     fn get_current_texture(&mut self) -> CurrentSurfaceTexture {
@@ -206,12 +208,20 @@ impl ApplicationHandler for App {
                         }
                         CurrentSurfaceTexture::Suboptimal(texture) => {
                             drop(texture);
-                            viewport.desc.surface.configure(device, &viewport.config);
+                            viewport.desc.surface.configure(
+                                device,
+                                &viewport.config,
+                                Default::default(),
+                            );
                             viewport.desc.window.request_redraw();
                             return;
                         }
                         CurrentSurfaceTexture::Outdated => {
-                            viewport.desc.surface.configure(device, &viewport.config);
+                            viewport.desc.surface.configure(
+                                device,
+                                &viewport.config,
+                                Default::default(),
+                            );
                             viewport.desc.window.request_redraw();
                             return;
                         }
@@ -224,7 +234,11 @@ impl ApplicationHandler for App {
                             viewport.desc.surface = instance
                                 .create_surface(viewport.desc.window.clone())
                                 .unwrap();
-                            viewport.desc.surface.configure(device, &viewport.config);
+                            viewport.desc.surface.configure(
+                                device,
+                                &viewport.config,
+                                Default::default(),
+                            );
                             viewport.desc.window.request_redraw();
                             return;
                         }

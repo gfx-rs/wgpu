@@ -246,6 +246,7 @@ impl crate::Surface for Context {
         &self,
         device: &Context,
         config: &crate::SurfaceConfiguration,
+        _backend_config: wgt::BackendSurfaceConfiguration,
     ) -> Result<(), crate::SurfaceError> {
         Ok(())
     }

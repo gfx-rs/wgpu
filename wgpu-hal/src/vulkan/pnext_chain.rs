@@ -2,18 +2,25 @@ use core::ffi::c_void;
 
 use ash::vk;
 
-/// A caller-provided `pNext` chain, stashed by one of the `set_next_*_chain`
-/// setters until the Vulkan call that consumes it.
-pub(crate) struct PnextChain(*mut vk::BaseOutStructure<'static>);
+/// A caller-provided `pNext` chain.
+///
+/// Like any raw pointer, constructing a `PnextChain` is safe, but using it
+/// is probably not.
+#[derive(Debug)]
+pub struct PnextChain(*mut vk::BaseOutStructure<'static>);
 
-// SAFETY: The pointer is only dereferenced at the Vulkan call that consumes the
-// chain. Each setter's contract keeps the chain valid and unaliased until then.
+// SAFETY: The pointer is only dereferenced at the Vulkan call that consumes
+// the chain. The contract for methods consuming a `PnextChain` require that
+// it remain valid and unaliased.
 unsafe impl Send for PnextChain {}
 unsafe impl Sync for PnextChain {}
 
 impl PnextChain {
-    /// Wraps the raw chain pointer that a `set_next_*_chain` setter received.
-    pub(crate) fn new(chain: *mut c_void) -> Self {
+    /// Wraps a raw chain pointer that conveys Vulkan extensions.
+    ///
+    /// This method is safe, but methods that actually operate on or consume a
+    /// [`PnextChain`] are probably not.
+    pub fn new(chain: *mut c_void) -> Self {
         Self(chain.cast())
     }
 

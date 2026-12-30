@@ -3168,10 +3168,17 @@ impl dispatch::SurfaceInterface for CoreSurface {
         self.wgpu_surface.display_hdr_info(&adapter.wgpu_adapter)
     }
 
-    fn configure(&self, device: &dispatch::DispatchDevice, config: &crate::SurfaceConfiguration) {
+    fn configure(
+        &self,
+        device: &dispatch::DispatchDevice,
+        config: &crate::SurfaceConfiguration,
+        backend_config: wgt::BackendSurfaceConfiguration,
+    ) {
         let device = device.as_core();
 
-        let result = self.wgpu_surface.configure(&device.wgpu_device, config);
+        let result = self
+            .wgpu_surface
+            .configure(&device.wgpu_device, config, backend_config);
         if let Some(e) = result.err() {
             device
                 .wgpu_device

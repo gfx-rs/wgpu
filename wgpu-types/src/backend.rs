@@ -232,12 +232,13 @@ impl Backends {
 }
 
 #[doc(hidden)]
-pub mod __backend_map_private {
-    /// Quasi-seal of [`super::DynBackendMapValue`] and [`super::BackendMapValue`],
-    /// which should only be implemented by [`crate::backend_map_type!`]. This
-    /// can't be a true seal (which would make the module private), because
-    /// `wgpu`'s own implementations are outside of `wgpu-types`.
-    pub trait Sealed<M: ?Sized> {}
+pub mod __backend_private {
+    /// Quasi-seal of [`super::DynBackendMapValue`], [`super::BackendMapValue`],
+    /// and [`super::DynBackendItemValue`], which should only be implemented by
+    /// [`crate::backend_map_type!`] or [`crate::backend_type!`]. This can't be a true seal
+    /// (which would make the module private), because `wgpu`'s own implementations are
+    /// outside of `wgpu-types`.
+    pub trait Sealed<T: ?Sized> {}
 }
 
 /// dyn-compatible trait implemented by the value types stored in a [`BackendMap`].
@@ -246,7 +247,7 @@ pub mod __backend_map_private {
 ///
 /// This trait is sealed. It is implemented by the [`crate::backend_map_type!`] macro.
 pub trait DynBackendMapValue<M: ?Sized>:
-    __backend_map_private::Sealed<M> + core::any::Any + core::fmt::Debug
+    __backend_private::Sealed<M> + core::any::Any + core::fmt::Debug
 {
 }
 
@@ -321,6 +322,62 @@ impl<M: ?Sized> core::fmt::Debug for BackendMap<M> {
     }
 }
 
+/// dyn-compatible trait implemented by the value types stored in a [`BackendItem`].
+///
+/// This is the type of the trait objects the item may hold.
+///
+/// This trait should usually be implemented with the assistance of the [`backend_type!`]
+/// macro.
+pub trait DynBackendItemValue<I: ?Sized>:
+    __backend_private::Sealed<I> + core::any::Any + core::fmt::Debug
+{
+}
+
+/// Container for a dynamically-typed backend-specific value.
+///
+/// This type is used to pass per-backend backend-defined data through higher-level APIs.
+/// Dynamic typing is used to avoid conditional compilation or dependencies on specific
+/// hals.
+///
+/// The value type is determined by `I`, which is typically `dyn SomeTrait`, where
+/// `SomeTrait` is implemented by the value type for each backend.
+///
+/// Extensions passed via this struct are typically unsafe, so [`BackendItem::set`] and any
+/// other methods capable of placing extensions in a `BackendItem` must also be `unsafe`.
+pub struct BackendItem<I: ?Sized>(Option<Box<dyn DynBackendItemValue<I>>>);
+
+impl<I: ?Sized> Default for BackendItem<I> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<I: ?Sized> BackendItem<I> {
+    /// Retrieve the concrete-typed backend-specific value.
+    pub fn downcast<T: DynBackendItemValue<I>>(self) -> Option<Box<T>> {
+        self.0.and_then(|value| {
+            let value: Box<dyn core::any::Any> = value;
+            value.downcast::<T>().ok()
+        })
+    }
+
+    /// Set a value for the backend item, discarding any previous value.
+    ///
+    /// # Safety
+    ///
+    /// Any safety requirements applicable to the supplied `value` must be upheld.
+    pub unsafe fn set<T: DynBackendItemValue<I>>(mut self, value: Box<T>) -> Self {
+        self.0 = Some(value);
+        self
+    }
+}
+
+impl<I: ?Sized> core::fmt::Debug for BackendItem<I> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("BackendItem").field(&self.0).finish()
+    }
+}
+
 /// Returns whether `module_path` is the root module of a crate.
 ///
 /// Used by the backend type macros, which expand to another macro definition,
@@ -364,8 +421,8 @@ pub const fn is_crate_root(module_path: &str) -> bool {
 /// backend_map_type!(
 ///     adapter_options,                    // $macro: name of generated macro
 ///                                         //         `value_trait_in_snake_case`
-///     dyn wgt::BackendAdapterOptions,     // $value_ty: trait object type for `M` in `BackendMap<M>`
-///                                         //            `dyn ValueTraitInCamelCase`
+///     dyn wgt::BackendAdapterOptions,     // $map_ty: trait object type for `M` in `BackendMap<M>`
+///                                         //          `dyn ValueTraitInCamelCase`
 ///     AdapterOptionsType,                 // $check_trait: name of generated check trait
 ///                                         //               `ValueTraitType`
 ///     AdapterOptionsTypeAssignment,       // $check_struct: name of generated check struct
@@ -421,7 +478,7 @@ macro_rules! backend_map_type {
                 $d(#[$d attr])*
                 $d vis struct $d inner_name $d defn
 
-                impl $crate::__backend_map_private::Sealed<$map_ty> for $d inner_name { }
+                impl $crate::__backend_private::Sealed<$map_ty> for $d inner_name { }
 
                 impl $crate::BackendMapValue<$map_ty> for $d inner_name {
                     const BACKEND: $crate::Backend = $d backend;
@@ -452,8 +509,8 @@ macro_rules! backend_map_type {
 /// backend_type!(
 ///     device_options,                     // $macro: name of generated macro
 ///                                         //         `value_trait_in_snake_case`
-///     wgt::BackendDeviceOptions,          // $trait: trait for this object type (without `dyn`)
-///                                         //         `qualified::if:needed::ValueTraitInCamelCase`
+///     dyn wgt::DynBackendDeviceOptions,   // $value_ty: trait object for `I` in `BackendItem<I>`
+///                                         //            `dyn ValueTraitInCamelCase`
 ///     DeviceOptionsType,                  // $check_trait: name of generated check trait
 ///                                         //               `ValueTraitType`
 ///     DeviceOptionsTypeAssignment,        // $check_struct: name of generated check struct
@@ -479,14 +536,14 @@ macro_rules! backend_map_type {
 macro_rules! backend_type {
     (
         $macro:ident,
-        $trait:path,
+        $value_ty:ty,
         $check_trait:ident,
         $check_struct:ident,
     ) => {
-        $crate::backend_type!(@impl ($) $macro, $trait, $check_trait, $check_struct);
+        $crate::backend_type!(@impl ($) $macro, $value_ty, $check_trait, $check_struct);
     };
     // `$d` is a literal `$`, used to write metavariables and repetitions in the inner macro.
-    (@impl ($d:tt) $macro:ident, $trait:path, $check_trait:ident, $check_struct:ident) => {
+    (@impl ($d:tt) $macro:ident, $value_ty:ty, $check_trait:ident, $check_struct:ident) => {
         const _: () = assert!(
             $crate::is_crate_root(module_path!()),
             "backend_type! must be invoked at the crate root",
@@ -511,7 +568,9 @@ macro_rules! backend_type {
                 $d(#[$d attr])*
                 $d vis struct $d inner_name $d defn
 
-                impl $trait for $d inner_name { }
+                impl $crate::__backend_private::Sealed<$value_ty> for $d inner_name { }
+
+                impl $crate::DynBackendItemValue<$value_ty> for $d inner_name { }
 
                 impl crate::$check_trait for crate::$check_struct<{ $d backend as usize }> { }
             };

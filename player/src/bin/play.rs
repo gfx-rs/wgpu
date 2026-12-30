@@ -191,7 +191,11 @@ fn main() {
                                         self.resize_config = Some(config);
                                         break;
                                     } else {
-                                        let result = surface.configure(self.device, &config);
+                                        let result = surface.configure(
+                                            self.device,
+                                            &config,
+                                            Default::default(),
+                                        );
                                         self.configured_surface_id = Some(surface_id);
                                         if let Err(e) = result {
                                             panic!("{e:?}");
@@ -249,7 +253,8 @@ fn main() {
                     }
                     WindowEvent::Resized(_) => {
                         if let Some(config) = self.resize_config.take() {
-                            let result = surface.configure(self.device, &config);
+                            let result =
+                                surface.configure(self.device, &config, Default::default());
                             if let Err(e) = result {
                                 panic!("{e:?}");
                             }
