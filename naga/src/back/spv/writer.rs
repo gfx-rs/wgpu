@@ -1397,7 +1397,7 @@ impl Writer {
                     .push(Instruction::load(var_type_id, id, gv.var_id, None));
                 gv.access_id = gv.var_id;
                 gv.handle_id = id;
-            } else if global_needs_wrapper(ir_module, var, what) {
+            } else if gv.load_function_id.is_none() && global_needs_wrapper(ir_module, var, what) {
                 let class = map_storage_class(space);
                 let ty = match ty {
                     LookupType::Handle(handle) => handle,
@@ -4277,6 +4277,7 @@ impl Writer {
         }
 
         // write all global variables
+        let f16_types = super::immediates::types_with_f16(&ir_module.types);
         for (handle, var) in ir_module.global_variables.iter() {
             // If a single entry point was specified, only write `OpVariable` instructions
             // for the globals it actually uses. Emit dummies for the others,
@@ -4314,6 +4315,11 @@ impl Writer {
                             )?),
                         };
                         self.external_textures.insert(handle, info);
+                    } else if var.space == crate::AddressSpace::Immediate
+                        && f16_types.contains(var.ty)
+                    {
+                        let gv = self.write_immediate_words_variable(ir_module, var)?;
+                        self.global_variables.insert(handle, gv);
                     } else {
                         let id =
                             self.write_global_variable(ir_module, var, ResolveGlobal::Variable)?;

@@ -15,6 +15,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         IMMEDIATES_INPUT_INT64,
         UNIFORM_INPUT_F16,
         STORAGE_INPUT_F16,
+        IMMEDIATES_INPUT_F16,
         UNIFORM_INPUT_I16,
         STORAGE_INPUT_I16,
     ]);
@@ -903,6 +904,23 @@ static STORAGE_INPUT_F16: GpuTestConfiguration = GpuTestConfiguration::new()
     });
 
 #[apply(gpu_test!)]
+static IMMEDIATES_INPUT_F16: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .features(Features::SHADER_F16 | Features::IMMEDIATES)
+            .downlevel_flags(DownlevelFlags::COMPUTE_SHADERS)
+            .limits(Limits {
+                max_immediate_size: MAX_BUFFER_SIZE as u32,
+                ..Limits::downlevel_defaults()
+            }),
+    )
+    .run_async(|ctx| {
+        let mut tests = create_16bit_struct_layout_test();
+        tests.extend(create_f16_matrix_access_tests());
+        shader_input_output_test(ctx, InputStorageType::Immediate, tests)
+    });
+
+#[apply(gpu_test!)]
 static UNIFORM_INPUT_I16: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(
         TestParameters::default()
@@ -1064,6 +1082,67 @@ fn create_16bit_struct_layout_test() -> Vec<ShaderTest> {
         .into_iter()
         .map(|test| test.header("enable f16;".into()))
         .collect()
+}
+
+/// Reads each shape of `f16` matrix with constant and dynamic indices, and as part of a struct.
+fn create_f16_matrix_access_tests() -> Vec<ShaderTest> {
+    let input_values: Vec<u16> = (0..32)
+        .map(|x| half::f16::from_f32(x as f32).to_bits())
+        .collect();
+
+    let mut tests = Vec::new();
+    for columns in 2..=4 {
+        for rows in 2..=4 {
+            // Offsets are in units of `f16`. The column stride is also the alignment of the matrix.
+            let stride = if rows == 2 { 2 } else { 4 };
+            let tail = stride + columns * stride;
+
+            let mut constant = String::new();
+            let mut whole_struct = String::from("let all = input;\n");
+            let mut expected = Vec::new();
+            for column in 0..columns {
+                for row in 0..rows {
+                    let i = expected.len();
+                    writeln!(constant, "output[{i}] = u32(input.m[{column}][{row}]);").unwrap();
+                    writeln!(whole_struct, "output[{i}] = u32(all.m[{column}][{row}]);").unwrap();
+                    expected.push(stride + column * stride + row);
+                }
+            }
+            let i = expected.len();
+            writeln!(constant, "output[{i}] = u32(input.lead + input.tail);").unwrap();
+            writeln!(whole_struct, "output[{i}] = u32(all.lead + all.tail);").unwrap();
+            expected.push(tail);
+
+            let dynamic = format!(
+                "\
+                for (var i = 0u; i < {columns}; i++) {{
+                    for (var j = 0u; j < {rows}; j++) {{
+                        output[i * {rows} + j] = u32(input.m[i][j]);
+                    }}
+                }}
+                output[{i}] = u32(input.lead + input.tail);
+                "
+            );
+
+            for (name, body) in [
+                ("constant index", constant),
+                ("whole struct", whole_struct),
+                ("dynamic index", dynamic),
+            ] {
+                tests.push(
+                    ShaderTest::new(
+                        format!("mat{columns}x{rows}h {name}"),
+                        format!("lead: f16, m: mat{columns}x{rows}h, tail: f16"),
+                        body,
+                        &input_values,
+                        &expected,
+                    )
+                    .header("enable f16;".into()),
+                );
+            }
+        }
+    }
+    tests
 }
 
 fn create_int16_struct_layout_test() -> Vec<ShaderTest> {

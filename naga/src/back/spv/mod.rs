@@ -100,6 +100,7 @@ mod block;
 mod f16_polyfill;
 mod helpers;
 mod image;
+mod immediates;
 mod index;
 mod instructions;
 mod layout;
@@ -816,6 +817,11 @@ struct GlobalVariable {
     ///
     /// [`var_id`]: GlobalVariable::var_id
     access_id: Word,
+
+    /// The SPIR-V id of the function that returns the value of this global, if
+    /// this is an immediate that is declared as `u32` words. See [`immediates`].
+    /// `access_id` then points to the words, not to the Naga IR value.
+    load_function_id: Option<Word>,
 }
 
 impl GlobalVariable {
@@ -824,6 +830,7 @@ impl GlobalVariable {
             var_id: 0,
             handle_id: 0,
             access_id: 0,
+            load_function_id: None,
         }
     }
 
@@ -832,6 +839,7 @@ impl GlobalVariable {
             var_id: id,
             handle_id: 0,
             access_id: 0,
+            load_function_id: None,
         }
     }
 

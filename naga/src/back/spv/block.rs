@@ -429,11 +429,14 @@ impl BlockContext<'_> {
         block
     }
 
-    /// If `pointer` refers to a value reached by a dynamic (non-constant) index
-    /// into the [`Immediate`] (push-constant) address space, write code to
-    /// access the value, returning the ID of the result. Else return `None`.
+    /// If `pointer` refers to a value in the [`Immediate`] (push-constant)
+    /// address space that must not be loaded through an `OpAccessChain`, write
+    /// code to load the value, returning the ID of the result. Else return `None`.
     ///
-    /// [`VUID-RuntimeSpirv-None-04745`] requires:
+    /// This applies to globals that are declared as `u32` words (see
+    /// [`immediates`]), and to values reached by a dynamic (non-constant) index.
+    ///
+    /// For dynamic indices, [`VUID-RuntimeSpirv-None-04745`] requires:
     ///
     /// > If the maintenance12 feature is not enabled, any index used to access
     /// > a value within a variable with a Storage Class of PushConstant must be
@@ -451,6 +454,7 @@ impl BlockContext<'_> {
     /// a dynamic index.
     ///
     /// [`Immediate`]: crate::AddressSpace::Immediate
+    /// [`immediates`]: super::immediates
     /// [upstream discussion]: https://gitlab.freedesktop.org/mesa/mesa/-/work_items/15891#note_3573369
     /// [`VUID-RuntimeSpirv-None-04745`]: https://docs.vulkan.org/spec/latest/appendices/spirvenv.html#VUID-RuntimeSpirv-None-04745
     fn maybe_write_immediate_load(
@@ -464,6 +468,18 @@ impl BlockContext<'_> {
                 GuardedIndex::from_expression(index, &self.ir_function.expressions, self.ir_module),
             ),
             crate::Expression::AccessIndex { base, index } => (base, GuardedIndex::Known(index)),
+            crate::Expression::GlobalVariable(handle) => {
+                let Some(function_id) = self.writer.global_variables[handle].load_function_id
+                else {
+                    return Ok(None);
+                };
+                let type_id = self.get_handle_type_id(self.ir_module.global_variables[handle].ty);
+                let id = self.gen_id();
+                block
+                    .body
+                    .push(Instruction::function_call(type_id, id, function_id, &[]));
+                return Ok(Some(id));
+            }
             _ => return Ok(None),
         };
 
@@ -494,6 +510,20 @@ impl BlockContext<'_> {
             (&crate::TypeInner::Matrix { .. }, GuardedIndex::Expression(index)) => {
                 let matrix_type = base_ty.handle().unwrap();
                 self.write_matrix_column_access(matrix_type, base_id, index, block)?
+            }
+            (base_ty, GuardedIndex::Known(index)) => {
+                let Some(component_ty) = base_ty.component_type(index as usize) else {
+                    return Err(Error::Validation("Immediates cannot contain this type"));
+                };
+                let component_type_id = self.get_expression_type_id(&component_ty);
+                let id = self.gen_id();
+                block.body.push(Instruction::composite_extract(
+                    component_type_id,
+                    id,
+                    base_id,
+                    &[index],
+                ));
+                id
             }
             _ => {
                 return Err(Error::Validation(
