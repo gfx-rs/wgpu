@@ -123,6 +123,11 @@ pub enum VaryingError {
     PerVertexNotArrayOfThree,
     #[error("Per vertex can only have Center sampling or no sampling modifier")]
     InvalidPerVertexSampling,
+    #[error(
+        "Array stride {stride} is not supported for entry point inputs or outputs. \
+        The stride must be at most {max}."
+    )]
+    UnsupportedArrayStride { stride: u32, max: u32 },
 }
 
 #[derive(Clone, Debug, thiserror::Error)]
@@ -216,11 +221,26 @@ enum MeshOutputType {
     PrimitiveOutput,
 }
 
+/// Check that `ty` is not an array with padding between its elements.
+fn validate_io_array_stride(
+    ty: &crate::TypeInner,
+    layouter: &crate::proc::Layouter,
+) -> Result<(), VaryingError> {
+    if let crate::TypeInner::Array { base, stride, .. } = *ty {
+        let max = layouter[base].to_stride();
+        if stride > max {
+            return Err(VaryingError::UnsupportedArrayStride { stride, max });
+        }
+    }
+    Ok(())
+}
+
 struct VaryingContext<'a> {
     stage: crate::ShaderStage,
     output: bool,
     types: &'a UniqueArena<crate::Type>,
     type_info: &'a Vec<super::r#type::TypeInfo>,
+    layouter: &'a crate::proc::Layouter,
     location_mask: &'a mut BitSet,
     dual_source_blending: Option<&'a mut bool>,
     built_ins: &'a mut crate::FastHashSet<crate::BuiltIn>,
@@ -240,6 +260,8 @@ impl VaryingContext<'_> {
         use crate::{BuiltIn as Bi, ShaderStage as St, TypeInner as Ti, VectorSize as Vs};
 
         let ty_inner = &self.types[ty].inner;
+        validate_io_array_stride(ty_inner, self.layouter)?;
+
         match *binding {
             crate::Binding::BuiltIn(built_in) => {
                 // Ignore the `invariant` field for the sake of duplicate checks,
@@ -1228,6 +1250,7 @@ impl super::Validator {
             output: true,
             types: &module.types,
             type_info: &self.types,
+            layouter: &self.layouter,
             location_mask: &mut self.location_mask,
             dual_source_blending: None,
             built_ins: &mut result_built_ins,
@@ -1400,6 +1423,7 @@ impl super::Validator {
                 output: false,
                 types: &module.types,
                 type_info: &self.types,
+                layouter: &self.layouter,
                 location_mask: &mut self.location_mask,
                 dual_source_blending: Some(&mut info.dual_source_blending),
                 built_ins: &mut argument_built_ins,
@@ -1450,6 +1474,7 @@ impl super::Validator {
                 output: true,
                 types: &module.types,
                 type_info: &self.types,
+                layouter: &self.layouter,
                 location_mask: &mut self.location_mask,
                 dual_source_blending: Some(&mut info.dual_source_blending),
                 built_ins: &mut result_built_ins,
@@ -1656,6 +1681,16 @@ impl super::Validator {
                     Capabilities::MESH_SHADER_POINT_TOPOLOGY,
                 )
                 .with_span());
+            }
+
+            let output_type = module.global_variables[mesh_info.output_variable].ty;
+            if let crate::TypeInner::Struct { ref members, .. } = module.types[output_type].inner {
+                for member in members {
+                    validate_io_array_stride(&module.types[member.ty].inner, &self.layouter)
+                        .map_err(|e| {
+                            EntryPointError::Result(e).with_span_handle(output_type, &module.types)
+                        })?;
+                }
             }
 
             self.validate_mesh_output_type(
