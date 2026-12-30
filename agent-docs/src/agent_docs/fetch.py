@@ -2,40 +2,42 @@
 
 A doc is a GitHub repository, read from its tarball, a list of files, headers of the macOS SDK of
 this computer, or pages of Apple's docs. `build` writes each doc to its own directory, and fetches
-only the docs that changed. pdfplumber parses each PDF, so each URL of `docs.toml` must be a source
-that the user trusts.
+only the docs that changed. Any number of builds can share a directory: each doc has a lock.
+pdfplumber parses each PDF, so each URL of `docs.toml` must be a source that the user trusts.
 
 A line `Source: <URL>` gives the original of a file, or of the page of Apple's docs below it.
 """
 
-import argparse
 import contextlib
 import hashlib
 import io
 import json
 import logging
 import multiprocessing
+import os
 import re
+import shutil
 import signal
 import subprocess
 import tarfile
-import tempfile
+import threading
 import time
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from collections.abc import MutableMapping
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from datetime import date
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 import httpx
+from filelock import FileLock, Timeout
 
-from agent_docs import config, markup, pdf
+from agent_docs import markup, pdf, progress
 from agent_docs.config import Doc
 
 log = logging.getLogger(__name__)
 
-# `agent-docs/docs/`, which git ignores.
-ROOT = Path(__file__).parents[2] / "docs"
-
+# Runs that wait for each other also wait for the timeouts of each other.
+TIMEOUT = httpx.Timeout(60, connect=10)
 DOWNLOAD_LIMIT = 256 * 1024 * 1024
 # The text of one doc stops at this size.
 DOC_LIMIT = 512 * 1024 * 1024
@@ -51,6 +53,8 @@ APPLE_INDEX = APPLE + "/tutorials/data/index/{}"
 APPLE_CONNECTIONS = 8
 # The file of a doc with its version and state. Its time is the time of the last check.
 STATE = ".state.json"
+# The directory of the locks, and of the new files of a doc until they are complete.
+WORK = ".work"
 # The characters that a file name on Windows cannot have.
 NOT_IN_NAMES = re.compile(r'[<>:"|?*\\]')
 
@@ -58,12 +62,16 @@ NOT_IN_NAMES = re.compile(r'[<>:"|?*\\]')
 def download(url: str, client=httpx) -> bytes:
     """Return the body at `url`. Stop at `DOWNLOAD_LIMIT` bytes."""
     data = bytearray()
-    with client.stream("GET", url, timeout=60, follow_redirects=True) as resp:
+    with client.stream("GET", url, timeout=TIMEOUT, follow_redirects=True) as resp:
         resp.raise_for_status()
         if resp.url.scheme != "https":
             raise ValueError(f"{url} is not on https")
+        # The size of the body on the wire, which GitHub does not give for a tarball.
+        size = int(resp.headers.get("content-length", 0)) or None
         for chunk in resp.iter_bytes():
             data += chunk
+            got = resp.num_bytes_downloaded
+            progress.count(got, size, f"{got / 1e6:.1f} MB")
             if len(data) > DOWNLOAD_LIMIT:
                 raise ValueError(f"{url} is larger than {DOWNLOAD_LIMIT} bytes")
     return bytes(data)
@@ -151,6 +159,7 @@ def apple_files(patterns: list[str]) -> tuple[str, dict[str, str]]:
             walk(node.get("children", []))
 
     with httpx.Client() as client, ThreadPoolExecutor(APPLE_CONNECTIONS) as pool:
+        progress.step("downloading the index")
         for url in _apple_indexes(patterns):
             data = download(url, client)
             versions.append(hashlib.sha256(data).hexdigest()[:12])
@@ -165,7 +174,10 @@ def apple_files(patterns: list[str]) -> tuple[str, dict[str, str]]:
             found |= matches
         urls = [f"{APPLE}{quote(path)}.md" for path in sorted(found)]
         files = {}
-        for name, text in pool.map(lambda url: _apple_page(url, client), urls):
+        progress.step("downloading")
+        pages = pool.map(lambda url: _apple_page(url, client), urls)
+        for n, (name, text) in enumerate(pages, 1):
+            progress.count(n, len(urls), f"{n}/{len(urls)} pages")
             file = "/".join(name.split("/")[:2]) + ".md"
             files[file] = f"{files[file]}\n{text}" if file in files else text
         return " ".join(versions), files
@@ -226,7 +238,9 @@ def fetch(doc: Doc) -> tuple[str, dict[str, str]]:
     or index, or the version of the SDK.
     """
     if doc.repo:
+        progress.step("downloading")
         data = download(TARBALL.format(repo=doc.repo, ref=doc.ref))
+        progress.step("converting")
         commit, files = tarball_files(data, doc.paths)
         return commit, {
             name.removeprefix(doc.root): _repo_file(doc, commit, name, text)
@@ -245,7 +259,9 @@ def fetch(doc: Doc) -> tuple[str, dict[str, str]]:
     }
     files, versions = {}, []
     for url, name in zip(doc.urls, doc.url_names(), strict=True):
+        progress.step(f"downloading {name}")
         data = download(doc.mirror(url))
+        progress.step(f"converting {name}")
         versions.append(hashlib.sha256(data).hexdigest()[:12])
         if to_text := convert.get(PurePosixPath(name).suffix):
             files[name] = f"Source: {doc.site or url}\n\n{_lines(to_text(data))}"
@@ -263,7 +279,9 @@ def _state(doc: Doc) -> str:
         marks = []
         urls = [TARBALL.format(repo=doc.repo, ref=doc.ref)] if doc.repo else doc.urls
         for url in map(doc.mirror, urls) if urls else _apple_indexes(doc.apple):
-            headers = httpx.head(url, timeout=60, follow_redirects=True).raise_for_status().headers
+            headers = (
+                httpx.head(url, timeout=TIMEOUT, follow_redirects=True).raise_for_status().headers
+            )
             # The Internet Archive gives the date of the original file under its own name.
             modified = headers.get("last-modified") or headers.get("x-archive-orig-last-modified")
             if not (mark := headers.get("etag") or modified):
@@ -275,9 +293,12 @@ def _state(doc: Doc) -> str:
 
 
 def _write(root: Path, doc: Doc, version: str, state: str, files: dict[str, str]) -> None:
-    """Replace the directory of `doc` in one step."""
-    with tempfile.TemporaryDirectory(prefix=".tmp-", dir=root, ignore_cleanup_errors=True) as temp:
-        new, old, path = Path(temp, "new"), Path(temp, "old"), root / doc.name
+    """Replace the directory of `doc`. The caller holds the lock of `doc`."""
+    temp, path = root / WORK / doc.name, root / doc.name
+    new, old = temp / "new", temp / "old"
+    # A run that was killed can leave files here.
+    shutil.rmtree(temp, ignore_errors=True)
+    try:
         for name, text in files.items():
             file = new / NOT_IN_NAMES.sub("_", name)
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -292,6 +313,8 @@ def _write(root: Path, doc: Doc, version: str, state: str, files: dict[str, str]
             if old.exists():
                 old.rename(path)
             raise
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
 
 
 def stored(root: Path, name: str = "*") -> dict[str, dict]:
@@ -300,95 +323,129 @@ def stored(root: Path, name: str = "*") -> dict[str, dict]:
     found = {}
     for file in sorted(root.glob(f"{name}/{STATE}")):
         # Another run can replace the directory at this moment. A damaged file is no state.
-        with contextlib.suppress(FileNotFoundError, ValueError):
+        with contextlib.suppress(OSError, ValueError):
             checked = {"checked": file.stat().st_mtime}
             found[file.parent.name] = json.loads(file.read_text()) | checked
     return found
 
 
-def _refresh(root: Path, doc: Doc) -> str | None:
-    """Bring `doc` up to date, and return the text of an error. Some errors of httpx do not survive
-    the way between two processes."""
+def _lock(root: Path, name: str) -> FileLock:
+    """The lock of the doc `name`, or of `INDEX.md`. The OS frees it if the process dies."""
+    return FileLock(root / WORK / f"{name}.lock")
+
+
+def _refresh(
+    root: Path, doc: Doc, since: float, statuses: MutableMapping | None
+) -> tuple[bool, str]:
+    """Bring `doc` up to date, unless another run did so after `since`. Return whether it worked,
+    and what happened. Some errors of httpx do not survive the way between two processes, so an
+    error is text."""
+    if statuses is not None:
+        progress.report_to(lambda status: statuses.update({doc.name: status}))
     try:
-        state, old = _state(doc), stored(root, doc.name).get(doc.name)
-        if old and old["state"] == state:
-            (root / doc.name / STATE).touch()
-        else:
+        lock = _lock(root, doc.name)
+        try:
+            held = lock.acquire(blocking=False)
+        except Timeout:
+            progress.step("waiting for another run")
+            if statuses is None:
+                # A worker has no log handler, so only a warning goes to stderr.
+                log.warning("%s: waiting for another run", doc.name)
+            held = lock.acquire()
+        with held:
+            old = stored(root, doc.name).get(doc.name)
+            if old and old["checked"] >= since:
+                return True, "another run checked it"
+            progress.step("checking")
+            state = _state(doc)
+            if old and old["state"] == state:
+                (root / doc.name / STATE).touch()
+                return True, "no change"
             version, files = fetch(doc)
+            progress.step("writing")
             _write(root, doc, version, state, files)
+            return True, "updated"
     except Exception as error:
-        return repr(error)
+        return False, repr(error)
+    finally:
+        if statuses is not None:
+            statuses.pop(doc.name, None)
 
 
 def _index(root: Path, docs: list[Doc]) -> None:
     """Write `INDEX.md`, the list of the docs below `root`."""
-    found = stored(root)
-    text = ""
-    for doc in docs:
-        if info := found.get(doc.name):
-            checked = date.fromtimestamp(info["checked"])
-            text += f"## {doc.name}/\n\n{_lines(doc.description)}\n"
-            text += f"Version: {info['version']}\nChecked: {checked}\n\n"
-    (root / "INDEX.md").write_text(text, encoding="utf-8")
+    with _lock(root, "INDEX.md"):
+        found = stored(root)
+        text = ""
+        for doc in docs:
+            if info := found.get(doc.name):
+                checked = date.fromtimestamp(info["checked"])
+                text += f"## {doc.name}/\n\n{_lines(doc.description)}\n"
+                text += f"Version: {info['version']}\nChecked: {checked}\n\n"
+        new = root / WORK / "INDEX.md"
+        new.write_text(text, encoding="utf-8")
+        new.replace(root / "INDEX.md")
+
+
+def start_worker() -> None:
+    """Set up a worker process: ignore Ctrl-C, and stop when the parent stops."""
+    # Ctrl-C goes to each process of the terminal, and the parent stops the workers.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+    def follow_parent():
+        multiprocessing.parent_process().join()
+        os._exit(1)
+
+    # A worker does not notice that its parent was killed, and would wait for work forever.
+    threading.Thread(target=follow_parent, daemon=True).start()
 
 
 def _pool():
-    # Ctrl-C goes to each process of the terminal. This one stops the others.
     return ProcessPoolExecutor(
-        mp_context=multiprocessing.get_context("spawn"),
-        initializer=signal.signal,
-        initargs=(signal.SIGINT, signal.SIG_IGN),
+        mp_context=multiprocessing.get_context("spawn"), initializer=start_worker
     )
 
 
-def build(root: Path, docs: list[Doc], names: list[str] | None = None) -> list[str]:
+def build(
+    root: Path,
+    docs: list[Doc],
+    names: list[str] | None = None,
+    since: float | None = None,
+    statuses: MutableMapping | None = None,
+) -> list[str]:
     """Bring the docs `names` (by default all) up to date below `root`, and return the names of
     those that failed.
 
-    A doc whose `_state` did not change, or that failed, keeps its files.
+    A doc whose `_state` did not change, or that failed, keeps its files. A doc that another run
+    checked after the time `since`, by default the start of this call, is up to date. `statuses`
+    holds the `progress.Status` of each doc that is in work, by name. The processes share it.
     """
-    root.mkdir(parents=True, exist_ok=True)
+    since = time.time() if since is None else since
+    (root / WORK).mkdir(parents=True, exist_ok=True)
     failed = []
+    others = multiprocessing.active_children()
     with _pool() as pool:
         jobs = {}
         for doc in docs:
             if names and doc.name not in names:
                 continue
             if doc.available():
-                jobs[doc.name] = pool.submit(_refresh, root, doc)
+                jobs[pool.submit(_refresh, root, doc, since, statuses)] = doc.name
             else:
                 log.info("%s: skipped, it needs a Mac", doc.name)
         try:
-            for name, job in jobs.items():
-                if error := job.result():
-                    log.warning("%s: the fetch failed: %s", name, error)
-                    failed.append(name)
+            for job in as_completed(jobs):
+                worked, text = job.result()
+                if worked:
+                    log.info("%s: %s", jobs[job], text)
                 else:
-                    log.info("%s: up to date", name)
+                    log.warning("%s: the fetch failed, so an old copy stays: %s", jobs[job], text)
+                    failed.append(jobs[job])
         except BaseException:
             # A signal, or a worker that died. Do not wait for the other workers.
             for worker in multiprocessing.active_children():
-                worker.terminate()
+                if worker not in others:
+                    worker.terminate()
             raise
     _index(root, docs)
     return failed
-
-
-def main() -> None:
-    docs = config.load()
-    parser = argparse.ArgumentParser(description="Bring the docs below agent-docs/docs up to date.")
-    parser.add_argument("docs", nargs="*", metavar="DOC", help="default: all")
-    names = parser.parse_args().docs
-    if unknown := set(names) - {doc.name for doc in docs}:
-        known = ", ".join(doc.name for doc in docs)
-        raise SystemExit(f"no doc {', '.join(sorted(unknown))}. The docs: {known}")
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    failed = build(ROOT, docs, names)
-    print(f"The docs are in {ROOT}. INDEX.md lists them.")
-    if failed:
-        raise SystemExit(f"the fetch of these docs failed: {', '.join(failed)}")
-
-
-if __name__ == "__main__":
-    main()

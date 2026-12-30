@@ -4,7 +4,10 @@ from agent_docs import config
 
 
 def test_the_list_of_the_docs_is_valid():
-    assert len(config.load()) > 20
+    docs = config.load()
+    assert len(docs) > 20
+    # `agent-docs` lists each on one line.
+    assert all(len(doc.summary) <= 80 for doc in docs)
 
 
 @pytest.mark.parametrize(

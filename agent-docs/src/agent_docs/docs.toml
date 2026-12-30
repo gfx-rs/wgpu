@@ -6,32 +6,36 @@ repo = "KhronosGroup/Vulkan-Docs"
 ref = "main"
 paths = ["xml/vk.xml", "xml/video.xml", "proposals/*", "chapters/**", "appendices/**"]
 description = """\
-The Vulkan spec with all extensions, as its AsciiDoc source (chapters/ and appendices/), the \
-registry (xml/vk.xml), and the proposals of extensions with their design \
-(proposals/VK_EXT_shader_object.adoc). appendices/spirvenv.adoc has the SPIR-V environment with the \
-precision of each operation, and appendices/memorymodel.adoc the memory model. \
-The mark [[features-robustBufferAccess]] is the place #features-robustBufferAccess of \
-https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html. Text below ifndef::X[] applies \
-only without X, and text for VKSC_VERSION_1_0 only to Vulkan SC. For an \
-include::{generated} line, look in xml/vk.xml (structs, commands, formats, sync tables) or \
-vulkan-vuids (validity). In the tables of "Mandatory Format Support" (chapters/formats.adoc), the \
-first header row belongs to the last column, {sym1} means that the format must support the feature, \
-and the last rows give the conditions of the other marks."""
+The Vulkan spec with every extension, as AsciiDoc source. \
+The spec text is in chapters/ and appendices/, the registry is xml/vk.xml, and proposals/ explains \
+why extensions are designed the way they are (proposals/VK_EXT_shader_object.adoc). \
+appendices/spirvenv.adoc has the SPIR-V environment and the precision of each operation; \
+appendices/memorymodel.adoc has the memory model. To cite an anchor like \
+[[features-robustBufferAccess]], use \
+https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#features-robustBufferAccess. \
+Text under ifndef::X[] applies only without X, and VKSC_VERSION_1_0 text only to Vulkan SC. An \
+include::{generated} line stands for generated text: look in xml/vk.xml (structs, commands, \
+formats, sync tables) or vulkan-vuids (validity). In the "Mandatory Format Support" tables \
+(chapters/formats.adoc), the first header row belongs to the last column, {sym1} means the format \
+must support the feature, and the last rows explain the other marks."""
 
 [[doc]]
 name = "vulkan-vuids"
 urls = ["https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/main/registry/validusage.json"]
 site = "https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html"
 description = """\
-Each valid usage rule of Vulkan, below a heading for its command or struct. A line starts with the \
-VUID (VUID-vkCmdDraw-None-08606), and a long rule goes on in the next lines. \
-StandaloneSpirv and RuntimeSpirv hold the rules for SPIR-V modules. \
-Search for a VUID here. The VUID is also its slug."""
+Every Vulkan valid usage rule, grouped by command or struct. \
+Start here if you have a VUID. Each rule starts with its VUID (VUID-vkCmdDraw-None-08606), which \
+is also its slug, and long rules wrap onto the next lines. The rules for SPIR-V modules are under \
+StandaloneSpirv and RuntimeSpirv."""
 
 [[doc]]
 name = "webgpu-spec"
 urls = ["https://gpuweb.github.io/gpuweb/index.html"]
-description = "The WebGPU spec."
+description = """\
+The WebGPU spec. \
+The rules for a method are often in a separate algorithm, such as validating \
+GPUTexelCopyBufferInfo, so follow those names."""
 
 [[doc]]
 name = "wgsl-spec"
@@ -44,29 +48,33 @@ repo = "gpuweb/gpuweb"
 ref = "main"
 paths = ["proposals/**", "design/*", "correspondence/index.bs"]
 description = """\
-The proposals of new WebGPU and WGSL features (proposals/), design notes, and how WebGPU maps to \
-Vulkan, Metal and D3D12 (correspondence/index.bs)."""
+WebGPU and WGSL proposals and design notes. \
+New features are in proposals/. correspondence/index.bs shows how WebGPU maps to Vulkan, Metal and \
+D3D12."""
 
 [[doc]]
 name = "webidl"
 urls = ["https://webidl.spec.whatwg.org/index.html"]
 description = """\
-The Web IDL spec: how a JavaScript value becomes an argument of the WebGPU API, and which exception \
-a bad value throws. Search for ConvertToInt or EnforceRange."""
+The Web IDL spec. \
+It says how a JavaScript value becomes a WebGPU argument, and which exception a bad value throws. \
+Search for ConvertToInt or EnforceRange."""
 
 [[doc]]
 name = "html-canvas"
 urls = ["https://html.spec.whatwg.org/multipage/canvas.html"]
 description = """\
-The canvas section of the HTML spec: canvas elements, OffscreenCanvas, color spaces and \
-premultiplied alpha. Search for origin-clean. GPUCanvasContext is in webgpu-spec."""
+The canvas section of the HTML spec. \
+Covers canvas elements, OffscreenCanvas, color spaces and premultiplied alpha. Search for \
+origin-clean. GPUCanvasContext is in webgpu-spec."""
 
 [[doc]]
 name = "spirv-spec"
 urls = ["https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html"]
 description = """\
-The core SPIR-V spec, with the validation rules (2.16). The line of an instruction starts with its \
-name: search for ^OpImageFetch. The next lines give its operands."""
+The core SPIR-V spec. \
+Validation rules are in section 2.16. An instruction's line starts with its name, so search for \
+^OpImageFetch; its operands are on the next lines."""
 # registry.khronos.org refuses the requests of servers. Its files are also on GitHub.
 [doc.mirrors]
 "https://registry.khronos.org/SPIR-V/" = "https://raw.githubusercontent.com/KhronosGroup/Registry-Root-SPIR-V/main/"
@@ -77,14 +85,17 @@ repo = "KhronosGroup/SPIRV-Registry"
 ref = "main"
 site = "https://github.khronos.org/SPIRV-Registry/{}.html"
 description = """\
-SPIR-V extension specs (extensions/), extended instruction sets (extended/) and \
-non-semantic sets (nonsemantic/)."""
+SPIR-V extension specs and extended instruction sets. \
+Extensions are in extensions/, extended instruction sets in extended/, and non-semantic sets in \
+nonsemantic/."""
 
 [[doc]]
 name = "spirv-headers"
 repo = "KhronosGroup/SPIRV-Headers"
 ref = "main"
-description = "The SPIR-V grammar: include/spirv/unified1/spirv.core.grammar.json and spirv.hpp."
+description = """\
+The SPIR-V grammar and headers. \
+See include/spirv/unified1/spirv.core.grammar.json and spirv.hpp."""
 
 [[doc]]
 name = "directx-specs"
@@ -98,8 +109,9 @@ description = "Microsoft's D3D12 feature specs."
 name = "d3d11-spec"
 urls = ["https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm"]
 description = """\
-The D3D11.3 functional spec, which also defines much of the behavior of D3D12: rasterization, \
-resources, formats, and shader model 4 and 5 instructions."""
+The D3D11.3 functional spec. \
+It also defines much of how D3D12 behaves: rasterization, resources, formats, and shader model 4 \
+and 5 instructions."""
 
 [[doc]]
 name = "dxc"
@@ -107,8 +119,9 @@ repo = "microsoft/DirectXShaderCompiler"
 ref = "main"
 paths = ["docs/DXIL.rst", "docs/SPIR-V.rst", "docs/SPIRV-Cookbook.rst"]
 description = """\
-The docs of DXC: the DXIL format with its validation rules (docs/DXIL.rst), and how HLSL becomes \
-SPIR-V (docs/SPIR-V.rst): search for vk::binding. The API of DXC is in win32-api (dxcapi/)."""
+The DXC docs for DXIL and for HLSL to SPIR-V. \
+docs/DXIL.rst has the DXIL format and its validation rules. In docs/SPIR-V.rst, search for \
+vk::binding. The DXC API is in win32-api (dxcapi/)."""
 
 [[doc]]
 name = "hlsl-specs"
@@ -116,10 +129,10 @@ repo = "microsoft/hlsl-specs"
 ref = "main"
 paths = ["proposals/**/*.md", "!proposals/templates/*", "specs/language/*.tex"]
 description = """\
-The proposals of new HLSL and DXIL features (proposals/0026-hlsl-long-vector-type.md), and the \
-incomplete draft of the HLSL spec in LaTeX (specs/language/conversions.tex). DXC does not have \
-each proposal, and the status of a proposal is only at its source. For released HLSL, use win32 \
-(direct3dhlsl/)."""
+HLSL and DXIL proposals, and the unfinished draft of the HLSL spec. \
+Proposals look like proposals/0026-hlsl-long-vector-type.md. DXC doesn't implement all of them. \
+Most files here lack the status of the proposal, so check the original page. The draft spec is \
+LaTeX (specs/language/conversions.tex). For released HLSL, use win32 (direct3dhlsl/)."""
 
 [[doc]]
 name = "win32"
@@ -134,8 +147,9 @@ paths = [
 site = "https://learn.microsoft.com/windows/win32/{}"
 root = "desktop-src/"
 description = """\
-Microsoft's guides for D3D12 (direct3d12/), DXGI with the format support tables (direct3ddxgi/), \
-D3D11 (direct3d11/) and HLSL (direct3dhlsl/)."""
+Microsoft's guides for D3D12, DXGI, D3D11 and HLSL. \
+They are in direct3d12/, direct3ddxgi/ (with the format support tables), direct3d11/ and \
+direct3dhlsl/."""
 
 [[doc]]
 name = "win32-api"
@@ -154,10 +168,11 @@ paths = [
 site = "https://learn.microsoft.com/windows/win32/api/{}"
 root = "sdk-api-src/content/"
 description = """\
-Microsoft's reference of D3D12, DXGI, DirectComposition (dcomp), DXC (dxcapi) and FXC (d3dcompiler), \
-one file for each function, method, struct and enum: \
-d3d12/nf-d3d12-id3d12device-createheap.md. The prefix is nf (function), ns \
-(struct), ne (enum), nn (interface) or nc (callback)."""
+Microsoft's API reference for D3D12, DXGI, DirectComposition, DXC and FXC. \
+There is one file per function, method, struct and enum \
+(d3d12/nf-d3d12-id3d12device-createheap.md). Prefixes: nf is a function, ns a struct, ne an enum, \
+nn an interface, nc a callback. DirectComposition is in dcomp/, DXC in dxcapi/, and FXC in \
+d3dcompiler/."""
 
 [[doc]]
 name = "gl"
@@ -171,10 +186,11 @@ urls = [
     "https://registry.khronos.org/EGL/specs/eglspec.1.5.pdf",
 ]
 description = """\
-The specs of OpenGL ES 3.0 (the base of WebGL 2) and 3.2, OpenGL 4.6 core, GLSL ES 3.00 and 3.20, \
-GLSL 4.60 and EGL 1.5. The .txt files come from PDFs: x^(2) is an exponent, c_s has a subscript, \
-[^1] is a footnote mark. A fraction has no bar and its parts are out of place, so do not use a \
-formula with one."""
+The OpenGL ES 3.0 and 3.2, OpenGL 4.6, GLSL and EGL 1.5 specs. \
+OpenGL ES 3.0 is what WebGL 2 is based on. OpenGL 4.6 is the core profile, and the GLSL versions \
+are ES 3.00, ES 3.20 and 4.60. The .txt files come from PDFs: x^(2) is an exponent, c_s has a \
+subscript, and [^1] is a footnote mark. Fractions lose their bar and their parts end up out of \
+place, so don't trust a formula that has one."""
 # As for spirv-spec.
 [doc.mirrors]
 "https://registry.khronos.org/OpenGL/" = "https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/main/"
@@ -186,14 +202,15 @@ repo = "KhronosGroup/OpenGL-Registry"
 ref = "main"
 paths = ["extensions/*/*.txt"]
 description = """\
-The OpenGL and OpenGL ES extensions, one file for each: extensions/EXT/EXT_buffer_storage.txt."""
+The OpenGL and OpenGL ES extensions, one file each. \
+For example, extensions/EXT/EXT_buffer_storage.txt."""
 
 [[doc]]
 name = "egl-extensions"
 repo = "KhronosGroup/EGL-Registry"
 ref = "main"
 paths = ["extensions/*/*.txt"]
-description = "The EGL extensions, one file for each."
+description = "The EGL extensions, one file each."
 
 [[doc]]
 name = "glsl-extensions"
@@ -201,8 +218,8 @@ repo = "KhronosGroup/GLSL"
 ref = "main"
 paths = ["extensions/*/*.txt"]
 description = """\
-The GLSL extensions for Vulkan, with GLSL for Vulkan itself \
-(extensions/khr/GL_KHR_vulkan_glsl.txt)."""
+The GLSL extensions for Vulkan. \
+GLSL for Vulkan itself is extensions/khr/GL_KHR_vulkan_glsl.txt."""
 
 [[doc]]
 name = "webgl"
@@ -216,7 +233,7 @@ description = "The WebGL 1 and 2 specs (specs/latest/) and the WebGL extensions 
 name = "webgpu-headers"
 repo = "webgpu-native/webgpu-headers"
 ref = "main"
-description = "The standard webgpu.h C header and its YAML source, which wgpu-native implements."
+description = "The standard webgpu.h C header that wgpu-native implements, and its YAML source."
 
 [[doc]]
 name = "metal"
@@ -225,11 +242,11 @@ urls = [
     "https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf",
 ]
 description = """\
-Apple's Metal Shading Language spec and Metal feature set tables, converted from PDF to text. The \
-tables cover the Apple GPU families only. Their Metal column is the programming model, not the family \
-Metal3 or Metal4, and features that only Mac2 has are absent: see metal-mac2. \
-A line [page N] starts each page. Each table row is one line, with | between cells. [^1] is a \
-footnote mark."""
+The Metal Shading Language spec and the Metal feature set tables. \
+The tables cover only the Apple GPU families. Their Metal column is the programming model, not the \
+Metal3 or Metal4 family, and features that only Mac2 has are missing: see metal-mac2 for those. \
+The text comes from PDFs: [page N] starts a page, a table row is one line with | between cells, \
+and [^1] is a footnote mark."""
 
 [[doc]]
 name = "metal-mac2"
@@ -237,9 +254,9 @@ urls = [
     "https://web.archive.org/web/20260311035430id_/https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf",
 ]
 description = """\
-The Metal feature set tables of February 2026, the last with the GPU families Mac2, Metal3 and \
-Metal4. Use them for these three families, and the metal doc for the Apple families. Intel and AMD \
-Macs are Mac2, and Macs with Apple silicon also report it."""
+The last Metal feature set tables with the Mac2, Metal3 and Metal4 families. \
+They are from February 2026. Use them for these three families, and the metal doc for the Apple \
+families. Intel and AMD Macs are Mac2, and Apple silicon Macs report it too."""
 
 [[doc]]
 name = "metal-docs"
@@ -265,10 +282,11 @@ apple = [
     "apple-silicon/porting-your-metal-code-to-apple-silicon",
 ]
 description = """\
-Apple's web docs of Metal, MetalFX, CAMetalLayer, CALayer, color spaces and screens: the usage \
-rules of each API in one file for each type (Metal/MTLDevice.md), and the guides \
-(Metal/resource-synchronization.md). Most names are Swift: makeBuffer(length:options:). The Symbol \
-line has the Objective-C name, so search for newBufferWithLength."""
+Apple's web docs for Metal, MetalFX, CAMetalLayer, color spaces and screens. \
+They have the usage rules of each API, one file per type (Metal/MTLDevice.md), plus the guides \
+(Metal/resource-synchronization.md). CALayer is here too. Most names are Swift, like \
+makeBuffer(length:options:), but the Symbol line has the Objective-C name, so you can search for \
+newBufferWithLength."""
 
 [[doc]]
 name = "metal-api"
@@ -278,8 +296,8 @@ sdk = [
     "QuartzCore.framework/Headers/CAMetal*.h",
 ]
 description = """\
-The Metal, MetalFX and CAMetalLayer headers of the macOS SDK, with Apple's comments, the OS \
-version of each API and its deprecation."""
+The Metal, MetalFX and CAMetalLayer headers from the macOS SDK. \
+They have Apple's comments, plus the OS version and deprecation of each API."""
 
 # Source code, last: `INDEX.md` lists the docs in this order.
 [[doc]]
@@ -288,11 +306,12 @@ repo = "gpuweb/cts"
 ref = "main"
 paths = ["src/webgpu/**/*.ts", "docs/fp_primer.md", "docs/organization.md", "docs/terms.md"]
 description = """\
-The source of the WebGPU CTS: the tests, and tables such as src/webgpu/format_info.ts. The test \
+The source of the WebGPU CTS. \
+It has the tests, plus tables like src/webgpu/format_info.ts. The test \
 webgpu:api,validation,createBindGroup:binding_count_mismatch:* is g.test('binding_count_mismatch') \
 in src/webgpu/api/validation/createBindGroup.spec.ts. wgpu runs the revision in \
-cts_runner/revision.txt, which can be older. A test is no proof of correct behavior: the spec \
-decides."""
+cts_runner/revision.txt, which can be older than this one. A test doesn't prove what's correct: \
+the spec decides."""
 
 [[doc]]
 name = "spirv-val"
@@ -300,9 +319,9 @@ repo = "KhronosGroup/SPIRV-Tools"
 ref = "main"
 paths = ["source/val/**"]
 description = """\
-The source of the SPIR-V validator: what spirv-val checks, and its error messages. For \
-VUID-StandaloneSpirv-OpImage-04777, search for VkErrorID(4777). It can miss a rule: spirv-spec and \
-vulkan-vuids say what is valid."""
+The source of the SPIR-V validator. \
+It shows what spirv-val checks and its error messages. For VUID-StandaloneSpirv-OpImage-04777, \
+search for VkErrorID(4777). It can miss rules: spirv-spec and vulkan-vuids say what's valid."""
 
 [[doc]]
 name = "firefox-webgpu"
@@ -330,9 +349,11 @@ urls = [
     "https://github.com/mozilla-firefox/firefox/raw/main/dom/webgpu/ipc/WebGPUParent.cpp",
 ]
 description = """\
-The main files of WebGPU in Firefox. server.rs calls wgpu-core: search for \
-wgpu_server_queue_submit. WebGPU.webidl and Adapter.cpp show the API and the features that Firefox \
-exposes, and Cargo.toml has the wgpu revision that it uses. Other files of Firefox are not here."""
+The main WebGPU files of Firefox. \
+server.rs calls wgpu-core, mostly through wgpu-core-remote. To follow a call, start at its FFI \
+function, like wgpu_server_queue_submit. WebGPU.webidl and Adapter.cpp show the API and features \
+that Firefox exposes, and Cargo.toml has the wgpu revision it uses. The rest of Firefox isn't \
+here."""
 
 [[doc]]
 name = "dawn"
@@ -353,7 +374,8 @@ paths = [
     "!src/tint/lang/*/intrinsic/data.cc",
 ]
 description = """\
-The source of Dawn (src/dawn/native/) and Tint (src/tint/), the WebGPU and WGSL of Chrome. This is \
-ANOTHER IMPLEMENTATION, not a spec: it shows how Chrome handles a case (workarounds, limits, driver \
-bugs), not what the spec requires. Do not copy its code into wgpu: its license is BSD-3-Clause. \
-src/dawn/native/Toggles.cpp describes the workarounds: search for metal_disable_sampler_compare."""
+The source of Dawn and Tint, Chrome's WebGPU and WGSL. \
+Dawn is in src/dawn/native/ and Tint in src/tint/. It's another implementation, so use it to see \
+how Chrome handles a case (workarounds, limits, driver bugs), and don't cite it for what the spec \
+requires. Don't copy its code into wgpu: its license is BSD-3-Clause. src/dawn/native/Toggles.cpp \
+describes the workarounds: search for metal_disable_sampler_compare."""

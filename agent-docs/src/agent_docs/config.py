@@ -59,6 +59,11 @@ class Doc:
         paths = [PurePosixPath(urlparse(url).path) for url in self.urls]
         return [p.stem + SUFFIXES[p.suffix] for p in paths if p.suffix in SUFFIXES]
 
+    @property
+    def summary(self) -> str:
+        """The first sentence of the description."""
+        return self.description.partition(". ")[0].removesuffix(".")
+
     def available(self) -> bool:
         """False for headers of the macOS SDK on another OS. macOS always has `xcrun`."""
         return not self.sdk or shutil.which("xcrun") is not None

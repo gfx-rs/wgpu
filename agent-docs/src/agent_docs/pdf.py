@@ -10,6 +10,8 @@ import re
 from collections import Counter, defaultdict
 from itertools import pairwise
 
+from agent_docs import progress
+
 # A gap of this part of the font size is a space. LaTeX puts narrow spaces in the PDFs of Khronos.
 PDF_SPACE = 0.15
 # The tolerance for the rules of a table. Metal draws double rules, which 3, the default, makes into
@@ -209,5 +211,6 @@ def text(data: bytes) -> str:
                 out += _page(_repair(view))
             # Without this, pdfplumber keeps the objects of each page: 2.7 GB for the GL spec.
             original.close()
+            progress.count(n, len(pdf.pages), f"{n}/{len(pdf.pages)} pages")
     # TeX makes `≠` of a stroke and a `=`.
     return _join("\n".join(out).replace("≠=", "≠")) + "\n"

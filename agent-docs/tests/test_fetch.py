@@ -4,7 +4,9 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from datetime import date
@@ -67,13 +69,16 @@ class Response:
         self.url = httpx.URL(url)
         self.request = httpx.Request("GET", url)
         self.status_code, self.chunks = status, chunks
+        self.headers, self.num_bytes_downloaded = {}, 0
 
     def raise_for_status(self):
         if self.status_code >= 400:
             raise httpx.HTTPStatusError("bad", request=self.request, response=None)
 
     def iter_bytes(self):
-        yield from self.chunks
+        for chunk in self.chunks:
+            self.num_bytes_downloaded += len(chunk)
+            yield chunk
 
 
 @pytest.mark.parametrize(
@@ -192,7 +197,8 @@ def test_build_fetches_only_the_docs_that_changed(tmp_path, monkeypatch, pool):
     assert fetch.build(tmp_path, docs, ["a"]) == [] and texts() == ["a3\n", "b1\n", "c1\n"]
     assert "## b/" in (tmp_path / "INDEX.md").read_text()
     # Nothing temporary stays.
-    assert {p.name for p in tmp_path.iterdir()} == {"a", "b", "c", "INDEX.md"}
+    assert {p.name for p in tmp_path.iterdir()} == {"a", "b", "c", "INDEX.md", fetch.WORK}
+    assert all(p.suffix == ".lock" for p in (tmp_path / fetch.WORK).iterdir())
 
 
 def test_a_write_that_fails_keeps_the_old_files(tmp_path, monkeypatch):
@@ -214,7 +220,66 @@ def test_a_write_that_fails_keeps_the_old_files(tmp_path, monkeypatch):
     assert (tmp_path / "a/f.txt").read_text() == "old"
 
 
-def die(root, doc):
+def test_a_write_clears_what_a_killed_run_left(tmp_path):
+    left = tmp_path / fetch.WORK / "a/new"
+    left.mkdir(parents=True)
+    (left / "part.txt").write_text("x")
+    fetch._write(tmp_path, Doc("a", "A"), "v", "s", {"f.txt": "x"})
+    assert {p.name for p in (tmp_path / "a").iterdir()} == {"f.txt", fetch.STATE}
+
+
+def test_two_builds_of_one_doc_fetch_it_once(tmp_path, monkeypatch, pool, caplog):
+    caplog.set_level("INFO")
+    fetched = []
+    started, waits = threading.Event(), threading.Event()
+
+    class Statuses(dict):
+        def update(self, new):
+            if new["a"].step == "waiting for another run":
+                waits.set()
+
+    def get(doc):
+        fetched.append(doc.name)
+        started.set()
+        assert waits.wait(10)
+        return "v", {"f.txt": "x"}
+
+    monkeypatch.setattr(fetch, "_state", lambda doc: "1")
+    monkeypatch.setattr(fetch, "fetch", get)
+    docs = [Doc("a", "A")]
+    with ThreadPoolExecutor(1) as other:
+        first = other.submit(fetch.build, tmp_path, docs)
+        assert started.wait(10)
+        # Both builds started before the end of the fetch.
+        assert fetch.build(tmp_path, docs, statuses=Statuses()) == []
+        assert first.result() == []
+    assert fetched == ["a"]
+    assert "a: another run checked it" in caplog.messages
+
+
+PARENT = """
+import time
+from agent_docs import fetch
+
+if __name__ == "__main__":
+    pool = fetch._pool()
+    print(pool.submit(fetch.os.getpid).result(), flush=True)
+    time.sleep(60)
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a worker does not inherit the pipe")
+def test_a_worker_stops_when_its_parent_is_killed(tmp_path):
+    script = tmp_path / "parent.py"
+    script.write_text(PARENT)
+    with subprocess.Popen([sys.executable, script], stdout=subprocess.PIPE, text=True) as parent:
+        assert int(parent.stdout.readline())
+        parent.kill()
+        # The worker holds the other end of the pipe, so this ends only when it stops.
+        assert parent.communicate(timeout=30)[0] == ""
+
+
+def die(*args):
     os._exit(1)
 
 

@@ -4,59 +4,66 @@ description: Look up and cite the specs and API docs that wgpu depends on - WebG
 allowed-tools: "Bash(uv run -q --project agent-docs agent-docs:*)"
 ---
 
-The docs are plain text files in `agent-docs/docs/`, one directory for each doc. Each checkout has its
-own. `agent-docs/docs/INDEX.md` says what each doc has and how to search it: read it first.
+Don't answer spec questions from memory. This tool gives you the real text as plain files, so you can
+search it and link to the original.
 
-`webgpu-cts`, `spirv-val`, `firefox-webgpu` and `dawn` are source code, not specs: do not cite them for
-what a spec requires. `dawn` is another implementation: do not copy its code into wgpu.
+## Get a doc
 
-## Get the docs
-
-Run this from the root of the repository if `INDEX.md` or a doc is missing, or if the `Checked` date
-of a doc that you need is more than a month old. It needs [uv](https://docs.astral.sh/uv/) and the
-network.
+Run this from the root of the repository. It needs [uv](https://docs.astral.sh/uv/).
 
 ```sh
-uv run -q --project agent-docs agent-docs                         # all docs: 2 minutes, 150 MB
-uv run -q --project agent-docs agent-docs webgpu-spec wgsl-spec   # only these: seconds
+uv run -q --project agent-docs agent-docs                         # what's there?
+uv run -q --project agent-docs agent-docs webgpu-spec wgsl-spec   # get these
 ```
 
-Give the run of all docs a timeout of 10 minutes. It fetches only what changed, and a doc that fails
-keeps its old files. The names of all docs are in `agent-docs/src/agent_docs/docs.toml`.
+The second command downloads what's missing, and updates what it hasn't checked in the last 7 days. Then
+it prints the folder of each doc, with tips on how to search it. Read the tips. If there's nothing to
+update it's instant, so just run it whenever you need a path.
 
-## Search
+- Get only the docs you need. Most take seconds, but `metal` and `metal-docs` take about a minute and
+  `gl` about two, so give those a timeout of 5 minutes.
+- All worktrees share one copy, and any number of agents can run this at once. If another run is already
+  getting your doc, yours waits for it.
+- If an update fails, you get a warning and the old copy. `Checked` is the last time a check worked.
+- Add `--refresh` if you need the newest version right now.
 
-Use your usual tools for files, and name the directory: git ignores it, so a search of the whole
-repository skips it. Some files are large (`vulkan-vuids` has 7 MB), so search first, and then read
-the lines around a match.
+`webgpu-cts`, `spirv-val`, `firefox-webgpu` and `dawn` are source code: tests, a validator and two
+browsers. Don't cite them for what a spec requires, and don't copy code from `dawn` into wgpu.
+
+## Search it
+
+Use the folder that the command printed. Git ignores it, so a search of the whole repo won't find it.
 
 ```sh
-rg -n 'VUID-vkCmdDraw-None-08606' agent-docs/docs/vulkan-vuids
-rg -in '^#.*buffer' agent-docs/docs/webgpu-spec      # an outline
-rg -n 'newBufferWithLength' agent-docs/docs/metal-docs
+rg -n 'VUID-vkCmdDraw-None-08606' <folder of vulkan-vuids>
+rg -in '^#.*buffer' <folder of webgpu-spec>   # an outline, for docs that were HTML or Markdown
 ```
 
-A line has at most 300 characters, so a paragraph can go on in the next lines: search for a short
-phrase.
+Some files are huge, so search first and read around the match. Lines wrap at 300 characters, so search
+for short phrases.
 
-## Cite
+## Cite it
 
-When a doc supports what you say, give the user a link to the original. The link is the URL of the
-line `Source: <URL>`, plus the place:
+Link to the original when a doc backs you up. Take the URL from the `Source: <URL>` line, and add the
+place:
 
-| In the text                                   | Add to the URL           |
-| --------------------------------------------- | ------------------------ |
-| A `Source:` URL that ends in `#L`             | The line number, no slug |
-| A VUID in `vulkan-vuids`                      | `#<VUID>`                |
-| `[page 12]`, the start of a PDF page          | `#page=12`               |
-| `{#slug}`, at the end of a line or on its own | `#slug`                  |
+| What you see                                  | Add to the URL                           |
+| --------------------------------------------- | ---------------------------------------- |
+| A `Source:` URL that ends in `#L`             | The line number, no slug                 |
+| A VUID in `vulkan-vuids`                      | `#<VUID>`                                |
+| `[page 12]`, the last one above your line     | `#page=12`, not the printed page number  |
+| `{#slug}`, at the end of a line or on its own | `#slug`                                  |
 
-- `rg -n '^Source: ' <file>` finds the source: the first line of a converted file, the last line of
-  other files. A file of `metal-docs` has one for each member of a type: use the last one above.
-- Use the slug on the line, or the last one above it. If a heading with no slug or a `Source:` line
-  comes between, or the slug names another subject, give the URL alone and name the heading.
-- The links of `firefox-webgpu` go to the `main` branch, where a line can move: also name the function.
-- `metal-api` has no source: name the header, or cite the page of `metal-docs`.
-
-For example, `createBuffer(descriptor)  {#dom-gpudevice-createbuffer}` in `webgpu-spec` is
+So `createBuffer(descriptor)  {#dom-gpudevice-createbuffer}` in `webgpu-spec` becomes
 <https://gpuweb.github.io/gpuweb/index.html#dom-gpudevice-createbuffer>.
+
+- `rg -n '^Source: ' <file>` finds the source. It's the first line of a converted file and the last line
+  of any other. Files in `metal-docs` have one for each member, so use the last one above your line.
+- Use the slug on your line, or the closest one above it. If there's a heading without a slug or a
+  `Source:` line in between, or the slug is about something else, link the plain URL and name the
+  heading.
+- If a source file's URL has no `#L`, its line numbers here are off. Link the plain URL and name the
+  section or symbol.
+- If the tips for a doc say how to cite it, do that.
+- `firefox-webgpu` links go to `main`, where lines move, so name the function too.
+- `metal-api` has no URL. Name the header, or cite the page in `metal-docs`.
