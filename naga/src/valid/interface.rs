@@ -1570,7 +1570,7 @@ impl super::Validator {
                             GlobalUse::empty()
                         }
                 }
-                crate::AddressSpace::Immediate => GlobalUse::READ,
+                crate::AddressSpace::Immediate => GlobalUse::READ | GlobalUse::QUERY,
                 crate::AddressSpace::RayPayload => {
                     if !matches!(
                         ep.stage,

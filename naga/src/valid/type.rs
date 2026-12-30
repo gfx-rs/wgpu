@@ -578,6 +578,16 @@ impl super::Validator {
                     }
                 }
 
+                // `ptr<immediate, T>` is valid only if `T` can be the type of an immediate.
+                if space == As::Immediate
+                    && (base_info.immediates_compatibility.is_err()
+                        || !base_info
+                            .flags
+                            .contains(TypeFlags::COPY | TypeFlags::HOST_SHAREABLE))
+                {
+                    return Err(TypeError::InvalidPointerBase(base));
+                }
+
                 // `Validator::validate_function` actually checks the address
                 // space of pointer arguments explicitly before checking the
                 // `ARGUMENT` flag, to give better error messages. But it seems
@@ -605,7 +615,9 @@ impl super::Validator {
                 //
                 // However, some cases are trivial: All our implicit base types
                 // are DATA and SIZED, so we can never return
-                // `InvalidPointerBase` or `InvalidPointerToUnsized`.
+                // `InvalidPointerToUnsized`. We also do not return
+                // `InvalidPointerBase` for a scalar that an immediate cannot
+                // have, because the variable itself is checked.
                 let _ = self.check_width(scalar)?;
 
                 // `Validator::validate_function` actually checks the address

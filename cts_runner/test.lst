@@ -568,4 +568,10 @@ webgpu:shader,validation,statement,statement_behavior:invalid_statements:body="l
 webgpu:shader,validation,statement,statement_behavior:invalid_statements:body="switch1"
 webgpu:shader,validation,statement,switch:*
 webgpu:shader,validation,statement,while:*
+webgpu:shader,validation,types,pointer:let_ptr_explicit_type_matches_var:*
+webgpu:shader,validation,types,pointer:ptr_not_instantiable:case="immediateArray"
+webgpu:shader,validation,types,pointer:ptr_not_instantiable:case="immediateAtomic"
+webgpu:shader,validation,types,pointer:ptr_not_instantiable:case="immediateBool"
+webgpu:shader,validation,types,pointer:ptr_not_instantiable:case="immediateRuntimeArray"
+webgpu:shader,validation,types,pointer:ptr_not_instantiable:case="immediateStructWithArray"
 webgpu:util,texture,texture_ok:*
