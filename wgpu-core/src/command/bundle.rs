@@ -308,11 +308,11 @@ impl RenderBundleEncoder {
     /// We want executing a [`RenderBundle`] to be quick, so we take
     /// this opportunity to clean up the [`RenderBundleEncoder`]'s
     /// command stream and gather metadata about it that will help
-    /// keep [`ExecuteBundle`] simple and fast. We remove redundant
+    /// keep [`ExecuteBundles`] simple and fast. We remove redundant
     /// commands (along with their side data), note resource usage,
     /// and accumulate buffer and texture initialization actions.
     ///
-    /// [`ExecuteBundle`]: RenderCommand::ExecuteBundle
+    /// [`ExecuteBundles`]: RenderCommand::ExecuteBundles
     pub fn finish(&mut self, desc: &RenderBundleDescriptor) -> Arc<RenderBundle> {
         profiling::scope!("RenderBundleEncoder::finish");
         #[cfg(feature = "trace")]
@@ -352,11 +352,11 @@ impl RenderBundleEncoder {
     /// We want executing a [`RenderBundle`] to be quick, so we take
     /// this opportunity to clean up the [`RenderBundleEncoder`]'s
     /// command stream and gather metadata about it that will help
-    /// keep [`ExecuteBundle`] simple and fast. We remove redundant
+    /// keep [`ExecuteBundles`] simple and fast. We remove redundant
     /// commands (along with their side data), note resource usage,
     /// and accumulate buffer and texture initialization actions.
     ///
-    /// [`ExecuteBundle`]: RenderCommand::ExecuteBundle
+    /// [`ExecuteBundles`]: RenderCommand::ExecuteBundles
     pub(crate) fn finish_inner(
         &mut self,
         desc: &RenderBundleDescriptor,
@@ -550,7 +550,7 @@ impl RenderBundleEncoder {
                 | RenderCommand::EndPipelineStatisticsQuery => {
                     unimplemented!("not supported by a render bundle")
                 }
-                RenderCommand::ExecuteBundle(_)
+                RenderCommand::ExecuteBundles(_)
                 | RenderCommand::SetBlendConstant(_)
                 | RenderCommand::SetStencilReference(_)
                 | RenderCommand::SetViewport { .. }
@@ -1710,7 +1710,7 @@ impl RenderBundle {
                 | Cmd::EndPipelineStatisticsQuery => {
                     unreachable!("query commands are not supported in render bundles")
                 }
-                Cmd::ExecuteBundle(_)
+                Cmd::ExecuteBundles(_)
                 | Cmd::SetBlendConstant(_)
                 | Cmd::SetStencilReference(_)
                 | Cmd::SetViewport { .. }

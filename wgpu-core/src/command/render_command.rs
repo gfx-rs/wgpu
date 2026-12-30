@@ -111,7 +111,8 @@ pub enum RenderCommand<R: ReferenceType> {
         query_index: u32,
     },
     EndPipelineStatisticsQuery,
-    ExecuteBundle(R::RenderBundle),
+    /// Execute the bundles, then clear the binding state, even if there are no bundles.
+    ExecuteBundles(Vec<R::RenderBundle>),
 }
 
 /// Equivalent to `RenderCommand` with the Ids resolved into resource Arcs.

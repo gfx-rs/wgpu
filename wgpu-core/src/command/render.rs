@@ -2638,15 +2638,18 @@ pub(super) fn encode_render_pass(
                     )
                     .map_pass_err(scope)?;
                 }
-                ArcRenderCommand::ExecuteBundle(bundle) => {
+                ArcRenderCommand::ExecuteBundles(bundles) => {
                     let scope = PassErrorScope::ExecuteBundle;
-                    execute_bundle(
-                        &mut state,
-                        &mut indirect_draw_validation_batcher,
-                        device,
-                        bundle,
-                    )
-                    .map_pass_err(scope)?;
+                    for bundle in bundles {
+                        execute_bundle(
+                            &mut state,
+                            &mut indirect_draw_validation_batcher,
+                            device,
+                            bundle,
+                        )
+                        .map_pass_err(scope)?;
+                    }
+                    state.reset_bundle();
                 }
             }
         }
@@ -3602,7 +3605,6 @@ fn execute_bundle(
     unsafe {
         state.pass.scope.merge_render_bundle(&bundle_state.used)?;
     };
-    state.reset_bundle();
     Ok(())
 }
 
@@ -4539,10 +4541,9 @@ impl RenderPass {
 
         for bundle in render_bundles {
             pass_try!(base, scope, bundle.check_is_valid());
-
-            base.commands
-                .push(ArcRenderCommand::ExecuteBundle(bundle.clone()));
         }
+        base.commands
+            .push(ArcRenderCommand::ExecuteBundles(render_bundles.to_vec()));
         self.current_pipeline.reset();
         self.current_bind_groups.reset();
 

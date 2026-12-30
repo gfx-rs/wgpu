@@ -553,3 +553,63 @@ fn render_multi_immediates_auto_layout_with_all_immediates_set_succeeds() {
 
     wgpu_test::valid(&device, || encoder.finish());
 }
+
+/// `execute_bundles` clears the immediates and the pipeline, even with no bundles.
+/// <https://gpuweb.github.io/gpuweb/#dom-gpurenderpassencoder-executebundles>
+#[test]
+fn execute_no_bundles_clears_state() {
+    let (device, _queue, view) = setup_render();
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(
+            "var<immediate> im: vec2u;
+            @vertex fn vertex() -> @builtin(position) vec4f {
+                return vec4f(vec2f(im), 0.0, 1.0);
+            }
+            @fragment fn fragment() -> @location(0) vec4f { return vec4f(); }"
+                .into(),
+        ),
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: None,
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: None,
+            targets: &[Some(view.texture().format().into())],
+            compilation_options: Default::default(),
+        }),
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    for (set_pipeline, set_immediates, expected) in [
+        (false, true, Some("pipeline must be set")),
+        (true, false, Some("missing byte ranges: 0..8")),
+        (true, true, None),
+    ] {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        begin_render_pass(&view, &mut encoder, |pass| {
+            pass.set_pipeline(&pipeline);
+            pass.set_immediates(0, &[0; 8]);
+            pass.execute_bundles([]);
+            if set_pipeline {
+                pass.set_pipeline(&pipeline);
+            }
+            if set_immediates {
+                pass.set_immediates(0, &[0; 8]);
+            }
+            pass.draw(0..3, 0..1);
+        });
+        wgpu_test::fail_if(&device, expected.is_some(), || encoder.finish(), expected);
+    }
+}
