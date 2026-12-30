@@ -43,6 +43,7 @@ queue_rules:
       - *changelog_label
     merge_method: rebase
     update_method: rebase
+    max_checks_retries: 1
 
   - name: squash
     queue_conditions:
@@ -50,6 +51,7 @@ queue_rules:
       - *changelog_label
     merge_method: squash
     update_method: rebase
+    max_checks_retries: 1
     commit_message_format:
       title: inherit
       body: inherit

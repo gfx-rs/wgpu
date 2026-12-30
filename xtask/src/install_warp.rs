@@ -66,11 +66,18 @@ pub fn install_warp(shell: &Shell, target_dir: &str) -> anyhow::Result<()> {
     shell
         .cmd("curl.exe")
         .args([
-            "-L",
             "--fail",
+            "--show-error",
+            "-L",
             "--retry",
             "5",
             "--retry-all-errors",
+            "--retry-max-time",
+            "300",
+            "--connect-timeout",
+            "30",
+            "--max-time",
+            "120",
             &warp_url,
             "-o",
             "warp.zip",
