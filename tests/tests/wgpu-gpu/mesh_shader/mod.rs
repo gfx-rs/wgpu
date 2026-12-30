@@ -245,7 +245,13 @@ fn mesh_draw(ctx: &TestingContext, draw_type: DrawType, info: MeshPipelineTestIn
         .unwrap();
 }
 
-async fn mesh_multi_draw_indirect_color_readback(ctx: TestingContext) {
+/// Runs `draw` with a pipeline from `shader.wgsl` and returns whether it rendered something.
+async fn mesh_draws_color(
+    ctx: &TestingContext,
+    task_entry_point: Option<&str>,
+    mesh_entry_point: &str,
+    draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
+) -> bool {
     let device = &ctx.device;
     let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -256,14 +262,14 @@ async fn mesh_multi_draw_indirect_color_readback(ctx: TestingContext) {
     let pipeline = device.create_mesh_pipeline(&wgpu::MeshPipelineDescriptor {
         label: None,
         layout: Some(&layout),
-        task: Some(wgpu::TaskState {
+        task: task_entry_point.map(|entry_point| wgpu::TaskState {
             module: &shader,
-            entry_point: Some("ts_main"),
+            entry_point: Some(entry_point),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         }),
         mesh: wgpu::MeshState {
             module: &shader,
-            entry_point: Some("ms_main"),
+            entry_point: Some(mesh_entry_point),
             compilation_options: Default::default(),
         },
         fragment: Some(wgpu::FragmentState {
@@ -284,14 +290,6 @@ async fn mesh_multi_draw_indirect_color_readback(ctx: TestingContext) {
         multisample: Default::default(),
         multiview: None,
         cache: None,
-    });
-
-    // Enough draws to take Metal's ICB path (`ICB_MIN_DRAW_COUNT`).
-    let indirect_args = [wgpu::util::DispatchIndirectArgs { x: 1, y: 1, z: 1 }; 512];
-    let indirect_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: None,
-        usage: wgpu::BufferUsages::INDIRECT,
-        contents: bytemuck::cast_slice(&indirect_args),
     });
 
     let texture_size = wgpu::Extent3d {
@@ -323,7 +321,7 @@ async fn mesh_multi_draw_indirect_color_readback(ctx: TestingContext) {
                 depth_slice: None,
                 ops: wgpu::Operations {
                     // Transparent black, so an untouched target reads back as
-                    // all zeros and the assertion below cannot pass vacuously.
+                    // all zeros and the caller's assertion cannot pass vacuously.
                     load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                     store: wgpu::StoreOp::Store,
                 },
@@ -334,14 +332,32 @@ async fn mesh_multi_draw_indirect_color_readback(ctx: TestingContext) {
             multiview_mask: None,
         });
         pass.set_pipeline(&pipeline);
-        pass.multi_draw_mesh_tasks_indirect(&indirect_buffer, 0, indirect_args.len() as u32);
+        draw(&mut pass);
     }
 
     readback.copy_from(device, &mut encoder, &texture);
     ctx.queue.submit([encoder.finish()]);
 
+    !readback.are_zero(ctx).await
+}
+
+async fn mesh_multi_draw_indirect_color_readback(ctx: TestingContext) {
+    // Enough draws to take Metal's ICB path (`ICB_MIN_DRAW_COUNT`).
+    let indirect_args = [wgpu::util::DispatchIndirectArgs { x: 1, y: 1, z: 1 }; 512];
+    let indirect_buffer = ctx
+        .device
+        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            usage: wgpu::BufferUsages::INDIRECT,
+            contents: bytemuck::cast_slice(&indirect_args),
+        });
+
+    let rendered = mesh_draws_color(&ctx, Some("ts_main"), "ms_main", |pass| {
+        pass.multi_draw_mesh_tasks_indirect(&indirect_buffer, 0, indirect_args.len() as u32);
+    })
+    .await;
     assert!(
-        !readback.are_zero(&ctx).await,
+        rendered,
         "multi_draw_mesh_tasks_indirect should render something over the transparent clear"
     );
 }
