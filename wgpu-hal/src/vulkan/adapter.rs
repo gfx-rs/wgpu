@@ -2821,6 +2821,7 @@ impl super::Instance {
             },
         };
         let capabilities = crate::Capabilities {
+            pass_barriers_are_noop: false,
             limits: phd_capabilities.to_wgpu_limits(),
             alignments,
             downlevel: wgt::DownlevelCapabilities {
