@@ -718,6 +718,8 @@ impl Limits {
 
     /// Sets each maximum limit to `i32::MAX`, and each minimum limit to 32.
     ///
+    /// Limits for which `wgpu-core` has a fixed maximum are set to that maximum.
+    ///
     /// These values do not reflect the capabilities of any actual device. They are
     /// used by the noop backend, and by the test that makes sure `with_limits!` is
     /// exhaustive.
@@ -731,12 +733,12 @@ impl Limits {
         const ALLOC_MAX_U64: u64 = i32::MAX as u64;
 
         Self {
-            max_texture_dimension_1d: ALLOC_MAX_U32,
-            max_texture_dimension_2d: ALLOC_MAX_U32,
-            max_texture_dimension_3d: ALLOC_MAX_U32,
+            max_texture_dimension_1d: 32768, // wgpu-core maximum
+            max_texture_dimension_2d: 32768, // wgpu-core maximum
+            max_texture_dimension_3d: 32768, // wgpu-core maximum
             max_texture_array_layers: ALLOC_MAX_U32,
-            max_bind_groups: ALLOC_MAX_U32,
-            max_bind_groups_plus_vertex_buffers: ALLOC_MAX_U32,
+            max_bind_groups: 8,                      // wgpu-core maximum
+            max_bind_groups_plus_vertex_buffers: 24, // wgpu-core maximum
             max_bindings_per_bind_group: ALLOC_MAX_U32,
             max_dynamic_uniform_buffers_per_pipeline_layout: ALLOC_MAX_U32,
             max_dynamic_storage_buffers_per_pipeline_layout: ALLOC_MAX_U32,
@@ -754,14 +756,14 @@ impl Limits {
             max_binding_array_acceleration_structure_elements_per_shader_stage: ALLOC_MAX_U32,
             max_uniform_buffer_binding_size: ALLOC_MAX_U64,
             max_storage_buffer_binding_size: ALLOC_MAX_U64,
-            max_vertex_buffers: ALLOC_MAX_U32,
+            max_vertex_buffers: 16, // wgpu-core maximum
             max_buffer_size: ALLOC_MAX_U64,
             max_vertex_attributes: ALLOC_MAX_U32,
             max_vertex_buffer_array_stride: ALLOC_MAX_U32,
             max_inter_stage_shader_variables: ALLOC_MAX_U32,
             min_uniform_buffer_offset_alignment: 32,
             min_storage_buffer_offset_alignment: 32,
-            max_color_attachments: ALLOC_MAX_U32,
+            max_color_attachments: 8, // wgpu-core maximum
             max_color_attachment_bytes_per_sample: ALLOC_MAX_U32,
             max_compute_workgroup_storage_size: ALLOC_MAX_U32,
             max_compute_invocations_per_workgroup: ALLOC_MAX_U32,
@@ -769,7 +771,7 @@ impl Limits {
             max_compute_workgroup_size_y: ALLOC_MAX_U32,
             max_compute_workgroup_size_z: ALLOC_MAX_U32,
             max_compute_workgroups_per_dimension: ALLOC_MAX_U32,
-            max_immediate_size: ALLOC_MAX_U32,
+            max_immediate_size: 256, // wgpu-core maximum
             max_non_sampler_bindings: ALLOC_MAX_U32,
 
             max_task_workgroup_total_count: ALLOC_MAX_U32,
@@ -1365,57 +1367,33 @@ pub enum ShaderModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::{format, string::String, vec::Vec};
+    use alloc::{format, vec::Vec};
 
-    fn side_by_side(left: &str, right: &str) -> String {
-        let left_lines: Vec<&str> = left.lines().map(str::trim).collect();
-        let right_lines: Vec<&str> = right.lines().map(str::trim).collect();
-        let max_lines = left_lines.len().max(right_lines.len());
-        let diffs: Vec<(&str, &str)> = (0..max_lines)
-            .map(|i| {
-                let l = *left_lines.get(i).unwrap_or(&"");
-                let r = *right_lines.get(i).unwrap_or(&"");
-                (l, r)
-            })
-            .filter(|(l, r)| l != r)
-            .collect();
-        let left_width = diffs.iter().map(|(l, _)| l.len()).max().unwrap_or(0);
-        let mut out = String::new();
-        for (l, r) in &diffs {
-            out += &format!("{:<width$}  |  {}\n", l, r, width = left_width);
-        }
-        out
-    }
-
+    /// `with_limits!` must list every field of [`Limits`] with the correct ordering.
     #[test]
     fn with_limits_exhaustive() {
-        // Check that all limits are included in `with_limits!`, by using it to
-        // replicate `Limits::unlimited()`.
-        let mut limits = Limits::default();
+        // No field of `unlimited()` is 0, so each field that is not 0 at the end is missing.
+        let mut limits = Limits::unlimited();
 
-        macro_rules! set_to_max {
+        macro_rules! set_to_zero {
             ($name:ident, $ordering:expr) => {
-                if $ordering == Ordering::Less {
-                    limits.$name = i32::MAX as _;
-                } else {
-                    limits.$name = 32;
-                }
+                let name = stringify!($name);
+                let is_minimum = $ordering == Ordering::Greater;
+                assert_eq!(is_minimum, name.starts_with("min_"), "{name}");
+                limits.$name = 0;
             };
         }
 
-        with_limits!(set_to_max);
+        with_limits!(set_to_zero);
 
-        assert_eq!(
-            limits,
-            Limits::unlimited(),
-            "with_limits! did not replicate Limits::unlimited():\n{}",
-            side_by_side(
-                &format!("with_limits!\n------------\n{:#?}", limits),
-                &format!(
-                    "Limits::unlimited()\n-------------------\n{:#?}",
-                    Limits::unlimited()
-                ),
-            )
+        let limits = format!("{limits:#?}");
+        let missing: Vec<&str> = limits
+            .lines()
+            .filter(|line| line.contains(": ") && !line.ends_with(": 0,"))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "`with_limits!` does not list {missing:?}"
         );
     }
 

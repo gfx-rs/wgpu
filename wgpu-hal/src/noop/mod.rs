@@ -1,6 +1,6 @@
 #![allow(unused_variables)]
 
-use alloc::{string::String, sync::Arc, vec, vec::Vec};
+use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
 use core::{ptr, sync::atomic::Ordering, time::Duration};
 
 use wgpu_sync::atomic::AtomicU64;
@@ -106,13 +106,36 @@ impl crate::Instance for Context {
 
     unsafe fn init(desc: &crate::InstanceDescriptor<'_>) -> Result<Self, crate::InstanceError> {
         let options = Arc::new(desc.backend_options.noop.clone());
-        if options.enable {
-            Ok(Context { options })
-        } else {
-            Err(crate::InstanceError::new(String::from(
+        if !options.enable {
+            return Err(crate::InstanceError::new(String::from(
                 "noop backend disabled because NoopBackendOptions::enable is false",
-            )))
+            )));
         }
+        let mut result = Ok(());
+        if let Some(limits) = &options.limits {
+            let allowed = wgt::Limits {
+                max_texture_dimension_1d: crate::MAX_TEXTURE_DIMENSION,
+                max_texture_dimension_2d: crate::MAX_TEXTURE_DIMENSION,
+                max_texture_dimension_3d: crate::MAX_TEXTURE_DIMENSION,
+                max_bind_groups: crate::MAX_BIND_GROUPS as u32,
+                max_bind_groups_plus_vertex_buffers: (crate::MAX_BIND_GROUPS
+                    + crate::MAX_VERTEX_BUFFERS)
+                    as u32,
+                max_vertex_buffers: crate::MAX_VERTEX_BUFFERS as u32,
+                max_color_attachments: crate::MAX_COLOR_ATTACHMENTS as u32,
+                max_immediate_size: crate::MAX_IMMEDIATE_SIZE,
+                ..limits.clone()
+            };
+            limits.check_limits_with_fail_fn(&allowed, true, |name, requested, allowed| {
+                let message = format!(
+                    "noop backend disabled because NoopBackendOptions::limits has a {name} \
+                     of {requested}, but wgpu supports at most {allowed}"
+                );
+                log::error!("{message}");
+                result = Err(crate::InstanceError::new(message));
+            });
+        }
+        result.map(|()| Context { options })
     }
     unsafe fn create_surface(
         &self,

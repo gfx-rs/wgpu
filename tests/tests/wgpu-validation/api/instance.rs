@@ -72,7 +72,7 @@ mod request_adapter_error {
         assert_eq!(
             adapter_error(id(wgpu::Backends::NOOP)),
             "No suitable graphics adapter found; \
-            noop not explicitly enabled, \
+            noop not explicitly enabled (or has invalid options), \
             vulkan not requested, \
             metal not requested, \
             dx12 not requested, \

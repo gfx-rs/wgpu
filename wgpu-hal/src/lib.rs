@@ -320,6 +320,27 @@ pub const MAX_BIND_GROUPS: usize = 8;
 pub const MAX_VERTEX_BUFFERS: usize = 16;
 pub const MAX_COLOR_ATTACHMENTS: usize = 8;
 pub const MAX_MIP_LEVELS: u32 = 16;
+/// The largest size for which [`MAX_MIP_LEVELS`] is a full mip chain, and `wgpu-core`
+/// can clear a row of any format.
+pub const MAX_TEXTURE_DIMENSION: u32 = 32768;
+/// In bytes. The most that [`naga::valid::ImmediateSlots`] can track.
+pub const MAX_IMMEDIATE_SIZE: u32 = 256;
+
+// `Limits::unlimited()` must agree with the maximums above.
+const _: () = {
+    let limits = wgt::Limits::unlimited();
+    assert!(limits.max_texture_dimension_1d == MAX_TEXTURE_DIMENSION);
+    assert!(limits.max_texture_dimension_2d == MAX_TEXTURE_DIMENSION);
+    assert!(limits.max_texture_dimension_3d == MAX_TEXTURE_DIMENSION);
+    assert!(limits.max_bind_groups == MAX_BIND_GROUPS as u32);
+    assert!(limits.max_vertex_buffers == MAX_VERTEX_BUFFERS as u32);
+    assert!(
+        limits.max_bind_groups_plus_vertex_buffers == (MAX_BIND_GROUPS + MAX_VERTEX_BUFFERS) as u32
+    );
+    assert!(limits.max_color_attachments == MAX_COLOR_ATTACHMENTS as u32);
+    assert!(limits.max_immediate_size == MAX_IMMEDIATE_SIZE);
+};
+
 /// Size of a single occlusion/timestamp query, when copied into a buffer, in bytes.
 /// cbindgen:ignore
 pub const QUERY_SIZE: wgt::BufferAddress = 8;
