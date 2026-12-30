@@ -13,13 +13,13 @@ struct Matrix {
     int _pad1_1;
     int _pad1_2;
     int4 c;
-    float2 d_0; float2 d_1; float2 d_2;
+    row_major float3x2 d;
     int _end_pad_0;
     int _end_pad_1;
 };
 
 struct TrailingPad {
-    float2 m_0; float2 m_1;
+    row_major float2x2 m;
     float a;
     int _end_pad_0;
 };
@@ -36,16 +36,13 @@ Matrix ConstructMatrix(int arg0, int4 arg1, float3x2 arg2) {
     Matrix ret = (Matrix)0;
     ret.a = arg0;
     ret.c = arg1;
-    ret.d_0 = arg2[0];
-    ret.d_1 = arg2[1];
-    ret.d_2 = arg2[2];
+    ret.d = arg2;
     return ret;
 }
 
 TrailingPad ConstructTrailingPad(float2x2 arg0, float arg1) {
     TrailingPad ret = (TrailingPad)0;
-    ret.m_0 = arg0[0];
-    ret.m_1 = arg0[1];
+    ret.m = arg0;
     ret.a = arg1;
     return ret;
 }
@@ -61,63 +58,14 @@ float packed_vec3_(PackedVec3_ s)
     return ((s.a + s.c.x) + s.d);
 }
 
-float3x2 GetMatdOnMatrix(Matrix obj) {
-    return float3x2(obj.d_0, obj.d_1, obj.d_2);
-}
-
-void SetMatdOnMatrix(Matrix obj, float3x2 mat) {
-    obj.d_0 = mat[0];
-    obj.d_1 = mat[1];
-    obj.d_2 = mat[2];
-}
-
-void SetMatVecdOnMatrix(Matrix obj, float2 vec, uint mat_idx) {
-    switch(mat_idx) {
-    case 0: { obj.d_0 = vec; break; }
-    case 1: { obj.d_1 = vec; break; }
-    case 2: { obj.d_2 = vec; break; }
-    }
-}
-
-void SetMatScalardOnMatrix(Matrix obj, float scalar, uint mat_idx, uint vec_idx) {
-    switch(mat_idx) {
-    case 0: { obj.d_0[vec_idx] = scalar; break; }
-    case 1: { obj.d_1[vec_idx] = scalar; break; }
-    case 2: { obj.d_2[vec_idx] = scalar; break; }
-    }
-}
-
 float matrix_(Matrix s_1)
 {
-    return ((float(s_1.a) + float(s_1.c.x)) + GetMatdOnMatrix(s_1)[0].x);
-}
-
-float2x2 GetMatmOnTrailingPad(TrailingPad obj) {
-    return float2x2(obj.m_0, obj.m_1);
-}
-
-void SetMatmOnTrailingPad(TrailingPad obj, float2x2 mat) {
-    obj.m_0 = mat[0];
-    obj.m_1 = mat[1];
-}
-
-void SetMatVecmOnTrailingPad(TrailingPad obj, float2 vec, uint mat_idx) {
-    switch(mat_idx) {
-    case 0: { obj.m_0 = vec; break; }
-    case 1: { obj.m_1 = vec; break; }
-    }
-}
-
-void SetMatScalarmOnTrailingPad(TrailingPad obj, float scalar, uint mat_idx, uint vec_idx) {
-    switch(mat_idx) {
-    case 0: { obj.m_0[vec_idx] = scalar; break; }
-    case 1: { obj.m_1[vec_idx] = scalar; break; }
-    }
+    return ((float(s_1.a) + float(s_1.c.x)) + s_1.d[0].x);
 }
 
 float trailing_pad(TrailingPad s_2)
 {
-    return (GetMatmOnTrailingPad(s_2)[0].x + s_2.a);
+    return (s_2.m[0].x + s_2.a);
 }
 
 [numthreads(1, 1, 1)]

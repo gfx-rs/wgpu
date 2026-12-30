@@ -4,6 +4,8 @@ Test `spv::WriterFlags::COPY_MATRIX_PARAMETERS`.
 
 #![cfg(all(feature = "wgsl-in", spv_out))]
 
+use alloc::borrow::Cow;
+
 use naga::back::spv;
 
 const SOURCE: &str = include_str!("../in/wgsl/spv-copy-matrix-parameters.wgsl");
@@ -21,7 +23,7 @@ fn opcodes_per_function(flags: spv::WriterFlags) -> Vec<Vec<String>> {
         flags,
         ..Default::default()
     };
-    let words = spv::write_vec(&module, &info, &options, None).unwrap();
+    let words = spv::write_vec(Cow::Borrowed(&module), &info, &options, None).unwrap();
     let module = rspirv::dr::load_words(words).unwrap();
     module
         .functions
