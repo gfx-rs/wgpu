@@ -20,11 +20,17 @@ concurrency:
 
 jobs:
   check:
-    name: Lint and test (${{ matrix.os }})
+    name: Lint and test (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, windows-2025, macos-26]
+        include:
+          - name: Windows
+            os: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-windows-2025' || 'windows-2025' }}
+          - name: Mac
+            os: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-6vcpu-macos-26' || 'macos-26' }}
+          - name: Linux
+            os: ${{ github.repository_owner == 'gfx-rs' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-26.04' }}
     runs-on: ${{ matrix.os }}
     permissions: {}
     defaults:

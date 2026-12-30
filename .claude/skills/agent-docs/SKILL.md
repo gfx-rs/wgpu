@@ -9,7 +9,7 @@ search it and link to the original.
 
 ## Get a doc
 
-Run this from the root of the repository. It needs [uv](https://docs.astral.sh/uv/).
+Run this from the root of the repository. If `uv` isn't installed, stop and tell the user.
 
 ```sh
 uv run -q --project agent-docs agent-docs                         # what's there?
@@ -25,7 +25,6 @@ update it's instant, so just run it whenever you need a path.
 - All worktrees share one copy, and any number of agents can run this at once. If another run is already
   getting your doc, yours waits for it.
 - If an update fails, you get a warning and the old copy. `Checked` is the last time a check worked.
-- Add `--refresh` if you need the newest version right now.
 
 `webgpu-cts`, `spirv-val`, `firefox-webgpu` and `dawn` are source code: tests, a validator and two
 browsers. Don't cite them for what a spec requires, and don't copy code from `dawn` into wgpu.
@@ -47,12 +46,12 @@ for short phrases.
 Link to the original when a doc backs you up. Take the URL from the `Source: <URL>` line, and add the
 place:
 
-| What you see                                  | Add to the URL                           |
-| --------------------------------------------- | ---------------------------------------- |
-| A `Source:` URL that ends in `#L`             | The line number, no slug                 |
-| A VUID in `vulkan-vuids`                      | `#<VUID>`                                |
-| `[page 12]`, the last one above your line     | `#page=12`, not the printed page number  |
-| `{#slug}`, at the end of a line or on its own | `#slug`                                  |
+| What you see                                  | Add to the URL                          |
+| --------------------------------------------- | --------------------------------------- |
+| A `Source:` URL that ends in `#L`             | The line number, no slug                |
+| A VUID in `vulkan-vuids` or `vulkan-spec`     | `#<VUID>`                               |
+| `[page 12]`, the last one above your line     | `#page=12`, not the printed page number |
+| `{#slug}`, at the end of a line or on its own | `#slug`                                 |
 
 So `createBuffer(descriptor)  {#dom-gpudevice-createbuffer}` in `webgpu-spec` becomes
 <https://gpuweb.github.io/gpuweb/index.html#dom-gpudevice-createbuffer>.

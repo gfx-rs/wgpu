@@ -119,17 +119,17 @@ def test_the_worktrees_share_the_store_of_the_main_checkout(tmp_path, monkeypatc
         file.parent.mkdir(parents=True)
         monkeypatch.setattr(cli, "__file__", str(file))
         root = cli.store()
-        assert root.samefile(main / ".agent-docs/docs")
+        assert root.samefile(main / "agent-docs/cache/docs")
     # With `*`, ripgrep finds nothing in a doc.
-    assert (main / ".agent-docs/.gitignore").read_text() == "/*\n"
+    assert (main / "agent-docs/cache/.gitignore").read_text() == "/*\n"
     (root / "a").mkdir()
     (root / "a/f.txt").write_text("x")
-    shutil.rmtree(main / "agent-docs")
+    shutil.rmtree(main / "agent-docs/src")
     assert git("status", "--short") == ""
     # Not in a git checkout.
     monkeypatch.setattr(cli, "__file__", str(tmp_path / "x/agent-docs/src/agent_docs/cli.py"))
     (tmp_path / "x").mkdir()
-    assert cli.store() == tmp_path / "x/.agent-docs/docs"
+    assert cli.store() == tmp_path / "x/agent-docs/cache/docs"
 
 
 def test_bars():

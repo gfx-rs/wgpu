@@ -41,7 +41,7 @@ def store() -> Path:
     git_dir = Path(run.stdout.strip())
     if git_dir.name == ".git":
         checkout = git_dir.parent
-    root = checkout / ".agent-docs" / "docs"
+    root = checkout / "agent-docs" / "cache" / "docs"
     root.mkdir(parents=True, exist_ok=True)
     # The main checkout can be on a branch that does not ignore the directory. With `*` in place of
     # `/*`, ripgrep would find nothing in a doc.

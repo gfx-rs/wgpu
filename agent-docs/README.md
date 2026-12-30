@@ -13,13 +13,13 @@ uv run agent-docs --refresh webgpu-spec   # check for a new version now
 A doc that was checked in the last 7 days is used as it is. After that, it's downloaded again only if it
 changed.
 
-The docs go to `.agent-docs/docs` in your main checkout. All its worktrees share them, and you can run
+The docs go to `agent-docs/cache` in your main checkout. All its worktrees share them, and you can run
 the command as often and in as many places as you like: if two runs want the same doc, one downloads it
-and the other waits. To start over, or to clear out docs that are no
-longer in the list, delete `.agent-docs`.
+and the other waits. To start over, or to clear out docs that are no longer in the list, delete that
+folder.
 
 To add a doc, edit `src/agent_docs/docs.toml`. If you change a doc there, or the code that converts it,
-run it with `--refresh` to see the result. Agents learn how to use all this from the skill in
+run it with `--refresh` to see the result. Agents learn how to use the docs from the skill in
 `.agents/skills/agent-docs`.
 
 Please don't publish the files. Some of the licenses don't allow it, which is why everyone downloads
