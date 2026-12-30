@@ -2278,6 +2278,7 @@ impl Writer {
                     self.capabilities_used.insert(cap);
                 }
                 if bits == 16 {
+                    self.use_extension("SPV_KHR_16bit_storage");
                     self.capabilities_used
                         .insert(spirv::Capability::StorageBuffer16BitAccess);
                     self.capabilities_used
@@ -2294,6 +2295,7 @@ impl Writer {
                     self.capabilities_used.insert(spirv::Capability::Float64);
                 }
                 if bits == 16 {
+                    self.use_extension("SPV_KHR_16bit_storage");
                     self.capabilities_used.insert(spirv::Capability::Float16);
                     self.capabilities_used
                         .insert(spirv::Capability::StorageBuffer16BitAccess);
@@ -2396,7 +2398,6 @@ impl Writer {
             }
             | crate::TypeInner::Scalar(crate::Scalar::F16) => {
                 self.require_any("16 bit floating-point", &[spirv::Capability::Float16])?;
-                self.use_extension("SPV_KHR_16bit_storage");
             }
             // 16 bit integer support requires Int16 capability
             crate::TypeInner::Vector {
@@ -2412,7 +2413,6 @@ impl Writer {
                 width: 2,
             }) => {
                 self.require_any("16 bit integer", &[spirv::Capability::Int16])?;
-                self.use_extension("SPV_KHR_16bit_storage");
             }
             // Cooperative types and ops
             crate::TypeInner::CooperativeMatrix { .. } => {
