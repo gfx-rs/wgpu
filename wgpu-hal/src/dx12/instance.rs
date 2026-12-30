@@ -143,8 +143,16 @@ impl crate::Instance for super::Instance {
                     wgt::Dx12SwapchainKind::DxgiFromHwnd => SurfaceTarget::WndHandle(handle),
                     wgt::Dx12SwapchainKind::DxgiFromVisual => SurfaceTarget::VisualFromWndHandle {
                         handle,
+                        topmost: false,
                         dcomp_state: Default::default(),
                     },
+                    wgt::Dx12SwapchainKind::DxgiFromTopmostVisual => {
+                        SurfaceTarget::VisualFromWndHandle {
+                            handle,
+                            topmost: true,
+                            dcomp_state: Default::default(),
+                        }
+                    }
                 };
 
                 Ok(super::Surface {
