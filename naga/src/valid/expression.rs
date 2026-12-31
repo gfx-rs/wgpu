@@ -90,7 +90,7 @@ pub enum ExpressionError {
     InvalidImageFormat(crate::StorageFormat),
     #[error("Image atomics require atomic storage access, {0:?} is insufficient")]
     InvalidImageStorageAccess(crate::StorageAccess),
-    #[error("Derivatives can only be taken from scalar and vector floats")]
+    #[error("Derivatives can only be taken from scalar and vector `f32` values")]
     InvalidDerivative,
     #[error("Image array index parameter is misplaced")]
     InvalidImageArrayIndex,
@@ -1223,8 +1223,8 @@ impl super::Validator {
                 let Some((_, scalar)) = resolver[expr].vector_size_and_scalar() else {
                     return Err(ExpressionError::InvalidDerivative);
                 };
-                if scalar.kind != Sk::Float || scalar.width < 4 {
-                    // Derivatives are not supported for `f16`, although support may be added
+                if scalar != Sc::F32 {
+                    // Derivatives are only defined for `f32`. Support for `f16` may be added
                     // in the future, see https://github.com/gpuweb/gpuweb/issues/5482.
                     return Err(ExpressionError::InvalidDerivative);
                 }
