@@ -301,6 +301,9 @@ pub struct TextureFormatDesc {
 
 struct AdapterShared {
     context: AdapterContext,
+    /// Bound before each use of its state, as other adapters of the instance, or the application
+    /// that owns an external context, may have bound another.
+    main_vao: glow::VertexArray,
     private_caps: PrivateCapabilities,
     features: wgt::Features,
     limits: wgt::Limits,
@@ -321,6 +324,7 @@ impl fmt::Debug for AdapterShared {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {
             context: _, // may or may not implement Debug depending on platform
+            main_vao,
             private_caps,
             features,
             limits,
@@ -333,6 +337,7 @@ impl fmt::Debug for AdapterShared {
             max_msaa_samples,
         } = self;
         f.debug_struct("AdapterShared")
+            .field("main_vao", main_vao)
             .field("private_caps", private_caps)
             .field("features", features)
             .field("limits", limits)
@@ -346,6 +351,13 @@ impl fmt::Debug for AdapterShared {
     }
 }
 
+impl Drop for AdapterShared {
+    fn drop(&mut self) {
+        let gl = &self.context.lock();
+        unsafe { gl.delete_vertex_array(self.main_vao) };
+    }
+}
+
 #[derive(Debug)]
 pub struct Adapter {
     shared: Arc<AdapterShared>,
@@ -354,17 +366,9 @@ pub struct Adapter {
 #[derive(Debug)]
 pub struct Device {
     shared: Arc<AdapterShared>,
-    main_vao: glow::VertexArray,
     #[cfg(all(native, feature = "renderdoc"))]
     render_doc: crate::auxil::renderdoc::RenderDoc,
     counters: Arc<wgt::HalCounters>,
-}
-
-impl Drop for Device {
-    fn drop(&mut self) {
-        let gl = &self.shared.context.lock();
-        unsafe { gl.delete_vertex_array(self.main_vao) };
-    }
 }
 
 #[derive(Debug)]

@@ -1,5 +1,7 @@
 use std::sync::atomic::AtomicBool;
 
+#[cfg(not(wasm_test))]
+use wgpu::util::DeviceExt as _;
 use wgpu::InstanceFlags;
 use wgpu_test::{
     apply, gpu_test, FailureCase, GpuTestConfiguration, GpuTestInitializer, TestParameters,
@@ -20,6 +22,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
     #[cfg(not(wasm_test))]
     {
         vec.push(MULTIPLE_DEVICES);
+        vec.push(DRAW_AFTER_OTHER_DEVICE_DROP);
     }
 }
 
@@ -716,4 +719,128 @@ static DEVICE_AND_QUEUE_HAVE_DIFFERENT_IDS: GpuTestConfiguration = GpuTestConfig
         drop(queue);
         drop(device2);
         drop(queue2); // this would previously panic since we would try to use the Device ID to drop the Queue
+    });
+
+/// A device draws, and creates an index buffer to draw with, after a device of the same adapter was
+/// created and dropped, or another adapter of the instance with its device.
+#[cfg(not(wasm_test))]
+#[apply(gpu_test!)]
+static DRAW_AFTER_OTHER_DEVICE_DROP: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(TestParameters::default())
+    .run_async(|ctx| async move {
+        let module = ctx
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: None,
+                source: wgpu::ShaderSource::Wgsl(
+                    "
+                    @vertex
+                    fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+                        let uv = vec2f(vec2u(index << 1u, index) & vec2u(2u));
+                        return vec4f(uv * 2.0 - 1.0, 0.0, 1.0);
+                    }
+
+                    @fragment
+                    fn fs_main() -> @location(0) vec4f {
+                        return vec4f(1.0);
+                    }
+                    "
+                    .into(),
+                ),
+            });
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let pipeline = ctx
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: None,
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: None,
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: None,
+                    compilation_options: Default::default(),
+                    targets: &[Some(format.into())],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
+        for (same_adapter, indexed) in [(true, false), (true, true), (false, false), (false, true)]
+        {
+            let adapter = if same_adapter {
+                ctx.adapter.clone()
+            } else {
+                ctx.instance
+                    .enumerate_adapters(ctx.adapter_info.backend.into())
+                    .await
+                    .into_iter()
+                    .find(|adapter| adapter.get_info() == ctx.adapter_info)
+                    .unwrap()
+            };
+            let create_indices = |device: &wgpu::Device| {
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: None,
+                    contents: bytemuck::cast_slice(&[0u32, 1, 2]),
+                    usage: wgpu::BufferUsages::INDEX,
+                })
+            };
+            let (other_device, other_queue) = adapter
+                .request_device(&wgpu::DeviceDescriptor {
+                    required_limits: ctx.device_limits.clone(),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            drop((
+                create_indices(&other_device),
+                other_queue,
+                other_device,
+                adapter,
+            ));
+
+            let indices = indexed.then(|| create_indices(&ctx.device));
+
+            let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d::default(),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            });
+            let readback = wgpu_test::image::ReadbackBuffers::new(&ctx.device, &texture);
+
+            let mut encoder = ctx.device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &texture.create_view(&Default::default()),
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations::default(),
+                    })],
+                    ..Default::default()
+                });
+                pass.set_pipeline(&pipeline);
+                if let Some(indices) = &indices {
+                    pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..3, 0, 0..1);
+                } else {
+                    pass.draw(0..3, 0..1);
+                }
+            }
+            readback.copy_from(&ctx.device, &mut encoder, &texture);
+            ctx.queue.submit([encoder.finish()]);
+            readback.assert_buffer_contents(&ctx, &[255; 4]).await;
+        }
     });
