@@ -172,7 +172,7 @@ noise = "0.9"
 num_cpus = "1"
 # `half` requires 0.2.16 for `FromBytes` and `ToBytes`.
 num-traits = { version = "0.2.16", default-features = false }
-nv-flip = "0.1"
+nv-flip = "0.2"
 obj = "0.10"
 # NOTE: once_cell/std is *required* for some commonly-used features, selecting this per crate
 once_cell = { version = "1.21", default-features = false }
