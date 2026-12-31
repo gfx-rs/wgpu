@@ -861,7 +861,9 @@ impl Device {
     ///
     /// Panics if there is any [`BufferView`] or [`BufferViewMut`] alive.
     pub fn destroy(&self) {
-        for buffer in self.buffers.lock().drain() {
+        // Unmapping may drop a `MapContext`, which locks `buffers`.
+        let buffers = core::mem::take(&mut *self.buffers.lock());
+        for buffer in buffers {
             buffer.unmap();
         }
         self.inner.destroy()
@@ -1168,5 +1170,40 @@ impl fmt::Debug for ErrorScopeGuard {
             .field("index", index)
             .field("popped", popped)
             .finish()
+    }
+}
+
+#[cfg(all(test, feature = "noop", feature = "std", not(target_family = "wasm")))]
+mod tests {
+    extern crate std;
+
+    use alloc::sync::Arc;
+    use std::thread;
+
+    use crate::*;
+
+    #[test]
+    fn destroy_does_not_hold_buffer_set_while_unmapping() {
+        let (device, _queue) = Device::noop(&DeviceDescriptor::default());
+        let buffer = device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: 4,
+            usage: BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let guard = buffer.map_context.lock();
+        let destroyer = thread::spawn({
+            let device = device.clone();
+            move || device.destroy()
+        });
+
+        while Arc::strong_count(&buffer.map_context) < 2 {
+            assert!(!destroyer.is_finished());
+            thread::yield_now();
+        }
+        assert!(device.buffers.try_lock().is_some());
+        drop(guard);
+        destroyer.join().unwrap();
     }
 }
