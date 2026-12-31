@@ -81,7 +81,6 @@ webgpu:shader,validation,expression,call,builtin,frexp:* // 39%, const/override 
 webgpu:shader,validation,expression,call,builtin,insertBits:count_offset:* // 67%, `offset` + `count` out of range is not a pipeline creation error when they are override expressions
 webgpu:shader,validation,expression,call,builtin,inverseSqrt:* // 61%, const eval overflow for abstract/f16
 webgpu:shader,validation,expression,call,builtin,ldexp:* // 43%, const eval not implemented
-webgpu:shader,validation,expression,call,builtin,mix:* // 66%, const eval issues
 webgpu:shader,validation,expression,call,builtin,modf:* // 52%, const eval not fully implemented
 webgpu:shader,validation,expression,call,builtin,pack2x16float:* // 80%, missing const eval (#4507)
 webgpu:shader,validation,expression,call,builtin,pack2x16snorm:* // 88%, missing const eval (#4507)

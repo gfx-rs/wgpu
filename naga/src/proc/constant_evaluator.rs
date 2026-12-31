@@ -632,6 +632,19 @@ where
     }
 }
 
+/// `mix(e1, e2, e3)`, computed as `e1 * (1 - e3) + e2 * e3`. Return `None` if
+/// the result or any intermediate value is not finite.
+fn float_mix<F: num_traits::Float>(e1: F, e2: F, e3: F) -> Option<F> {
+    let c1 = F::one() - e3;
+    let ac1 = e1 * c1;
+    let bc = e2 * e3;
+    let result = ac1 + bc;
+    [c1, ac1, bc, result]
+        .iter()
+        .all(|x| x.is_finite())
+        .then_some(result)
+}
+
 /// The dot product of `a` and `b`.  Return `None` if it is not finite.
 fn float_dot<F>(a: &[F], b: &[F]) -> Option<F>
 where
@@ -1768,6 +1781,35 @@ impl<'a> ConstantEvaluator<'a> {
                     |e1, e2, e3| { Ok([e1.mul_add(e2, e3)]) }
                 )
             }
+            crate::MathFunction::Mix => {
+                // https://www.w3.org/TR/WGSL/#mix-builtin
+                let mut arg2 = arg2.unwrap();
+                // In `mix(vecN, vecN, scalar)`, the scalar applies to every component.
+                let e1 = self.eval_zero_value_and_splat(arg, span)?;
+                let scalar = match self.expressions[e1] {
+                    Expression::Literal(literal) => Some(literal.scalar()),
+                    Expression::Compose { ty, .. } => self.types[ty].inner.scalar(),
+                    _ => None,
+                };
+                if scalar == Some(crate::Scalar::F64) {
+                    return Err(ConstantEvaluatorError::NotImplemented(
+                        "`mix` with `f64` arguments".into(),
+                    ));
+                }
+                if let Expression::Compose { ty, .. } = self.expressions[e1] {
+                    if let TypeInner::Vector { size, .. } = self.types[ty].inner {
+                        let e3 = self.eval_zero_value_and_splat(arg2, span)?;
+                        if let Expression::Literal(_) = self.expressions[e3] {
+                            arg2 = self.splat(e3, size, span)?;
+                        }
+                    }
+                }
+                component_wise_float!(self, span, [e1, arg1.unwrap(), arg2], |e1, e2, e3| {
+                    float_mix(e1, e2, e3)
+                        .map(|result| [result])
+                        .ok_or_else(|| ConstantEvaluatorError::Overflow("mix".into()))
+                })
+            }
             crate::MathFunction::Step => {
                 component_wise_float(self, span, [arg, arg1.unwrap()], |x| match x {
                     Float::Abstract([edge, x]) => {
@@ -2058,7 +2100,6 @@ impl<'a> ConstantEvaluator<'a> {
             | crate::MathFunction::Frexp
             | crate::MathFunction::Ldexp
             | crate::MathFunction::Outer
-            | crate::MathFunction::Mix
             | crate::MathFunction::SmoothStep
             | crate::MathFunction::Inverse
             | crate::MathFunction::Transpose

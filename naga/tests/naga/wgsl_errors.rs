@@ -7611,6 +7611,29 @@ fn f16_conversion_overflow() {
     check_success("enable f16; const x: f16 = 65504; const y: f16 = f16(65519u);");
 }
 
+#[test]
+fn const_mix() {
+    check_success("const x = mix(1.0, 3.0, 0.25); const_assert x == 1.5;");
+    check_success("const x = mix(2f, 4f, 0.5f); const_assert x == 3f;");
+    check_success(
+        "const x = mix(vec2(0f, 10f), vec2(4f, 20f), vec2(0.5f, 0.25f));
+         const_assert all(x == vec2(2f, 12.5f));",
+    );
+    check_success("enable f16; const x = mix(1h, 5h, 0.5h); const_assert x == 3h;");
+
+    // The third argument can be a scalar, used for every component.
+    check_success("const x = mix(vec3(0f), vec3(8f), 0.25f); const_assert all(x == vec3(2f));");
+    check_success("const x = mix(vec2(1.0), vec2(3.0), 0.5); const_assert all(x == vec2(2.0));");
+    check_success("const x = mix(vec2f(), vec2f(2f), 1f); const_assert all(x == vec2f(2f));");
+
+    // The result is computed as `e1 * (1 - e3) + e2 * e3`. If any of those
+    // values is not finite, that is a shader-creation error.
+    check_error_matches("const x = mix(3e38f, 0f, -1f);", "mix");
+    check_error_matches("enable f16; const x = mix(60000h, 0h, -1h);", "mix");
+    check_error_matches("const x = mix(1e308, 0.0, -1.0);", "mix");
+    check_error_matches("const x = mix(vec2(0f), vec2(3e38f), 2f);", "mix");
+}
+
 /// Checks that `rayQueryGetCurrentTMax` accepts a ray query pointer and returns an `f32`.
 #[test]
 fn ray_query_current_t_max() {
