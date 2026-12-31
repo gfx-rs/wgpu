@@ -430,6 +430,39 @@ fn parse_expressions() {
 }
 
 #[test]
+fn parse_minus_minus() {
+    parse_str(
+        "
+        const one = 1i;
+        const two = 2i;
+        const_assert two--one == 3i;
+        const_assert two---one == 1i;
+        const_assert two----one == 3i;
+        const_assert two-- - -one == 3i;
+        const_assert two - - --one == 3i;
+        const_assert two--one * 3 == 5i;
+        const_assert two--one + one == 4i;
+        const_assert --one == 1i;
+        const_assert ---one == -1i;
+        const_assert 1.5--.5 == 2.0;
+        const_assert 5e-1--5e-1 == 1.0;
+        const_assert all(vec2(two)--vec2(one) == vec2(3i));
+        var<private> a: array<f32, 4--1>;
+
+        fn foo(x: i32) -> i32 {
+            var y = x--x;
+            y--;
+            for (var i = 4; i > 0; i--) {}
+            return --y;
+        }
+        ",
+    )
+    .unwrap();
+    // `a--b` is `a - -b`, not `a + b`, negating a unsigned is an error.
+    assert!(parse_str("const c = 1u--1u;").is_err());
+}
+
+#[test]
 fn parse_assignment_statements() {
     parse_str(
         "

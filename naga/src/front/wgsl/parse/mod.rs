@@ -92,7 +92,7 @@ impl<'a> ExpressionContext<'a, '_, '_> {
         let start = lexer.start_byte_offset();
         let mut accumulator = parser(lexer, self)?;
         while let Some(op) = classifier(lexer.peek().0) {
-            let _ = lexer.next();
+            lexer.next_binary_operator();
             let left = accumulator;
             let right = parser(lexer, self)?;
             accumulator = self.expressions.append(
@@ -582,6 +582,10 @@ impl Parser {
                 (Token::Operation('-'), span) => {
                     ops.push((UnaryOp::Negate, span));
                 }
+                // Treat `--` as two negations since WGSL has no prefix decrement.
+                (Token::DecrementOperation, _) => {
+                    ops.push((UnaryOp::Negate, lexer.split_decrement()));
+                }
                 (Token::Operation('!'), span) => {
                     ops.push((UnaryOp::LogicalNot, span));
                 }
@@ -758,7 +762,9 @@ impl Parser {
                                     lexer,
                                     |token| match token {
                                         Token::Operation('+') => Some(crate::BinaryOperator::Add),
-                                        Token::Operation('-') => {
+                                        // In an expression, `--` is `-` followed by `-`, decrement statements (`x--;`)
+                                        // go through `lhs_expression`, not here.
+                                        Token::Operation('-') | Token::DecrementOperation => {
                                             Some(crate::BinaryOperator::Subtract)
                                         }
                                         _ => None,
