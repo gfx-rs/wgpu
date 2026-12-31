@@ -1,0 +1,6 @@
+error: RHS of shift operation is greater than or equal to 32
+  ┌─ wgsl:3:16
+  │
+3 │ const N: i32 = 1i >> 32;
+  │                ^^^^^^^^ see msg
+

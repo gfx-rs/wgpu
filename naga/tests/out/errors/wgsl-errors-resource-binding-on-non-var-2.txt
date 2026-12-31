@@ -1,0 +1,6 @@
+error: attributes `@group` and `@binding` are only valid on `var` declarations
+  ┌─ wgsl:1:2
+  │
+1 │ @binding(1) @group(0) @compute @workgroup_size(1)
+  │  ^^^^^^^     ^^^^^
+
