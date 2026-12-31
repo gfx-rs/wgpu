@@ -2981,6 +2981,8 @@ impl super::Adapter {
                 u
             }
         });
+        let host_only_memory_types =
+            compute_host_only_memory_types(memory_types) & valid_ash_memory_types;
 
         // Note that VK_EXT_debug_utils is an instance extension (enabled at the instance
         // level) but contains a few functions that can be loaded directly on the Device for a
@@ -3407,6 +3409,7 @@ impl super::Adapter {
             mem_allocator,
             desc_allocator: Mutex::new(desc_allocator),
             valid_ash_memory_types,
+            host_only_memory_types,
             naga_options,
             #[cfg(feature = "renderdoc")]
             render_doc: Default::default(),
@@ -4015,9 +4018,23 @@ fn query_cooperative_matrix_properties(
     result
 }
 
+fn compute_host_only_memory_types(memory_types: &[vk::MemoryType]) -> u32 {
+    let required = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+    memory_types.iter().enumerate().fold(0, |u, (i, mem)| {
+        let flags = mem.property_flags;
+        if flags.contains(required) && !flags.contains(vk::MemoryPropertyFlags::DEVICE_LOCAL) {
+            u | (1 << i)
+        } else {
+            u
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::arm_driver_leaks_timeline_semaphores as leaks;
+    use ash::vk;
+
+    use super::{arm_driver_leaks_timeline_semaphores as leaks, compute_host_only_memory_types};
 
     #[test]
     fn arm_timeline_semaphore_driver_versions() {
@@ -4030,5 +4047,41 @@ mod tests {
         assert!(leaks("?"));
         assert!(leaks("v1.x50p0"));
         assert!(leaks("v1.r50"));
+    }
+
+    #[test]
+    fn host_only_memory_types_filters_device_local_and_non_coherent() {
+        let mem = |flags| vk::MemoryType::default().property_flags(flags);
+
+        // Discrete GPU with ReBAR / BAR and non-coherent types.
+        let discrete = [
+            mem(vk::MemoryPropertyFlags::empty()),
+            mem(vk::MemoryPropertyFlags::DEVICE_LOCAL),
+            mem(vk::MemoryPropertyFlags::HOST_VISIBLE), // non-coherent: excluded
+            mem(vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT),
+            mem(vk::MemoryPropertyFlags::HOST_VISIBLE
+                | vk::MemoryPropertyFlags::HOST_COHERENT
+                | vk::MemoryPropertyFlags::HOST_CACHED),
+            mem(vk::MemoryPropertyFlags::DEVICE_LOCAL
+                | vk::MemoryPropertyFlags::HOST_VISIBLE
+                | vk::MemoryPropertyFlags::HOST_COHERENT), // ReBAR / BAR: excluded
+        ];
+        assert_eq!(
+            compute_host_only_memory_types(&discrete),
+            (1 << 3) | (1 << 4)
+        );
+
+        // Unified memory GPU: all host-visible types are also DEVICE_LOCAL.
+        let unified = [
+            mem(vk::MemoryPropertyFlags::DEVICE_LOCAL),
+            mem(vk::MemoryPropertyFlags::DEVICE_LOCAL
+                | vk::MemoryPropertyFlags::HOST_VISIBLE
+                | vk::MemoryPropertyFlags::HOST_COHERENT),
+            mem(vk::MemoryPropertyFlags::DEVICE_LOCAL
+                | vk::MemoryPropertyFlags::HOST_VISIBLE
+                | vk::MemoryPropertyFlags::HOST_COHERENT
+                | vk::MemoryPropertyFlags::HOST_CACHED),
+        ];
+        assert_eq!(compute_host_only_memory_types(&unified), 0);
     }
 }
