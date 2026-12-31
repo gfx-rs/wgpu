@@ -41,6 +41,7 @@ async fn renderbuffer_to_texture_attachments(ctx: TestingContext) {
             texture_binding_view_dimension: None,
             usage,
             view_formats: &[],
+            mapped_at_creation: false,
         })
     };
     // Attachment-only images use renderbuffers on GLES; COPY_SRC images use textures.

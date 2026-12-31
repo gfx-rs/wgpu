@@ -346,6 +346,7 @@ fn texture_descriptor(
         usage,
         view_formats: &[],
         texture_binding_view_dimension: None,
+        mapped_at_creation: false,
     }
 }
 
@@ -381,6 +382,7 @@ fn plane_texture(
         usage: TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
         view_formats: &[],
         texture_binding_view_dimension: None,
+        mapped_at_creation: false,
     })
 }
 

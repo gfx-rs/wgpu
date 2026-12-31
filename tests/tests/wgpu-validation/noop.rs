@@ -127,6 +127,7 @@ fn draw_indirect_with_indirect_validation() {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
         texture_binding_view_dimension: None,
+        mapped_at_creation: false,
     });
     let view = texture.create_view(&Default::default());
     let indirect = device.create_buffer(&wgpu::BufferDescriptor {
@@ -200,6 +201,7 @@ fn devices_and_resources_are_distinct() {
         usage: wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
         texture_binding_view_dimension: None,
+        mapped_at_creation: false,
     };
     let texture1_1 = device1.create_texture(&texture_descriptor);
     let texture1_2 = device1.create_texture(&texture_descriptor);
