@@ -4,7 +4,17 @@ use ash::vk;
 use core::{mem, ops::Range};
 use hashbrown::hash_map::Entry;
 
-const ALLOCATION_GRANULARITY: u32 = 16;
+const ALLOCATION_GRANULARITY: u32 = 4;
+
+/// How many of its command buffers a pool keeps after a reset whose recording used `used`:
+/// that many, rounded up to an allocation. Some drivers hold hundreds of KiB of host memory per
+/// command buffer, and a pool that kept every buffer it ever allocated would hold the largest
+/// recording it ever saw for as long as it lives.
+fn retained_command_buffers(used: usize) -> usize {
+    let granularity = ALLOCATION_GRANULARITY as usize;
+    used.max(1).div_ceil(granularity) * granularity
+}
+
 const DST_IMAGE_LAYOUT: vk::ImageLayout = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
 
 /// The layout for `usage`. Identical to [`conv::derive_image_layout`] except that
@@ -299,9 +309,11 @@ impl crate::CommandEncoder for super::CommandEncoder {
         I: Iterator<Item = super::CommandBuffer>,
     {
         self.temp.clear();
+        let idle = self.free.len();
         self.free
             .extend(cmd_bufs.into_iter().map(|cmd_buf| cmd_buf.raw));
         self.free.append(&mut self.discarded);
+        let used = self.free.len() - idle;
         // Delete framebuffers from the framebuffer cache
         for (_, framebuffer) in self.framebuffers.drain() {
             unsafe { self.device.raw.destroy_framebuffer(framebuffer, None) };
@@ -311,6 +323,11 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 .raw
                 .reset_command_pool(self.raw, vk::CommandPoolResetFlags::default())
         };
+        let keep = retained_command_buffers(used);
+        if self.free.len() > keep {
+            let excess = self.free.split_off(keep);
+            unsafe { self.device.raw.free_command_buffers(self.raw, &excess) };
+        }
     }
 
     unsafe fn transition_buffers<'a, T>(&mut self, barriers: T)
@@ -1661,5 +1678,14 @@ mod tests {
             conv::derive_image_layout(wgt::TextureUses::COPY_DST, wgt::TextureFormat::Rgba8Unorm),
             DST_IMAGE_LAYOUT
         );
+    }
+
+    #[test]
+    fn a_reset_pool_keeps_only_what_its_last_recording_used() {
+        assert_eq!(retained_command_buffers(0), 4);
+        assert_eq!(retained_command_buffers(3), 4);
+        assert_eq!(retained_command_buffers(4), 4);
+        assert_eq!(retained_command_buffers(5), 8);
+        assert_eq!(retained_command_buffers(50), 52);
     }
 }
