@@ -1211,7 +1211,43 @@ pub enum ShaderModuleSource {
 #[derive(Debug)]
 pub struct PassthroughShader {
     pub library: Retained<ProtocolObject<dyn MTLLibrary>>,
-    pub num_workgroups: HashMap<String, (u32, u32, u32)>,
+    pub entry_points: HashMap<String, PassthroughEntryPoint>,
+}
+
+#[derive(Debug)]
+pub struct PassthroughEntryPoint {
+    pub workgroup_size: (u32, u32, u32),
+    /// The buffers whose sizes the entry point reads from the sizes buffer, in order.
+    pub sized_buffers: Vec<naga::ResourceBinding>,
+    /// The length of each threadgroup memory argument.
+    pub threadgroup_memory_lengths: Vec<u32>,
+}
+
+impl PassthroughShader {
+    fn new(
+        library: Retained<ProtocolObject<dyn MTLLibrary>>,
+        entry_points: &[wgt::PassthroughShaderEntryPoint],
+    ) -> Self {
+        Self {
+            library,
+            entry_points: entry_points
+                .iter()
+                .map(|ep| {
+                    (
+                        ep.name.to_string(),
+                        PassthroughEntryPoint {
+                            workgroup_size: ep.workgroup_size,
+                            sized_buffers: ep.metal.sized_buffers.to_vec(),
+                            threadgroup_memory_lengths: ep
+                                .metal
+                                .threadgroup_memory_lengths
+                                .to_vec(),
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
 }
 
 #[cfg(send_sync)]

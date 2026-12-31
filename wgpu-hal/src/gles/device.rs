@@ -165,6 +165,25 @@ impl CompilationContext<'_> {
     }
 }
 
+/// The bounds check policies this backend compiles shaders with.
+fn bounds_check_policies(version: &glow::Version) -> naga::proc::BoundsCheckPolicies {
+    use naga::proc::BoundsCheckPolicy;
+    // The image bounds checks require the TEXTURE_LEVELS feature available in GL core 4.3+.
+    let image_check = if !version.is_embedded && (version.major, version.minor) >= (4, 3) {
+        BoundsCheckPolicy::ReadZeroSkipWrite
+    } else {
+        BoundsCheckPolicy::Unchecked
+    };
+
+    // Other bounds check are either provided by glsl or not implemented yet.
+    naga::proc::BoundsCheckPolicies {
+        index: BoundsCheckPolicy::Unchecked,
+        buffer: BoundsCheckPolicy::Unchecked,
+        image_load: image_check,
+        binding_array: BoundsCheckPolicy::Unchecked,
+    }
+}
+
 impl super::Device {
     /// # Safety
     ///
@@ -667,7 +686,36 @@ impl super::Device {
 
             let naga = match stage.module.source {
                 super::ShaderModuleSource::Naga(ref naga) => naga,
-                super::ShaderModuleSource::Passthrough { ref source } => {
+                super::ShaderModuleSource::Passthrough {
+                    ref source,
+                    clip_distance_count,
+                    ref texture_sampler_pairs,
+                    ref resource_names,
+                    ref immediates,
+                } => {
+                    for (texture, sampler) in texture_sampler_pairs {
+                        let layout = context.layout;
+                        let sampler = layout
+                            .find_slot(sampler)
+                            .filter(|&slot| usize::from(slot) < super::MAX_SAMPLERS);
+                        if let (Some(texture), Some(sampler)) = (layout.find_slot(texture), sampler)
+                        {
+                            if let Some(entry) = context.sampler_map.get_mut(texture as usize) {
+                                *entry = Some(sampler);
+                            }
+                        }
+                    }
+                    for (name, br) in resource_names {
+                        if let Some(slot) = context.layout.find_slot(br) {
+                            context
+                                .name_binding_map
+                                .insert(name.clone(), (super::BindingRegister::NameOnly, slot));
+                        }
+                    }
+                    context.immediates_items.clone_from(immediates);
+                    if naga_stage == naga::ShaderStage::Vertex {
+                        *context.clip_distance_count = clip_distance_count;
+                    }
                     break 'outer Cow::Borrowed(source);
                 }
             };
@@ -689,22 +737,7 @@ impl super::Device {
                 .position(|ep| ep.name.as_str() == stage.entry_point)
                 .ok_or(crate::PipelineError::EntryPoint(naga_stage))?;
 
-            use naga::proc::BoundsCheckPolicy;
-            // The image bounds checks require the TEXTURE_LEVELS feature available in GL core 4.3+.
-            let version = gl.version();
-            let image_check = if !version.is_embedded && (version.major, version.minor) >= (4, 3) {
-                BoundsCheckPolicy::ReadZeroSkipWrite
-            } else {
-                BoundsCheckPolicy::Unchecked
-            };
-
-            // Other bounds check are either provided by glsl or not implemented yet.
-            let policies = naga::proc::BoundsCheckPolicies {
-                index: BoundsCheckPolicy::Unchecked,
-                buffer: BoundsCheckPolicy::Unchecked,
-                image_load: image_check,
-                binding_array: BoundsCheckPolicy::Unchecked,
-            };
+            let policies = bounds_check_policies(gl.version());
 
             let mut output = String::new();
             let needs_temp_options = stage.zero_initialize_workgroup_memory
@@ -911,6 +944,14 @@ impl super::Device {
                     super::BindingRegister::Textures | super::BindingRegister::Images => {
                         let location = unsafe { gl.get_uniform_location(program, name) };
                         unsafe { gl.uniform_1_i32(location.as_ref(), slot as _) };
+                    }
+                    super::BindingRegister::NameOnly => {
+                        if let Some(index) = unsafe { gl.get_uniform_block_index(program, name) } {
+                            unsafe { gl.uniform_block_binding(program, index, slot as _) };
+                        } else {
+                            let location = unsafe { gl.get_uniform_location(program, name) };
+                            unsafe { gl.uniform_1_i32(location.as_ref(), slot as _) };
+                        }
                     }
                 }
             }
@@ -1749,6 +1790,17 @@ impl crate::Device for super::Device {
         self.counters.pipeline_layouts.sub(1);
     }
 
+    fn naga_binding_options(
+        &self,
+        pipeline_layout: &super::PipelineLayout,
+        _vertex_buffers: &[Option<crate::VertexBufferLayout<'_>>],
+    ) -> crate::NagaBindingOptions {
+        crate::NagaBindingOptions::Glsl {
+            options: pipeline_layout.naga_options.clone(),
+            bounds_check_policies: bounds_check_policies(self.shared.context.lock().version()),
+        }
+    }
+
     unsafe fn create_bind_group(
         &self,
         desc: &crate::BindGroupDescriptor<
@@ -1853,9 +1905,30 @@ impl crate::Device for super::Device {
         Ok(super::ShaderModule {
             source: match shader {
                 crate::ShaderInput::Naga(naga) => super::ShaderModuleSource::Naga(naga),
-                // The backend doesn't yet expose this feature so it should be fine
-                crate::ShaderInput::Glsl { shader, .. } => super::ShaderModuleSource::Passthrough {
+                crate::ShaderInput::Glsl {
+                    shader,
+                    entry_point,
+                } => super::ShaderModuleSource::Passthrough {
                     source: shader.to_owned(),
+                    clip_distance_count: entry_point.clip_distance_count,
+                    texture_sampler_pairs: entry_point.texture_sampler_pairs.to_vec(),
+                    resource_names: entry_point
+                        .gl
+                        .resource_names
+                        .iter()
+                        .map(|(name, br)| (name.to_string(), *br))
+                        .collect(),
+                    immediates: entry_point
+                        .gl
+                        .immediates
+                        .iter()
+                        .map(|immediate| naga::back::glsl::ImmediateItem {
+                            access_path: immediate.name.to_string(),
+                            ty: immediate.ty,
+                            offset: immediate.offset,
+                            size_bytes: immediate.ty.size(),
+                        })
+                        .collect(),
                 },
                 crate::ShaderInput::SpirV(_)
                 | crate::ShaderInput::MetalLib { .. }

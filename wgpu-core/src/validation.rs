@@ -230,6 +230,63 @@ enum BuiltIn {
 }
 
 impl BuiltIn {
+    /// Convert a Naga built-in. [`naga::BuiltIn::ClipDistances`] needs an
+    /// array size, so the caller must handle it.
+    fn from_naga(built_in: naga::BuiltIn) -> Self {
+        match built_in {
+            naga::BuiltIn::Position { invariant } => BuiltIn::Position { invariant },
+            naga::BuiltIn::ViewIndex => BuiltIn::ViewIndex,
+            naga::BuiltIn::BaseInstance => BuiltIn::BaseInstance,
+            naga::BuiltIn::BaseVertex => BuiltIn::BaseVertex,
+            naga::BuiltIn::ClipDistances => unreachable!(),
+            naga::BuiltIn::CullDistance => BuiltIn::CullDistance,
+            naga::BuiltIn::InstanceIndex => BuiltIn::InstanceIndex,
+            naga::BuiltIn::PointSize => BuiltIn::PointSize,
+            naga::BuiltIn::VertexIndex => BuiltIn::VertexIndex,
+            naga::BuiltIn::DrawIndex => BuiltIn::DrawIndex,
+            naga::BuiltIn::FragDepth => BuiltIn::FragDepth,
+            naga::BuiltIn::PointCoord => BuiltIn::PointCoord,
+            naga::BuiltIn::FrontFacing => BuiltIn::FrontFacing,
+            naga::BuiltIn::PrimitiveIndex => BuiltIn::PrimitiveIndex,
+            naga::BuiltIn::Barycentric { perspective } => BuiltIn::Barycentric { perspective },
+            naga::BuiltIn::SampleIndex => BuiltIn::SampleIndex,
+            naga::BuiltIn::SampleMask => BuiltIn::SampleMask,
+            naga::BuiltIn::GlobalInvocationId => BuiltIn::GlobalInvocationId,
+            naga::BuiltIn::LocalInvocationId => BuiltIn::LocalInvocationId,
+            naga::BuiltIn::LocalInvocationIndex => BuiltIn::LocalInvocationIndex,
+            naga::BuiltIn::WorkGroupId => BuiltIn::WorkGroupId,
+            naga::BuiltIn::WorkGroupSize => BuiltIn::WorkGroupSize,
+            naga::BuiltIn::NumWorkGroups => BuiltIn::NumWorkGroups,
+            naga::BuiltIn::NumSubgroups => BuiltIn::NumSubgroups,
+            naga::BuiltIn::SubgroupId => BuiltIn::SubgroupId,
+            naga::BuiltIn::SubgroupSize => BuiltIn::SubgroupSize,
+            naga::BuiltIn::SubgroupInvocationId => BuiltIn::SubgroupInvocationId,
+            naga::BuiltIn::MeshTaskSize => BuiltIn::MeshTaskSize,
+            naga::BuiltIn::CullPrimitive => BuiltIn::CullPrimitive,
+            naga::BuiltIn::PointIndex => BuiltIn::PointIndex,
+            naga::BuiltIn::LineIndices => BuiltIn::LineIndices,
+            naga::BuiltIn::TriangleIndices => BuiltIn::TriangleIndices,
+            naga::BuiltIn::VertexCount => BuiltIn::VertexCount,
+            naga::BuiltIn::Vertices => BuiltIn::Vertices,
+            naga::BuiltIn::PrimitiveCount => BuiltIn::PrimitiveCount,
+            naga::BuiltIn::Primitives => BuiltIn::Primitives,
+            naga::BuiltIn::RayInvocationId => BuiltIn::RayInvocationId,
+            naga::BuiltIn::NumRayInvocations => BuiltIn::NumRayInvocations,
+            naga::BuiltIn::InstanceCustomData => BuiltIn::InstanceCustomData,
+            naga::BuiltIn::GeometryIndex => BuiltIn::GeometryIndex,
+            naga::BuiltIn::WorldRayOrigin => BuiltIn::WorldRayOrigin,
+            naga::BuiltIn::WorldRayDirection => BuiltIn::WorldRayDirection,
+            naga::BuiltIn::ObjectRayOrigin => BuiltIn::ObjectRayOrigin,
+            naga::BuiltIn::ObjectRayDirection => BuiltIn::ObjectRayDirection,
+            naga::BuiltIn::RayTmin => BuiltIn::RayTmin,
+            naga::BuiltIn::RayTCurrentMax => BuiltIn::RayTCurrentMax,
+            naga::BuiltIn::ObjectToWorld => BuiltIn::ObjectToWorld,
+            naga::BuiltIn::WorldToObject => BuiltIn::WorldToObject,
+            naga::BuiltIn::HitKind => BuiltIn::HitKind,
+            naga::BuiltIn::HitBarycentrics => BuiltIn::HitBarycentrics,
+        }
+    }
+
     pub fn to_naga(&self) -> naga::BuiltIn {
         match self {
             &Self::Position { invariant } => naga::BuiltIn::Position { invariant },
@@ -583,12 +640,102 @@ impl WebGpuError for InputError {
     }
 }
 
+/// Errors in the interface description of a passthrough shader entry point.
+#[derive(Clone, Debug, Error)]
+#[non_exhaustive]
+pub enum PassthroughInterfaceError {
+    #[error("Entry points for stage {0:?} cannot be described")]
+    UnsupportedStage(naga::ShaderStage),
+    #[error("Varying at location {location} has {components} components, but must have 1 to 4")]
+    InvalidVaryingComponents { location: u32, components: u8 },
+    #[error("Varying at location {location} is listed more than once")]
+    DuplicateLocation { location: u32 },
+    #[error("Built-in {0:?} is listed more than once")]
+    DuplicateBuiltIn(naga::BuiltIn),
+    #[error("Built-in {built_in:?} cannot be {} of a {stage:?} entry point", if *output { "an output" } else { "an input" })]
+    InvalidBuiltIn {
+        built_in: naga::BuiltIn,
+        stage: naga::ShaderStage,
+        output: bool,
+    },
+    #[error("Built-in {0:?} requires a workgroup size of 1 in y and z")]
+    MultiDimensionalSubgroupBuiltIn(naga::BuiltIn),
+    #[error(
+        "Varying at location {location} can only be per-primitive if it is a fragment shader input"
+    )]
+    InvalidPerPrimitive { location: u32 },
+    #[error("Varying at location {location} has an interpolation or sampling that WGSL does not allow there")]
+    InvalidInterpolation { location: u32 },
+    #[error("Clip distance count {0} must be 1 to 8 if the outputs contain clip distances, and 0 otherwise")]
+    InvalidClipDistanceCount(u32),
+    #[error("Buffer binding {0:?} has no minimum binding size")]
+    MissingMinBindingSize(naga::ResourceBinding),
+    #[error(
+        "Storage texture binding {binding:?} uses format {format:?}, which shaders cannot use"
+    )]
+    BadStorageFormat {
+        binding: naga::ResourceBinding,
+        format: wgt::TextureFormat,
+    },
+    #[error("Texture-sampler pair ({texture:?}, {sampler:?}) does not name a sampled texture and a sampler from the entry point's bindings")]
+    InvalidSamplingPair {
+        texture: naga::ResourceBinding,
+        sampler: naga::ResourceBinding,
+    },
+    #[error("Blend sources must be two fragment outputs of the same type at location 0, with blend sources 0 and 1")]
+    InvalidBlendSources,
+    #[error("Immediate data range {range:?} is empty or ends past the immediate data size {size}")]
+    InvalidImmediateDataRange {
+        range: core::ops::Range<u32>,
+        size: u32,
+    },
+    #[error("External texture binding {0:?} cannot be described")]
+    ExternalTexture(naga::ResourceBinding),
+    #[error("This entry point has no interface description, but other entry points of the module do. Describe all of a module's entry points or none.")]
+    Undescribed,
+    #[error("Metal threadgroup memory of {size} bytes exceeds the limit of {limit} bytes")]
+    ThreadgroupMemoryTooLarge { size: u64, limit: u32 },
+    #[error("GL immediate {name:?} has type {ty:?}, which is not supported")]
+    UnsupportedGlImmediateType {
+        name: String,
+        ty: wgt::GlslUniformType,
+    },
+    #[error("GL immediate {name:?} at offset {offset} is not 4-byte aligned or ends past the immediate data size limit {limit}")]
+    InvalidGlImmediateOffset {
+        name: String,
+        offset: u32,
+        limit: u32,
+    },
+    #[error("There are {count} GL immediates, but at most {max} are allowed")]
+    TooManyGlImmediates { count: usize, max: u32 },
+    #[error("This vertex entry point reads vertex attributes, so on Metal it must give the vertex buffers it was compiled for")]
+    MissingMetalVertexBuffers,
+    #[error("There are {count} Metal threadgroup memory arguments, but at most {max} are allowed")]
+    TooManyThreadgroupMemoryArguments { count: usize, max: usize },
+    #[error("GL name {0:?} contains a NUL character")]
+    InvalidGlName(String),
+    #[error("Another entry point has the same name and stage")]
+    DuplicateEntryPoint,
+    #[error("Another entry point has the same name, which Metal does not allow")]
+    DuplicateMetalEntryPointName,
+    #[error("Immediate data size {size} exceeds the limit of {limit} bytes")]
+    ImmediateDataTooLarge { size: u32, limit: u32 },
+    #[error("There are {count} Metal sized buffers, but at most {max} are allowed")]
+    TooManySizedBuffers { count: usize, max: u32 },
+    #[error(
+        "Binding {0:?} is a binding array in the module's layout, which descriptions cannot use"
+    )]
+    BindingArray(naga::ResourceBinding),
+}
+
 /// Errors produced when validating a programmable stage of a pipeline.
 #[derive(Clone, Debug, Error)]
 #[non_exhaustive]
 pub enum StageError {
     #[error("Unable to find entry point {0:?}")]
     NoEntryPointWithName(String),
+    #[error("Pipeline constants cannot be set for a passthrough entry point with an interface description")]
+    PassthroughConstants,
     #[error("Unable to find entry point `{name}` for stage `{stage:?}`")]
     NoEntryPointWithNameForStage {
         name: String,
@@ -741,6 +888,7 @@ impl WebGpuError for StageError {
                 error,
             } => error.webgpu_error_type(),
             Self::WorkgroupStorageSizeLimitExceeded { .. }
+            | Self::PassthroughConstants
             | Self::NoEntryPointWithName { .. }
             | Self::NoEntryPointWithNameForStage { .. }
             | Self::NoEntryPoints
@@ -1406,58 +1554,9 @@ impl Interface {
                     per_primitive,
                 },
             },
-            Some(&naga::Binding::BuiltIn(built_in)) => Varying::BuiltIn(match built_in {
-                naga::BuiltIn::Position { invariant } => BuiltIn::Position { invariant },
-                naga::BuiltIn::ViewIndex => BuiltIn::ViewIndex,
-                naga::BuiltIn::BaseInstance => BuiltIn::BaseInstance,
-                naga::BuiltIn::BaseVertex => BuiltIn::BaseVertex,
-                naga::BuiltIn::ClipDistances => unreachable!(),
-                naga::BuiltIn::CullDistance => BuiltIn::CullDistance,
-                naga::BuiltIn::InstanceIndex => BuiltIn::InstanceIndex,
-                naga::BuiltIn::PointSize => BuiltIn::PointSize,
-                naga::BuiltIn::VertexIndex => BuiltIn::VertexIndex,
-                naga::BuiltIn::DrawIndex => BuiltIn::DrawIndex,
-                naga::BuiltIn::FragDepth => BuiltIn::FragDepth,
-                naga::BuiltIn::PointCoord => BuiltIn::PointCoord,
-                naga::BuiltIn::FrontFacing => BuiltIn::FrontFacing,
-                naga::BuiltIn::PrimitiveIndex => BuiltIn::PrimitiveIndex,
-                naga::BuiltIn::Barycentric { perspective } => BuiltIn::Barycentric { perspective },
-                naga::BuiltIn::SampleIndex => BuiltIn::SampleIndex,
-                naga::BuiltIn::SampleMask => BuiltIn::SampleMask,
-                naga::BuiltIn::GlobalInvocationId => BuiltIn::GlobalInvocationId,
-                naga::BuiltIn::LocalInvocationId => BuiltIn::LocalInvocationId,
-                naga::BuiltIn::LocalInvocationIndex => BuiltIn::LocalInvocationIndex,
-                naga::BuiltIn::WorkGroupId => BuiltIn::WorkGroupId,
-                naga::BuiltIn::WorkGroupSize => BuiltIn::WorkGroupSize,
-                naga::BuiltIn::NumWorkGroups => BuiltIn::NumWorkGroups,
-                naga::BuiltIn::NumSubgroups => BuiltIn::NumSubgroups,
-                naga::BuiltIn::SubgroupId => BuiltIn::SubgroupId,
-                naga::BuiltIn::SubgroupSize => BuiltIn::SubgroupSize,
-                naga::BuiltIn::SubgroupInvocationId => BuiltIn::SubgroupInvocationId,
-                naga::BuiltIn::MeshTaskSize => BuiltIn::MeshTaskSize,
-                naga::BuiltIn::CullPrimitive => BuiltIn::CullPrimitive,
-                naga::BuiltIn::PointIndex => BuiltIn::PointIndex,
-                naga::BuiltIn::LineIndices => BuiltIn::LineIndices,
-                naga::BuiltIn::TriangleIndices => BuiltIn::TriangleIndices,
-                naga::BuiltIn::VertexCount => BuiltIn::VertexCount,
-                naga::BuiltIn::Vertices => BuiltIn::Vertices,
-                naga::BuiltIn::PrimitiveCount => BuiltIn::PrimitiveCount,
-                naga::BuiltIn::Primitives => BuiltIn::Primitives,
-                naga::BuiltIn::RayInvocationId => BuiltIn::RayInvocationId,
-                naga::BuiltIn::NumRayInvocations => BuiltIn::NumRayInvocations,
-                naga::BuiltIn::InstanceCustomData => BuiltIn::InstanceCustomData,
-                naga::BuiltIn::GeometryIndex => BuiltIn::GeometryIndex,
-                naga::BuiltIn::WorldRayOrigin => BuiltIn::WorldRayOrigin,
-                naga::BuiltIn::WorldRayDirection => BuiltIn::WorldRayDirection,
-                naga::BuiltIn::ObjectRayOrigin => BuiltIn::ObjectRayOrigin,
-                naga::BuiltIn::ObjectRayDirection => BuiltIn::ObjectRayDirection,
-                naga::BuiltIn::RayTmin => BuiltIn::RayTmin,
-                naga::BuiltIn::RayTCurrentMax => BuiltIn::RayTCurrentMax,
-                naga::BuiltIn::ObjectToWorld => BuiltIn::ObjectToWorld,
-                naga::BuiltIn::WorldToObject => BuiltIn::WorldToObject,
-                naga::BuiltIn::HitKind => BuiltIn::HitKind,
-                naga::BuiltIn::HitBarycentrics => BuiltIn::HitBarycentrics,
-            }),
+            Some(&naga::Binding::BuiltIn(built_in)) => {
+                Varying::BuiltIn(BuiltIn::from_naga(built_in))
+            }
             None => {
                 log::error!("Missing binding for a varying");
                 return;
@@ -1645,6 +1744,438 @@ impl Interface {
             resources,
             entry_points,
         }
+    }
+
+    /// Build an interface from the descriptions of a passthrough module's entry points.
+    ///
+    /// Entry points without a description are left out. Return the name of the
+    /// entry point whose description is invalid along with the error.
+    pub fn from_passthrough(
+        entry_points: &[wgt::PassthroughShaderEntryPoint],
+        limits: wgt::Limits,
+    ) -> Result<Option<Self>, (String, PassthroughInterfaceError)> {
+        let described = entry_points
+            .iter()
+            .filter(|entry_point| entry_point.interface.is_some())
+            .count();
+        if described != 0 && described != entry_points.len() {
+            let undescribed = entry_points
+                .iter()
+                .find(|entry_point| entry_point.interface.is_none())
+                .unwrap();
+            return Err((
+                undescribed.name.to_string(),
+                PassthroughInterfaceError::Undescribed,
+            ));
+        }
+
+        let mut resources = naga::Arena::new();
+        let mut interface_entry_points = FastHashMap::default();
+        for entry_point in entry_points {
+            let Some(ref description) = entry_point.interface else {
+                continue;
+            };
+            let ep =
+                Self::passthrough_entry_point(entry_point, description, &mut resources, &limits)
+                    .map_err(|error| (entry_point.name.to_string(), error))?;
+            let key = EntryPointKey(description.stage, entry_point.name.to_string());
+            if interface_entry_points.insert(key, ep).is_some() {
+                return Err((
+                    entry_point.name.to_string(),
+                    PassthroughInterfaceError::DuplicateEntryPoint,
+                ));
+            }
+        }
+        if interface_entry_points.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            limits,
+            resources,
+            entry_points: interface_entry_points,
+        }))
+    }
+
+    fn passthrough_entry_point(
+        entry_point: &wgt::PassthroughShaderEntryPoint,
+        description: &wgt::PassthroughEntryPointInterfaceInfo,
+        resources: &mut naga::Arena<Resource>,
+        limits: &wgt::Limits,
+    ) -> Result<EntryPoint, PassthroughInterfaceError> {
+        const LOAD_STORE: naga::StorageAccess =
+            naga::StorageAccess::LOAD.union(naga::StorageAccess::STORE);
+
+        let mut ep = EntryPoint::default();
+        for &wgt::PassthroughBinding { binding: bind, ty } in description.bindings.iter() {
+            let texture = |view_dimension, class| {
+                let (dim, arrayed) = match view_dimension {
+                    wgt::TextureViewDimension::D1 => (naga::ImageDimension::D1, false),
+                    wgt::TextureViewDimension::D2 => (naga::ImageDimension::D2, false),
+                    wgt::TextureViewDimension::D2Array => (naga::ImageDimension::D2, true),
+                    wgt::TextureViewDimension::Cube => (naga::ImageDimension::Cube, false),
+                    wgt::TextureViewDimension::CubeArray => (naga::ImageDimension::Cube, true),
+                    wgt::TextureViewDimension::D3 => (naga::ImageDimension::D3, false),
+                };
+                ResourceType::Texture {
+                    dim,
+                    arrayed,
+                    class,
+                }
+            };
+            let (ty, class) = match ty {
+                BindingType::Buffer {
+                    ty,
+                    has_dynamic_offset: _,
+                    min_binding_size,
+                } => {
+                    let minimum_binding_size = min_binding_size
+                        .ok_or(PassthroughInterfaceError::MissingMinBindingSize(bind))?;
+                    let class = match ty {
+                        wgt::BufferBindingType::Uniform => naga::AddressSpace::Uniform,
+                        wgt::BufferBindingType::Storage { read_only: true } => {
+                            naga::AddressSpace::Storage {
+                                access: naga::StorageAccess::LOAD,
+                            }
+                        }
+                        wgt::BufferBindingType::Storage { read_only: false } => {
+                            naga::AddressSpace::Storage { access: LOAD_STORE }
+                        }
+                    };
+                    (
+                        ResourceType::Buffer {
+                            minimum_binding_size,
+                        },
+                        class,
+                    )
+                }
+                BindingType::Sampler(ty) => (
+                    ResourceType::Sampler {
+                        comparison: ty == wgt::SamplerBindingType::Comparison,
+                    },
+                    naga::AddressSpace::Handle,
+                ),
+                BindingType::Texture {
+                    sample_type,
+                    view_dimension,
+                    multisampled: multi,
+                } => {
+                    let class = match sample_type {
+                        wgt::TextureSampleType::Float { .. } => naga::ImageClass::Sampled {
+                            kind: naga::ScalarKind::Float,
+                            multi,
+                        },
+                        wgt::TextureSampleType::Sint => naga::ImageClass::Sampled {
+                            kind: naga::ScalarKind::Sint,
+                            multi,
+                        },
+                        wgt::TextureSampleType::Uint => naga::ImageClass::Sampled {
+                            kind: naga::ScalarKind::Uint,
+                            multi,
+                        },
+                        wgt::TextureSampleType::Depth => naga::ImageClass::Depth { multi },
+                    };
+                    (texture(view_dimension, class), naga::AddressSpace::Handle)
+                }
+                BindingType::StorageTexture {
+                    access,
+                    format,
+                    view_dimension,
+                } => {
+                    let format = map_storage_format_to_naga(format).ok_or(
+                        PassthroughInterfaceError::BadStorageFormat {
+                            binding: bind,
+                            format,
+                        },
+                    )?;
+                    let access = match access {
+                        wgt::StorageTextureAccess::ReadOnly => naga::StorageAccess::LOAD,
+                        wgt::StorageTextureAccess::WriteOnly => naga::StorageAccess::STORE,
+                        wgt::StorageTextureAccess::ReadWrite => LOAD_STORE,
+                        wgt::StorageTextureAccess::Atomic => {
+                            naga::StorageAccess::ATOMIC | LOAD_STORE
+                        }
+                    };
+                    (
+                        texture(view_dimension, naga::ImageClass::Storage { format, access }),
+                        naga::AddressSpace::Handle,
+                    )
+                }
+                BindingType::ExternalTexture => {
+                    return Err(PassthroughInterfaceError::ExternalTexture(bind));
+                }
+                BindingType::AccelerationStructure { vertex_return } => (
+                    ResourceType::AccelerationStructure { vertex_return },
+                    naga::AddressSpace::Handle,
+                ),
+            };
+            ep.resources.push(resources.append(
+                Resource {
+                    name: None,
+                    bind,
+                    ty,
+                    class,
+                },
+                Default::default(),
+            ));
+        }
+
+        for &(texture, sampler) in entry_point.texture_sampler_pairs.iter() {
+            let find = |bind| {
+                ep.resources
+                    .iter()
+                    .copied()
+                    .find(|&handle| resources[handle].bind == bind)
+            };
+            let pair = find(texture).zip(find(sampler)).filter(|&(t, s)| {
+                matches!(
+                    resources[t].ty,
+                    ResourceType::Texture {
+                        class: naga::ImageClass::Sampled { .. }
+                            | naga::ImageClass::Depth { .. }
+                            | naga::ImageClass::External,
+                        ..
+                    }
+                ) && matches!(resources[s].ty, ResourceType::Sampler { .. })
+            });
+            let Some(pair) = pair else {
+                return Err(PassthroughInterfaceError::InvalidSamplingPair { texture, sampler });
+            };
+            ep.sampling_pairs.insert(pair);
+        }
+
+        let (x, y, z) = entry_point.workgroup_size;
+        ep.workgroup_size = [x, y, z];
+        ep.workgroup_storage_size = u64::from(description.total_workgroup_memory);
+
+        let size = description.immediate_data_size;
+        if size > limits.max_immediate_size {
+            return Err(PassthroughInterfaceError::ImmediateDataTooLarge {
+                size,
+                limit: limits.max_immediate_size,
+            });
+        }
+        let mut slots = naga::valid::ImmediateSlots::default();
+        for range in description.immediate_data_ranges.iter() {
+            if range.is_empty() || range.end > size {
+                return Err(PassthroughInterfaceError::InvalidImmediateDataRange {
+                    range: range.clone(),
+                    size,
+                });
+            }
+            // Like WGSL's AccessibleSlots: every 4-byte slot the range touches.
+            if let Ok(range_slots) =
+                naga::valid::ImmediateSlots::from_range(range.start, range.end - range.start)
+            {
+                slots |= range_slots;
+            }
+        }
+        // As on the Naga path, more than 256 bytes can't be tracked and fails at layout creation.
+        ep.immediate_usage = if size > 256 {
+            naga::valid::ImmediateUsage::Invalid { size }
+        } else {
+            naga::valid::ImmediateUsage::Valid { slots, size }
+        };
+
+        match description.stage {
+            naga::ShaderStage::Vertex
+            | naga::ShaderStage::Fragment
+            | naga::ShaderStage::Compute => {}
+            stage => return Err(PassthroughInterfaceError::UnsupportedStage(stage)),
+        }
+        let clip_distance_count = entry_point.clip_distance_count;
+        let varyings =
+            |list, output| Self::passthrough_varyings(entry_point, description.stage, list, output);
+        ep.inputs = varyings(&description.inputs, false)?;
+        ep.outputs = varyings(&description.outputs, true)?;
+        let writes_clip_distances = ep
+            .outputs
+            .iter()
+            .any(|output| matches!(*output, Varying::BuiltIn(BuiltIn::ClipDistances { .. })));
+        if !writes_clip_distances && clip_distance_count != 0 {
+            return Err(PassthroughInterfaceError::InvalidClipDistanceCount(
+                clip_distance_count,
+            ));
+        }
+        let user_defined = |varyings: &[wgt::PassthroughVarying]| {
+            varyings
+                .iter()
+                .filter_map(|varying| match *varying {
+                    wgt::PassthroughVarying::UserDefined {
+                        location,
+                        ty,
+                        blend_src,
+                        ..
+                    } => Some((location, blend_src, ty)),
+                    wgt::PassthroughVarying::BuiltIn(_) => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let outputs = user_defined(&description.outputs);
+        ep.dual_source_blending = outputs.iter().any(|&(_, blend_src, _)| blend_src.is_some());
+        let blend_src_input = user_defined(&description.inputs)
+            .iter()
+            .any(|&(_, blend_src, _)| blend_src.is_some());
+        // As in WGSL, blend sources are two fragment outputs of the same type at location 0.
+        if blend_src_input
+            || ep.dual_source_blending
+                && !matches!(
+                    (description.stage, outputs.as_slice()),
+                    (naga::ShaderStage::Fragment, &[(0, Some(a), ty_a), (0, Some(b), ty_b)])
+                        if matches!((a, b), (0, 1) | (1, 0)) && ty_a == ty_b
+                )
+        {
+            return Err(PassthroughInterfaceError::InvalidBlendSources);
+        }
+        Ok(ep)
+    }
+
+    /// Convert the inputs, or the outputs if `output`, of a passthrough entry point, checking
+    /// them as Naga checks a module's varyings.
+    fn passthrough_varyings(
+        entry_point: &wgt::PassthroughShaderEntryPoint,
+        stage: naga::ShaderStage,
+        varyings: &[wgt::PassthroughVarying],
+        output: bool,
+    ) -> Result<Vec<Varying>, PassthroughInterfaceError> {
+        use naga::{Interpolation as I, Sampling as S};
+        let fragment_input = stage == naga::ShaderStage::Fragment && !output;
+        let needs_interpolation = match stage {
+            naga::ShaderStage::Vertex => output,
+            naga::ShaderStage::Fragment => !output,
+            _ => false,
+        };
+        let mut locations = FastHashSet::default();
+        let mut built_ins = FastHashSet::default();
+        let mut list = Vec::with_capacity(varyings.len());
+        for &varying in varyings {
+            list.push(match varying {
+                wgt::PassthroughVarying::UserDefined {
+                    location,
+                    ty,
+                    interpolation,
+                    sampling,
+                    per_primitive,
+                    blend_src,
+                } => {
+                    if !locations.insert((location, blend_src)) {
+                        return Err(PassthroughInterfaceError::DuplicateLocation { location });
+                    }
+                    if per_primitive && !fragment_input {
+                        return Err(PassthroughInterfaceError::InvalidPerPrimitive { location });
+                    }
+                    let integer = matches!(
+                        ty.scalar,
+                        wgt::PassthroughScalarType::I32 | wgt::PassthroughScalarType::U32
+                    );
+                    let valid_interpolation = if interpolation == Some(I::PerVertex) {
+                        fragment_input && sampling.is_none()
+                    } else {
+                        let valid_pair = match (interpolation, sampling) {
+                            (None, _) | (_, None) => true,
+                            (Some(I::Perspective | I::Linear), Some(sampling)) => {
+                                matches!(sampling, S::Center | S::Centroid | S::Sample)
+                            }
+                            (Some(I::Flat), Some(sampling)) => {
+                                matches!(sampling, S::First | S::Either)
+                            }
+                            (Some(I::PerVertex), _) => unreachable!(),
+                        };
+                        let interpolated = needs_interpolation && !per_primitive;
+                        valid_pair
+                            && match interpolation {
+                                _ if !interpolated => true,
+                                Some(interpolation) if integer => interpolation == I::Flat,
+                                interpolation => interpolation.is_some(),
+                            }
+                    };
+                    if !valid_interpolation {
+                        return Err(PassthroughInterfaceError::InvalidInterpolation { location });
+                    }
+                    let scalar = match ty.scalar {
+                        wgt::PassthroughScalarType::F16 => naga::Scalar::F16,
+                        wgt::PassthroughScalarType::F32 => naga::Scalar::F32,
+                        wgt::PassthroughScalarType::F64 => naga::Scalar::F64,
+                        wgt::PassthroughScalarType::I32 => naga::Scalar::I32,
+                        wgt::PassthroughScalarType::U32 => naga::Scalar::U32,
+                    };
+                    let dim = match ty.components {
+                        1 => NumericDimension::Scalar,
+                        2 => NumericDimension::Vector(naga::VectorSize::Bi),
+                        3 => NumericDimension::Vector(naga::VectorSize::Tri),
+                        4 => NumericDimension::Vector(naga::VectorSize::Quad),
+                        components => {
+                            return Err(PassthroughInterfaceError::InvalidVaryingComponents {
+                                location,
+                                components,
+                            })
+                        }
+                    };
+                    Varying::UserDefined {
+                        location,
+                        iv: InterfaceVar {
+                            ty: NumericType { dim, scalar },
+                            interpolation,
+                            sampling,
+                            per_primitive,
+                        },
+                    }
+                }
+                wgt::PassthroughVarying::BuiltIn(built_in) => {
+                    // Like Naga, ignore the fields of a built-in when looking for duplicates.
+                    let canonical = match built_in {
+                        naga::BuiltIn::Position { .. } => {
+                            naga::BuiltIn::Position { invariant: false }
+                        }
+                        naga::BuiltIn::Barycentric { .. } => {
+                            naga::BuiltIn::Barycentric { perspective: false }
+                        }
+                        other => other,
+                    };
+                    if !built_ins.insert(canonical) {
+                        return Err(PassthroughInterfaceError::DuplicateBuiltIn(built_in));
+                    }
+                    if !passthrough_built_in_allowed(stage, output, built_in) {
+                        return Err(PassthroughInterfaceError::InvalidBuiltIn {
+                            built_in,
+                            stage,
+                            output,
+                        });
+                    }
+                    let (_, y, z) = entry_point.workgroup_size;
+                    if matches!(
+                        built_in,
+                        naga::BuiltIn::SubgroupId | naga::BuiltIn::SubgroupInvocationId
+                    ) && (y > 1 || z > 1)
+                    {
+                        return Err(PassthroughInterfaceError::MultiDimensionalSubgroupBuiltIn(
+                            built_in,
+                        ));
+                    }
+                    Varying::BuiltIn(match built_in {
+                        naga::BuiltIn::ClipDistances => {
+                            let array_size = entry_point.clip_distance_count;
+                            if !(1..=8).contains(&array_size) {
+                                return Err(PassthroughInterfaceError::InvalidClipDistanceCount(
+                                    array_size,
+                                ));
+                            }
+                            BuiltIn::ClipDistances { array_size }
+                        }
+                        built_in => BuiltIn::from_naga(built_in),
+                    })
+                }
+            });
+        }
+        Ok(list)
+    }
+
+    pub(crate) fn has_entry_point_named(&self, name: &str) -> bool {
+        self.entry_points.keys().any(|key| key.1 == name)
+    }
+
+    pub(crate) fn has_entry_point(&self, stage: naga::ShaderStage, name: &str) -> bool {
+        self.entry_points
+            .contains_key(&EntryPointKeyRef(stage, name))
     }
 
     fn immediate_usage(
@@ -2262,6 +2793,241 @@ impl Interface {
             ray_tracing_payload,
         })
     }
+}
+
+/// Whether Naga allows `built_in` as an input, or an output if `output`, of a `stage` entry point.
+fn passthrough_built_in_allowed(
+    stage: naga::ShaderStage,
+    output: bool,
+    built_in: naga::BuiltIn,
+) -> bool {
+    use naga::{BuiltIn as Bi, ShaderStage as St};
+    match (stage, output) {
+        (St::Vertex, false) => matches!(
+            built_in,
+            Bi::VertexIndex
+                | Bi::InstanceIndex
+                | Bi::BaseVertex
+                | Bi::BaseInstance
+                | Bi::DrawIndex
+                | Bi::ViewIndex
+        ),
+        (St::Vertex, true) => {
+            matches!(
+                built_in,
+                Bi::Position { .. } | Bi::ClipDistances | Bi::PointSize
+            )
+        }
+        (St::Fragment, false) => {
+            MaxFragmentShaderInputDeduction::from_inter_stage_builtin(built_in).is_some()
+        }
+        (St::Fragment, true) => matches!(built_in, Bi::FragDepth | Bi::SampleMask),
+        (St::Compute, false) => matches!(
+            built_in,
+            Bi::GlobalInvocationId
+                | Bi::LocalInvocationId
+                | Bi::LocalInvocationIndex
+                | Bi::WorkGroupId
+                | Bi::WorkGroupSize
+                | Bi::NumWorkGroups
+                | Bi::NumSubgroups
+                | Bi::SubgroupId
+                | Bi::SubgroupSize
+                | Bi::SubgroupInvocationId
+        ),
+        _ => false,
+    }
+}
+
+/// Validate what Metal and GL need to run a passthrough entry point, so that the values cannot
+/// make wgpu-hal panic or exceed device limits.
+pub(crate) fn validate_passthrough_backend_info(
+    entry_point: &wgt::PassthroughShaderEntryPoint,
+    limits: &wgt::Limits,
+    has_metal_code: bool,
+) -> Result<(), PassthroughInterfaceError> {
+    if let Some(ref interface) = entry_point.interface {
+        let reads_attributes = interface.stage == wgt::ShaderStage::Vertex
+            && interface
+                .inputs
+                .iter()
+                .any(|input| matches!(input, wgt::PassthroughVarying::UserDefined { .. }));
+        if has_metal_code && reads_attributes && entry_point.metal.vertex_buffers.is_empty() {
+            return Err(PassthroughInterfaceError::MissingMetalVertexBuffers);
+        }
+    }
+
+    if entry_point.clip_distance_count > 8 {
+        return Err(PassthroughInterfaceError::InvalidClipDistanceCount(
+            entry_point.clip_distance_count,
+        ));
+    }
+
+    let sized_buffers = entry_point.metal.sized_buffers.len();
+    if sized_buffers > limits.max_storage_buffers_per_shader_stage as usize {
+        return Err(PassthroughInterfaceError::TooManySizedBuffers {
+            count: sized_buffers,
+            max: limits.max_storage_buffers_per_shader_stage,
+        });
+    }
+
+    // The size of Metal's threadgroup memory argument table.
+    const MAX_THREADGROUP_MEMORY_ARGUMENTS: usize = 31;
+    let lengths = &entry_point.metal.threadgroup_memory_lengths;
+    if lengths.len() > MAX_THREADGROUP_MEMORY_ARGUMENTS {
+        return Err(
+            PassthroughInterfaceError::TooManyThreadgroupMemoryArguments {
+                count: lengths.len(),
+                max: MAX_THREADGROUP_MEMORY_ARGUMENTS,
+            },
+        );
+    }
+    let threadgroup_memory = entry_point
+        .metal
+        .threadgroup_memory_lengths
+        .iter()
+        .map(|&length| u64::from(length).next_multiple_of(16))
+        .sum::<u64>();
+    if threadgroup_memory > u64::from(limits.max_compute_workgroup_storage_size) {
+        return Err(PassthroughInterfaceError::ThreadgroupMemoryTooLarge {
+            size: threadgroup_memory,
+            limit: limits.max_compute_workgroup_storage_size,
+        });
+    }
+
+    let names = entry_point
+        .gl
+        .resource_names
+        .iter()
+        .map(|(name, _)| name)
+        .chain(
+            entry_point
+                .gl
+                .immediates
+                .iter()
+                .map(|immediate| &immediate.name),
+        );
+    for name in names {
+        if name.contains('\0') {
+            return Err(PassthroughInterfaceError::InvalidGlName(name.clone()));
+        }
+    }
+
+    let max_immediates = limits.max_immediate_size / 4;
+    if entry_point.gl.immediates.len() > max_immediates as usize {
+        return Err(PassthroughInterfaceError::TooManyGlImmediates {
+            count: entry_point.gl.immediates.len(),
+            max: max_immediates,
+        });
+    }
+    for immediate in entry_point.gl.immediates.iter() {
+        use wgt::{GlslScalar, GlslUniformType as Ty};
+        let supported = match immediate.ty {
+            Ty::Scalar(scalar) | Ty::Vector { scalar, .. } => {
+                [GlslScalar::F32, GlslScalar::I32, GlslScalar::U32].contains(&scalar)
+            }
+            Ty::Matrix { scalar, .. } => scalar == GlslScalar::F32,
+        };
+        if !supported {
+            return Err(PassthroughInterfaceError::UnsupportedGlImmediateType {
+                name: immediate.name.to_string(),
+                ty: immediate.ty,
+            });
+        }
+        let end = u64::from(immediate.offset) + u64::from(immediate.ty.size());
+        if immediate.offset % 4 != 0 || end > u64::from(limits.max_immediate_size) {
+            return Err(PassthroughInterfaceError::InvalidGlImmediateOffset {
+                name: immediate.name.to_string(),
+                offset: immediate.offset,
+                limit: limits.max_immediate_size,
+            });
+        }
+    }
+
+    Ok(())
+}
+
+/// Check that no resource of a passthrough entry point's description is a binding array in the
+/// module's `layout`, since descriptions cannot express binding arrays.
+pub(crate) fn check_passthrough_bindings_in_layout(
+    description: &wgt::PassthroughEntryPointInterfaceInfo,
+    layout: &wgt::PassthroughPipelineLayout,
+) -> Result<(), PassthroughInterfaceError> {
+    for binding in description.bindings.iter().map(|binding| binding.binding) {
+        let is_array = layout
+            .bind_group_layouts
+            .get(binding.group as usize)
+            .and_then(|entries| {
+                entries
+                    .iter()
+                    .find(|entry| entry.binding == binding.binding)
+            })
+            .is_some_and(|entry| entry.count.is_some());
+        if is_array {
+            return Err(PassthroughInterfaceError::BindingArray(binding));
+        }
+    }
+    Ok(())
+}
+
+/// The features and downlevel flags a passthrough entry point's description shows it needs, as
+/// WGSL would require them, together with its `used_features`.
+pub(crate) fn passthrough_requirements(
+    description: &wgt::PassthroughEntryPointInterfaceInfo,
+) -> (wgt::Features, wgt::DownlevelFlags) {
+    use wgt::{DownlevelFlags as Df, Features as F};
+
+    let mut features = description.used_features;
+    let mut downlevel = Df::empty();
+    if description.immediate_data_size != 0 {
+        features |= F::IMMEDIATES;
+    }
+    for &varying in description.inputs.iter().chain(description.outputs.iter()) {
+        match varying {
+            wgt::PassthroughVarying::UserDefined {
+                ty,
+                interpolation,
+                sampling,
+                blend_src,
+                per_primitive,
+                ..
+            } => {
+                match ty.scalar {
+                    wgt::PassthroughScalarType::F16 => features |= F::SHADER_F16,
+                    wgt::PassthroughScalarType::F64 => features |= F::SHADER_F64,
+                    _ => {}
+                }
+                match interpolation {
+                    Some(naga::Interpolation::PerVertex) => features |= F::SHADER_PER_VERTEX,
+                    Some(naga::Interpolation::Linear) => downlevel |= Df::LINEAR_INTERPOLATION,
+                    _ => {}
+                }
+                if sampling == Some(naga::Sampling::Sample) {
+                    downlevel |= Df::MULTISAMPLED_SHADING;
+                }
+                if blend_src.is_some() {
+                    features |= F::DUAL_SOURCE_BLENDING;
+                }
+                if per_primitive {
+                    features |= F::EXPERIMENTAL_MESH_SHADER;
+                }
+            }
+            wgt::PassthroughVarying::BuiltIn(built_in) => match built_in {
+                naga::BuiltIn::ClipDistances => features |= F::CLIP_DISTANCES,
+                naga::BuiltIn::PrimitiveIndex => features |= F::PRIMITIVE_INDEX,
+                naga::BuiltIn::Barycentric { .. } => features |= F::SHADER_BARYCENTRICS,
+                naga::BuiltIn::ViewIndex => features |= F::MULTIVIEW,
+                naga::BuiltIn::DrawIndex => features |= F::SHADER_DRAW_INDEX,
+                naga::BuiltIn::SampleIndex => downlevel |= Df::MULTISAMPLED_SHADING,
+                naga::BuiltIn::NumSubgroups
+                | naga::BuiltIn::SubgroupId
+                | naga::BuiltIn::SubgroupSize
+                | naga::BuiltIn::SubgroupInvocationId => features |= F::SUBGROUP,
+                _ => {}
+            },
+        }
+    }
+    (features, downlevel)
 }
 
 pub fn check_color_attachment_count(

@@ -159,10 +159,18 @@ impl crate::StorageFormat {
     }
 }
 
-impl crate::BuiltIn {
+/// HLSL names for types defined in `naga_types`, which can't have inherent methods here.
+pub(super) trait ToHlslStr {
+    type Output;
+    fn to_hlsl_str(self) -> Self::Output;
+}
+
+impl ToHlslStr for crate::BuiltIn {
+    type Output = Result<Option<&'static str>, Error>;
+
     /// Returns `None` for "virtual" builtins, i.e. mesh shader builtins that are
     /// used by naga but not recognized by HLSL.
-    pub(super) fn to_hlsl_str(self) -> Result<Option<&'static str>, Error> {
+    fn to_hlsl_str(self) -> Self::Output {
         Ok(Some(match self {
             Self::Position { .. } => "SV_Position",
             // vertex
@@ -225,9 +233,11 @@ impl crate::BuiltIn {
     }
 }
 
-impl crate::Interpolation {
+impl ToHlslStr for crate::Interpolation {
+    type Output = Option<&'static str>;
+
     /// Return the string corresponding to the HLSL interpolation qualifier.
-    pub(super) const fn to_hlsl_str(self) -> Option<&'static str> {
+    fn to_hlsl_str(self) -> Self::Output {
         match self {
             // Would be "linear", but it's the default interpolation in SM4 and up
             // https://docs.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-struct#interpolation-modifiers-introduced-in-shader-model-4
@@ -239,9 +249,11 @@ impl crate::Interpolation {
     }
 }
 
-impl crate::Sampling {
+impl ToHlslStr for crate::Sampling {
+    type Output = Option<&'static str>;
+
     /// Return the HLSL auxiliary qualifier for the given sampling value.
-    pub(super) const fn to_hlsl_str(self) -> Option<&'static str> {
+    fn to_hlsl_str(self) -> Self::Output {
         match self {
             Self::Center | Self::First | Self::Either => None,
             Self::Centroid => Some("centroid"),

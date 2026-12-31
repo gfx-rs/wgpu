@@ -149,7 +149,20 @@ macro_rules! include_spirv_raw {
                     name: $crate::__macro_helpers::Cow::Borrowed("main"),
                     // This is unused for SPIR-V
                     workgroup_size: (0, 0, 0),
+                    clip_distance_count: 0,
+                    texture_sampler_pairs: $crate::__macro_helpers::Cow::Borrowed(&[]),
+                    metal: $crate::PassthroughMetalInfo {
+                        sized_buffers: $crate::__macro_helpers::Cow::Borrowed(&[]),
+                        threadgroup_memory_lengths: $crate::__macro_helpers::Cow::Borrowed(&[]),
+                        vertex_buffers: $crate::__macro_helpers::Cow::Borrowed(&[]),
+                    },
+                    gl: $crate::PassthroughGlInfo {
+                        resource_names: $crate::__macro_helpers::Cow::Borrowed(&[]),
+                        immediates: $crate::__macro_helpers::Cow::Borrowed(&[]),
+                    },
+                    interface: None,
                 }]),
+                layout: None,
                 dxil: None,
                 metallib: None,
                 msl: None,

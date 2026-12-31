@@ -1587,6 +1587,14 @@ impl crate::Device for super::Device {
         self.counters.pipeline_layouts.sub(1);
     }
 
+    fn naga_binding_options(
+        &self,
+        pipeline_layout: &super::PipelineLayout,
+        _vertex_buffers: &[Option<crate::VertexBufferLayout<'_>>],
+    ) -> crate::NagaBindingOptions {
+        crate::NagaBindingOptions::Hlsl(pipeline_layout.naga_options.clone())
+    }
+
     unsafe fn create_bind_group(
         &self,
         desc: &crate::BindGroupDescriptor<

@@ -158,6 +158,52 @@ const fn convert_vertex_format_to_naga(format: wgt::VertexFormat) -> nt::VertexF
     }
 }
 
+/// The vertex buffer mappings naga's vertex pulling uses for `vertex_buffers`: buffer `i` is
+/// bound at index `MAX_BUFFERS - 1 - i`.
+fn vertex_buffer_mappings(
+    vertex_buffers: &[Option<crate::VertexBufferLayout<'_>>],
+) -> Vec<naga::back::msl::VertexBufferMapping> {
+    let mut mappings = Vec::new();
+    for (i, vbl) in vertex_buffers.iter().enumerate() {
+        let Some(vbl) = vbl else {
+            continue;
+        };
+        let attributes = vbl
+            .attributes
+            .iter()
+            .map(|attribute| naga::back::msl::AttributeMapping {
+                shader_location: attribute.shader_location,
+                offset: attribute.offset as u32,
+                format: convert_vertex_format_to_naga(attribute.format),
+            })
+            .collect();
+        let stride = if vbl.array_stride > 0 {
+            vbl.array_stride
+        } else {
+            vbl.attributes
+                .iter()
+                .map(|attribute| attribute.offset.saturating_add(attribute.format.size()))
+                .max()
+                .unwrap_or(0)
+        };
+        mappings.push(naga::back::msl::VertexBufferMapping {
+            id: MAX_BUFFERS - 1 - i as u32,
+            stride: stride.try_into().unwrap_or(u32::MAX),
+            step_mode: match (vbl.array_stride == 0, vbl.step_mode) {
+                (true, _) => naga::back::msl::VertexBufferStepMode::Constant,
+                (false, wgt::VertexStepMode::Vertex) => {
+                    naga::back::msl::VertexBufferStepMode::ByVertex
+                }
+                (false, wgt::VertexStepMode::Instance) => {
+                    naga::back::msl::VertexBufferStepMode::ByInstance
+                }
+            },
+            attributes,
+        });
+    }
+    mappings
+}
+
 /// Compile MSL source with the options this backend uses for every library
 /// it builds itself, whether naga-generated or hand-written.
 pub(super) fn compile_msl_library(
@@ -213,66 +259,14 @@ impl super::Device {
 
                 let ep_resources = &layout.per_stage_map[naga_stage];
 
-                let bounds_check_policy = if stage.module.runtime_checks.bounds_checks {
-                    naga::proc::BoundsCheckPolicy::Restrict
-                } else {
-                    naga::proc::BoundsCheckPolicy::Unchecked
-                };
-
-                let options = naga::back::msl::Options {
-                    lang_version: match self.shared.private_caps.msl_version {
-                        #[allow(deprecated)]
-                        MTLLanguageVersion::Version1_0 => (1, 0),
-                        MTLLanguageVersion::Version1_1 => (1, 1),
-                        MTLLanguageVersion::Version1_2 => (1, 2),
-                        MTLLanguageVersion::Version2_0 => (2, 0),
-                        MTLLanguageVersion::Version2_1 => (2, 1),
-                        MTLLanguageVersion::Version2_2 => (2, 2),
-                        MTLLanguageVersion::Version2_3 => (2, 3),
-                        MTLLanguageVersion::Version2_4 => (2, 4),
-                        MTLLanguageVersion::Version3_0 => (3, 0),
-                        MTLLanguageVersion::Version3_1 => (3, 1),
-                        MTLLanguageVersion::Version3_2 => (3, 2),
-                        MTLLanguageVersion::Version4_0 => (4, 0),
-                        // Newer version, fall back to 3.2
-                        _ => (4, 0),
-                    },
-                    inline_samplers: Default::default(),
-                    spirv_cross_compatibility: false,
-                    fake_missing_bindings: false,
-                    per_entry_point_map: naga::back::msl::EntryPointResourceMap::from([(
+                let options = self.msl_options(
+                    stage.module.runtime_checks,
+                    stage.zero_initialize_workgroup_memory,
+                    naga::back::msl::EntryPointResourceMap::from([(
                         stage.entry_point.to_owned(),
                         ep_resources.clone(),
                     )]),
-                    bounds_check_policies: naga::proc::BoundsCheckPolicies {
-                        index: bounds_check_policy,
-                        buffer: bounds_check_policy,
-                        image_load: bounds_check_policy,
-                        // TODO: support bounds checks on binding arrays
-                        binding_array: naga::proc::BoundsCheckPolicy::Unchecked,
-                    },
-                    zero_initialize_workgroup_memory: stage.zero_initialize_workgroup_memory,
-                    force_loop_bounding: stage.module.runtime_checks.force_loop_bounding,
-                    task_dispatch_limits: stage
-                        .module
-                        .runtime_checks
-                        .task_shader_dispatch_tracking
-                        .then_some(naga::back::TaskDispatchLimits {
-                            max_mesh_workgroups_per_dim: self
-                                .limits
-                                .max_mesh_workgroups_per_dimension,
-                            max_mesh_workgroups_total: self.limits.max_mesh_workgroup_total_count,
-                        }),
-                    mesh_shader_primitive_indices_clamp: stage
-                        .module
-                        .runtime_checks
-                        .mesh_shader_primitive_indices_clamp,
-                    emit_int_div_checks: stage.module.runtime_checks.int_div_checks,
-                    ray_query_initialization_tracking: stage
-                        .module
-                        .runtime_checks
-                        .ray_query_initialization_tracking,
-                };
+                );
 
                 let pipeline_options = naga::back::msl::PipelineOptions {
                     entry_point: Some((naga_stage, stage.entry_point.to_owned())),
@@ -398,24 +392,94 @@ impl super::Device {
                 })
             }
             ShaderModuleSource::Passthrough(ref shader) => {
-                let size = shader.num_workgroups[stage.entry_point];
-                Ok(CompiledShader {
-                    library: shader.library.clone(),
-                    function: shader
-                        .library
-                        .newFunctionWithName(&NSString::from_str(stage.entry_point))
-                        .ok_or(crate::PipelineError::EntryPoint(naga_stage))?,
-                    wg_size: MTLSize {
-                        width: size.0 as usize,
-                        height: size.1 as usize,
-                        depth: size.2 as usize,
-                    },
-                    wg_memory_sizes: vec![],
-                    sized_bindings: vec![],
-                    immutable_buffer_mask: 0,
-                })
+                Self::load_passthrough_shader(shader, stage.entry_point, naga_stage)
             }
         }
+    }
+
+    fn msl_lang_version(&self) -> (u8, u8) {
+        match self.shared.private_caps.msl_version {
+            #[allow(deprecated)]
+            MTLLanguageVersion::Version1_0 => (1, 0),
+            MTLLanguageVersion::Version1_1 => (1, 1),
+            MTLLanguageVersion::Version1_2 => (1, 2),
+            MTLLanguageVersion::Version2_0 => (2, 0),
+            MTLLanguageVersion::Version2_1 => (2, 1),
+            MTLLanguageVersion::Version2_2 => (2, 2),
+            MTLLanguageVersion::Version2_3 => (2, 3),
+            MTLLanguageVersion::Version2_4 => (2, 4),
+            MTLLanguageVersion::Version3_0 => (3, 0),
+            MTLLanguageVersion::Version3_1 => (3, 1),
+            MTLLanguageVersion::Version3_2 => (3, 2),
+            MTLLanguageVersion::Version4_0 => (4, 0),
+            // Newer version, fall back to 3.2
+            _ => (4, 0),
+        }
+    }
+
+    fn msl_options(
+        &self,
+        runtime_checks: wgt::ShaderRuntimeChecks,
+        zero_initialize_workgroup_memory: bool,
+        per_entry_point_map: naga::back::msl::EntryPointResourceMap,
+    ) -> naga::back::msl::Options {
+        let bounds_check_policy = if runtime_checks.bounds_checks {
+            naga::proc::BoundsCheckPolicy::Restrict
+        } else {
+            naga::proc::BoundsCheckPolicy::Unchecked
+        };
+        naga::back::msl::Options {
+            lang_version: self.msl_lang_version(),
+            inline_samplers: Default::default(),
+            spirv_cross_compatibility: false,
+            fake_missing_bindings: false,
+            per_entry_point_map,
+            bounds_check_policies: naga::proc::BoundsCheckPolicies {
+                index: bounds_check_policy,
+                buffer: bounds_check_policy,
+                image_load: bounds_check_policy,
+                // TODO: support bounds checks on binding arrays
+                binding_array: naga::proc::BoundsCheckPolicy::Unchecked,
+            },
+            zero_initialize_workgroup_memory,
+            force_loop_bounding: runtime_checks.force_loop_bounding,
+            task_dispatch_limits: runtime_checks.task_shader_dispatch_tracking.then_some(
+                naga::back::TaskDispatchLimits {
+                    max_mesh_workgroups_per_dim: self.limits.max_mesh_workgroups_per_dimension,
+                    max_mesh_workgroups_total: self.limits.max_mesh_workgroup_total_count,
+                },
+            ),
+            mesh_shader_primitive_indices_clamp: runtime_checks.mesh_shader_primitive_indices_clamp,
+            emit_int_div_checks: runtime_checks.int_div_checks,
+            ray_query_initialization_tracking: runtime_checks.ray_query_initialization_tracking,
+        }
+    }
+
+    fn load_passthrough_shader(
+        shader: &PassthroughShader,
+        entry_point: &str,
+        naga_stage: naga::ShaderStage,
+    ) -> Result<CompiledShader, crate::PipelineError> {
+        let info = shader
+            .entry_points
+            .get(entry_point)
+            .ok_or(crate::PipelineError::EntryPoint(naga_stage))?;
+        let size = info.workgroup_size;
+        Ok(CompiledShader {
+            library: shader.library.clone(),
+            function: shader
+                .library
+                .newFunctionWithName(&NSString::from_str(entry_point))
+                .ok_or(crate::PipelineError::EntryPoint(naga_stage))?,
+            wg_size: MTLSize {
+                width: size.0 as usize,
+                height: size.1 as usize,
+                depth: size.2 as usize,
+            },
+            wg_memory_sizes: info.threadgroup_memory_lengths.clone(),
+            sized_bindings: info.sized_buffers.iter().map(|&br| (br, 0)).collect(),
+            immutable_buffer_mask: 0,
+        })
     }
 
     fn set_buffers_mutability(
@@ -1184,6 +1248,27 @@ impl crate::Device for super::Device {
         self.counters.pipeline_layouts.sub(1);
     }
 
+    fn naga_binding_options(
+        &self,
+        pipeline_layout: &super::PipelineLayout,
+        vertex_buffers: &[Option<crate::VertexBufferLayout<'_>>],
+    ) -> crate::NagaBindingOptions {
+        let map = &pipeline_layout.per_stage_map;
+        crate::NagaBindingOptions::Msl {
+            options: self.msl_options(
+                wgt::ShaderRuntimeChecks::checked(),
+                true,
+                Default::default(),
+            ),
+            vertex_buffer_mappings: vertex_buffer_mappings(vertex_buffers),
+            vertex: map.vs.clone(),
+            fragment: map.fs.clone(),
+            compute: map.cs.clone(),
+            task: map.ts.clone(),
+            mesh: map.ms.clone(),
+        }
+    }
+
     unsafe fn create_bind_group(
         &self,
         desc: &crate::BindGroupDescriptor<
@@ -1470,10 +1555,7 @@ impl crate::Device for super::Device {
                 source: ShaderModuleSource::Naga(naga),
                 runtime_checks: desc.runtime_checks,
             }),
-            crate::ShaderInput::MetalLib {
-                file,
-                num_workgroups,
-            } => {
+            crate::ShaderInput::MetalLib { file, entry_points } => {
                 // SAFETY: this creates a reference to `file` that is dropped before `file` is dropped.
                 let library = super::library_from_metallib::new_library_from_metallib_bytes(
                     &self.shared.device,
@@ -1481,17 +1563,17 @@ impl crate::Device for super::Device {
                 )
                 .map_err(|e| crate::ShaderError::Compilation(format!("Metallib: {e:?}")))?;
                 Ok(super::ShaderModule {
-                    source: ShaderModuleSource::Passthrough(PassthroughShader {
+                    source: ShaderModuleSource::Passthrough(PassthroughShader::new(
                         library,
-                        num_workgroups,
-                    }),
+                        entry_points,
+                    )),
                     // This goes unused for passthrough shaders
                     runtime_checks: wgt::ShaderRuntimeChecks::unchecked(),
                 })
             }
             crate::ShaderInput::Msl {
                 shader: source,
-                num_workgroups,
+                entry_points,
             } => {
                 let options = MTLCompileOptions::new();
                 options.setLanguageVersion(self.shared.private_caps.msl_version);
@@ -1502,10 +1584,10 @@ impl crate::Device for super::Device {
                     .map_err(|e| crate::ShaderError::Compilation(format!("MSL: {e:?}")))?;
 
                 Ok(super::ShaderModule {
-                    source: ShaderModuleSource::Passthrough(PassthroughShader {
+                    source: ShaderModuleSource::Passthrough(PassthroughShader::new(
                         library,
-                        num_workgroups,
-                    }),
+                        entry_points,
+                    )),
                     runtime_checks: desc.runtime_checks,
                 })
             }
@@ -1603,48 +1685,7 @@ impl crate::Device for super::Device {
                     ts_info = None;
                     ms_info = None;
 
-                    // Collect vertex buffer mappings
-                    let mut vertex_buffer_mappings =
-                        Vec::<naga::back::msl::VertexBufferMapping>::new();
-                    for (i, vbl) in vertex_buffers.iter().enumerate() {
-                        let Some(vbl) = vbl else {
-                            continue;
-                        };
-                        let mut attributes = Vec::<naga::back::msl::AttributeMapping>::new();
-                        for attribute in vbl.attributes.iter() {
-                            attributes.push(naga::back::msl::AttributeMapping {
-                                shader_location: attribute.shader_location,
-                                offset: attribute.offset as u32,
-                                format: convert_vertex_format_to_naga(attribute.format),
-                            });
-                        }
-
-                        let mapping = naga::back::msl::VertexBufferMapping {
-                            id: MAX_BUFFERS - 1 - i as u32,
-                            stride: if vbl.array_stride > 0 {
-                                vbl.array_stride.try_into().unwrap()
-                            } else {
-                                vbl.attributes
-                                    .iter()
-                                    .map(|attribute| attribute.offset + attribute.format.size())
-                                    .max()
-                                    .unwrap_or(0)
-                                    .try_into()
-                                    .unwrap()
-                            },
-                            step_mode: match (vbl.array_stride == 0, vbl.step_mode) {
-                                (true, _) => naga::back::msl::VertexBufferStepMode::Constant,
-                                (false, wgt::VertexStepMode::Vertex) => {
-                                    naga::back::msl::VertexBufferStepMode::ByVertex
-                                }
-                                (false, wgt::VertexStepMode::Instance) => {
-                                    naga::back::msl::VertexBufferStepMode::ByInstance
-                                }
-                            },
-                            attributes,
-                        };
-                        vertex_buffer_mappings.push(mapping);
-                    }
+                    let vertex_buffer_mappings = vertex_buffer_mappings(vertex_buffers);
 
                     // Setup vertex shader
                     {
@@ -2036,22 +2077,11 @@ impl crate::Device for super::Device {
 
             let module = desc.stage.module;
             let cs = if let ShaderModuleSource::Passthrough(passthrough_desc) = &module.source {
-                let size = passthrough_desc.num_workgroups[desc.stage.entry_point];
-                CompiledShader {
-                    library: passthrough_desc.library.clone(),
-                    function: passthrough_desc
-                        .library
-                        .newFunctionWithName(&NSString::from_str(desc.stage.entry_point))
-                        .ok_or(crate::PipelineError::EntryPoint(naga::ShaderStage::Compute))?,
-                    wg_size: MTLSize {
-                        width: size.0 as usize,
-                        height: size.1 as usize,
-                        depth: size.2 as usize,
-                    },
-                    wg_memory_sizes: vec![],
-                    sized_bindings: vec![],
-                    immutable_buffer_mask: 0,
-                }
+                Self::load_passthrough_shader(
+                    passthrough_desc,
+                    desc.stage.entry_point,
+                    naga::ShaderStage::Compute,
+                )?
             } else {
                 self.load_shader(
                     &desc.stage,

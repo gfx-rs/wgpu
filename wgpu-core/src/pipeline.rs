@@ -23,12 +23,12 @@ use crate::{
     },
     command::ColorAttachmentError,
     device::{
-        AttachmentData, Device, DeviceError, MissingDownlevelFlags, MissingFeatures,
+        bgl, AttachmentData, Device, DeviceError, MissingDownlevelFlags, MissingFeatures,
         RenderPassContext,
     },
     pipeline_cache,
     resource::{InvalidResourceError, Labeled, ResourceState, TrackingData},
-    resource_log, validation, FastHashSet, Label, LabelHelpers as _,
+    resource_log, validation, FastHashMap, FastHashSet, Label, LabelHelpers as _,
 };
 
 /// Information about buffer bindings, which
@@ -69,6 +69,116 @@ pub type ShaderModuleDescriptorPassthrough<'a> =
 #[derive(Debug)]
 pub struct PassthroughInterface {
     pub entry_point_names: FastHashSet<String>,
+    /// The interface of the entry points that have a description.
+    pub described: Option<validation::Interface>,
+    /// The pipeline layout the module was compiled for, if given.
+    pub layout: Option<PassthroughLayout>,
+    /// The vertex buffers each vertex entry point was compiled for on Metal, if given.
+    pub metal_vertex_buffers: FastHashMap<String, PassthroughVertexBuffers>,
+}
+
+impl PassthroughInterface {
+    /// Return the interface to validate `entry_point` with, if it has a description.
+    pub(crate) fn described(&self, entry_point: &str) -> Option<&validation::Interface> {
+        self.described
+            .as_ref()
+            .filter(|interface| interface.has_entry_point_named(entry_point))
+    }
+}
+
+/// A [`wgt::PassthroughPipelineLayout`] in the form wgpu-core compares pipeline layouts in.
+///
+/// Groups without entries are `None`, as in [`PipelineLayout::bind_group_layouts`], and trailing
+/// ones are removed.
+#[derive(Debug, PartialEq)]
+pub struct PassthroughLayout {
+    bind_group_layouts: ArrayVec<Option<bgl::EntryMap>, { hal::MAX_BIND_GROUPS }>,
+    immediate_size: u32,
+}
+
+impl PassthroughLayout {
+    pub(crate) fn new(
+        desc: &wgt::PassthroughPipelineLayout,
+    ) -> Result<Self, CreateShaderModuleError> {
+        if desc.bind_group_layouts.len() > hal::MAX_BIND_GROUPS {
+            return Err(CreateShaderModuleError::TooManyPassthroughLayoutGroups {
+                actual: desc.bind_group_layouts.len(),
+                max: hal::MAX_BIND_GROUPS,
+            });
+        }
+        let bind_group_layouts = desc
+            .bind_group_layouts
+            .iter()
+            .enumerate()
+            .map(|(group, entries)| {
+                let map = bgl::EntryMap::from_entries(entries).map_err(|error| {
+                    CreateShaderModuleError::InvalidPassthroughLayout {
+                        group: group as u32,
+                        error,
+                    }
+                })?;
+                Ok((!map.is_empty()).then_some(map))
+            })
+            .collect::<Result<_, CreateShaderModuleError>>()?;
+        Ok(Self::trimmed(bind_group_layouts, desc.immediate_size))
+    }
+
+    pub(crate) fn from_pipeline_layout(layout: &PipelineLayout) -> Self {
+        Self::trimmed(
+            layout
+                .bind_group_layouts
+                .iter()
+                .map(|bgl| bgl.as_ref().map(|bgl| bgl.entries.clone()))
+                .collect(),
+            layout.immediate_size,
+        )
+    }
+
+    fn trimmed(
+        mut bind_group_layouts: ArrayVec<Option<bgl::EntryMap>, { hal::MAX_BIND_GROUPS }>,
+        immediate_size: u32,
+    ) -> Self {
+        while let Some(None) = bind_group_layouts.last() {
+            bind_group_layouts.pop();
+        }
+        Self {
+            bind_group_layouts,
+            immediate_size,
+        }
+    }
+}
+
+/// Vertex buffer layouts in the form wgpu-hal receives them: a layout without attributes is
+/// `None`, and trailing ones are removed.
+#[derive(Debug, PartialEq)]
+pub struct PassthroughVertexBuffers(Vec<Option<wgt::PassthroughVertexBufferLayout>>);
+
+impl PassthroughVertexBuffers {
+    pub(crate) fn new(layouts: &[wgt::PassthroughVertexBufferLayout]) -> Self {
+        Self::trimmed(layouts.iter().cloned().map(Some))
+    }
+
+    pub(crate) fn from_pipeline(layouts: &[Option<VertexBufferLayout>]) -> Self {
+        Self::trimmed(layouts.iter().map(|layout| {
+            layout
+                .as_ref()
+                .map(|layout| wgt::PassthroughVertexBufferLayout {
+                    array_stride: layout.array_stride,
+                    step_mode: layout.step_mode,
+                    attributes: layout.attributes.to_vec(),
+                })
+        }))
+    }
+
+    fn trimmed(layouts: impl Iterator<Item = Option<wgt::PassthroughVertexBufferLayout>>) -> Self {
+        let mut layouts = layouts
+            .map(|layout| layout.filter(|layout| !layout.attributes.is_empty()))
+            .collect::<Vec<_>>();
+        while let Some(None) = layouts.last() {
+            layouts.pop();
+        }
+        Self(layouts)
+    }
 }
 
 // Most shaders will use a standard interface which is very large.
@@ -85,7 +195,7 @@ pub enum ShaderModuleState {
     },
     Passthrough {
         raw: Box<dyn hal::DynShaderModule>,
-        interface: PassthroughInterface,
+        interface: Box<PassthroughInterface>,
     },
 }
 
@@ -166,8 +276,7 @@ impl ShaderModule {
     /// If `entry_point` is `None`, verify that `self` has exactly one entry
     /// point for `stage`, and return its name.
     ///
-    /// Passthrough modules do not record entry points' stages, so for those,
-    /// `stage` is ignored.
+    /// Passthrough entry points without a description could be for any stage.
     ///
     /// [ep]: crate::pipeline::ProgrammableStageDescriptor::entry_point
     pub(crate) fn finalize_entry_point_name(
@@ -181,7 +290,7 @@ impl ShaderModule {
                 finalize_naga_entry_point_name(&shader.module, stage, entry_point)
             }
             ShaderModuleState::Passthrough { ref interface, .. } => {
-                finalize_passthrough_entry_point_name(interface, entry_point)
+                finalize_passthrough_entry_point_name(interface, stage, entry_point)
             }
         }
     }
@@ -214,6 +323,7 @@ fn finalize_naga_entry_point_name(
 
 fn finalize_passthrough_entry_point_name(
     interface: &PassthroughInterface,
+    stage: naga::ShaderStage,
     entry_point: Option<&str>,
 ) -> Result<String, validation::StageError> {
     if let Some(ep) = entry_point {
@@ -224,16 +334,21 @@ fn finalize_passthrough_entry_point_name(
         };
     }
 
-    match interface.entry_point_names.len() {
-        0 => Err(validation::StageError::NoEntryPoints),
-        1 => Ok(interface
-            .entry_point_names
-            .iter()
-            .next()
-            .unwrap()
-            .to_owned()),
-        _ => Err(validation::StageError::AmbiguousEntryPoint),
+    if interface.entry_point_names.is_empty() {
+        return Err(validation::StageError::NoEntryPoints);
     }
+    let mut candidates = interface.entry_point_names.iter().filter(|name| {
+        interface
+            .described(name)
+            .is_none_or(|described| described.has_entry_point(stage, name))
+    });
+    let Some(first) = candidates.next() else {
+        return Err(validation::StageError::NoEntryPointForStage(stage));
+    };
+    if candidates.next().is_some() {
+        return Err(validation::StageError::AmbiguousEntryPoint);
+    }
+    Ok(first.clone())
 }
 
 //Note: `Clone` would require `WithSpan: Clone`.
@@ -268,6 +383,8 @@ pub enum CreateShaderModuleError {
 
     #[error(transparent)]
     MissingFeatures(#[from] MissingFeatures),
+    #[error(transparent)]
+    MissingDownlevelFlags(#[from] MissingDownlevelFlags),
 
     #[error(
         "Shader global {bind:?} uses a group index {group} that exceeds the max_bind_groups limit of {limit}."
@@ -285,6 +402,28 @@ pub enum CreateShaderModuleError {
         "Generic passthrough shaders which use GLSL or DXIL must contain exactly one entry point."
     )]
     IncorrectPassthroughEntryPointCount,
+
+    #[error("Passthrough entry point '{entry_point}' has an invalid interface description")]
+    InvalidPassthroughInterface {
+        entry_point: String,
+        #[source]
+        error: validation::PassthroughInterfaceError,
+    },
+
+    #[error("Passthrough shader modules with described entry points must give the pipeline layout they were compiled for")]
+    MissingPassthroughLayout,
+
+    #[error(
+        "Passthrough shader module layout has {actual} bind groups, but at most {max} are allowed"
+    )]
+    TooManyPassthroughLayoutGroups { actual: usize, max: usize },
+
+    #[error("Bind group {group} of the passthrough shader module layout is invalid")]
+    InvalidPassthroughLayout {
+        group: u32,
+        #[source]
+        error: CreateBindGroupLayoutError,
+    },
 }
 
 impl WebGpuError for CreateShaderModuleError {
@@ -292,12 +431,17 @@ impl WebGpuError for CreateShaderModuleError {
         match self {
             Self::Device(e) => e.webgpu_error_type(),
             Self::MissingFeatures(e) => e.webgpu_error_type(),
+            Self::MissingDownlevelFlags(e) => e.webgpu_error_type(),
 
             Self::Generation => ErrorType::Internal,
 
             Self::Validation(..)
             | Self::InvalidGroupIndex { .. }
             | Self::IncorrectPassthroughEntryPointCount
+            | Self::InvalidPassthroughInterface { .. }
+            | Self::MissingPassthroughLayout
+            | Self::TooManyPassthroughLayoutGroups { .. }
+            | Self::InvalidPassthroughLayout { .. }
             | Self::NotCompiledForBackend => ErrorType::Validation,
             #[cfg(feature = "wgsl")]
             Self::Parsing(..) => ErrorType::Validation,
@@ -485,6 +629,10 @@ pub enum CreatePipelineError {
     Render(#[from] RenderError),
     #[error(transparent)]
     RayTracing(#[from] RayTracingPipelineError),
+    #[error("The pipeline layout is not the layout the {stage:?} passthrough shader module was compiled for")]
+    PassthroughLayoutMismatch { stage: wgt::ShaderStages },
+    #[error("The vertex buffers are not the ones the passthrough vertex entry point was compiled for on Metal")]
+    PassthroughVertexBuffersMismatch,
 }
 
 impl From<ColorAttachmentError> for CreatePipelineError {
@@ -583,6 +731,9 @@ impl WebGpuError for CreatePipelineError {
             Self::PipelineConstants { .. } => ErrorType::Validation,
             Self::Render(e) => e.webgpu_error_type(),
             Self::RayTracing(e) => e.webgpu_error_type(),
+            Self::PassthroughLayoutMismatch { .. } | Self::PassthroughVertexBuffersMismatch => {
+                ErrorType::Validation
+            }
         }
     }
 }
@@ -1372,6 +1523,9 @@ mod tests {
                 .iter()
                 .map(|name| (*name).to_owned())
                 .collect(),
+            described: None,
+            layout: None,
+            metal_vertex_buffers: FastHashMap::default(),
         }
     }
 
@@ -1379,19 +1533,20 @@ mod tests {
     fn select_implicit_passthrough_entry_point() {
         let empty = passthrough_interface(&[]);
         assert!(matches!(
-            finalize_passthrough_entry_point_name(&empty, None),
+            finalize_passthrough_entry_point_name(&empty, naga::ShaderStage::Compute, None),
             Err(validation::StageError::NoEntryPoints)
         ));
 
         let single = passthrough_interface(&["main"]);
         assert_eq!(
-            finalize_passthrough_entry_point_name(&single, None).unwrap(),
+            finalize_passthrough_entry_point_name(&single, naga::ShaderStage::Compute, None)
+                .unwrap(),
             "main"
         );
 
         let multiple = passthrough_interface(&["vertex", "fragment"]);
         assert!(matches!(
-            finalize_passthrough_entry_point_name(&multiple, None),
+            finalize_passthrough_entry_point_name(&multiple, naga::ShaderStage::Compute, None),
             Err(validation::StageError::AmbiguousEntryPoint)
         ));
     }
@@ -1400,11 +1555,16 @@ mod tests {
     fn select_explicit_passthrough_entry_point() {
         let interface = passthrough_interface(&["main"]);
         assert_eq!(
-            finalize_passthrough_entry_point_name(&interface, Some("main")).unwrap(),
+            finalize_passthrough_entry_point_name(
+                &interface,
+                naga::ShaderStage::Compute,
+                Some("main")
+            )
+            .unwrap(),
             "main"
         );
         assert!(matches!(
-            finalize_passthrough_entry_point_name(&interface, Some("missing")),
+            finalize_passthrough_entry_point_name(&interface, naga::ShaderStage::Compute, Some("missing")),
             Err(validation::StageError::NoEntryPointWithName(name)) if name == "missing"
         ));
     }

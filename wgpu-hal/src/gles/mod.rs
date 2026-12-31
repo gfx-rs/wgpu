@@ -605,6 +605,16 @@ impl PipelineLayout {
         let group_info = self.group_infos[br.group as usize].as_ref().unwrap();
         group_info.binding_to_slot[br.binding as usize]
     }
+
+    /// The slot of the resource binding, if the pipeline layout contains it.
+    fn find_slot(&self, br: &naga::ResourceBinding) -> Option<u8> {
+        let group_info = self.group_infos.get(br.group as usize)?.as_ref()?;
+        group_info
+            .binding_to_slot
+            .get(br.binding as usize)
+            .copied()
+            .filter(|&slot| slot != !0)
+    }
 }
 
 #[derive(Debug)]
@@ -613,6 +623,8 @@ enum BindingRegister {
     StorageBuffers,
     Textures,
     Images,
+    /// A uniform block or sampler uniform named by a passthrough shader.
+    NameOnly,
 }
 
 #[derive(Debug)]
@@ -645,7 +657,13 @@ type ShaderId = u32;
 #[derive(Debug)]
 pub enum ShaderModuleSource {
     Naga(crate::NagaShader),
-    Passthrough { source: String },
+    Passthrough {
+        source: String,
+        clip_distance_count: u32,
+        texture_sampler_pairs: Vec<(naga::ResourceBinding, naga::ResourceBinding)>,
+        resource_names: Vec<(String, naga::ResourceBinding)>,
+        immediates: Vec<naga::back::glsl::ImmediateItem>,
+    },
 }
 
 #[derive(Debug)]

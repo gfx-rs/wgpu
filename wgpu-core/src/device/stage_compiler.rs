@@ -5,6 +5,7 @@ use alloc::{
     boxed::Box,
     string::{String, ToString as _},
     sync::Arc,
+    vec::Vec,
 };
 use core::mem::ManuallyDrop;
 
@@ -51,8 +52,12 @@ pub(super) struct StageCompiler<'d> {
     /// The outputs of the most recently compiled stage.
     pub io: validation::StageIo,
 
-    /// Stages checked against their Naga module's interface.
+    /// Stages checked against their module's interface.
     pub validated: wgt::ShaderStages,
+
+    /// Passthrough modules compiled for a declared pipeline layout, which the pipeline's layout
+    /// must match. See [`check_passthrough_layouts`].
+    pub passthrough_layouts: Vec<(wgt::ShaderStages, Arc<pipeline::ShaderModule>)>,
 }
 
 /// A validated pipeline stage, ready to be passed to `wgpu_hal`.
@@ -117,6 +122,7 @@ impl<'d> StageCompiler<'d> {
             resources: validation::PipelineResources::new(layout),
             io: inputs,
             validated: wgt::ShaderStages::empty(),
+            passthrough_layouts: Vec::new(),
         }
     }
 
@@ -126,7 +132,8 @@ impl<'d> StageCompiler<'d> {
     /// values, and generate a `wgpu_hal` shader module from it. Update `self`
     /// to reflect this stage's outputs and resource usage.
     ///
-    /// Passthrough modules cannot be checked, and are an error if the
+    /// Passthrough entry points with an interface description are checked
+    /// against it. Others cannot be checked, and are an error if the
     /// pipeline's layout is being derived.
     ///
     /// In either case, on success, return a [`CompiledStage`] that owns (in the
@@ -244,8 +251,29 @@ impl<'d> StageCompiler<'d> {
                     zero_initialize_workgroup_memory: desc.zero_initialize_workgroup_memory,
                 })
             }
-            ShaderModuleState::Passthrough { ref raw, .. } => {
-                if let validation::BindingLayoutSource::Derived(_) = self.resources.layout {
+            ShaderModuleState::Passthrough {
+                ref raw,
+                ref interface,
+            } => {
+                if interface.layout.is_some() {
+                    self.passthrough_layouts
+                        .push((stage_bit, Arc::clone(shader_module)));
+                }
+                if let Some(interface) = interface.described(&entry_point) {
+                    if !desc.constants.is_empty() {
+                        return Err(stage_err(validation::StageError::PassthroughConstants));
+                    }
+                    self.io = interface
+                        .check_stage(
+                            &mut self.resources,
+                            &entry_point,
+                            stage,
+                            core::mem::take(&mut self.io),
+                            self.primitive_topology,
+                        )
+                        .map_err(stage_err)?;
+                    self.validated |= stage_bit;
+                } else if let validation::BindingLayoutSource::Derived(_) = self.resources.layout {
                     return Err(CreatePipelineError::Implicit(
                         pipeline::ImplicitLayoutError::Passthrough(stage_bit),
                     ));
@@ -258,6 +286,47 @@ impl<'d> StageCompiler<'d> {
                 })
             }
         }
+    }
+}
+
+/// Check that `layout` is the pipeline layout each passthrough module in `modules` was compiled
+/// for.
+pub(super) fn check_passthrough_layouts(
+    modules: &[(wgt::ShaderStages, Arc<pipeline::ShaderModule>)],
+    layout: &PipelineLayout,
+) -> Result<(), CreatePipelineError> {
+    if modules.is_empty() {
+        return Ok(());
+    }
+    let layout = pipeline::PassthroughLayout::from_pipeline_layout(layout);
+    for (stage, module) in modules {
+        let Ok(ShaderModuleState::Passthrough { ref interface, .. }) = module.state() else {
+            unreachable!("only valid passthrough modules are recorded");
+        };
+        if interface.layout.as_ref() != Some(&layout) {
+            return Err(CreatePipelineError::PassthroughLayoutMismatch { stage: *stage });
+        }
+    }
+    Ok(())
+}
+
+/// Check that `buffers` are the vertex buffers the passthrough vertex `entry_point` of `module`
+/// was compiled for on Metal, if it gives them.
+pub(super) fn check_passthrough_vertex_buffers(
+    module: &pipeline::ShaderModule,
+    entry_point: &str,
+    buffers: &[Option<pipeline::VertexBufferLayout>],
+) -> Result<(), CreatePipelineError> {
+    let Ok(ShaderModuleState::Passthrough { ref interface, .. }) = module.state() else {
+        return Ok(());
+    };
+    match interface.metal_vertex_buffers.get(entry_point) {
+        Some(expected)
+            if *expected != pipeline::PassthroughVertexBuffers::from_pipeline(buffers) =>
+        {
+            Err(CreatePipelineError::PassthroughVertexBuffersMismatch)
+        }
+        _ => Ok(()),
     }
 }
 

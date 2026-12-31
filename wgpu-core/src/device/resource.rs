@@ -32,7 +32,12 @@ use crate::{
     },
     command, conv,
     device::{
-        bgl, create_validator, life::WaitIdleError, map_buffer, stage_compiler::StageCompiler,
+        bgl, create_validator,
+        life::WaitIdleError,
+        map_buffer,
+        stage_compiler::{
+            check_passthrough_layouts, check_passthrough_vertex_buffers, StageCompiler,
+        },
         AttachmentData, BufferMapPendingClosure, DeviceLostInvocation, MapMode,
         MissingDownlevelFlags, MissingFeatures, RenderPassContext,
     },
@@ -2831,6 +2836,7 @@ impl Device {
                 data: file_names,
                 label: desc.label.clone(),
                 entry_points: desc.entry_points.clone(),
+                layout: desc.layout.clone(),
             });
         };
         api_log!(
@@ -2854,16 +2860,53 @@ impl Device {
             return Err(pipeline::CreateShaderModuleError::IncorrectPassthroughEntryPointCount);
         }
 
-        let entry_point_hashmap = || {
-            descriptor
-                .entry_points
-                .iter()
-                .map(|e| (e.name.to_string(), e.workgroup_size))
-                .collect()
-        };
+        let has_metal_code = descriptor.msl.is_some() || descriptor.metallib.is_some();
+        let mut names = crate::FastHashSet::default();
+        for entry_point in descriptor.entry_points.iter() {
+            let invalid = |error| pipeline::CreateShaderModuleError::InvalidPassthroughInterface {
+                entry_point: entry_point.name.to_string(),
+                error,
+            };
+            if has_metal_code && !names.insert(&*entry_point.name) {
+                return Err(invalid(
+                    validation::PassthroughInterfaceError::DuplicateMetalEntryPointName,
+                ));
+            }
+            validation::validate_passthrough_backend_info(
+                entry_point,
+                &self.limits,
+                has_metal_code,
+            )
+            .map_err(invalid)?;
+            if let (Some(interface), Some(layout)) = (&entry_point.interface, &descriptor.layout) {
+                validation::check_passthrough_bindings_in_layout(interface, layout)
+                    .map_err(invalid)?;
+            }
+            if let Some(ref interface) = entry_point.interface {
+                let (features, downlevel) = validation::passthrough_requirements(interface);
+                self.require_features(features)?;
+                self.require_downlevel_flags(downlevel)?;
+            }
+        }
+        let described =
+            validation::Interface::from_passthrough(&descriptor.entry_points, self.limits.clone())
+                .map_err(|(entry_point, error)| {
+                    pipeline::CreateShaderModuleError::InvalidPassthroughInterface {
+                        entry_point,
+                        error,
+                    }
+                })?;
+        let layout = descriptor
+            .layout
+            .as_ref()
+            .map(pipeline::PassthroughLayout::new)
+            .transpose()?;
+        if described.is_some() && layout.is_none() {
+            return Err(pipeline::CreateShaderModuleError::MissingPassthroughLayout);
+        }
 
         let hal_shader = match self.backend() {
-            wgt::Backend::Vulkan => hal::ShaderInput::SpirV(
+            wgt::Backend::Vulkan | wgt::Backend::Noop => hal::ShaderInput::SpirV(
                 descriptor
                     .spirv
                     .as_ref()
@@ -2882,12 +2925,12 @@ impl Device {
                 if let Some(metallib) = &descriptor.metallib {
                     hal::ShaderInput::MetalLib {
                         file: metallib,
-                        num_workgroups: entry_point_hashmap(),
+                        entry_points: &descriptor.entry_points,
                     }
                 } else if let Some(msl) = &descriptor.msl {
                     hal::ShaderInput::Msl {
                         shader: msl,
-                        num_workgroups: entry_point_hashmap(),
+                        entry_points: &descriptor.entry_points,
                     }
                 } else {
                     return Err(pipeline::CreateShaderModuleError::NotCompiledForBackend);
@@ -2898,10 +2941,8 @@ impl Device {
                     .glsl
                     .as_ref()
                     .ok_or(pipeline::CreateShaderModuleError::NotCompiledForBackend)?,
+                entry_point: &descriptor.entry_points[0],
             },
-            wgt::Backend::Noop => {
-                return Err(pipeline::CreateShaderModuleError::NotCompiledForBackend)
-            }
             wgt::Backend::BrowserWebGpu => unreachable!(),
         };
 
@@ -2928,13 +2969,26 @@ impl Device {
         let module = pipeline::ShaderModule {
             state: ResourceState::Valid(pipeline::ShaderModuleState::Passthrough {
                 raw,
-                interface: PassthroughInterface {
+                interface: Box::new(PassthroughInterface {
                     entry_point_names: descriptor
                         .entry_points
                         .iter()
                         .map(|e| e.name.to_string())
                         .collect(),
-                },
+                    described,
+                    layout,
+                    metal_vertex_buffers: descriptor
+                        .entry_points
+                        .iter()
+                        .filter(|e| !e.metal.vertex_buffers.is_empty())
+                        .map(|e| {
+                            (
+                                e.name.to_string(),
+                                pipeline::PassthroughVertexBuffers::new(&e.metal.vertex_buffers),
+                            )
+                        })
+                        .collect(),
+                }),
             }),
             device: self.clone(),
             label: descriptor.label.to_string(),
@@ -4630,7 +4684,11 @@ impl Device {
         let compute_stage =
             compiler.compile(&desc.stage, validation::ShaderStageForValidation::Compute)?;
 
-        let resources = compiler.resources;
+        let StageCompiler {
+            resources,
+            passthrough_layouts,
+            ..
+        } = compiler;
 
         let pipeline_layout = match resources.layout {
             validation::BindingLayoutSource::Provided(pipeline_layout) => pipeline_layout,
@@ -4638,6 +4696,7 @@ impl Device {
                 self.create_derived_pipeline_layout(entries, resources.immediates.size())?
             }
         };
+        check_passthrough_layouts(&passthrough_layouts, &pipeline_layout)?;
 
         let naga::valid::ImmediateUsage::Valid {
             slots: immediate_slots_required,
@@ -5184,7 +5243,13 @@ impl Device {
                     topology: desc.primitive.topology,
                     compare_function: desc.depth_stencil.as_ref().and_then(|d| d.depth_compare),
                 };
-                vertex_stage = Some(compiler.compile(&vertex.stage, stage)?);
+                let compiled = compiler.compile(&vertex.stage, stage)?;
+                check_passthrough_vertex_buffers(
+                    &vertex.stage.module,
+                    &compiled.entry_point,
+                    &vertex.buffers,
+                )?;
+                vertex_stage = Some(compiled);
                 task_stage = None;
                 mesh_stage = None;
             }
@@ -5222,6 +5287,7 @@ impl Device {
             resources,
             io,
             validated: validated_stages,
+            passthrough_layouts,
             ..
         } = compiler;
 
@@ -5262,6 +5328,7 @@ impl Device {
                 self.create_derived_pipeline_layout(entries, resources.immediates.size())?
             }
         };
+        check_passthrough_layouts(&passthrough_layouts, &pipeline_layout)?;
 
         let naga::valid::ImmediateUsage::Valid {
             slots: immediate_slots_required,
@@ -5814,6 +5881,51 @@ impl Device {
 
     pub fn generate_allocator_report(&self) -> Option<wgt::AllocatorReport> {
         self.raw().generate_allocator_report()
+    }
+
+    /// Return the naga backend options used to compile shaders for `layout`, and vertex shaders
+    /// for `vertex_buffers`, with [`wgt::ShaderRuntimeChecks::checked`].
+    ///
+    /// A passthrough shader module compiled for `layout` must use the resource slots these
+    /// options give. Returns `None` if `layout` is invalid or belongs to another device, or if
+    /// there are more `vertex_buffers` than the device allows or they use a format it doesn't
+    /// support.
+    pub fn passthrough_binding_options(
+        self: &Arc<Self>,
+        layout: &binding_model::PipelineLayout,
+        vertex_buffers: &[Option<pipeline::VertexBufferLayout>],
+    ) -> Option<hal::NagaBindingOptions> {
+        layout.same_device(self).ok()?;
+        let raw = layout.raw().ok()?;
+        if vertex_buffers.len() > self.limits.max_vertex_buffers as usize {
+            return None;
+        }
+        let mut hal_vertex_buffers = Vec::with_capacity(vertex_buffers.len());
+        for vb in vertex_buffers {
+            let vb = vb.as_ref().filter(|vb| !vb.attributes.is_empty());
+            let float64 = vb.into_iter().flat_map(|vb| vb.attributes.iter()).any(|a| {
+                matches!(
+                    a.format,
+                    wgt::VertexFormat::Float64
+                        | wgt::VertexFormat::Float64x2
+                        | wgt::VertexFormat::Float64x3
+                        | wgt::VertexFormat::Float64x4
+                )
+            });
+            if float64
+                && !self
+                    .features
+                    .contains(wgt::Features::VERTEX_ATTRIBUTE_64BIT)
+            {
+                return None;
+            }
+            hal_vertex_buffers.push(vb.map(|vb| hal::VertexBufferLayout {
+                array_stride: vb.array_stride,
+                step_mode: vb.step_mode,
+                attributes: &vb.attributes,
+            }));
+        }
+        Some(self.raw().naga_binding_options(raw, &hal_vertex_buffers))
     }
 }
 

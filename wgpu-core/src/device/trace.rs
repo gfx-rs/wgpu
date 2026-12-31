@@ -195,6 +195,7 @@ pub enum Action<'a, R: ReferenceType> {
 
         label: crate::Label<'a>,
         entry_points: Cow<'a, [wgt::PassthroughShaderEntryPoint<'a>]>,
+        layout: Option<wgt::PassthroughPipelineLayout<'a>>,
     },
     DropShaderModule(PointerId<markers::ShaderModule>),
     CreateComputePipeline {
