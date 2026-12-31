@@ -1043,7 +1043,12 @@ pub struct NoopBackendOptions {
     /// enabled.
     pub enable: bool,
 
-    /// Specify the reported limits values. If `None`, reports maximally permissive limits.
+    /// Specify the reported limits values. If `None`, reports [`Limits::unlimited()`].
+    ///
+    /// The backend is not available if a value is more than a fixed `wgpu-core` maximum.
+    /// See [`Limits::unlimited()`].
+    ///
+    /// [`Limits::unlimited()`]: crate::Limits::unlimited
     pub limits: Option<crate::Limits>,
 
     /// Specify the reported feature support. If `None`, reports support for all features.

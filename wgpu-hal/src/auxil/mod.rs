@@ -132,6 +132,13 @@ impl crate::TextureCopy {
 #[cfg_attr(not(any_backend), allow(dead_code))]
 pub(crate) fn adjust_raw_limits(mut limits: wgt::Limits) -> wgt::Limits {
     // Apply hal limits.
+    for dimension in [
+        &mut limits.max_texture_dimension_1d,
+        &mut limits.max_texture_dimension_2d,
+        &mut limits.max_texture_dimension_3d,
+    ] {
+        *dimension = (*dimension).min(crate::MAX_TEXTURE_DIMENSION);
+    }
     limits.max_bind_groups = limits.max_bind_groups.min(crate::MAX_BIND_GROUPS as u32);
     limits.max_vertex_buffers = limits
         .max_vertex_buffers
@@ -226,7 +233,7 @@ pub(crate) fn adjust_raw_limits(mut limits: wgt::Limits) -> wgt::Limits {
     limits.max_compute_workgroup_size_z = z.min(m);
     limits.max_compute_invocations_per_workgroup = m.min(x.saturating_mul(y).saturating_mul(z));
 
-    limits.max_immediate_size = limits.max_immediate_size.min(256);
+    limits.max_immediate_size = limits.max_immediate_size.min(crate::MAX_IMMEDIATE_SIZE);
 
     limits
 }

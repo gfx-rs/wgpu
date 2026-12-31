@@ -343,7 +343,7 @@ impl fmt::Display for RequestAdapterError {
                     } else if !active_backends.contains(bit) {
                         // Backend requested but not active in this instance
                         if backend == Backend::Noop {
-                            "not explicitly enabled"
+                            "not explicitly enabled (or has invalid options)"
                         } else {
                             "drivers/libraries could not be loaded"
                         }

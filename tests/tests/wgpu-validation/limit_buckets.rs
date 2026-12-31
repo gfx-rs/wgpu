@@ -342,7 +342,7 @@ fn enumerate_adapters_bucketing_enabled() {
 #[test]
 fn enumerate_adapters_bucketing_disabled() {
     let custom_limits = wgt::Limits {
-        max_bind_groups: 99,
+        max_bind_groups: 7,
         ..wgt::Limits::default()
     };
 
@@ -359,5 +359,5 @@ fn enumerate_adapters_bucketing_disabled() {
     let limits = adapter.limits();
 
     // Without bucketing, should have raw limits
-    assert_eq!(limits.max_bind_groups, 99);
+    assert_eq!(limits.max_bind_groups, 7);
 }
