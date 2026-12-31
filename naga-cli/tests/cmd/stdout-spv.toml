@@ -1,0 +1,3 @@
+bin.name = "naga"
+args = ["tests/in/tri.wgsl", "-", "--output-kind", "spv"]
+binary = true

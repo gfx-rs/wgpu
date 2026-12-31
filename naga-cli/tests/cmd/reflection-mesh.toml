@@ -1,0 +1,2 @@
+bin.name = "naga"
+args = ["tests/in/reflection/mesh.wgsl", "--format", "json"]

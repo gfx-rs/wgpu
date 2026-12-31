@@ -1,0 +1,5 @@
+bin.name = "naga"
+args = ["tests/in/parse-error.wgsl", "--format", "json"]
+# Output with backslashes is compared as bytes, since text comparison rewrites `\\` to `/`.
+binary = true
+status.code = 1

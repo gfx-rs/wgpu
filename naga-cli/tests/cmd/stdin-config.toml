@@ -1,0 +1,2 @@
+bin.name = "naga"
+args = ["-", "-", "--config-json", "{\"input_kind\":\"wgsl\",\"output_kind\":\"spvasm\"}"]

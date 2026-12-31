@@ -1,3 +1,9 @@
 *.mtl binary
 *.obj binary
 wgpu/src/backend/webgpu/webgpu_sys/** linguist-generated=true
+
+# naga-cli test inputs and snapshots must match LF output; keep them LF on all platforms.
+naga-cli/tests/cmd/** text eol=lf
+naga-cli/tests/in/** text eol=lf
+naga-cli/tests/in/*.spv binary
+naga-cli/tests/cmd/stdout-spv.stdout binary

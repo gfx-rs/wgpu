@@ -1,0 +1,4 @@
+bin.name = "naga"
+args = ["tri.wgsl", "-", "--output-kind", "wgsl", "--json-out", "report.json"]
+fs.base = "../in"
+fs.sandbox = true

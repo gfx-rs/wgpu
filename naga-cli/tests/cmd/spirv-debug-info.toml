@@ -1,0 +1,4 @@
+bin.name = "naga"
+args = ["-g", "tests/in/frag.wgsl", "-", "--output-kind", "spvasm"]
+# Output with backslashes is compared as bytes, since text comparison rewrites `\\` to `/`.
+binary = true

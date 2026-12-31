@@ -3,6 +3,7 @@ name = "naga-cli"
 version.workspace = true
 edition.workspace = true
 description = "CLI for the naga shader translator and validator. Part of the wgpu project"
+readme = "README.md"
 repository.workspace = true
 keywords = ["shader", "SPIR-V", "GLSL", "MSL"]
 license.workspace = true
@@ -10,12 +11,11 @@ rust-version.workspace = true
 
 [[bin]]
 name = "naga"
-path = "src/bin/naga.rs"
+path = "src/main.rs"
 # This _must_ be false, as this conflicts with `naga`'s docs.
 #
 # See https://github.com/gfx-rs/wgpu/issues/4997
 doc = false
-test = false
 
 [dependencies]
 naga = { workspace = true, features = [
@@ -30,9 +30,11 @@ naga = { workspace = true, features = [
     "dot-out",
     "serialize",
     "deserialize",
+    "schemars",
     "termcolor",
     "stderr",
     "fs",
+    "clap",
 ] }
 
 bincode = { workspace = true, features = ["serde"] }
@@ -41,9 +43,38 @@ codespan-reporting = { workspace = true, default-features = false, features = [
     "termcolor",
 ] }
 env_logger.workspace = true
-argh.workspace = true
+clap = { workspace = true }
 anyhow = { workspace = true, features = ["std"] }
 log.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+schemars = { workspace = true }
+tempfile.workspace = true
+which = { workspace = true }
+rspirv.workspace = true
+
+# The targets mach-dxcompiler publishes prebuilt libraries for.
+#
+# Keep in sync with `mach_dxcompiler_target` in build.rs.
+[target.'cfg(any(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"), any(target_env = "gnu", target_env = "musl")), all(target_os = "windows", target_arch = "x86_64", any(target_env = "gnu", target_env = "msvc")), all(target_os = "windows", target_arch = "aarch64", target_env = "gnu"), all(target_os = "macos", any(target_arch = "x86_64", target_arch = "aarch64"))))'.dependencies]
+mach-dxcompiler-rs = { workspace = true, optional = true }
+
+# `trycmd` does not build for wasm.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+trycmd.workspace = true
+
+[features]
+## Statically link DXC (prebuilt by mach-dxcompiler, downloaded at build time) so `--dxc`
+## works without a `dxc` executable. On targets mach-dxcompiler has no build for, `--dxc`
+## uses the executable.
+static-dxc = ["dep:mach-dxcompiler-rs"]
+## Statically link an installed SPIRV-Tools so `--spirv-val`, `--spirv-opt` and `.spvasm`
+## input work without the executables. The static libraries are found in
+## `SPIRV_TOOLS_LIB_DIR`, or else in the Vulkan SDK's `lib` directory (`VULKAN_SDK`) when
+## building for the host. If neither has them, the build warns and uses the executables.
+static-spirv-tools = []
+## All statically linked tools.
+static-tools = ["static-dxc", "static-spirv-tools"]
 
 [lints]
 workspace = true

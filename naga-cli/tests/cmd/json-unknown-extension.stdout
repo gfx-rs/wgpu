@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "success": true,
+  "diagnostics": [],
+  "reflection": {
+    "types": [],
+    "resources": [],
+    "overrides": [],
+    "entryPoints": [
+      {
+        "name": "main",
+        "stage": "Compute",
+        "inputs": [],
+        "outputs": [],
+        "resources": [],
+        "samplingPairs": [],
+        "workgroupSize": [
+          1,
+          1,
+          1
+        ],
+        "workgroupSizeFromOverrides": [
+          false,
+          false,
+          false
+        ],
+        "workgroupStorageSize": 0,
+        "dualSourceBlending": false,
+        "taskPayloadSize": null,
+        "meshInfo": null,
+        "immediateUsage": {
+          "Valid": {
+            "slots": 0,
+            "size": 0
+          }
+        },
+        "rayTracingPayload": null
+      }
+    ]
+  }
+}
