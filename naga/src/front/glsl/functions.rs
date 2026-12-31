@@ -1337,6 +1337,33 @@ impl Frontend {
             )?
         }
 
+        if self.meta.stage == crate::ShaderStage::Fragment {
+            let secondary_locations: crate::FastHashSet<_> = members
+                .iter()
+                .filter_map(|member| match member.binding {
+                    Some(crate::Binding::Location {
+                        location,
+                        blend_src: Some(1),
+                        ..
+                    }) => Some(location),
+                    _ => None,
+                })
+                .collect();
+
+            for member in &mut members {
+                if let Some(crate::Binding::Location {
+                    location,
+                    ref mut blend_src,
+                    ..
+                }) = member.binding
+                {
+                    if blend_src.is_none_or(|index| index == 0) {
+                        *blend_src = secondary_locations.contains(&location).then_some(0);
+                    }
+                }
+            }
+        }
+
         let (ty, value) = if !components.is_empty() {
             let ty = ctx.module.types.insert(
                 Type {

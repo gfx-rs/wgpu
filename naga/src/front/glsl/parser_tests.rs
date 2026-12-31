@@ -14,6 +14,7 @@ use crate::ShaderStage;
 mod matrix_components;
 
 mod matrix_interfaces;
+mod output_index;
 
 #[cfg(test)]
 use std::println;
