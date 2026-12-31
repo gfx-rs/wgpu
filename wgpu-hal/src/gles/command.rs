@@ -38,6 +38,8 @@ pub(super) struct State {
     immediates_descs: ArrayVec<super::ImmediateDesc, { super::MAX_IMMEDIATES_COMMANDS }>,
     // The current state of the immediate data block.
     current_immediates_data: [u32; super::MAX_IMMEDIATES],
+    /// The uniforms of the current program may differ from `current_immediates_data`.
+    immediates_dirty: bool,
     end_of_pass_timestamp: Option<glow::Query>,
     clip_distance_count: u32,
 }
@@ -67,6 +69,7 @@ impl Default for State {
             first_instance_location: Default::default(),
             immediates_descs: Default::default(),
             current_immediates_data: [0; super::MAX_IMMEDIATES],
+            immediates_dirty: Default::default(),
             end_of_pass_timestamp: Default::default(),
             clip_distance_count: Default::default(),
         }
@@ -227,6 +230,28 @@ impl super::CommandEncoder {
         if self.state.dirty_vbuf_mask != 0 {
             self.rebind_vertex_data(emulated_first_instance_value);
         }
+        self.flush_immediates();
+    }
+
+    /// Sets the immediate uniforms of the current program, if they may be out of date.
+    fn flush_immediates(&mut self) {
+        if !mem::take(&mut self.state.immediates_dirty) {
+            return;
+        }
+        // Several uniforms may read the same data, one for each shader stage, and OpenGL removes
+        // statically unused ones, so the list is not contiguous.
+        for uniform in self.state.immediates_descs.iter().cloned() {
+            let start_words = uniform.offset as usize / 4;
+            let end_words = start_words + uniform.size_bytes as usize / 4;
+            let range = self
+                .cmd_buffer
+                .add_immediates_data(&self.state.current_immediates_data[start_words..end_words]);
+
+            self.cmd_buffer.commands.push(C::SetImmediates {
+                uniform,
+                offset: range.start,
+            });
+        }
     }
 
     fn set_pipeline_inner(&mut self, inner: &super::PipelineInner) {
@@ -238,6 +263,8 @@ impl super::CommandEncoder {
         self.state
             .immediates_descs
             .clone_from(&inner.immediates_descs);
+        // Uniforms belong to the program, while immediates outlive a pipeline switch.
+        self.state.immediates_dirty = true;
 
         // rebind textures, if needed
         let mut dirty_textures = 0u32;
@@ -828,33 +855,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         let end_words = start_words + data.len() as u32;
         self.state.current_immediates_data[start_words as usize..end_words as usize]
             .copy_from_slice(data);
-
-        // We iterate over the uniform list as there may be multiple uniforms that need
-        // updating from the same immediate data memory (one for each shader stage).
-        //
-        // Additionally, any statically unused uniform descs will have been removed from this list
-        // by OpenGL, so the uniform list is not contiguous.
-        for uniform in self.state.immediates_descs.iter().cloned() {
-            let uniform_size_words = uniform.size_bytes / 4;
-            let uniform_start_words = uniform.offset / 4;
-            let uniform_end_words = uniform_start_words + uniform_size_words;
-
-            // Is true if any word within the uniform binding was updated
-            let needs_updating =
-                start_words < uniform_end_words || uniform_start_words <= end_words;
-
-            if needs_updating {
-                let uniform_data = &self.state.current_immediates_data
-                    [uniform_start_words as usize..uniform_end_words as usize];
-
-                let range = self.cmd_buffer.add_immediates_data(uniform_data);
-
-                self.cmd_buffer.commands.push(C::SetImmediates {
-                    uniform,
-                    offset: range.start,
-                });
-            }
-        }
+        self.state.immediates_dirty = true;
     }
 
     unsafe fn insert_debug_marker(&mut self, label: &str) {
@@ -1257,6 +1258,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         if count.contains(&0) {
             return;
         }
+        self.flush_immediates();
         self.cmd_buffer.commands.push(C::Dispatch(count));
     }
     unsafe fn dispatch_workgroups_indirect(
@@ -1264,6 +1266,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         buffer: &super::Buffer,
         offset: wgt::BufferAddress,
     ) {
+        self.flush_immediates();
         self.cmd_buffer.commands.push(C::DispatchIndirect {
             indirect_buf: buffer.raw.unwrap(),
             indirect_offset: offset,

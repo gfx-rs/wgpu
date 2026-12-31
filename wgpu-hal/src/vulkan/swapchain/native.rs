@@ -197,7 +197,7 @@ impl Surface for NativeSurface {
         &self,
         device: &crate::vulkan::Device,
         config: &crate::SurfaceConfiguration,
-        provided_old_swapchain: Option<Box<dyn Swapchain>>,
+        mut provided_old_swapchain: Option<Box<dyn Swapchain>>,
     ) -> Result<Box<dyn Swapchain>, crate::SurfaceError> {
         profiling::scope!("Device::create_swapchain");
         let functor = khr::swapchain::Device::new(&self.instance.raw, &device.shared.raw);
@@ -254,10 +254,21 @@ impl Surface for NativeSurface {
             info.p_next = unsafe { chain.splice_into(info.p_next) };
         }
 
-        let result = {
+        let create = |info: &vk::SwapchainCreateInfoKHR<'_>| {
             profiling::scope!("vkCreateSwapchainKHR");
-            unsafe { functor.create_swapchain(&info, None) }
+            unsafe { functor.create_swapchain(info, None) }
         };
+
+        let mut result = create(&info);
+        if result == Err(vk::Result::SUBOPTIMAL_KHR) {
+            // NVIDIA on Wayland returns this without a swapchain on the first create after the
+            // output's transform or scale changes. The next create works. The old swapchain is
+            // retired either way, so destroy it and don't pass it again.
+            log::warn!("vkCreateSwapchainKHR returned SUBOPTIMAL_KHR, retrying");
+            drop(provided_old_swapchain.take());
+            info.old_swapchain = vk::SwapchainKHR::null();
+            result = create(&info);
+        }
 
         let raw = match result {
             Ok(swapchain) => swapchain,
@@ -268,6 +279,8 @@ impl Surface for NativeSurface {
                     vk::Result::ERROR_NATIVE_WINDOW_IN_USE_KHR => {
                         crate::SurfaceError::Other("Native window is in use")
                     }
+                    // Not allowed by the Vulkan spec, but some drivers return it.
+                    vk::Result::SUBOPTIMAL_KHR => crate::SurfaceError::Outdated,
                     // We don't use VK_EXT_image_compression_control
                     // VK_ERROR_COMPRESSION_EXHAUSTED_EXT
                     other => map_host_device_oom_and_lost_err(other).into(),

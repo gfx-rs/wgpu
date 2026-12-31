@@ -71,3 +71,15 @@ If your change adds a new operation:
   - [ ] Did you use the `Namer` to generate a fresh identifier?
   - [ ] Did you register the identifier as a reserved word with the `Namer`?
   - [ ] Did you use a reserved prefix registered with the `Namer`?
+
+## Vulkan
+
+- [ ] Do feature tests for promoted extensions accept either the extension, or
+      the promoted API version? Drivers generally continue to report promoted
+      extensions, but doing so is not required. (There is additional discussion
+      in https://github.com/gfx-rs/wgpu/issues/11465.)
+- [ ] Are `device_api_version` and `instance_api_version` considered
+      appropriately? Only one applies to a particular API.
+- [ ] wgpu always sets `vk::ApplicationInfo::api_version` to either 1.0 or 1.3.
+      This means that we cannot use features specific to Vulkan 1.4, even
+      if `device_api_version` or `instance_api_version` indicates support.
