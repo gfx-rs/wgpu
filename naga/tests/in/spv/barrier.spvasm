@@ -17,6 +17,7 @@
   %uint_2376 = OpConstant %uint 2376
           %1 = OpFunction %void None %6
          %13 = OpLabel
+               OpNop
                OpMemoryBarrier %uint_2 %uint_264
                OpControlBarrier %uint_2 %uint_2 %uint_264
                OpMemoryBarrier %uint_1 %uint_2120
