@@ -21,7 +21,7 @@ impl DCompLib {
             lib: Lazy::new(|| unsafe {
                 DynLib::new("dcomp.dll").map_err(|err| {
                     log::error!("Error loading dcomp.dll: {err}");
-                    crate::SurfaceError::Other("Error loading dcomp.dll")
+                    crate::SurfaceError::Other("Error loading dcomp.dll".into())
                 })
             }),
         }
@@ -58,7 +58,7 @@ impl DCompLib {
         .map(|| res.unwrap())
         .map_err(|err| {
             log::error!("DirectComposition::DCompositionCreateDevice2 failed: {err}");
-            crate::SurfaceError::Other("DirectComposition::DCompositionCreateDevice2")
+            crate::SurfaceError::Other("DirectComposition::DCompositionCreateDevice2".into())
         })
     }
 }
@@ -98,17 +98,17 @@ impl InnerState {
 
         let target = unsafe { dcomp_device.CreateTargetForHwnd(*hwnd, false) }.map_err(|err| {
             log::error!("IDCompositionDevice::CreateTargetForHwnd failed: {err}");
-            crate::SurfaceError::Other("IDCompositionDevice::CreateTargetForHwnd")
+            crate::SurfaceError::Other("IDCompositionDevice::CreateTargetForHwnd".into())
         })?;
 
         let visual = unsafe { dcomp_device.CreateVisual() }.map_err(|err| {
             log::error!("IDCompositionDevice::CreateVisual failed: {err}");
-            crate::SurfaceError::Other("IDCompositionDevice::CreateVisual")
+            crate::SurfaceError::Other("IDCompositionDevice::CreateVisual".into())
         })?;
 
         unsafe { target.SetRoot(&visual) }.map_err(|err| {
             log::error!("IDCompositionTarget::SetRoot failed: {err}");
-            crate::SurfaceError::Other("IDCompositionTarget::SetRoot")
+            crate::SurfaceError::Other("IDCompositionTarget::SetRoot".into())
         })?;
 
         Ok(InnerState {

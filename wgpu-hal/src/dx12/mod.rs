@@ -1178,7 +1178,7 @@ impl crate::Surface for Surface {
                 };
                 if let Err(err) = result {
                     log::error!("ResizeBuffers failed: {err}");
-                    return Err(crate::SurfaceError::Other("window is in use"));
+                    return Err(crate::SurfaceError::Other("window is in use".into()));
                 }
                 raw
             }
@@ -1210,7 +1210,9 @@ impl crate::Surface for Surface {
                         unsafe {
                             self.factory_media
                                 .as_ref()
-                                .ok_or(crate::SurfaceError::Other("IDXGIFactoryMedia not found"))?
+                                .ok_or_else(|| {
+                                    crate::SurfaceError::Other("IDXGIFactoryMedia not found".into())
+                                })?
                                 .CreateSwapChainForCompositionSurfaceHandle(
                                     &device.present_queue,
                                     Some(handle),
@@ -1235,7 +1237,7 @@ impl crate::Surface for Surface {
 
                 let swap_chain1 = swap_chain1.map_err(|err| {
                     log::error!("SwapChain creation error: {err}");
-                    crate::SurfaceError::Other("swapchain creation")
+                    crate::SurfaceError::Other("swapchain creation".into())
                 })?;
 
                 match &self.target {
@@ -1254,7 +1256,9 @@ impl crate::Surface for Surface {
                             unsafe { dcomp_state.visual.SetContent(&swap_chain1) }.map_err(
                                 |err| {
                                     log::error!("IDCompositionVisual::SetContent failed: {err}");
-                                    crate::SurfaceError::Other("IDCompositionVisual::SetContent")
+                                    crate::SurfaceError::Other(
+                                        "IDCompositionVisual::SetContent".into(),
+                                    )
                                 },
                             )?;
                         }
@@ -1264,7 +1268,7 @@ impl crate::Surface for Surface {
                             profiling::scope!("IDCompositionDevice::Commit");
                             unsafe { dcomp_state.device.Commit() }.map_err(|err| {
                                 log::error!("IDCompositionDevice::Commit failed: {err}");
-                                crate::SurfaceError::Other("IDCompositionDevice::Commit")
+                                crate::SurfaceError::Other("IDCompositionDevice::Commit".into())
                             })?;
                         }
                     }
@@ -1272,7 +1276,7 @@ impl crate::Surface for Surface {
                         if let Err(err) = unsafe { visual.SetContent(&swap_chain1) } {
                             log::error!("Unable to SetContent: {err}");
                             return Err(crate::SurfaceError::Other(
-                                "IDCompositionVisual::SetContent",
+                                "IDCompositionVisual::SetContent".into(),
                             ));
                         }
                     }
@@ -1280,7 +1284,7 @@ impl crate::Surface for Surface {
                         if let Err(err) = unsafe { swap_chain_panel.SetSwapChain(&swap_chain1) } {
                             log::error!("Unable to SetSwapChain: {err}");
                             return Err(crate::SurfaceError::Other(
-                                "ISwapChainPanelNative::SetSwapChain",
+                                "ISwapChainPanelNative::SetSwapChain".into(),
                             ));
                         }
                     }
@@ -1288,7 +1292,7 @@ impl crate::Surface for Surface {
 
                 swap_chain1.cast::<Dxgi::IDXGISwapChain3>().map_err(|err| {
                     log::error!("Unable to cast swapchain: {err}");
-                    crate::SurfaceError::Other("swapchain cast to version 3")
+                    crate::SurfaceError::Other("swapchain cast to version 3".into())
                 })?
             }
         };
@@ -1307,7 +1311,7 @@ impl crate::Surface for Surface {
         // valid `DXGI_COLOR_SPACE_TYPE`.
         unsafe { swap_chain.SetColorSpace1(color_space) }.map_err(|err| {
             log::error!("SetColorSpace1 failed: {err}");
-            crate::SurfaceError::Other("IDXGISwapChain3::SetColorSpace1")
+            crate::SurfaceError::Other("IDXGISwapChain3::SetColorSpace1".into())
         })?;
 
         match self.target {

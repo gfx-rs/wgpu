@@ -283,9 +283,9 @@ impl Surface {
     ) -> Result<(), crate::SurfaceError> {
         let gl = &context.glow_context;
         let swapchain = self.swapchain.read();
-        let swapchain = swapchain.as_ref().ok_or(crate::SurfaceError::Other(
-            "need to configure surface before presenting",
-        ))?;
+        let swapchain = swapchain.as_ref().ok_or_else(|| {
+            crate::SurfaceError::Other("need to configure surface before presenting".into())
+        })?;
 
         // Disable scissor test for both sRGB draw and non-sRGB blit_framebuffer.
         unsafe { gl.disable(glow::SCISSOR_TEST) };

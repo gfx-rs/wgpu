@@ -1189,9 +1189,9 @@ impl Surface {
     ) -> Result<(), crate::SurfaceError> {
         let gl = unsafe { context.get_without_egl_lock() };
         let swapchain = self.swapchain.read();
-        let sc = swapchain.as_ref().ok_or(crate::SurfaceError::Other(
-            "Surface has no swap-chain configured",
-        ))?;
+        let sc = swapchain.as_ref().ok_or_else(|| {
+            crate::SurfaceError::Other("Surface has no swap-chain configured".into())
+        })?;
 
         self.egl
             .instance
@@ -1400,7 +1400,9 @@ impl crate::Surface for Surface {
                             self.wsi.kind,
                             self.raw_window_handle
                         );
-                        return Err(crate::SurfaceError::Other("incompatible window kind"));
+                        return Err(crate::SurfaceError::Other(
+                            "incompatible window kind".into(),
+                        ));
                     }
                 };
 
@@ -1547,9 +1549,9 @@ impl crate::Surface for Surface {
         _fence: &super::Fence,
     ) -> Result<crate::AcquiredSurfaceTexture<super::Api>, crate::SurfaceError> {
         let swapchain = self.swapchain.read();
-        let sc = swapchain.as_ref().ok_or(crate::SurfaceError::Other(
-            "Surface has no swap-chain configured",
-        ))?;
+        let sc = swapchain.as_ref().ok_or_else(|| {
+            crate::SurfaceError::Other("Surface has no swap-chain configured".into())
+        })?;
         let texture = super::Texture {
             inner: super::TextureInner::Renderbuffer {
                 raw: sc.renderbuffer,

@@ -277,7 +277,7 @@ impl Surface for NativeSurface {
                     vk::Result::ERROR_SURFACE_LOST_KHR
                     | vk::Result::ERROR_INITIALIZATION_FAILED => crate::SurfaceError::Lost,
                     vk::Result::ERROR_NATIVE_WINDOW_IN_USE_KHR => {
-                        crate::SurfaceError::Other("Native window is in use")
+                        crate::SurfaceError::Other("Native window is in use".into())
                     }
                     // Not allowed by the Vulkan spec, but some drivers return it.
                     vk::Result::SUBOPTIMAL_KHR => crate::SurfaceError::Outdated,
