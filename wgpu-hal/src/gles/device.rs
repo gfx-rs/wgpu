@@ -892,7 +892,8 @@ impl super::Device {
 
         if !private_caps.contains(PrivateCapabilities::SHADER_BINDING_LAYOUT) {
             // This remapping is only needed if we aren't able to put the binding layout
-            // in the shader. We can't remap storage buffers this way.
+            // in the shader (no GLSL 4.20 / ES 3.10). Storage blocks reach this on GL 4.0-4.2
+            // with GL_ARB_shader_storage_buffer_object, which also has glShaderStorageBlockBinding.
             unsafe { gl.use_program(Some(program)) };
             for (ref name, (register, slot)) in name_binding_map {
                 log::trace!("Get binding {name:?} from program {program:?}");
@@ -905,8 +906,8 @@ impl super::Device {
                     super::BindingRegister::StorageBuffers => {
                         let index =
                             unsafe { gl.get_shader_storage_block_index(program, name) }.unwrap();
-                        log::error!("Unable to re-map shader storage block {name} to {index}");
-                        return Err(crate::DeviceError::Lost.into());
+                        log::trace!("\tBinding slot {slot} to storage block index {index}");
+                        unsafe { gl.shader_storage_block_binding(program, index, slot as _) };
                     }
                     super::BindingRegister::Textures | super::BindingRegister::Images => {
                         let location = unsafe { gl.get_uniform_location(program, name) };
