@@ -140,12 +140,13 @@ impl Instance {
         name: String,
         hal_instance: <A as hal::Api>::Instance,
     ) -> Arc<Self> {
+        let flags = hal::Instance::creation_flags(&hal_instance);
         Arc::new(Self {
             _name: name,
             instance_per_backend: vec![(A::VARIANT, Box::new(hal_instance))],
             requested_backends: A::VARIANT.into(),
             supported_backends: A::VARIANT.into(),
-            flags: InstanceFlags::default(),
+            flags,
             display: None, // TODO: Extract display from HAL instance if available?
             devices: InstanceDevices::new(),
         })
