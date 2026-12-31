@@ -322,7 +322,6 @@ impl super::Instance {
         // Platform-specific WSI extensions
         if cfg!(all(
             unix,
-            not(target_os = "android"),
             not(target_os = "macos"),
             // NOTE: OpenHarmony (`target_env = "ohos"`) reports `target_os = "linux"` and is
             // unix, but has neither X11 nor Wayland.
