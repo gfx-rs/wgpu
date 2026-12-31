@@ -1,0 +1,13 @@
+capabilities = "IMMEDIATES"
+targets = "SPIRV"
+
+[spv]
+separate_entry_points = true
+version = [1, 0]
+
+[spv.buffer_sizes]
+push_constant_size = 24
+offsets = [
+    { resource_binding = { group = 0, binding = 0 }, offset = 16 },
+    { resource_binding = { group = 0, binding = 1 }, offset = 20 },
+]

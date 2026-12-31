@@ -1,0 +1,77 @@
+; SPIR-V
+; Version: 1.0
+; Generator: rspirv
+; Bound: 48
+OpCapability Shader
+OpExtension "SPV_KHR_storage_buffer_storage_class"
+%1 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %23 "uses_a"
+OpExecutionMode %23 LocalSize 1 1 1
+OpMemberDecorate %5 0 Offset 0
+OpMemberDecorate %7 0 Offset 0
+OpDecorate %9 ArrayStride 4
+OpDecorate %10 ArrayStride 4
+OpDecorate %12 Block
+OpMemberDecorate %12 0 Offset 0
+OpDecorate %14 ArrayStride 4
+OpMemberDecorate %12 1 Offset 16
+OpDecorate %16 NonWritable
+OpDecorate %16 DescriptorSet 0
+OpDecorate %16 Binding 0
+OpDecorate %17 Block
+OpMemberDecorate %17 0 Offset 0
+OpDecorate %19 DescriptorSet 0
+OpDecorate %19 Binding 1
+OpDecorate %20 Block
+OpMemberDecorate %20 0 Offset 0
+%2 = OpTypeVoid
+%3 = OpTypeFloat 32
+%4 = OpTypeVector %3 4
+%5 = OpTypeStruct %4
+%6 = OpTypeVector %3 2
+%7 = OpTypeStruct %6
+%8 = OpTypeInt 32 0
+%9 = OpTypeRuntimeArray %8
+%10 = OpTypeRuntimeArray %3
+%13 = OpConstant  %8  2
+%14 = OpTypeArray %8 %13
+%12 = OpTypeStruct %5 %14
+%15 = OpTypePointer PushConstant %12
+%11 = OpVariable  %15  PushConstant
+%17 = OpTypeStruct %9
+%18 = OpTypePointer StorageBuffer %17
+%16 = OpVariable  %18  StorageBuffer
+%20 = OpTypeStruct %10
+%21 = OpTypePointer StorageBuffer %20
+%19 = OpVariable  %21  StorageBuffer
+%24 = OpTypeFunction %2
+%25 = OpTypePointer PushConstant %5
+%26 = OpConstant  %8  0
+%28 = OpTypePointer StorageBuffer %9
+%30 = OpTypePointer StorageBuffer %10
+%33 = OpTypePointer StorageBuffer %3
+%34 = OpTypePointer PushConstant %4
+%35 = OpTypePointer PushConstant %3
+%38 = OpTypePointer PushConstant %8
+%39 = OpConstant  %8  1
+%42 = OpConstant  %8  4
+%23 = OpFunction  %2  None %24
+%22 = OpLabel
+%27 = OpAccessChain  %25  %11 %26
+%29 = OpAccessChain  %28  %16 %26
+%31 = OpAccessChain  %30  %19 %26
+OpBranch %32
+%32 = OpLabel
+%36 = OpAccessChain  %35  %27 %26 %26
+%37 = OpLoad  %3  %36
+%40 = OpAccessChain  %38  %11 %39 %26
+%41 = OpLoad  %8  %40
+%43 = OpISub  %8  %41 %26
+%44 = OpUDiv  %8  %43 %42
+%45 = OpConvertUToF  %3  %44
+%46 = OpFMul  %3  %37 %45
+%47 = OpAccessChain  %33  %31 %26
+OpStore %47 %46
+OpReturn
+OpFunctionEnd
