@@ -639,6 +639,8 @@ pub struct MetalBackendOptions {
     /// Probing is also enabled automatically on macOS with OpenCore Legacy Patcher root patches.
     /// Adapters for which no candidate compiles are excluded.
     pub probe_msl_version: bool,
+    /// Controls `MTLDevice.shouldMaximizeConcurrentCompilation` on macOS 13.3+.
+    pub concurrent_compilation: MetalConcurrentCompilation,
 }
 
 impl MetalBackendOptions {
@@ -653,8 +655,10 @@ impl MetalBackendOptions {
     /// `WGPU_METAL_MSL_VERSION` accepts a version such as `3.1`, with optional surrounding
     /// whitespace. An invalid value logs a warning and preserves the configured version.
     /// Setting `WGPU_METAL_PROBE_MSL_VERSION` to any value enables probing.
+    /// `WGPU_METAL_CONCURRENT_COMPILATION` accepts `enabled`, `disabled`, or `burst`.
     #[must_use]
-    pub fn with_env(self) -> Self {
+    pub fn with_env(mut self) -> Self {
+        self.concurrent_compilation = self.concurrent_compilation.with_env();
         self.with_env_values(
             crate::env::var("WGPU_METAL_MSL_VERSION").as_deref(),
             crate::env::is_set("WGPU_METAL_PROBE_MSL_VERSION"),
@@ -672,6 +676,45 @@ impl MetalBackendOptions {
         }
         self.probe_msl_version |= probe;
         self
+    }
+}
+
+/// Controls how the Metal backend configures `MTLDevice.shouldMaximizeConcurrentCompilation`.
+///
+/// Available on macOS 13.3+. Enabling this allows Metal to scale internal
+/// `MTLCompilerService` worker processes across performance cores at the cost
+/// of additional persistent `MTLCompilerService` RSS.
+#[derive(Clone, Copy, Debug, ConstDefault!, PartialEq, Eq, Hash)]
+pub enum MetalConcurrentCompilation {
+    /// Enable `shouldMaximizeConcurrentCompilation` immediately on device open.
+    Enabled,
+    /// Leave `shouldMaximizeConcurrentCompilation` disabled (Metal default).
+    Disabled,
+    /// Leave `shouldMaximizeConcurrentCompilation` disabled initially, and latch it
+    /// to enabled once concurrent in-flight pipeline compilations reach a burst threshold.
+    #[custom(default)]
+    OnBurst,
+}
+
+impl MetalConcurrentCompilation {
+    /// Parse `WGPU_METAL_CONCURRENT_COMPILATION` (`enabled`, `disabled`, or `burst`).
+    #[must_use]
+    pub fn from_env() -> Option<Self> {
+        let value = crate::env::var("WGPU_METAL_CONCURRENT_COMPILATION")
+            .as_deref()?
+            .to_lowercase();
+        match value.as_str() {
+            "enabled" | "1" | "true" | "yes" => Some(Self::Enabled),
+            "disabled" | "0" | "false" | "no" => Some(Self::Disabled),
+            "burst" | "on_burst" | "on-burst" | "auto" => Some(Self::OnBurst),
+            _ => None,
+        }
+    }
+
+    /// Override `self` with `WGPU_METAL_CONCURRENT_COMPILATION` if set.
+    #[must_use]
+    pub fn with_env(self) -> Self {
+        Self::from_env().unwrap_or(self)
     }
 }
 
@@ -1611,6 +1654,10 @@ mod metal_tests {
         let defaults = MetalBackendOptions::default();
         assert_eq!(defaults.msl_version, None);
         assert!(!defaults.probe_msl_version);
+        assert_eq!(
+            defaults.concurrent_compilation,
+            super::MetalConcurrentCompilation::OnBurst
+        );
         assert_eq!(defaults.clone().with_env_values(None, false), defaults);
         assert_eq!(
             defaults.clone().with_env_values(Some("invalid"), false),
@@ -1619,6 +1666,7 @@ mod metal_tests {
         let configured = MetalBackendOptions {
             msl_version: Some(Version::Version3_1),
             probe_msl_version: true,
+            concurrent_compilation: super::MetalConcurrentCompilation::Disabled,
         };
         assert_eq!(configured.clone().with_env_values(None, false), configured);
         assert_eq!(
