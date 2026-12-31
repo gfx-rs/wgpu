@@ -244,14 +244,14 @@ void bit() {
     uint xor1_ = (2u ^ 1u);
     ivec2 xor2_ = (ivec2(2) ^ ivec2(1));
     uvec3 xor3_ = (uvec3(2u) ^ uvec3(1u));
-    int shl0_ = (2 << 1u);
-    uint shl1_ = (2u << 1u);
-    ivec2 shl2_ = (ivec2(2) << uvec2(1u));
-    uvec3 shl3_ = (uvec3(2u) << uvec3(1u));
-    int shr0_ = (2 >> 1u);
-    uint shr1_ = (2u >> 1u);
-    ivec2 shr2_ = (ivec2(2) >> uvec2(1u));
-    uvec3 shr3_ = (uvec3(2u) >> uvec3(1u));
+    int shl0_ = (2 << (1u & 31u));
+    uint shl1_ = (2u << (1u & 31u));
+    ivec2 shl2_ = (ivec2(2) << (uvec2(1u) & 31u));
+    uvec3 shl3_ = (uvec3(2u) << (uvec3(1u) & 31u));
+    int shr0_ = (2 >> (1u & 31u));
+    uint shr1_ = (2u >> (1u & 31u));
+    ivec2 shr2_ = (ivec2(2) >> (uvec2(1u) & 31u));
+    uvec3 shr3_ = (uvec3(2u) >> (uvec3(1u) & 31u));
     return;
 }
 
@@ -318,9 +318,9 @@ void assignment() {
     int _e21 = a_1;
     a_1 = (_e21 ^ 0);
     int _e23 = a_1;
-    a_1 = (_e23 << 2u);
+    a_1 = (_e23 << (2u & 31u));
     int _e25 = a_1;
-    a_1 = (_e25 >> 1u);
+    a_1 = (_e25 >> (1u & 31u));
     int _e28 = a_1;
     a_1 = (_e28 + 1);
     int _e31 = a_1;

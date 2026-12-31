@@ -1107,7 +1107,7 @@ impl BlockContext<'_> {
             crate::Expression::Binary { op, left, right } => {
                 let id = self.gen_id();
                 let left_id = self.cached[left];
-                let right_id = self.cached[right];
+                let mut right_id = self.cached[right];
                 let left_type_id = self.get_expression_type_id(&self.fun_info[left].ty);
                 let right_type_id = self.get_expression_type_id(&self.fun_info[right].ty);
 
@@ -1134,6 +1134,19 @@ impl BlockContext<'_> {
                     let right_dimension = get_dimension(right_ty_inner);
 
                     let mut reverse_operands = false;
+
+                    if matches!(
+                        op,
+                        crate::BinaryOperator::ShiftLeft | crate::BinaryOperator::ShiftRight
+                    ) {
+                        right_id = self.write_shift_amount_mask(
+                            block,
+                            right_id,
+                            right_type_id,
+                            left_ty_inner,
+                            right_ty_inner,
+                        )?;
+                    }
 
                     let spirv_op = match op {
                         crate::BinaryOperator::Add => match *left_ty_inner {
@@ -3181,6 +3194,43 @@ impl BlockContext<'_> {
             result_id,
             &self.temp_list,
         ));
+    }
+
+    /// SPIR-V shifts by the bit width or more produce poison, while WGSL takes
+    /// the shift amount modulo the bit width.
+    fn write_shift_amount_mask(
+        &mut self,
+        block: &mut Block,
+        shift_id: Word,
+        shift_type_id: Word,
+        base_ty: &crate::TypeInner,
+        shift_ty: &crate::TypeInner,
+    ) -> Result<Word, Error> {
+        let (Some(base_width_bytes), Some(shift_numeric_type)) =
+            (base_ty.scalar_width(), NumericType::from_inner(shift_ty))
+        else {
+            return Err(Error::Validation("Unexpected operand type for shift"));
+        };
+
+        let mut mask_id = self
+            .writer
+            .get_constant_scalar_with(base_width_bytes * 8 - 1, shift_numeric_type.scalar())?;
+        if let NumericType::Vector { size, .. } = shift_numeric_type {
+            mask_id = self.writer.get_constant_composite(
+                LookupType::Local(LocalType::Numeric(shift_numeric_type)),
+                &[mask_id; crate::VectorSize::MAX][..size as usize],
+            );
+        }
+
+        let masked_shift_id = self.gen_id();
+        block.body.push(Instruction::binary(
+            spirv::Op::BitwiseAnd,
+            shift_type_id,
+            masked_shift_id,
+            shift_id,
+            mask_id,
+        ));
+        Ok(masked_shift_id)
     }
 
     /// Build the instructions for vector - scalar multiplication

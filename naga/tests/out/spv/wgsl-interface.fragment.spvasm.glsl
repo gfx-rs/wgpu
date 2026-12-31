@@ -28,14 +28,14 @@ layout(location = 0) out float _34;
 
 void main()
 {
-    _7 _44 = _7(_5(gl_FragCoord, _19)._m1, uint(gl_SampleMaskIn) & (1u << uint(gl_SampleID)), float(gl_FrontFacing));
-    gl_FragDepth = _44._m0;
+    _7 _46 = _7(_5(gl_FragCoord, _19)._m1, uint(gl_SampleMaskIn) & (1u << (uint(gl_SampleID) & 31u)), float(gl_FrontFacing));
+    gl_FragDepth = _46._m0;
     gl_FragDepth = clamp(gl_FragDepth, 0.0, 1.0);
-    uint _48 = _44._m1;
+    uint _50 = _46._m1;
     for (int i = 0; i < int(_0); i++)
     {
-        gl_SampleMask[i] = int(_48[i]);
+        gl_SampleMask[i] = int(_50[i]);
     }
-    _34 = _44._m2;
+    _34 = _46._m2;
 }
 
