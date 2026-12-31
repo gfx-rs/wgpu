@@ -131,8 +131,9 @@ impl<'a> RenderPipelineStateStream<'a> {
 
     /// Adds a subobject to the pipeline state stream.
     fn add_object<T: RenderPipelineStreamObject>(&mut self, object: T) {
-        // Ensure 8-byte alignment for the subobject start.
-        self.align_to(8);
+        // Each subobject starts at a multiple of the pointer size: 8 bytes on 64-bit
+        // targets, but 4 on 32-bit ones, where D3D12 rejects any extra padding.
+        self.align_to(align_of::<*const ()>());
 
         // Append the type tag (u32)
         let tag: u32 = T::SUBOBJECT_TYPE.0 as u32;
@@ -305,6 +306,7 @@ mod tests {
     implement_stream_object!(unsafe u16 => D3D12_PIPELINE_STATE_SUBOBJECT_TYPE(1));
     implement_stream_object!(unsafe u32 => D3D12_PIPELINE_STATE_SUBOBJECT_TYPE(2));
     implement_stream_object!(unsafe u64 => D3D12_PIPELINE_STATE_SUBOBJECT_TYPE(3));
+    implement_stream_object!(unsafe [u32; 2] => D3D12_PIPELINE_STATE_SUBOBJECT_TYPE(4));
 
     #[test]
     fn stream() {
@@ -322,7 +324,7 @@ mod tests {
         assert_eq!(&stream.bytes[0..4], &1u32.to_ne_bytes());
         // Data tucked in, aligned to the natural alignment of u16
         assert_eq!(&stream.bytes[4..6], &42u16.to_ne_bytes());
-        // Padding to align the next subobject to an 8 byte boundary.
+        // Padding to align the next subobject to the pointer size.
         assert_eq!(&stream.bytes[6..8], &[0, 0]);
 
         // Object 2: u32
@@ -340,5 +342,23 @@ mod tests {
         assert_eq!(&stream.bytes[20..24], &[0, 0, 0, 0]);
         // Data tucked in, aligned to the natural alignment of u64
         assert_eq!(&stream.bytes[24..32], &168u64.to_ne_bytes());
+    }
+
+    #[test]
+    fn stream_pointer_alignment() {
+        let mut stream = RenderPipelineStateStream::new();
+
+        // The tag and data are 12 bytes, which is only a multiple of the pointer size on 32-bit.
+        stream.add_object([1u32, 2u32]);
+        stream.add_object(84u32);
+
+        let second = if cfg!(target_pointer_width = "32") {
+            12
+        } else {
+            16
+        };
+        assert_eq!(stream.bytes.len(), second + 8);
+        assert_eq!(&stream.bytes[second..second + 4], &2u32.to_ne_bytes());
+        assert_eq!(&stream.bytes[second + 4..], &84u32.to_ne_bytes());
     }
 }
