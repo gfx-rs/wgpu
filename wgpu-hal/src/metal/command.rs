@@ -1752,6 +1752,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
         unreachable!()
     }
 
+    fn has_deferred_multi_draws(&self) -> bool {
+        !self.deferred_multi_draws.is_empty()
+    }
+
     unsafe fn encode_deferred_multi_draws(&mut self) {
         unsafe { self.encode_deferred_icb_generation() }
     }

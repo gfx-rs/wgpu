@@ -217,6 +217,8 @@ pub trait DynCommandEncoder: DynResource + core::fmt::Debug {
         count_offset: wgt::BufferAddress,
         max_count: u32,
     );
+    /// Dynamic version of [CommandEncoder::has_deferred_multi_draws]
+    fn has_deferred_multi_draws(&self) -> bool;
     unsafe fn encode_deferred_multi_draws(&mut self);
 
     /// Dynamic version of [CommandEncoder::begin_compute_pass]
@@ -667,6 +669,10 @@ impl<C: CommandEncoder + DynResource> DynCommandEncoder for C {
                 max_count,
             )
         };
+    }
+
+    fn has_deferred_multi_draws(&self) -> bool {
+        C::has_deferred_multi_draws(self)
     }
 
     unsafe fn encode_deferred_multi_draws(&mut self) {

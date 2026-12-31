@@ -87,6 +87,10 @@ impl QueryResetMap {
         mem::replace(&mut vec_pair.0[query as usize], true)
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
     pub fn reset_queries(
         &mut self,
         raw_encoder: &mut dyn hal::DynCommandEncoder,

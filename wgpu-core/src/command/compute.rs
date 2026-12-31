@@ -877,6 +877,15 @@ pub(super) fn encode_compute_pass(
     // Stop the current command encoder.
     parent_state.raw_encoder.close().map_pass_err(pass_scope)?;
 
+    if device.raw().has_no_op_transitions() && pending_discard_init_fixups.is_empty() {
+        CommandEncoder::skip_barriers_from_tracker(
+            parent_state.tracker,
+            &intermediate_trackers,
+            parent_state.snatch_guard,
+        );
+        return Ok(());
+    }
+
     // Create a new command encoder, which we will insert _before_ the body of the compute pass.
     //
     // Use that buffer to insert barriers and clear discarded images.

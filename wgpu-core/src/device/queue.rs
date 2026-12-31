@@ -584,6 +584,10 @@ impl PendingWrites {
         let staging_buffers = mem::take(&mut self.hoisted_staging_buffers);
         let buffer_barriers = mem::take(&mut self.hoisted_buffer_barriers);
 
+        if encoder.inner.device.raw().has_no_op_transitions() {
+            return Ok(staging_buffers);
+        }
+
         let barriers = staging_buffers
             .iter()
             .map(|staging_buffer| hal::BufferBarrier {
@@ -1776,15 +1780,20 @@ impl Queue {
                         break 'error Err(e.into());
                     }
 
+                    let no_op_transitions = self.device.raw().has_no_op_transitions();
+
                     // execute resource transitions
-                    if let Err(e) = baked.encoder.open_pass(hal_label(
-                        Some("(wgpu internal) Transit"),
-                        self.device.instance_flags,
-                    )) {
-                        break 'error Err(e.into());
+                    if !no_op_transitions {
+                        if let Err(e) = baked.encoder.open_transit() {
+                            break 'error Err(e.into());
+                        }
                     }
 
-                    baked.initialize_buffer_memory(&mut trackers, &submission.snatch_guard);
+                    if let Err(e) =
+                        baked.initialize_buffer_memory(&mut trackers, &submission.snatch_guard)
+                    {
+                        break 'error Err(e.into());
+                    }
 
                     let depth_slice_discards = match baked.initialize_texture_memory(
                         &mut trackers,
@@ -1801,51 +1810,83 @@ impl Queue {
 
                     //Note: stateless trackers are not merged:
                     // device already knows these resources exist.
-                    CommandEncoder::insert_barriers_from_device_tracker(
-                        baked.encoder.raw.as_mut(),
-                        &mut trackers,
-                        &baked.trackers,
-                        &submission.snatch_guard,
-                    );
+                    if no_op_transitions {
+                        CommandEncoder::skip_barriers_from_device_tracker(
+                            &mut trackers,
+                            &baked.trackers,
+                            &submission.snatch_guard,
+                        );
+                    } else {
+                        CommandEncoder::insert_barriers_from_device_tracker(
+                            baked.encoder.raw.as_mut(),
+                            &mut trackers,
+                            &baked.trackers,
+                            &submission.snatch_guard,
+                        );
+                    }
 
-                    if let Err(e) = baked.encoder.close_and_push_front() {
-                        break 'error Err(e.into());
+                    if baked.encoder.is_open {
+                        if let Err(e) = baked.encoder.close_and_push_front() {
+                            break 'error Err(e.into());
+                        }
                     }
 
                     if !depth_slice_discards.is_empty() || !used_surface_textures.is_empty() {
-                        if let Err(e) = baked.encoder.open_pass(hal_label(
-                            Some("(wgpu internal) Finalize"),
-                            self.device.instance_flags,
-                        )) {
-                            break 'error Err(e.into());
-                        }
+                        if no_op_transitions && depth_slice_discards.is_empty() {
+                            // Transition surface textures into `Present` state in the tracker
+                            // without opening an empty command encoder or allocating barriers.
+                            trackers
+                                .textures
+                                .set_from_usage_scope_and_drain_transitions(
+                                    &used_surface_textures,
+                                    &submission.snatch_guard,
+                                )
+                                .for_each(drop);
+                        } else {
+                            if let Err(e) = baked.encoder.open_pass(hal_label(
+                                Some("(wgpu internal) Finalize"),
+                                self.device.instance_flags,
+                            )) {
+                                break 'error Err(e.into());
+                            }
 
-                        if let Err(e) = baked.initialize_discarded_depth_slices(
-                            depth_slice_discards,
-                            &mut trackers,
-                            &self.device,
-                            &submission.snatch_guard,
-                        ) {
-                            break 'error Err(QueueSubmitError::CommandEncoder(
-                                CommandEncoderError::Clear(e),
-                            ));
-                        }
-
-                        // Transition surface textures into `Present` state.
-                        // Note: we could technically do it after all of the command buffers,
-                        // but here we have a command encoder by hand, so it's easier to use it.
-                        let texture_barriers = trackers
-                            .textures
-                            .set_from_usage_scope_and_drain_transitions(
-                                &used_surface_textures,
+                            if let Err(e) = baked.initialize_discarded_depth_slices(
+                                depth_slice_discards,
+                                &mut trackers,
+                                &self.device,
                                 &submission.snatch_guard,
-                            )
-                            .collect::<Vec<_>>();
-                        unsafe {
-                            baked.encoder.raw.transition_textures(&texture_barriers);
-                        };
-                        if let Err(e) = baked.encoder.close() {
-                            break 'error Err(e.into());
+                            ) {
+                                break 'error Err(QueueSubmitError::CommandEncoder(
+                                    CommandEncoderError::Clear(e),
+                                ));
+                            }
+
+                            // Transition surface textures into `Present` state.
+                            // Note: we could technically do it after all of the command buffers,
+                            // but here we have a command encoder by hand, so it's easier to use it.
+                            if no_op_transitions {
+                                trackers
+                                    .textures
+                                    .set_from_usage_scope_and_drain_transitions(
+                                        &used_surface_textures,
+                                        &submission.snatch_guard,
+                                    )
+                                    .for_each(drop);
+                            } else {
+                                let texture_barriers = trackers
+                                    .textures
+                                    .set_from_usage_scope_and_drain_transitions(
+                                        &used_surface_textures,
+                                        &submission.snatch_guard,
+                                    )
+                                    .collect::<Vec<_>>();
+                                unsafe {
+                                    baked.encoder.raw.transition_textures(&texture_barriers);
+                                };
+                            }
+                            if let Err(e) = baked.encoder.close() {
+                                break 'error Err(e.into());
+                            }
                         }
                         used_surface_textures = track::TextureUsageScope::default();
                     }
@@ -2333,4 +2374,239 @@ fn validate_command_buffer(
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "noop", feature = "wgsl"))]
+mod no_op_transition_tests {
+    use super::*;
+    use crate::{
+        command::{RenderPassColorAttachment, ResolvedRenderPassDescriptor},
+        instance::Instance,
+        resource::TextureViewDescriptor,
+    };
+    use alloc::borrow::Cow;
+
+    fn create_noop_device_and_queue() -> (Arc<Device>, Arc<Queue>) {
+        let instance = Instance::new(
+            "test",
+            wgt::InstanceDescriptor {
+                backends: wgt::Backends::NOOP,
+                backend_options: wgt::BackendOptions {
+                    noop: wgt::NoopBackendOptions::enabled(),
+                    ..Default::default()
+                },
+                ..wgt::InstanceDescriptor::new_without_display_handle()
+            },
+            None,
+        );
+        let adapter = instance
+            .request_adapter(&wgt::RequestAdapterOptions::default(), wgt::Backends::NOOP)
+            .unwrap();
+        let (device, queue) = adapter
+            .request_device(&wgt::DeviceDescriptor::default())
+            .unwrap();
+        assert!(device.raw().has_no_op_transitions());
+        (device, queue)
+    }
+
+    #[test]
+    fn skip_empty_transit_and_finalize_encoders_on_no_op_transitions() {
+        let (device, queue) = create_noop_device_and_queue();
+
+        let src = device.create_buffer(&wgt::BufferDescriptor {
+            label: Some(Cow::Borrowed("src")),
+            size: 16,
+            usage: wgt::BufferUsages::COPY_SRC | wgt::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let dst = device.create_buffer(&wgt::BufferDescriptor {
+            label: Some(Cow::Borrowed("dst")),
+            size: 16,
+            usage: wgt::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        // 1. First copy reads uninitialized `src`: lazy Transit encoder MUST open to clear `src`.
+        let enc1 = device.create_command_encoder(&wgt::CommandEncoderDescriptor::default());
+        enc1.copy_buffer_to_buffer(src.clone(), 0, dst.clone(), 0, Some(16));
+        let cb1 = enc1.finish(&wgt::CommandBufferDescriptor::default());
+        let mut baked1 = cb1.take_finished().unwrap().into_baked_commands();
+        assert_eq!(baked1.encoder.list.len(), 1);
+        {
+            let snatch_guard = device.snatchable_lock.read();
+            let mut trackers = device.trackers.lock();
+            baked1
+                .initialize_buffer_memory(&mut trackers, &snatch_guard)
+                .unwrap();
+            let discards = baked1
+                .initialize_texture_memory(&mut trackers, &device, &snatch_guard)
+                .unwrap();
+            assert!(discards.is_empty());
+            CommandEncoder::skip_barriers_from_device_tracker(
+                &mut trackers,
+                &baked1.trackers,
+                &snatch_guard,
+            );
+            assert!(
+                baked1.encoder.is_open,
+                "uninitialized buffer must lazily open Transit encoder"
+            );
+            baked1.encoder.close_and_push_front().unwrap();
+            assert_eq!(baked1.encoder.list.len(), 2);
+        }
+
+        // 2. Second copy uses already-initialized `src`: Transit encoder MUST NOT open.
+        let enc2 = device.create_command_encoder(&wgt::CommandEncoderDescriptor::default());
+        enc2.copy_buffer_to_buffer(src, 0, dst, 0, Some(16));
+        let cb2 = enc2.finish(&wgt::CommandBufferDescriptor::default());
+        let mut baked2 = cb2.take_finished().unwrap().into_baked_commands();
+        assert_eq!(baked2.encoder.list.len(), 1);
+        {
+            let snatch_guard = device.snatchable_lock.read();
+            let mut trackers = device.trackers.lock();
+            baked2
+                .initialize_buffer_memory(&mut trackers, &snatch_guard)
+                .unwrap();
+            let discards = baked2
+                .initialize_texture_memory(&mut trackers, &device, &snatch_guard)
+                .unwrap();
+            assert!(discards.is_empty());
+            CommandEncoder::skip_barriers_from_device_tracker(
+                &mut trackers,
+                &baked2.trackers,
+                &snatch_guard,
+            );
+            assert!(
+                !baked2.encoder.is_open,
+                "already-initialized resources must not open empty Transit encoder"
+            );
+            assert_eq!(baked2.encoder.list.len(), 1);
+        }
+
+        // 3. Render pass clearing a texture: pre-pass transition encoder, Transit, and Finalize
+        //    are all skipped while the texture tracker is still updated to PRESENT.
+        let tex = device.create_texture(&wgt::TextureDescriptor {
+            label: Some(Cow::Borrowed("color")),
+            size: wgt::Extent3d {
+                width: 4,
+                height: 4,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgt::TextureDimension::D2,
+            format: wgt::TextureFormat::Rgba8Unorm,
+            usage: wgt::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: Vec::new(),
+            texture_binding_view_dimension: None,
+        });
+        let view = tex.create_view(&TextureViewDescriptor::default());
+
+        let enc3 = device.create_command_encoder(&wgt::CommandEncoderDescriptor::default());
+        {
+            let mut pass = enc3.begin_render_pass(ResolvedRenderPassDescriptor {
+                label: None,
+                color_attachments: Cow::Borrowed(&[Some(RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    load_op: wgt::LoadOp::Clear(wgt::Color::BLACK),
+                    store_op: wgt::StoreOp::Store,
+                })]),
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.end();
+        }
+        let cb3 = enc3.finish(&wgt::CommandBufferDescriptor::default());
+        let mut baked3 = cb3.take_finished().unwrap().into_baked_commands();
+        assert_eq!(
+            baked3.encoder.list.len(),
+            1,
+            "pre-pass render transition encoder should be skipped"
+        );
+        {
+            let texture_tracker_size = device.tracker_indices.textures.size();
+            let snatch_guard = device.snatchable_lock.read();
+            let mut trackers = device.trackers.lock();
+            baked3
+                .initialize_buffer_memory(&mut trackers, &snatch_guard)
+                .unwrap();
+            let discards = baked3
+                .initialize_texture_memory(&mut trackers, &device, &snatch_guard)
+                .unwrap();
+            assert!(discards.is_empty());
+            CommandEncoder::skip_barriers_from_device_tracker(
+                &mut trackers,
+                &baked3.trackers,
+                &snatch_guard,
+            );
+            assert!(!baked3.encoder.is_open);
+            assert_eq!(baked3.encoder.list.len(), 1);
+
+            // Simulate Finalize surface transition to PRESENT without opening an encoder.
+            let mut used_surface_textures = track::TextureUsageScope::default();
+            used_surface_textures.set_size(texture_tracker_size);
+            unsafe {
+                used_surface_textures
+                    .merge_single(&tex, None, wgt::TextureUses::PRESENT)
+                    .unwrap();
+            }
+            trackers
+                .textures
+                .set_from_usage_scope_and_drain_transitions(&used_surface_textures, &snatch_guard)
+                .for_each(drop);
+            assert!(!baked3.encoder.is_open);
+            assert_eq!(baked3.encoder.list.len(), 1);
+
+            // Verify tracker state was updated to PRESENT without opening Finalize.
+            let next_transitions: Vec<_> = trackers
+                .textures
+                .set_single(&tex, tex.full_range.clone(), wgt::TextureUses::COLOR_TARGET)
+                .collect();
+            assert_eq!(next_transitions.len(), 1);
+            assert_eq!(next_transitions[0].usage.from, wgt::TextureUses::PRESENT);
+            assert_eq!(next_transitions[0].usage.to, wgt::TextureUses::COLOR_TARGET);
+        }
+
+        // End-to-end submit on the noop queue succeeds cleanly.
+        let enc4 = device.create_command_encoder(&wgt::CommandEncoderDescriptor::default());
+        let cb4 = enc4.finish(&wgt::CommandBufferDescriptor::default());
+        queue.submit(&[cb4]).unwrap();
+    }
+
+    #[test]
+    fn skip_empty_pending_writes_transit_encoder_on_no_op_transitions() {
+        let (device, queue) = create_noop_device_and_queue();
+
+        let dst = device.create_buffer(&wgt::BufferDescriptor {
+            label: Some(Cow::Borrowed("dst")),
+            size: 16,
+            usage: wgt::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        queue.write_buffer(dst, 0, &[1, 2, 3, 4]);
+
+        let encoder = {
+            let snatch_guard = device.snatchable_lock.read();
+            let mut pending_writes = queue.pending_writes.lock();
+            pending_writes
+                .pre_submit(&device.command_allocator, &device, &queue, &snatch_guard)
+                .unwrap()
+                .expect("write_buffer should produce a PendingWrites encoder")
+        };
+
+        assert_eq!(
+            encoder.inner.list.len(),
+            1,
+            "PendingWrites Transit encoder should be skipped when HAL transitions are no-ops"
+        );
+        assert!(
+            !encoder.temp_resources.is_empty(),
+            "staging buffer must still be retained in temp_resources"
+        );
+    }
 }

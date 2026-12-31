@@ -230,6 +230,9 @@ pub trait DynDevice: DynResource {
 
     /// Dynamic version of [Device::check_if_oom]
     fn check_if_oom(&self) -> Result<(), DeviceError>;
+
+    /// Dynamic version of [Device::has_no_op_transitions]
+    fn has_no_op_transitions(&self) -> bool;
 }
 
 impl<D: Device + DynResource> DynDevice for D {
@@ -669,5 +672,9 @@ impl<D: Device + DynResource> DynDevice for D {
 
     fn check_if_oom(&self) -> Result<(), DeviceError> {
         D::check_if_oom(self)
+    }
+
+    fn has_no_op_transitions(&self) -> bool {
+        D::has_no_op_transitions(self)
     }
 }

@@ -2692,6 +2692,16 @@ pub(super) fn encode_render_pass(
     let encoder = &mut parent_state.raw_encoder;
     let tracker = &mut parent_state.tracker;
 
+    if device.raw().has_no_op_transitions()
+        && pending_discard_init_fixups.is_empty()
+        && pending_query_resets.is_empty()
+        && indirect_draw_validation_batcher.is_empty()
+        && !encoder.has_deferred_multi_draws()
+    {
+        CommandEncoder::skip_barriers_from_scope(tracker, &scope, parent_state.snatch_guard);
+        return Ok(());
+    }
+
     {
         let transit = encoder
             .open_pass(hal_label(
