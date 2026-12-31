@@ -937,7 +937,7 @@ OpFunctionEnd
 %293 = OpLabel
 OpBranch %297
 %297 = OpLabel
-OpLine %3 105 22
+OpLine %3 106 12
 %298 = OpLoad  %9  %294
 OpReturnValue %298
 OpFunctionEnd
@@ -1131,7 +1131,7 @@ OpFunctionEnd
 %432 = OpAccessChain  %222  %66 %52
 OpBranch %443
 %443 = OpLabel
-OpLine %3 1 1
+OpLine %3 117 20
 %444 = OpLoad  %9  %439
 OpLine %3 118 5
 OpStore %439 %90

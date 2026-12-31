@@ -465,7 +465,7 @@ OpLine %3 22 23
 OpLine %3 22 5
 %96 = OpAccessChain  %93  %60 %95
 OpStore %96 %94
-OpLine %3 1 1
+OpLine %3 23 12
 %97 = OpLoad  %12  %60
 %98 = OpCompositeExtract  %4  %97 0
 %99 = OpFConvert  %5  %98
@@ -566,7 +566,7 @@ OpLine %3 47 23
 OpLine %3 47 5
 %167 = OpAccessChain  %93  %141 %95
 OpStore %167 %166
-OpLine %3 1 1
+OpLine %3 48 12
 %168 = OpLoad  %12  %141
 %169 = OpCompositeExtract  %4  %168 0
 %170 = OpFConvert  %5  %169
@@ -678,7 +678,7 @@ OpLine %3 62 23
 OpLine %3 62 5
 %248 = OpAccessChain  %93  %214 %95
 OpStore %248 %247
-OpLine %3 1 1
+OpLine %3 63 12
 %249 = OpLoad  %12  %214
 %250 = OpCompositeExtract  %4  %249 0
 %251 = OpFConvert  %5  %250
@@ -763,7 +763,7 @@ OpLine %3 77 5
 OpLine %3 77 5
 %333 = OpAccessChain  %64  %325 %75 %71
 OpStore %333 %332
-OpLine %3 1 1
+OpLine %3 78 12
 %334 = OpLoad  %12  %325
 %335 = OpCompositeExtract  %4  %334 0
 %336 = OpFConvert  %5  %335

@@ -7900,7 +7900,7 @@ OpLine %3 5742 26
 %122 = OpFSub  %7  %119 %121
 OpLine %3 5742 5
 OpStore %91 %122
-OpLine %3 1 1
+OpLine %3 5743 9
 %123 = OpLoad  %6  %86
 OpLine %3 5743 9
 %124 = OpFRem  %6  %123 %77
@@ -7982,7 +7982,7 @@ OpLine %3 7169 14
 %173 = OpExtInst  %5  %1 Floor %172
 OpLine %3 7170 14
 %174 = OpFSub  %5  %169 %173
-OpLine %3 1 1
+OpLine %3 7171 9
 %175 = OpLoad  %5  %94
 OpLine %3 7171 53
 %176 = OpFMul  %5  %174 %174
@@ -8076,7 +8076,7 @@ OpBranch %229
 %249 = OpLabel
 OpBranch %251
 %251 = OpLabel
-OpLine %3 1 1
+OpLine %3 7187 13
 %253 = OpLoad  %4  %214
 %254 = OpLoad  %4  %215
 %255 = OpLoad  %6  %212
@@ -8095,7 +8095,7 @@ OpLine %3 7188 13
 %262 = OpFAdd  %6  %261 %208
 OpLine %3 7188 9
 OpStore %212 %262
-OpLine %3 1 1
+OpLine %3 7189 13
 %263 = OpLoad  %4  %215
 OpLine %3 7189 13
 %264 = OpFMul  %4  %263 %78
@@ -8105,7 +8105,7 @@ OpBranch %252
 %252 = OpLabel
 OpBranch %231
 %231 = OpLabel
-OpLine %3 1 1
+OpLine %3 7186 43
 %265 = OpLoad  %8  %216
 OpLine %3 7186 43
 %266 = OpIAdd  %8  %265 %126
@@ -8113,7 +8113,7 @@ OpLine %3 7186 39
 OpStore %216 %266
 OpBranch %228
 %229 = OpLabel
-OpLine %3 1 1
+OpLine %3 7192 12
 %267 = OpLoad  %4  %214
 OpReturnValue %267
 OpFunctionEnd

@@ -405,7 +405,7 @@ OpLine %3 42 25
 OpLine %3 42 5
 %123 = OpAccessChain  %117  %92 %88
 OpStore %123 %122
-OpLine %3 1 1
+OpLine %3 43 12
 %124 = OpLoad  %12  %92
 %125 = OpCompositeExtract  %6  %124 0
 OpStore %80 %125
@@ -458,7 +458,7 @@ OpBranchConditional %170 %157 %171
 OpStore %166 %176
 OpBranch %158
 %158 = OpLabel
-OpLine %3 1 1
+OpLine %3 88 21
 %177 = OpLoad  %7  %151
 OpLine %3 88 29
 %180 = OpAccessChain  %179  %144 %115 %88
@@ -478,7 +478,7 @@ OpLine %3 89 21
 %188 = OpLoad  %7  %151
 %190 = OpAccessChain  %189  %147 %188
 %191 = OpLoad  %16  %190
-OpLine %3 91 38
+OpLine %3 91 35
 %192 = OpLoad  %7  %151
 %193 = OpCompositeExtract  %5  %191 0
 %194 = OpCompositeExtract  %6  %133 2
@@ -516,7 +516,7 @@ OpLine %3 88 68
 OpStore %151 %212
 OpBranch %156
 %157 = OpLabel
-OpLine %3 1 1
+OpLine %3 99 22
 %213 = OpLoad  %11  %150
 OpLine %3 99 12
 %214 = OpCompositeConstruct  %6  %213 %49
@@ -566,7 +566,7 @@ OpBranchConditional %248 %241 %249
 OpStore %244 %254
 OpBranch %242
 %242 = OpLabel
-OpLine %3 1 1
+OpLine %3 107 21
 %255 = OpLoad  %7  %236
 OpLine %3 107 29
 %256 = OpAccessChain  %179  %229 %115 %88
@@ -586,7 +586,7 @@ OpLine %3 110 21
 %264 = OpLoad  %7  %236
 %266 = OpAccessChain  %265  %232 %264
 %267 = OpLoad  %16  %266
-OpLine %3 111 38
+OpLine %3 111 35
 %268 = OpLoad  %7  %236
 %269 = OpCompositeExtract  %5  %267 0
 %270 = OpCompositeExtract  %6  %220 2
@@ -624,7 +624,7 @@ OpLine %3 107 68
 OpStore %236 %288
 OpBranch %240
 %241 = OpLabel
-OpLine %3 1 1
+OpLine %3 116 22
 %289 = OpLoad  %11  %235
 OpLine %3 116 12
 %290 = OpCompositeConstruct  %6  %289 %49

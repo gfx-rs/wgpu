@@ -900,11 +900,10 @@ impl<'source, 'temp, 'out> ExpressionContext<'source, 'temp, 'out> {
     fn apply_load_rule(
         &mut self,
         expr: Typed<Handle<ir::Expression>>,
+        span: Span,
     ) -> Result<'source, Handle<ir::Expression>> {
         match expr {
             Typed::Reference(pointer) => {
-                let span = self.get_expression_span(pointer);
-
                 // Reject direct access to atomic variables that does not go
                 // through a built-in function.
                 if let ir::TypeInner::Pointer { base, .. } = *resolve_inner!(self, pointer) {
@@ -2263,7 +2262,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
 
                 // Need to emit the LHS _before_ the RHS so that it is evaluated first.
                 let op_assign = if let Some(op) = op {
-                    Some((op, ectx.apply_load_rule(target)?))
+                    Some((op, ectx.apply_load_rule(target, target_span)?))
                 } else {
                     None
                 };
@@ -2421,8 +2420,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
         expr: Handle<ast::Expression<'source>>,
         ctx: &mut ExpressionContext<'source, '_, '_>,
     ) -> Result<'source, Handle<ir::Expression>> {
+        let span = ctx.ast_expressions.get_span(expr);
         let expr = self.expression_for_reference(expr, ctx)?;
-        ctx.apply_load_rule(expr)
+        ctx.apply_load_rule(expr, span)
     }
 
     fn expression_with_leaf_scalar(
@@ -2625,7 +2625,10 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                                 }
                                 Typed::Plain(ir::Expression::Swizzle {
                                     size,
-                                    vector: ctx.apply_load_rule(lowered_base)?,
+                                    vector: ctx.apply_load_rule(
+                                        lowered_base,
+                                        ctx.ast_expressions.get_span(base),
+                                    )?,
                                     pattern,
                                 })
                             }

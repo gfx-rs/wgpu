@@ -380,7 +380,7 @@ error: wrong type passed as argument #1 to `sign`
   ┌─ wgsl:5:29
   │
 5 │                 let value = sign(input);
-  │                             ^^^^
+  │                             ^^^^ ^^^^^ argument #1 has type `vec4<u32>`
   │
   = note: `sign` accepts the following types for argument #1:
   = note: allowed type: {AbstractInt}
