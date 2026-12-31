@@ -2400,14 +2400,14 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     }
 
                     let last_case = &cases[end_case_idx];
-                    if last_case.body.last().is_none_or(|s| !s.is_terminator()) {
+                    if last_case.body.last().is_none_or(|s| !ends_case(s)) {
                         writeln!(self.out, "{indent_level_2}break;")?;
                     }
                 } else {
                     for sta in case.body.iter() {
                         self.write_stmt(module, sta, func_ctx, indent_level_2)?;
                     }
-                    if !case.fall_through && case.body.last().is_none_or(|s| !s.is_terminator()) {
+                    if !case.fall_through && case.body.last().is_none_or(|s| !ends_case(s)) {
                         writeln!(self.out, "{indent_level_2}break;")?;
                     }
                 }
@@ -5359,6 +5359,13 @@ fn only_writes_discarded_depth(module: &Module, entry_point: &crate::EntryPoint)
                 _ => is_frag_depth(result.binding.as_ref()),
             }
         })
+}
+
+/// Returns `true` if `stmt` ends a `switch` case, so no `break` is needed after it.
+///
+/// `discard` doesn't count: FXC rejects a case that ends with it.
+const fn ends_case(stmt: &crate::Statement) -> bool {
+    stmt.is_terminator() && !matches!(*stmt, crate::Statement::Kill)
 }
 
 /// Returns `true` if the function described by `func_ctx` is an entry point that returns nothing,

@@ -1,0 +1,20 @@
+(
+    vertex:[
+    ],
+    fragment:[
+        (
+            entry_point:"default_discards",
+            target_profile:"ps_5_1",
+        ),
+        (
+            entry_point:"case_discards",
+            target_profile:"ps_5_1",
+        ),
+    ],
+    compute:[
+    ],
+    task:[
+    ],
+    mesh:[
+    ],
+)
