@@ -288,6 +288,26 @@ impl super::CommandEncoder {
         }
     }
 
+    /// Make a following `resolveCounters` wait until earlier passes have written their timestamps.
+    ///
+    /// Apple GPUs can otherwise run it first. Signaling and waiting for a shared event prevents
+    /// that, whatever its value. See <https://bugs.webkit.org/show_bug.cgi?id=283088> and
+    /// <https://crbug.com/372698905>.
+    fn wait_for_timestamp_writes(&mut self) {
+        self.leave_blit();
+        self.leave_acceleration_structure_builder();
+
+        let event = self
+            .queue_shared
+            .timestamp_resolve_event
+            .get_or_init(|| self.shared.device.newSharedEvent());
+        if let Some(event) = event {
+            let cmd_buf = self.raw_cmd_buf.as_ref().unwrap();
+            cmd_buf.encodeSignalEvent_value(event.as_ref(), 1);
+            cmd_buf.encodeWaitForEvent_value(event.as_ref(), 1);
+        }
+    }
+
     fn active_encoder(&mut self) -> Option<&ProtocolObject<dyn MTLCommandEncoder>> {
         if let Some(ref encoder) = self.state.render {
             Some(ProtocolObject::from_ref(&**encoder))
@@ -892,6 +912,9 @@ impl crate::CommandEncoder for super::CommandEncoder {
         offset: wgt::BufferAddress,
         _: wgt::BufferSize, // Metal doesn't support queries that are bigger than a single element are not supported
     ) {
+        if matches!(set.ty, wgt::QueryType::Timestamp) {
+            self.wait_for_timestamp_writes();
+        }
         let encoder = self.enter_blit();
         match set.ty {
             wgt::QueryType::Occlusion => {
