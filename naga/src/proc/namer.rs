@@ -218,6 +218,12 @@ impl Namer {
         })
     }
 
+    /// Mark `name` as taken in the current namespace, so that later calls to
+    /// [`Namer::call`] with the same base name get a numeric suffix.
+    fn reserve(&mut self, name: &str) {
+        self.unique.entry(name.to_string()).or_insert(0);
+    }
+
     /// Enter a local namespace for things like structs.
     ///
     /// Struct member names only need to be unique amongst themselves, not
@@ -288,10 +294,19 @@ impl Namer {
             };
             let ty_name = self.call(raw_label);
             output.insert(NameKey::Type(ty_handle), ty_name);
+        }
 
+        for (ty_handle, ty) in module.types.iter() {
             if let crate::TypeInner::Struct { ref members, .. } = ty.inner {
-                // struct members have their own namespace, because access is always prefixed
-                self.namespace(members.len(), |namer| {
+                // Struct members have their own namespace, because access is always
+                // prefixed with the struct's name. However, in targets with C-like
+                // scoping (HLSL, MSL), a member also shadows a type of the same name
+                // inside the struct body, so reserve the type names to keep later
+                // members from referencing a shadowed name.
+                self.namespace(members.len() + module.types.len(), |namer| {
+                    for (handle, _) in module.types.iter() {
+                        namer.reserve(&output[&NameKey::Type(handle)]);
+                    }
                     for (index, member) in members.iter().enumerate() {
                         let name = namer.call_or(&member.name, "member");
                         output.insert(NameKey::StructMember(ty_handle, index as u32), name);
