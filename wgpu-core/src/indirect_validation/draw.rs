@@ -628,6 +628,7 @@ fn create_validation_pipeline(
                 ),
             ]),
             zero_initialize_workgroup_memory: false,
+            subgroup_size: wgt::SubgroupSize::Auto,
         },
         cache: None,
     };

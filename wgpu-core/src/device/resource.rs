@@ -2840,6 +2840,52 @@ impl Device {
         shader
     }
 
+    /// Validates the subgroup size of each entry point and returns them by name.
+    fn passthrough_subgroup_sizes(
+        &self,
+        entry_points: &[wgt::PassthroughShaderEntryPoint<'_>],
+    ) -> Result<FastHashMap<String, wgt::SubgroupSize>, pipeline::CreateShaderModuleError> {
+        let min = self.adapter.raw.info.subgroup_min_size;
+        let max = self.adapter.raw.info.subgroup_max_size;
+        let mut subgroup_sizes = FastHashMap::default();
+        for entry_point in entry_points {
+            let name = entry_point.name.to_string();
+            let previous = subgroup_sizes.insert(name.clone(), entry_point.subgroup_size);
+            if previous.is_some_and(|previous| previous != entry_point.subgroup_size) {
+                return Err(pipeline::PassthroughShaderError::ConflictingSubgroupSizes {
+                    entry_point: name,
+                }
+                .into());
+            }
+            let size = match entry_point.subgroup_size {
+                wgt::SubgroupSize::Auto => continue,
+                // Vulkan wants a multiple of the largest size when the size may vary.
+                wgt::SubgroupSize::Full => max,
+                wgt::SubgroupSize::Fixed(size) => size,
+            };
+            self.require_features(wgt::Features::SUBGROUP_SIZE_CONTROL)?;
+            if !size.is_power_of_two() || size < min || size > max {
+                return Err(pipeline::PassthroughShaderError::InvalidSubgroupSize {
+                    entry_point: name,
+                    size,
+                    min,
+                    max,
+                }
+                .into());
+            }
+            let workgroup_size_x = entry_point.workgroup_size.0;
+            if workgroup_size_x == 0 || !workgroup_size_x.is_multiple_of(size) {
+                return Err(pipeline::PassthroughShaderError::InvalidWorkgroupSize {
+                    entry_point: name,
+                    workgroup_size_x,
+                    subgroup_size: size,
+                }
+                .into());
+            }
+        }
+        Ok(subgroup_sizes)
+    }
+
     pub(crate) unsafe fn create_shader_module_passthrough_inner<'a>(
         self: &Arc<Self>,
         descriptor: &pipeline::ShaderModuleDescriptorPassthrough<'a>,
@@ -2851,8 +2897,10 @@ impl Device {
         if (descriptor.dxil.is_some() || descriptor.glsl.is_some())
             && descriptor.entry_points.len() != 1
         {
-            return Err(pipeline::CreateShaderModuleError::IncorrectPassthroughEntryPointCount);
+            return Err(pipeline::PassthroughShaderError::IncorrectEntryPointCount.into());
         }
+
+        let entry_points = self.passthrough_subgroup_sizes(&descriptor.entry_points)?;
 
         let entry_point_hashmap = || {
             descriptor
@@ -2928,13 +2976,7 @@ impl Device {
         let module = pipeline::ShaderModule {
             state: ResourceState::Valid(pipeline::ShaderModuleState::Passthrough {
                 raw,
-                interface: PassthroughInterface {
-                    entry_point_names: descriptor
-                        .entry_points
-                        .iter()
-                        .map(|e| e.name.to_string())
-                        .collect(),
-                },
+                interface: PassthroughInterface { entry_points },
             }),
             device: self.clone(),
             label: descriptor.label.to_string(),

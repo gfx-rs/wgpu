@@ -28,7 +28,7 @@ use crate::{
     },
     pipeline_cache,
     resource::{InvalidResourceError, Labeled, ResourceState, TrackingData},
-    resource_log, validation, FastHashSet, Label, LabelHelpers as _,
+    resource_log, validation, FastHashMap, Label, LabelHelpers as _,
 };
 
 /// Information about buffer bindings, which
@@ -68,7 +68,7 @@ pub type ShaderModuleDescriptorPassthrough<'a> =
 
 #[derive(Debug)]
 pub struct PassthroughInterface {
-    pub entry_point_names: FastHashSet<String>,
+    pub entry_points: FastHashMap<String, wgt::SubgroupSize>,
 }
 
 // Most shaders will use a standard interface which is very large.
@@ -217,21 +217,16 @@ fn finalize_passthrough_entry_point_name(
     entry_point: Option<&str>,
 ) -> Result<String, validation::StageError> {
     if let Some(ep) = entry_point {
-        return if interface.entry_point_names.contains(ep) {
+        return if interface.entry_points.contains_key(ep) {
             Ok(ep.to_owned())
         } else {
             Err(validation::StageError::NoEntryPointWithName(ep.to_owned()))
         };
     }
 
-    match interface.entry_point_names.len() {
+    match interface.entry_points.len() {
         0 => Err(validation::StageError::NoEntryPoints),
-        1 => Ok(interface
-            .entry_point_names
-            .iter()
-            .next()
-            .unwrap()
-            .to_owned()),
+        1 => Ok(interface.entry_points.keys().next().unwrap().to_owned()),
         _ => Err(validation::StageError::AmbiguousEntryPoint),
     }
 }
@@ -281,10 +276,8 @@ pub enum CreateShaderModuleError {
     #[error("Generic shader passthrough does not contain any code compatible with this backend.")]
     NotCompiledForBackend,
 
-    #[error(
-        "Generic passthrough shaders which use GLSL or DXIL must contain exactly one entry point."
-    )]
-    IncorrectPassthroughEntryPointCount,
+    #[error(transparent)]
+    Passthrough(#[from] PassthroughShaderError),
 }
 
 impl WebGpuError for CreateShaderModuleError {
@@ -297,7 +290,7 @@ impl WebGpuError for CreateShaderModuleError {
 
             Self::Validation(..)
             | Self::InvalidGroupIndex { .. }
-            | Self::IncorrectPassthroughEntryPointCount
+            | Self::Passthrough(..)
             | Self::NotCompiledForBackend => ErrorType::Validation,
             #[cfg(feature = "wgsl")]
             Self::Parsing(..) => ErrorType::Validation,
@@ -307,6 +300,35 @@ impl WebGpuError for CreateShaderModuleError {
             Self::ParsingSpirV(..) => ErrorType::Validation,
         }
     }
+}
+
+/// Errors specific to passthrough shader modules.
+#[derive(Clone, Debug, Error)]
+#[non_exhaustive]
+pub enum PassthroughShaderError {
+    #[error(
+        "Generic passthrough shaders which use GLSL or DXIL must contain exactly one entry point."
+    )]
+    IncorrectEntryPointCount,
+    #[error("Entry point {entry_point:?} is listed with different subgroup sizes")]
+    ConflictingSubgroupSizes { entry_point: String },
+    #[error(
+        "Subgroup size {size} of entry point {entry_point:?} is not a power of two in [{min}, {max}]"
+    )]
+    InvalidSubgroupSize {
+        entry_point: String,
+        size: u32,
+        min: u32,
+        max: u32,
+    },
+    #[error(
+        "Workgroup size x of entry point {entry_point:?} is {workgroup_size_x}, expected a non-zero multiple of {subgroup_size}"
+    )]
+    InvalidWorkgroupSize {
+        entry_point: String,
+        workgroup_size_x: u32,
+        subgroup_size: u32,
+    },
 }
 
 #[cfg(feature = "wgsl")]
@@ -1368,9 +1390,9 @@ mod tests {
 
     fn passthrough_interface(entry_point_names: &[&str]) -> PassthroughInterface {
         PassthroughInterface {
-            entry_point_names: entry_point_names
+            entry_points: entry_point_names
                 .iter()
-                .map(|name| (*name).to_owned())
+                .map(|name| ((*name).to_owned(), wgt::SubgroupSize::Auto))
                 .collect(),
         }
     }

@@ -637,6 +637,11 @@ pub enum StageError {
     },
     #[error(transparent)]
     InvalidResource(#[from] InvalidResourceError),
+    #[error("Subgroup size {subgroup_size:?} is only supported in stages {supported_stages:?}")]
+    SubgroupSizeUnsupportedStage {
+        subgroup_size: wgt::SubgroupSize,
+        supported_stages: wgt::ShaderStages,
+    },
     #[error(
         "vertex shader output location Location[{location}] ({var}) exceeds the \
         `max_inter_stage_shader_variables` limit ({}, 0-based){}",
@@ -748,6 +753,7 @@ impl WebGpuError for StageError {
             | Self::AmbiguousEntryPoint
             | Self::AmbiguousEntryPointForStage(_)
             | Self::InvalidWorkgroupSize { .. }
+            | Self::SubgroupSizeUnsupportedStage { .. }
             | Self::VertexOutputLocationTooLarge { .. }
             | Self::TooManyUserDefinedVertexOutputs { .. }
             | Self::FragmentInputLocationTooLarge { .. }

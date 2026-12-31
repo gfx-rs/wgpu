@@ -93,14 +93,45 @@ impl Default for ShaderRuntimeChecks {
 }
 
 /// Describes a single entry point in a passthrough shader descriptor.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PassthroughShaderEntryPoint<'a> {
     /// The name of the entry point. Only used in validation and for GLSL or DXIL.
     pub name: Cow<'a, str>,
-    /// Number of workgroups in each dimension x, y and z. Only used for metal with
-    /// compute-like shader stages.
+    /// Workgroup size in each dimension x, y and z. Used for metal with compute-like
+    /// shader stages, and to validate [`Self::subgroup_size`].
     pub workgroup_size: (u32, u32, u32),
+    /// Subgroup size of this entry point. Anything but [`SubgroupSize::Auto`]
+    /// requires [`Features::SUBGROUP_SIZE_CONTROL`].
+    ///
+    /// [`Features::SUBGROUP_SIZE_CONTROL`]: crate::Features::SUBGROUP_SIZE_CONTROL
+    pub subgroup_size: SubgroupSize,
+}
+
+/// The subgroup size a shader stage runs with.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum SubgroupSize {
+    /// The implementation picks the size. This is what you want if you don't use
+    /// subgroups.
+    #[default]
+    Auto,
+    /// Every subgroup is full, of a size the implementation picks. Only for compute,
+    /// task and mesh stages.
+    ///
+    /// `workgroup_size.x` must be a multiple of
+    /// [`AdapterInfo::subgroup_max_size`](crate::AdapterInfo::subgroup_max_size).
+    Full,
+    /// Every subgroup is full and of this size. Only for compute stages.
+    ///
+    /// Must be a power of two between
+    /// [`AdapterInfo::subgroup_min_size`](crate::AdapterInfo::subgroup_min_size) and
+    /// [`AdapterInfo::subgroup_max_size`](crate::AdapterInfo::subgroup_max_size)
+    /// that divides `workgroup_size.x`.
+    ///
+    /// The total workgroup size must also not exceed this size times Vulkan's
+    /// `maxComputeWorkgroupSubgroups`, which wgpu does not check.
+    Fixed(u32),
 }
 
 /// Descriptor for a shader module given by any of several sources.

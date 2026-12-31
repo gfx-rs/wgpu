@@ -220,6 +220,11 @@ impl Device {
     ///
     /// This function passes data to the backend as-is and can potentially result in a
     /// driver crash or bogus behaviour. No attempt is made to ensure that data is valid.
+    ///
+    /// An entry point that requests a [`SubgroupSize`] must declare the
+    /// workgroup size its shader has, and stay within the limit [`SubgroupSize::Fixed`] documents.
+    ///
+    /// [`SubgroupSize::Fixed`]: crate::SubgroupSize::Fixed
     #[must_use]
     pub unsafe fn create_shader_module_passthrough(
         &self,
