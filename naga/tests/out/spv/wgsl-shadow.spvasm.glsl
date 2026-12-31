@@ -75,6 +75,7 @@ void main()
 // Entry point: "fs_main" (frag) //
 ///////////////////////////////////
 #version 460
+#extension GL_EXT_spirv_intrinsics : require
 
 struct Globals
 {
@@ -129,6 +130,11 @@ layout(location = 0) in vec3 world_normal;
 layout(location = 1) in vec4 world_position;
 layout(location = 0) out vec4 _142;
 
+spirv_instruction(set = "GLSL.std.450", id = 80) float spvNMax(float, float);
+spirv_instruction(set = "GLSL.std.450", id = 80) vec2 spvNMax(vec2, vec2);
+spirv_instruction(set = "GLSL.std.450", id = 80) vec3 spvNMax(vec3, vec3);
+spirv_instruction(set = "GLSL.std.450", id = 80) vec4 spvNMax(vec4, vec4);
+
 float fetch_shadow(uint light_id, vec4 homogeneous_coords)
 {
     if (homogeneous_coords.w <= 0.0)
@@ -157,7 +163,7 @@ void main()
         {
             break;
         }
-        color += (s_lights_1._m0[i].color.xyz * (fetch_shadow(i, s_lights_1._m0[i].proj * _133.world_position) * max(0.0, dot(_155, normalize(s_lights_1._m0[i].pos.xyz - _133.world_position.xyz)))));
+        color += (s_lights_1._m0[i].color.xyz * (fetch_shadow(i, s_lights_1._m0[i].proj * _133.world_position) * spvNMax(0.0, dot(_155, normalize(s_lights_1._m0[i].pos.xyz - _133.world_position.xyz)))));
         i++;
         continue;
     }
@@ -169,6 +175,7 @@ void main()
 // Entry point: "fs_main_without_storage" (frag) //
 ///////////////////////////////////////////////////
 #version 460
+#extension GL_EXT_spirv_intrinsics : require
 
 struct Globals
 {
@@ -223,6 +230,11 @@ layout(location = 0) in vec3 world_normal;
 layout(location = 1) in vec4 world_position;
 layout(location = 0) out vec4 _227;
 
+spirv_instruction(set = "GLSL.std.450", id = 80) float spvNMax(float, float);
+spirv_instruction(set = "GLSL.std.450", id = 80) vec2 spvNMax(vec2, vec2);
+spirv_instruction(set = "GLSL.std.450", id = 80) vec3 spvNMax(vec3, vec3);
+spirv_instruction(set = "GLSL.std.450", id = 80) vec4 spvNMax(vec4, vec4);
+
 float fetch_shadow(uint light_id, vec4 homogeneous_coords)
 {
     if (homogeneous_coords.w <= 0.0)
@@ -251,7 +263,7 @@ void main()
         {
             break;
         }
-        color += (u_lights_1._m0[i].color.xyz * (fetch_shadow(i, u_lights_1._m0[i].proj * _220.world_position) * max(0.0, dot(_239, normalize(u_lights_1._m0[i].pos.xyz - _220.world_position.xyz)))));
+        color += (u_lights_1._m0[i].color.xyz * (fetch_shadow(i, u_lights_1._m0[i].proj * _220.world_position) * spvNMax(0.0, dot(_239, normalize(u_lights_1._m0[i].pos.xyz - _220.world_position.xyz)))));
         i++;
         continue;
     }

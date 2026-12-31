@@ -1400,13 +1400,13 @@ impl BlockContext<'_> {
                         }
                     }
                     Mf::Min => MathOp::Ext(match arg_scalar_kind {
-                        Some(crate::ScalarKind::Float) => spirv::GlslStd450Op::FMin,
+                        Some(crate::ScalarKind::Float) => spirv::GlslStd450Op::NMin,
                         Some(crate::ScalarKind::Sint) => spirv::GlslStd450Op::SMin,
                         Some(crate::ScalarKind::Uint) => spirv::GlslStd450Op::UMin,
                         other => unimplemented!("Unexpected min({:?})", other),
                     }),
                     Mf::Max => MathOp::Ext(match arg_scalar_kind {
-                        Some(crate::ScalarKind::Float) => spirv::GlslStd450Op::FMax,
+                        Some(crate::ScalarKind::Float) => spirv::GlslStd450Op::NMax,
                         Some(crate::ScalarKind::Sint) => spirv::GlslStd450Op::SMax,
                         Some(crate::ScalarKind::Uint) => spirv::GlslStd450Op::UMax,
                         other => unimplemented!("Unexpected max({:?})", other),
@@ -1415,7 +1415,7 @@ impl BlockContext<'_> {
                         // Clamp is undefined if min > max. In practice this means it can use a median-of-three
                         // instruction to determine the value. This is fine according to the WGSL spec for float
                         // clamp, but integer clamp _must_ use min-max. As such we write out min/max.
-                        Some(crate::ScalarKind::Float) => MathOp::Ext(spirv::GlslStd450Op::FClamp),
+                        Some(crate::ScalarKind::Float) => MathOp::Ext(spirv::GlslStd450Op::NClamp),
                         Some(_) => {
                             let (min_op, max_op) = match arg_scalar_kind {
                                 Some(crate::ScalarKind::Sint) => {
@@ -2545,7 +2545,7 @@ impl BlockContext<'_> {
                 let clamp_id = self.gen_id();
                 block.body.push(Instruction::ext_inst_gl_op(
                     self.writer.gl450_ext_inst_id,
-                    spirv::GlslStd450Op::FClamp,
+                    spirv::GlslStd450Op::NClamp,
                     expr_type_id,
                     clamp_id,
                     &[expr_id, min_const_id, max_const_id],

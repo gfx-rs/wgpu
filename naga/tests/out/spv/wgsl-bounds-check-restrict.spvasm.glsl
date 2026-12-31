@@ -1,4 +1,5 @@
 #version 460
+#extension GL_EXT_spirv_intrinsics : require
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
 layout(set = 0, binding = 0, std430) buffer _10_12
@@ -8,6 +9,11 @@ layout(set = 0, binding = 0, std430) buffer _10_12
     mat3x4 _m2;
     float _m3[];
 } _12;
+
+spirv_instruction(set = "GLSL.std.450", id = 81) float spvNClamp(float, float, float);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec2 spvNClamp(vec2, vec2, vec2);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec3 spvNClamp(vec3, vec3, vec3);
+spirv_instruction(set = "GLSL.std.450", id = 81) vec4 spvNClamp(vec4, vec4, vec4);
 
 float _16(int _15)
 {
@@ -41,7 +47,7 @@ float _67(int _65, int _66)
 
 float _76(int _75)
 {
-    return _12._m0[min(uint(int(clamp(sin(float(_75) / 100.0) * 100.0, -2147483648.0, 2147483520.0))), 9u)];
+    return _12._m0[min(uint(int(spvNClamp(sin(float(_75) / 100.0) * 100.0, -2147483648.0, 2147483520.0))), 9u)];
 }
 
 float _91()
@@ -76,7 +82,7 @@ void _138(int _135, int _136, float _137)
 
 void _147(int _145, float _146)
 {
-    _12._m0[min(uint(int(clamp(sin(float(_145) / 100.0) * 100.0, -2147483648.0, 2147483520.0))), 9u)] = _146;
+    _12._m0[min(uint(int(spvNClamp(sin(float(_145) / 100.0) * 100.0, -2147483648.0, 2147483520.0))), 9u)] = _146;
 }
 
 void _159(float _158)

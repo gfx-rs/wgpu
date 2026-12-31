@@ -495,7 +495,7 @@ OpLine %3 93 25
 OpLine %3 94 32
 %203 = OpDot  %4  %155 %202
 OpLine %3 94 23
-%204 = OpExtInst  %4  %1 FMax %48 %203
+%204 = OpExtInst  %4  %1 NMax %48 %203
 OpLine %3 96 9
 %205 = OpLoad  %11  %150
 %206 = OpFMul  %4  %196 %204
@@ -603,7 +603,7 @@ OpLine %3 112 25
 OpLine %3 113 32
 %279 = OpDot  %4  %239 %278
 OpLine %3 113 23
-%280 = OpExtInst  %4  %1 FMax %48 %279
+%280 = OpExtInst  %4  %1 NMax %48 %279
 OpLine %3 114 9
 %281 = OpLoad  %11  %235
 %282 = OpFMul  %4  %272 %280

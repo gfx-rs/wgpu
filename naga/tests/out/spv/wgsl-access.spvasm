@@ -1164,7 +1164,7 @@ OpLine %3 133 56
 OpLine %3 134 21
 %466 = OpFunctionCall  %9  %295 %439
 OpLine %3 137 31
-%469 = OpExtInst  %9  %1 FClamp %457 %467 %468
+%469 = OpExtInst  %9  %1 NClamp %457 %467 %468
 %470 = OpConvertFToS  %6  %469
 OpLine %3 137 14
 %471 = OpCompositeConstruct  %33  %464 %470 %435 %436 %437

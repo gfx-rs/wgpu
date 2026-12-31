@@ -186,7 +186,7 @@ OpStore %57 %87
 %92 = OpLoad  %3  %57
 %93 = OpConvertSToF  %7  %92
 %94 = OpFAdd  %7  %91 %93
-%97 = OpExtInst  %7  %1 FClamp %94 %95 %96
+%97 = OpExtInst  %7  %1 NClamp %94 %95 %96
 %98 = OpConvertFToS  %3  %97
 %99 = OpIAdd  %3  %88 %98
 OpStore %57 %99
@@ -352,7 +352,7 @@ OpStore %232 %258
 %262 = OpLoad  %4  %232
 %263 = OpConvertUToF  %7  %262
 %264 = OpFAdd  %7  %261 %263
-%267 = OpExtInst  %7  %1 FClamp %264 %265 %266
+%267 = OpExtInst  %7  %1 NClamp %264 %265 %266
 %268 = OpConvertFToU  %4  %267
 %269 = OpIAdd  %4  %259 %268
 OpStore %232 %269

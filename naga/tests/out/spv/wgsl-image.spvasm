@@ -615,7 +615,7 @@ OpLine %3 51 20
 %210 = OpCompositeExtract  %8  %209 0
 OpLine %3 52 29
 %211 = OpCompositeExtract  %15  %206 0
-%214 = OpExtInst  %8  %1 FClamp %210 %212 %213
+%214 = OpExtInst  %8  %1 NClamp %210 %212 %213
 %215 = OpConvertFToU  %5  %214
 %216 = OpCompositeConstruct  %117  %215 %215 %215 %215
 OpLine %3 52 5

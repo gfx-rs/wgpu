@@ -486,7 +486,7 @@ OpStore %68 %329
 %331 = OpLoad  %3  %68
 %332 = OpLoad  %3  %68
 %333 = OpLoad  %3  %68
-%334 = OpExtInst  %3  %1 FClamp %331 %332 %333
+%334 = OpExtInst  %3  %1 NClamp %331 %332 %333
 %335 = OpFAdd  %3  %330 %334
 OpStore %68 %335
 %336 = OpLoad  %3  %68
@@ -500,13 +500,13 @@ OpStore %68 %342
 %343 = OpLoad  %3  %68
 %344 = OpLoad  %3  %68
 %345 = OpLoad  %3  %68
-%346 = OpExtInst  %3  %1 FMax %344 %345
+%346 = OpExtInst  %3  %1 NMax %344 %345
 %347 = OpFAdd  %3  %343 %346
 OpStore %68 %347
 %348 = OpLoad  %3  %68
 %349 = OpLoad  %3  %68
 %350 = OpLoad  %3  %68
-%351 = OpExtInst  %3  %1 FMin %349 %350
+%351 = OpExtInst  %3  %1 NMin %349 %350
 %352 = OpFAdd  %3  %348 %351
 OpStore %68 %352
 %353 = OpLoad  %3  %68

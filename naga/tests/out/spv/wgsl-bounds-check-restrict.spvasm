@@ -137,7 +137,7 @@ OpBranch %78
 %80 = OpFDiv  %3  %79 %77
 %81 = OpExtInst  %3  %1 Sin %80
 %82 = OpFMul  %3  %81 %77
-%85 = OpExtInst  %3  %1 FClamp %82 %83 %84
+%85 = OpExtInst  %3  %1 NClamp %82 %83 %84
 %86 = OpConvertFToS  %11  %85
 %87 = OpExtInst  %6  %1 UMin %86 %21
 %88 = OpAccessChain  %20  %12 %23 %87
@@ -227,7 +227,7 @@ OpBranch %148
 %150 = OpFDiv  %3  %149 %77
 %151 = OpExtInst  %3  %1 Sin %150
 %152 = OpFMul  %3  %151 %77
-%153 = OpExtInst  %3  %1 FClamp %152 %83 %84
+%153 = OpExtInst  %3  %1 NClamp %152 %83 %84
 %154 = OpConvertFToS  %11  %153
 %155 = OpExtInst  %6  %1 UMin %154 %21
 %156 = OpAccessChain  %20  %12 %23 %155
