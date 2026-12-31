@@ -1699,7 +1699,7 @@ impl super::CapabilitiesQuery {
         if self.supported_vertex_amplification_factor > 1
             && self.msl_version >= MTLLanguageVersion::Version2_2
         {
-            features.insert(F::MULTIVIEW);
+            features.insert(F::MULTIVIEW | F::SELECTIVE_MULTIVIEW);
         }
 
         features.set(
@@ -1753,6 +1753,12 @@ impl super::CapabilitiesQuery {
             wgt::DownlevelFlags::TEXTURE_COMPRESSION,
             self.format_bc || (self.format_eac_etc && self.format_astc),
         );
+
+        let max_multiview_view_count = if self.supported_vertex_amplification_factor > 1 {
+            self.supported_vertex_amplification_factor
+        } else {
+            0
+        };
 
         let max_storage_buffers_per_shader_stage;
         let max_uniform_buffers_per_shader_stage;
@@ -1860,11 +1866,7 @@ impl super::CapabilitiesQuery {
             max_acceleration_structures_per_shader_stage,
             max_buffers_and_acceleration_structures_per_shader_stage,
 
-            max_multiview_view_count: if self.supported_vertex_amplification_factor > 1 {
-                self.supported_vertex_amplification_factor
-            } else {
-                0
-            },
+            max_multiview_view_count,
 
             // Should be not too large
             max_task_workgroup_total_count: self.max_task_workgroup_count,
@@ -1880,7 +1882,11 @@ impl super::CapabilitiesQuery {
             max_mesh_output_vertices: 256,
             max_mesh_output_primitives: 256,
             max_mesh_output_layers: self.max_texture_layers as u32,
-            max_mesh_multiview_view_count: 0,
+            max_mesh_multiview_view_count: if self.mesh_shaders {
+                max_multiview_view_count
+            } else {
+                0
+            },
             // unimplemented
             max_ray_dispatch_count: 0,
             max_ray_recursion_depth: 0,
