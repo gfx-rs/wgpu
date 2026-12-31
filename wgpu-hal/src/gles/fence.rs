@@ -1,10 +1,16 @@
 use alloc::{sync::Arc, vec::Vec};
 use core::sync::atomic::Ordering;
+use std::time::Instant;
 use wgpu_sync::RwLock;
 
 use glow::HasContext;
 
 use crate::AtomicFenceValue;
+
+/// Longest time `wait` holds the context lock in one `glClientWaitSync` call. Shorter slices
+/// let other threads take the context sooner but cost more lock cycles and wakeups. Some
+/// drivers sleep about 1.6 ms for any shorter timeout, so going below 1 ms gains little.
+const WAIT_SLICE_NS: u32 = 1_000_000;
 
 #[derive(Debug)]
 struct GLFence {
@@ -122,11 +128,12 @@ impl Fence {
         });
     }
 
+    /// Takes the context lock itself, so the caller must not hold it.
     pub fn wait(
         &self,
-        gl: &glow::Context,
+        context: &super::AdapterContext,
         wait_value: crate::FenceValue,
-        timeout_ns: u32,
+        timeout: Option<core::time::Duration>,
     ) -> Result<bool, crate::DeviceError> {
         let last_completed = self.last_completed.load(Ordering::Acquire);
 
@@ -155,12 +162,36 @@ impl Fence {
 
         drop(pending);
 
-        let status = unsafe {
-            gl.client_wait_sync(
-                *sync,
-                glow::SYNC_FLUSH_COMMANDS_BIT,
-                timeout_ns.min(i32::MAX as u32) as i32,
-            )
+        // MAX_CLIENT_WAIT_TIMEOUT_WEBGL is:
+        // - 1s in Gecko https://searchfox.org/mozilla-central/rev/754074e05178e017ef6c3d8e30428ffa8f1b794d/dom/canvas/WebGLTypes.h#1386
+        // - 0 in WebKit https://github.com/WebKit/WebKit/blob/4ef90d4672ca50267c0971b85db403d9684508ea/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp#L110
+        // - 0 in Chromium https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc;l=112;drc=a3cb0ac4c71ec04abfeaed199e5d63230eca2551
+        let timeout_ns = if cfg!(any(webgl, Emscripten)) {
+            0
+        } else {
+            timeout
+                .map(|t| t.as_nanos().min(u32::MAX as u128) as u32)
+                .unwrap_or(u32::MAX)
+        };
+
+        let timeout_ns = timeout_ns.min(i32::MAX as u32);
+        // Instant::now would panic on wasm32-unknown-unknown, but the timeout is 0 so this skips.
+        let start = (timeout_ns > WAIT_SLICE_NS).then(Instant::now);
+        let status = loop {
+            let remaining_ns = start.map_or(timeout_ns, |start| {
+                timeout_ns.saturating_sub(start.elapsed().as_nanos().min(u32::MAX as u128) as u32)
+            });
+            let slice_ns = remaining_ns.min(WAIT_SLICE_NS);
+            let status = unsafe {
+                context.lock().client_wait_sync(
+                    *sync,
+                    glow::SYNC_FLUSH_COMMANDS_BIT,
+                    slice_ns as i32,
+                )
+            };
+            if status != glow::TIMEOUT_EXPIRED || slice_ns == remaining_ns {
+                break status;
+            }
         };
 
         drop(sync);
