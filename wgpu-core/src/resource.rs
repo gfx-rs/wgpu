@@ -592,10 +592,9 @@ impl Drop for Buffer {
         }
 
         let map_state = mem::replace(&mut *self.map_state.write(), BufferMapState::Idle);
-        let active_map = match map_state {
+        match map_state {
             BufferMapState::Init { staging_buffer } => {
                 staging_buffer.dispose();
-                false
             }
             BufferMapState::Waiting(buffer_pending_mapping) => {
                 if buffer_pending_mapping.callback.is_some() {
@@ -606,10 +605,9 @@ impl Drop for Buffer {
                         .deferred_buffer_map_pending_closures
                         .push((buffer_pending_mapping.callback, result));
                 }
-                false
             }
-            BufferMapState::Active { .. } => true,
-            BufferMapState::Idle => false,
+            BufferMapState::Active { .. } => (),
+            BufferMapState::Idle => (),
         };
 
         let ResourceState::Valid(state) = &mut self.state else {
@@ -617,9 +615,6 @@ impl Drop for Buffer {
         };
 
         if let Some(raw) = state.raw.take() {
-            if active_map {
-                unsafe { self.device.raw().unmap_buffer(raw.as_ref()) }
-            }
             resource_log!("Destroy raw {}", self.error_ident());
             unsafe {
                 self.device.raw().destroy_buffer(raw);
@@ -1631,7 +1626,6 @@ impl StagingBuffer {
 
     pub(crate) fn dispose(self) {
         let device = self.device.raw();
-        unsafe { device.unmap_buffer(self.raw.as_ref()) };
         unsafe { device.destroy_buffer(self.raw) };
     }
 }
