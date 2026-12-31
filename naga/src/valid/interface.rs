@@ -1,4 +1,7 @@
-use alloc::vec::Vec;
+use alloc::{
+    string::{String, ToString as _},
+    vec::Vec,
+};
 
 use bit_set::BitSet;
 
@@ -7,6 +10,7 @@ use super::{
     Capabilities, Disalignment, FunctionError, ImmediateError, ModuleInfo,
 };
 use crate::arena::{Handle, UniqueArena};
+use crate::common::DiagnosticDisplay;
 use crate::span::{AddSpan as _, MapErrWithSpan as _, SpanProvider as _, WithSpan};
 
 const MAX_WORKGROUP_SIZE: u32 = 0x4000;
@@ -35,6 +39,15 @@ pub enum GlobalVariableError {
         Handle<crate::Type>,
         #[source] Disalignment,
     ),
+    #[error(
+        "The layout of `{type_name}` is not valid for immediates, which have the same layout \
+        rules as storage buffers. Add padding or reorder the members, or if DXC compiled this \
+        shader, use `-fvk-use-gl-layout`. Then change the data that you upload to match"
+    )]
+    ImmediateLayout {
+        type_name: String,
+        source: Disalignment,
+    },
     #[error("Initializer must be an override-expression")]
     InitializerExprType,
     #[error("Initializer doesn't match the variable type")]
@@ -1121,6 +1134,17 @@ impl super::Validator {
                 }
                 if let Err(ref err) = type_info.immediates_compatibility {
                     return Err(GlobalVariableError::InvalidImmediateType(err.clone()));
+                }
+                if let Err((ty_handle, source)) = type_info.storage_layout {
+                    // The check of the type flags below reports `NonHostShareable`.
+                    if self.flags.contains(super::ValidationFlags::STRUCT_LAYOUTS)
+                        && !matches!(source, Disalignment::NonHostShareable)
+                    {
+                        return Err(GlobalVariableError::ImmediateLayout {
+                            type_name: DiagnosticDisplay((ty_handle, gctx)).to_string(),
+                            source,
+                        });
+                    }
                 }
                 (
                     TypeFlags::DATA

@@ -2483,3 +2483,61 @@ fn cooperative_matrix_configurations_come_from_the_caller() {
         &square_multiply_add("f16", "f32"),
     )));
 }
+
+/// Immediates have the same layout rules as storage buffers.
+#[cfg(feature = "wgsl-in")]
+#[test]
+fn immediate_member_alignment() {
+    let mut module = naga::front::wgsl::parse_str(
+        "struct S { a: f32, b: vec3<f32> }
+        var<immediate> im: S;",
+    )
+    .unwrap();
+    let (_, global) = module.global_variables.iter().next().unwrap();
+    let handle = global.ty;
+    let mut ty = module.types[handle].clone();
+    let ir::TypeInner::Struct {
+        ref mut members, ..
+    } = ty.inner
+    else {
+        unreachable!()
+    };
+    // WGSL cannot express this offset, but SPIR-V can.
+    members[1].offset = 4;
+    module.types.replace(handle, ty);
+
+    let err = valid::Validator::new(ValidationFlags::all(), Capabilities::IMMEDIATES)
+        .validate(&module)
+        .unwrap_err();
+    assert!(matches!(
+        err.into_inner(),
+        valid::ValidationError::GlobalVariable {
+            source: valid::GlobalVariableError::ImmediateLayout {
+                type_name,
+                source: valid::Disalignment::MemberOffset { offset: 4, .. },
+            },
+            ..
+        } if type_name == "S"
+    ));
+}
+
+/// A type that is not host-shareable does not have a layout problem.
+#[cfg(feature = "wgsl-in")]
+#[test]
+fn immediate_bool() {
+    let module = naga::front::wgsl::parse_str(
+        "struct S { a: bool }
+        var<immediate> im: S;",
+    )
+    .unwrap();
+    let err = valid::Validator::new(ValidationFlags::all(), Capabilities::IMMEDIATES)
+        .validate(&module)
+        .unwrap_err();
+    assert!(matches!(
+        err.into_inner(),
+        valid::ValidationError::GlobalVariable {
+            source: valid::GlobalVariableError::MissingTypeFlags { .. },
+            ..
+        }
+    ));
+}
