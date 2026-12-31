@@ -1493,7 +1493,7 @@ features! {
         /// - Vulkan (mainly on Desktop GPUs)
         /// - DX12
         /// - Metal on macOS or Apple9+ GPUs, optional on iOS/iPadOS with Apple7/8 GPUs
-        /// - GL with one of `GL_ARB_color_buffer_float`/`GL_EXT_color_buffer_float`/`OES_texture_float_linear`
+        /// - Desktop GL, and GLES/WebGL with `OES_texture_float_linear`
         /// - WebGPU
         ///
         /// This is a web and native feature.
