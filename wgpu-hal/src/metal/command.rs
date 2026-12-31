@@ -8,10 +8,10 @@ use objc2_metal::{
     MTLAccelerationStructure, MTLAccelerationStructureCommandEncoder, MTLBlitCommandEncoder,
     MTLBlitPassDescriptor, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
     MTLCommandQueue, MTLComputeCommandEncoder, MTLComputePassDescriptor, MTLCounterDontSample,
-    MTLDevice, MTLLoadAction, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
-    MTLResidencySet, MTLResidencySetDescriptor, MTLSamplerState, MTLScissorRect, MTLSize,
-    MTLStoreAction, MTLTexture, MTLVertexAmplificationViewMapping, MTLViewport,
-    MTLVisibilityResultMode,
+    MTLDevice, MTLLoadAction, MTLOrigin, MTLPrimitiveType, MTLRenderCommandEncoder,
+    MTLRenderPassDescriptor, MTLResidencySet, MTLResidencySetDescriptor, MTLSamplerState,
+    MTLScissorRect, MTLSize, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor,
+    MTLTextureUsage, MTLVertexAmplificationViewMapping, MTLViewport, MTLVisibilityResultMode,
 };
 
 use super::{
@@ -308,6 +308,35 @@ impl super::CommandEncoder {
         self.leave_acceleration_structure_builder();
     }
 
+    /// A texture to resolve into in place of `target`, where the device
+    /// cannot resolve into `target` itself.
+    fn resolve_temporary(
+        &self,
+        target: &super::AttachmentInfo,
+    ) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
+        let texture = &target.texture;
+        let level = target.base_mip_level as usize;
+        let slice = target.base_array_layer as usize;
+        if !self
+            .shared
+            .disabilities
+            .broken_resolve_to_nonzero_subresource
+            || (level + texture.parentRelativeLevel() == 0
+                && slice + texture.parentRelativeSlice() == 0)
+        {
+            return None;
+        }
+        let descriptor = MTLTextureDescriptor::new();
+        descriptor.setPixelFormat(texture.pixelFormat());
+        unsafe {
+            descriptor.setWidth((texture.width() >> level).max(1));
+            descriptor.setHeight((texture.height() >> level).max(1));
+        }
+        descriptor.setUsage(MTLTextureUsage::RenderTarget);
+        descriptor.setStorageMode(MTLStorageMode::Private);
+        self.shared.device.newTextureWithDescriptor(&descriptor)
+    }
+
     /// Updates the bindings for a single shader stage, called in `set_bind_group`.
     fn update_bind_group_state(
         &mut self,
@@ -549,6 +578,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         self.state.pending_timer_queries.clear();
         self.deferred_multi_draws.clear();
         self.deferred_multi_draw_resources.clear();
+        self.pending_resolve_copies.clear();
+        self.resolve_temporaries.clear();
         let had_command_buffer = self.raw_cmd_buf.is_some();
         // Clear the Option first so the underlying `metal::CommandBuffer` is
         // dropped before we update the counter.
@@ -577,6 +608,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
             raw: self.raw_cmd_buf.take().unwrap(),
             queue_shared: Arc::clone(&self.queue_shared),
             _icb_resources: core::mem::take(&mut self.deferred_multi_draw_resources),
+            _resolve_temporaries: core::mem::take(&mut self.resolve_temporaries),
         })
     }
 
@@ -590,6 +622,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         // pass begins its own command buffer before encoding that pass's work.
         self.deferred_multi_draws.clear();
         self.deferred_multi_draw_resources.clear();
+        self.pending_resolve_copies.clear();
+        self.resolve_temporaries.clear();
     }
 
     unsafe fn transition_buffers<'a, T>(&mut self, _barriers: T)
@@ -948,10 +982,20 @@ impl crate::CommandEncoder for super::CommandEncoder {
                         at_descriptor.setDepthPlane(depth_slice as usize);
                     }
                     if let Some(ref resolve) = at.resolve_target {
-                        at_descriptor.setResolveTexture(Some(&resolve.view.attachment.texture));
-                        at_descriptor.setResolveLevel(resolve.view.attachment.base_mip_level as _);
-                        at_descriptor
-                            .setResolveSlice(resolve.view.attachment.base_array_layer as _);
+                        let target = &resolve.view.attachment;
+                        if let Some(temporary) = self.resolve_temporary(target) {
+                            at_descriptor.setResolveTexture(Some(&temporary));
+                            self.pending_resolve_copies.push(super::ResolveCopy {
+                                temporary,
+                                target: target.texture.clone(),
+                                level: target.base_mip_level as usize,
+                                slice: target.base_array_layer as usize,
+                            });
+                        } else {
+                            at_descriptor.setResolveTexture(Some(&target.texture));
+                            at_descriptor.setResolveLevel(target.base_mip_level as _);
+                            at_descriptor.setResolveSlice(target.base_array_layer as _);
+                        }
                     }
                     let load_action = if at.ops.contains(crate::AttachmentOps::LOAD) {
                         MTLLoadAction::Load
@@ -1124,6 +1168,33 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
     unsafe fn end_render_pass(&mut self) {
         self.state.render.take().unwrap().endEncoding();
+
+        if self.pending_resolve_copies.is_empty() {
+            return;
+        }
+        let encoder = self.enter_blit();
+        let origin = MTLOrigin { x: 0, y: 0, z: 0 };
+        for copy in self.pending_resolve_copies.drain(..) {
+            let size = MTLSize {
+                width: copy.temporary.width(),
+                height: copy.temporary.height(),
+                depth: 1,
+            };
+            unsafe {
+                encoder.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                    &copy.temporary,
+                    0,
+                    0,
+                    origin,
+                    size,
+                    &copy.target,
+                    copy.slice,
+                    copy.level,
+                    origin,
+                )
+            };
+            self.resolve_temporaries.push(copy.temporary);
+        }
     }
 
     unsafe fn set_bind_group(

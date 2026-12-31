@@ -406,6 +406,9 @@ struct PrivateDisabilities {
     /// Multi-target clears don't appear to work properly on Intel GPUs.
     #[allow(dead_code)]
     broken_layered_clear_image: bool,
+    /// A multisample resolve into anything but the first mip level and array
+    /// layer of a texture writes to the wrong place, or nowhere.
+    broken_resolve_to_nonzero_subresource: bool,
 }
 
 #[derive(Debug)]
@@ -1461,6 +1464,19 @@ pub struct CommandEncoder {
     deferred_multi_draw_resources: Vec<icb::IcbExecutionResources>,
     /// The device's ICB lowering state; see [`Device::icb`].
     icb: Option<Arc<icb::IcbContext>>,
+    /// Resolves of the current render pass that went to a temporary texture;
+    /// see [`PrivateDisabilities::broken_resolve_to_nonzero_subresource`].
+    pending_resolve_copies: Vec<ResolveCopy>,
+    /// Temporary resolve targets of the command buffer being recorded.
+    resolve_temporaries: Vec<Retained<ProtocolObject<dyn MTLTexture>>>,
+}
+
+/// A copy from a temporary resolve target to the one the pass asked for.
+struct ResolveCopy {
+    temporary: Retained<ProtocolObject<dyn MTLTexture>>,
+    target: Retained<ProtocolObject<dyn MTLTexture>>,
+    level: usize,
+    slice: usize,
 }
 
 impl fmt::Debug for CommandEncoder {
@@ -1481,6 +1497,8 @@ pub struct CommandBuffer {
     /// Keeps ICBs and their argument buffers alive for the lifetime of this
     /// command buffer even when Metal is not retaining encoded references.
     _icb_resources: Vec<icb::IcbExecutionResources>,
+    /// Keeps temporary resolve targets alive likewise.
+    _resolve_temporaries: Vec<Retained<ProtocolObject<dyn MTLTexture>>>,
 }
 
 impl crate::DynCommandBuffer for CommandBuffer {}
