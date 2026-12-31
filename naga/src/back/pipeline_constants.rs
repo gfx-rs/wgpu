@@ -64,8 +64,8 @@ pub enum PipelineConstantError {
 /// arena to contain only fully-evaluated expressions, and returns the
 /// simplified module and its validation results.
 ///
-/// The module returned has an empty `overrides` arena, and the
-/// `global_expressions` arena contains only fully-evaluated expressions.
+/// The returned module retains resolved override initializers for array sizes.
+/// Its `global_expressions` arena contains only fully-evaluated expressions.
 ///
 /// [`global_expressions`]: Module::global_expressions
 pub fn process_overrides<'a>(
@@ -148,9 +148,30 @@ pub fn process_overrides<'a>(
     let mut global_expression_kind_tracker = crate::proc::ExpressionKindTracker::new();
     let mut layouter = crate::proc::Layouter::default();
 
-    // An iterator through the original overrides table, consumed in
-    // approximate tandem with the global expressions.
     let mut overrides = module.overrides.take();
+    let global_expressions = module.global_expressions.drain();
+
+    // Array sizes must precede expressions using later types, even when constant
+    // folding introduces such expressions. Reserve slots for the final scalars.
+    let mut array_size_slots = HandleVec::new();
+    array_size_slots.resize(overrides.len(), None);
+    for (_, ty) in module.types.iter() {
+        let size = match ty.inner {
+            TypeInner::Array { size, .. } | TypeInner::BindingArray { size, .. } => size,
+            _ => continue,
+        };
+        if let ir::ArraySize::Pending(handle) = size {
+            array_size_slots[handle].get_or_insert_with(|| {
+                let slot = module.global_expressions.append(
+                    Expression::ZeroValue(overrides[handle].ty),
+                    overrides.get_span(handle),
+                );
+                global_expression_kind_tracker.insert(slot, crate::proc::ExpressionKind::Const);
+                slot
+            });
+        }
+    }
+
     let mut override_iter = overrides.iter_mut_span();
 
     // Do two things in tandem:
@@ -161,7 +182,7 @@ pub fn process_overrides<'a>(
     //   expression.
     //
     // - Build a new `Constant` in `module.constants` to take the
-    //   place of each `Override`.
+    //   place of each override with a pipeline key.
     //
     // Build a map from old global expression handles to their
     // fully-evaluated counterparts in `adjusted_global_expressions` as we
@@ -182,16 +203,13 @@ pub fn process_overrides<'a>(
     // expressions. Because we know they form a DAG, we know the
     // `Override` expressions we encounter can only have initializers
     // referring to global expressions we've already simplified.
-    for (old_h, expr, span) in module.global_expressions.drain() {
+    for (old_h, expr, span) in global_expressions {
         let mut expr = match expr {
             Expression::Override(h) => {
-                let c_h = if let Some(new_h) = override_map.get(h) {
-                    *new_h
-                } else {
-                    let mut new_h = None;
+                if override_map.get(h).is_none() {
                     for entry in override_iter.by_ref() {
                         let stop = entry.0 == h;
-                        new_h = Some(process_override(
+                        process_override(
                             entry,
                             pipeline_constants,
                             &mut module,
@@ -199,14 +217,13 @@ pub fn process_overrides<'a>(
                             &adjusted_global_expressions,
                             &mut adjusted_constant_initializers,
                             &mut global_expression_kind_tracker,
-                        )?);
+                        )?;
                         if stop {
                             break;
                         }
                     }
-                    new_h.unwrap()
-                };
-                Expression::Constant(c_h)
+                }
+                Expression::Constant(override_map[h].ok_or(ConstantEvaluatorError::OverrideExpr)?)
             }
             Expression::Constant(c_h) => {
                 if adjusted_constant_initializers.insert(c_h) {
@@ -230,25 +247,30 @@ pub fn process_overrides<'a>(
 
     // Finish processing any overrides we didn't visit in the loop above.
     for entry in override_iter {
-        match *entry.1 {
-            Override { name: Some(_), .. } | Override { id: Some(_), .. } => {
-                process_override(
-                    entry,
-                    pipeline_constants,
-                    &mut module,
-                    &mut override_map,
-                    &adjusted_global_expressions,
-                    &mut adjusted_constant_initializers,
-                    &mut global_expression_kind_tracker,
-                )?;
-            }
-            Override {
-                init: Some(ref mut init),
-                ..
-            } => {
-                *init = adjusted_global_expressions[*init];
-            }
-            _ => {}
+        process_override(
+            entry,
+            pipeline_constants,
+            &mut module,
+            &mut override_map,
+            &adjusted_global_expressions,
+            &mut adjusted_constant_initializers,
+            &mut global_expression_kind_tracker,
+        )?;
+    }
+
+    for (handle, r#override) in overrides.iter_mut() {
+        if override_map[handle].is_none() {
+            r#override.init = r#override
+                .init
+                .map(|init| adjusted_global_expressions[init]);
+        }
+        if let (Some(slot), Some(init)) = (array_size_slots[handle], r#override.init) {
+            let value = module
+                .to_ctx()
+                .get_const_val(init)
+                .map_err(|_| ConstantEvaluatorError::OverrideExpr)?;
+            module.global_expressions[slot] = Expression::Literal(value);
+            r#override.init = Some(slot);
         }
     }
 
@@ -355,25 +377,25 @@ fn process_mesh_shader_overrides(
     Ok(())
 }
 
-/// Add a [`Constant`] to `module` for the override `old_h`.
-///
-/// Add the new `Constant` to `override_map` and `adjusted_constant_initializers`.
+/// Map `old_h` to its replacement constant, or `None` for an anonymous array size.
 fn process_override(
     (old_h, r#override, span): (Handle<Override>, &mut Override, &Span),
     pipeline_constants: &PipelineConstants,
     module: &mut Module,
-    override_map: &mut HandleVec<Override, Handle<Constant>>,
+    override_map: &mut HandleVec<Override, Option<Handle<Constant>>>,
     adjusted_global_expressions: &HandleVec<Expression, Handle<Expression>>,
     adjusted_constant_initializers: &mut HashSet<Handle<Constant>>,
     global_expression_kind_tracker: &mut crate::proc::ExpressionKindTracker,
-) -> Result<Handle<Constant>, PipelineConstantError> {
+) -> Result<(), PipelineConstantError> {
     // Determine which key to use for `r#override` in `pipeline_constants`.
     let key = if let Some(id) = r#override.id {
         Cow::Owned(id.to_string())
     } else if let Some(ref name) = r#override.name {
         Cow::Borrowed(name)
     } else {
-        unreachable!();
+        // Anonymous array sizes have no pipeline key. Remap their initializers after folding.
+        override_map.insert(old_h, None);
+        return Ok(());
     };
 
     // Generate a global expression for `r#override`'s value, either
@@ -402,10 +424,10 @@ fn process_override(
         init,
     };
     let h = module.constants.append(constant, *span);
-    override_map.insert(old_h, h);
-    adjusted_constant_initializers.insert(h);
+    override_map.insert(old_h, Some(h));
+    assert!(adjusted_constant_initializers.insert(h));
     r#override.init = Some(init);
-    Ok(h)
+    Ok(())
 }
 
 /// Replace all override expressions in `function` with fully-evaluated constants.
@@ -415,11 +437,10 @@ fn process_override(
 /// Replace any expressions whose values are now known with their fully
 /// evaluated form.
 ///
-/// If `h` is a `Handle<Override>`, then `override_map[h]` is the
-/// `Handle<Constant>` for the override's final value.
+/// Named overrides map to constants. Anonymous array sizes have no constant.
 fn process_function(
     module: &mut Module,
-    override_map: &HandleVec<Override, Handle<Constant>>,
+    override_map: &HandleVec<Override, Option<Handle<Constant>>>,
     layouter: &mut crate::proc::Layouter,
     function: &mut Function,
 ) -> Result<(), ConstantEvaluatorError> {
@@ -453,7 +474,8 @@ fn process_function(
 
     for (old_h, mut expr, span) in expressions.drain() {
         if let Expression::Override(h) = expr {
-            expr = Expression::Constant(override_map[h]);
+            expr =
+                Expression::Constant(override_map[h].ok_or(ConstantEvaluatorError::OverrideExpr)?);
         }
         adjust_expr(&adjusted_local_expressions, &mut expr);
         let h = evaluator.try_eval_and_append(expr, span)?;

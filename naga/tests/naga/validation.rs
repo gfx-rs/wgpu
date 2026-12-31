@@ -1886,6 +1886,61 @@ fn used() {
     );
 }
 
+#[track_caller]
+fn check_override_array_sizes(source: &str, expected: &[u32]) {
+    let (module, info) = parse_validate(source);
+    let constants = naga::back::PipelineConstants::from([("n".into(), 3.0)]);
+    let (resolved, _) =
+        naga::back::pipeline_constants::process_overrides(&module, &info, None, &constants)
+            .unwrap();
+
+    assert_eq!(resolved.global_variables.len(), expected.len());
+    for ((_, variable), &length) in resolved.global_variables.iter().zip(expected) {
+        let ir::TypeInner::Array { size, .. } = resolved.types[variable.ty].inner else {
+            panic!("expected a workgroup array");
+        };
+        assert!(matches!(
+            size.resolve(resolved.to_ctx()),
+            Ok(naga::proc::IndexableLength::Known(n)) if n == length
+        ));
+    }
+}
+
+#[test]
+fn override_array_size_before_vector_constant() {
+    check_override_array_sizes(
+        "
+override n: u32 = 2;
+var<workgroup> w: array<u32, n>;
+const c = vec2f(1, 2);
+@compute @workgroup_size(1) fn main() {
+    w[0] = 1;
+    _ = c;
+}
+",
+        &[3],
+    );
+}
+
+#[test]
+fn override_after_computed_array_size() {
+    check_override_array_sizes(
+        "
+override n: u32;
+var<workgroup> a: array<u32, vec2u(n, n).xyx.x + 1u>;
+override other: u32 = 5;
+var<workgroup> b: array<u32, other>;
+const c = vec3u(1, 2, 3);
+
+@compute @workgroup_size(1) fn main() {
+    a[0] = b[0];
+    _ = c;
+}
+",
+        &[4, 5],
+    );
+}
+
 #[test]
 fn override_in_global_init() {
     override_test(
