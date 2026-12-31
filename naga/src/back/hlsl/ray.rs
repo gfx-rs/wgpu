@@ -422,8 +422,14 @@ impl<W: Write> super::Writer<'_, W> {
     ) -> BackendResult {
         let base_level = level;
         write!(self.out, "{level}")?;
-        let name = Baked(result).to_string();
-        writeln!(self.out, "bool {name} = false;")?;
+        let name = match self.hoisted_loop_expressions.remove(&result) {
+            Some(name) => name,
+            None => {
+                write!(self.out, "bool ")?;
+                Baked(result).to_string()
+            }
+        };
+        writeln!(self.out, "{name} = false;")?;
         // This prevents variables flowing down a level and causing compile errors.
         if self.options.ray_query_initialization_tracking {
             writeln!(self.out, "{level}{{")?;

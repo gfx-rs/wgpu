@@ -89,6 +89,14 @@ pub(super) struct ModuleWriter<'a, W> {
     block_id: IdGenerator,
     /// Set of expressions that have associated temporary variables.
     named_expressions: crate::NamedExpressions,
+    /// Expressions whose temporaries are declared ahead of the loop that computes
+    /// them, mapped to the names of those temporaries.
+    ///
+    /// An entry moves to [`Self::named_expressions`] once the loop body assigns
+    /// the temporary.
+    ///
+    /// See [the `hoist` module](back::hoist) for why this is needed.
+    hoisted_loop_expressions: crate::FastHashMap<Handle<crate::Expression>, String>,
     /// Set of expressions that need to be baked to avoid unnecessary repetition in output
     need_bake_expressions: back::NeedBakeExpressions,
     /// Information about nesting of loops and switches.
@@ -161,6 +169,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
             multiview: pipeline_options.multiview,
             block_id: IdGenerator::default(),
             named_expressions: Default::default(),
+            hoisted_loop_expressions: Default::default(),
             need_bake_expressions: Default::default(),
             continue_ctx: back::continue_forward::ContinueCtx::default(),
             varying: Default::default(),
@@ -1287,6 +1296,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
         };
 
         self.named_expressions.clear();
+        self.hoisted_loop_expressions.clear();
         self.update_expressions_to_bake(func, info);
 
         // Write the function header
@@ -1674,24 +1684,6 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
             // This is where we can generate intermediate constants for some expression types.
             Statement::Emit(ref range) => {
                 for handle in range.clone() {
-                    let ptr_class = ctx.resolve_type(handle, &self.module.types).pointer_space();
-                    let expr_name = if ptr_class.is_some() {
-                        // GLSL can't save a pointer-valued expression in a variable,
-                        // but we shouldn't ever need to: they should never be named expressions,
-                        // and none of the expression types flagged by bake_ref_count can be pointer-valued.
-                        None
-                    } else if let Some(name) = ctx.named_expressions.get(&handle) {
-                        // Front end provides names for all variables at the start of writing.
-                        // But we write them to step by step. We need to recache them
-                        // Otherwise, we could accidentally write variable name instead of full expression.
-                        // Also, we use sanitized names! It defense backend from generating variable with name from reserved keywords.
-                        Some(self.namer.call(name))
-                    } else if self.need_bake_expressions.contains(&handle) {
-                        Some(Baked(handle).to_string())
-                    } else {
-                        None
-                    };
-
                     // If we are going to write an `ImageLoad` next and the target image
                     // is sampled and we are using the `Restrict` policy for bounds
                     // checking images we need to write a local holding the clamped lod.
@@ -1713,9 +1705,9 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                         }
                     }
 
-                    if let Some(name) = expr_name {
+                    if self.bakes_expression(handle, ctx) {
                         write!(self.out, "{level}")?;
-                        self.write_named_expr(handle, name, handle, ctx)?;
+                        self.write_named_expr(handle, handle, ctx)?;
                     }
                 }
             }
@@ -1893,6 +1885,9 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                 self.continue_ctx.enter_loop();
                 if !continuing.is_empty() || break_if.is_some() {
                     let gate_name = self.namer.call("loop_init");
+                    // `continuing` is written above `body`, so the temporaries it
+                    // needs from `body` must be declared outside the loop.
+                    self.hoist_continuing_dependencies(level, body, continuing, break_if, ctx)?;
                     writeln!(self.out, "{level}bool {gate_name} = true;")?;
                     writeln!(self.out, "{level}while(true) {{")?;
                     let l2 = level.next();
@@ -2087,10 +2082,9 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                 // This is done in `Emit` by never emitting a variable name for pointer variables
                 self.write_control_barrier(crate::Barrier::WORK_GROUP, level)?;
 
-                let result_name = Baked(result).to_string();
                 write!(self.out, "{level}")?;
                 // Expressions cannot have side effects, so just writing the expression here is fine.
-                self.write_named_expr(pointer, result_name, result, ctx)?;
+                self.write_named_expr(pointer, result, ctx)?;
 
                 self.write_control_barrier(crate::Barrier::WORK_GROUP, level)?;
             }
@@ -2112,16 +2106,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
             } => {
                 write!(self.out, "{level}")?;
                 if let Some(expr) = result {
-                    let name = Baked(expr).to_string();
-                    let result = self.module.functions[function].result.as_ref().unwrap();
-                    self.write_type(result.ty)?;
-                    write!(self.out, " {name}")?;
-                    if let TypeInner::Array { base, size, .. } = self.module.types[result.ty].inner
-                    {
-                        self.write_array_size(base, size)?
-                    }
-                    write!(self.out, " = ")?;
-                    self.named_expressions.insert(expr, name);
+                    self.write_result_assignment(expr, ctx)?;
                 }
                 write!(self.out, "{}(", self.names[&NameKey::Function(function)])?;
                 let arguments: Vec<_> = arguments
@@ -2151,10 +2136,16 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                         compare: Some(compare_expr),
                     } => {
                         let result_handle = result.expect("CompareExchange must have a result");
-                        let res_name = Baked(result_handle).to_string();
-                        self.write_type(ctx.info[result_handle].ty.handle().unwrap())?;
-                        write!(self.out, " {res_name};")?;
-                        write!(self.out, " {res_name}.old_value = atomicCompSwap(")?;
+                        let res_name = match self.hoisted_loop_expressions.remove(&result_handle) {
+                            Some(name) => name,
+                            None => {
+                                let name = Baked(result_handle).to_string();
+                                self.write_temporary_declaration(result_handle, &name, ctx)?;
+                                write!(self.out, "; ")?;
+                                name
+                            }
+                        };
+                        write!(self.out, "{res_name}.old_value = atomicCompSwap(")?;
                         self.write_expr(pointer, ctx)?;
                         write!(self.out, ", ")?;
                         self.write_expr(compare_expr, ctx)?;
@@ -2172,10 +2163,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                     }
                     _ => {
                         if let Some(result) = result {
-                            let res_name = Baked(result).to_string();
-                            self.write_type(ctx.info[result].ty.handle().unwrap())?;
-                            write!(self.out, " {res_name} = ")?;
-                            self.named_expressions.insert(result, res_name);
+                            self.write_result_assignment(result, ctx)?;
                         }
                         let fun_str = fun.to_glsl();
                         write!(self.out, "atomic{fun_str}(")?;
@@ -2207,11 +2195,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
             Statement::RayQuery { .. } => unreachable!(),
             Statement::SubgroupBallot { result, predicate } => {
                 write!(self.out, "{level}")?;
-                let res_name = Baked(result).to_string();
-                let res_ty = ctx.info[result].ty.inner_with(&self.module.types);
-                self.write_value_type(res_ty)?;
-                write!(self.out, " {res_name} = ")?;
-                self.named_expressions.insert(result, res_name);
+                self.write_result_assignment(result, ctx)?;
 
                 write!(self.out, "subgroupBallot(")?;
                 self.write_expr(predicate, ctx)?;
@@ -2224,11 +2208,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                 result,
             } => {
                 write!(self.out, "{level}")?;
-                let res_name = Baked(result).to_string();
-                let res_ty = ctx.info[result].ty.inner_with(&self.module.types);
-                self.write_value_type(res_ty)?;
-                write!(self.out, " {res_name} = ")?;
-                self.named_expressions.insert(result, res_name);
+                self.write_result_assignment(result, ctx)?;
 
                 match (collective_op, op) {
                     (crate::CollectiveOperation::Reduce, crate::SubgroupOperation::All) => {
@@ -2281,11 +2261,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                 result,
             } => {
                 write!(self.out, "{level}")?;
-                let res_name = Baked(result).to_string();
-                let res_ty = ctx.info[result].ty.inner_with(&self.module.types);
-                self.write_value_type(res_ty)?;
-                write!(self.out, " {res_name} = ")?;
-                self.named_expressions.insert(result, res_name);
+                self.write_result_assignment(result, ctx)?;
 
                 match mode {
                     crate::GatherMode::BroadcastFirst => {
@@ -2343,11 +2319,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                 result,
             } => {
                 write!(self.out, "{level}")?;
-                let res_name = Baked(result).to_string();
-                let res_ty = ctx.info[result].ty.inner_with(&self.module.types);
-                self.write_value_type(res_ty)?;
-                write!(self.out, " {res_name} = ")?;
-                self.named_expressions.insert(result, res_name);
+                self.write_result_assignment(result, ctx)?;
 
                 match order {
                     crate::BallotFindBitOrder::Lsb => {
@@ -2509,7 +2481,13 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
     ) -> BackendResult {
         use crate::Expression;
 
-        if let Some(name) = self.named_expressions.get(&expr) {
+        // The `continuing` block of a loop is written above the body, which has
+        // set the hoisted temporaries by the time the block runs.
+        let stored = self
+            .named_expressions
+            .get(&expr)
+            .or_else(|| self.hoisted_loop_expressions.get(&expr));
+        if let Some(name) = stored {
             write!(self.out, "{name}")?;
             return Ok(());
         }
@@ -4440,36 +4418,144 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
         Ok(())
     }
 
+    /// Whether writing `handle` out stores its value in a temporary.
+    fn bakes_expression(&self, handle: Handle<crate::Expression>, ctx: &back::FunctionCtx) -> bool {
+        if back::hoist::is_statement_result(&ctx.expressions[handle]) {
+            return true;
+        }
+
+        // GLSL can't save a pointer-valued expression in a variable,
+        // but we shouldn't ever need to: they should never be named expressions,
+        // and none of the expression types flagged by bake_ref_count can be pointer-valued.
+        if ctx
+            .resolve_type(handle, &self.module.types)
+            .pointer_space()
+            .is_some()
+        {
+            return false;
+        }
+
+        ctx.named_expressions.contains_key(&handle) || self.need_bake_expressions.contains(&handle)
+    }
+
+    /// The name of the temporary to store the value of `handle` in.
+    ///
+    /// This reserves the name, so call it at most once per expression.
+    fn baked_name(&mut self, handle: Handle<crate::Expression>, ctx: &back::FunctionCtx) -> String {
+        match ctx.named_expressions.get(&handle) {
+            // Front end provides names for all variables at the start of writing.
+            // But we write them to step by step. We need to recache them
+            // Otherwise, we could accidentally write variable name instead of full expression.
+            // Also, we use sanitized names! It defense backend from generating variable with name from reserved keywords.
+            Some(name) if !back::hoist::is_statement_result(&ctx.expressions[handle]) => {
+                self.namer.call(name)
+            }
+            _ => Baked(handle).to_string(),
+        }
+    }
+
+    /// Declare the temporaries that a loop's `continuing` block needs ahead of
+    /// the loop.
+    ///
+    /// See [the `hoist` module](back::hoist) for why this is needed.
+    fn hoist_continuing_dependencies(
+        &mut self,
+        level: back::Level,
+        body: &crate::Block,
+        continuing: &crate::Block,
+        break_if: Option<Handle<crate::Expression>>,
+        ctx: &back::FunctionCtx,
+    ) -> BackendResult {
+        let dependencies = back::hoist::continuing_dependencies(
+            self.module,
+            ctx.function(self.module),
+            ctx.info,
+            body,
+            continuing,
+            break_if,
+            |handle| self.bakes_expression(handle, ctx),
+        );
+
+        for handle in dependencies.iter() {
+            let name = self.baked_name(handle, ctx);
+            write!(self.out, "{level}")?;
+            self.write_temporary_declaration(handle, &name, ctx)?;
+            write!(self.out, " = ")?;
+            match ctx.info[handle].ty {
+                proc::TypeResolution::Handle(ty) => self.write_zero_init_value(ty)?,
+                proc::TypeResolution::Value(ref inner) => self.write_zero_init_inner(inner)?,
+            }
+            writeln!(self.out, ";")?;
+            self.hoisted_loop_expressions.insert(handle, name);
+        }
+
+        Ok(())
+    }
+
+    /// Write the type and `name` of the temporary that holds the value of `handle`.
+    fn write_temporary_declaration(
+        &mut self,
+        handle: Handle<crate::Expression>,
+        name: &str,
+        ctx: &back::FunctionCtx,
+    ) -> BackendResult {
+        match ctx.info[handle].ty {
+            proc::TypeResolution::Handle(ty) => self.write_type(ty)?,
+            proc::TypeResolution::Value(ref inner) => self.write_value_type(inner)?,
+        }
+        write!(self.out, " {name}")?;
+        // The size of an array follows the name.
+        if let TypeInner::Array { base, size, .. } = *ctx.resolve_type(handle, &self.module.types) {
+            self.write_array_size(base, size)?;
+        }
+        Ok(())
+    }
+
+    /// Write everything up to and including the `=` that stores a statement's
+    /// `result` in its temporary, which this declares unless
+    /// [`Self::hoist_continuing_dependencies`] already has.
+    fn write_result_assignment(
+        &mut self,
+        result: Handle<crate::Expression>,
+        ctx: &back::FunctionCtx,
+    ) -> BackendResult {
+        let name = match self.hoisted_loop_expressions.remove(&result) {
+            Some(name) => {
+                write!(self.out, "{name}")?;
+                name
+            }
+            None => {
+                let name = Baked(result).to_string();
+                self.write_temporary_declaration(result, &name, ctx)?;
+                name
+            }
+        };
+        write!(self.out, " = ")?;
+        self.named_expressions.insert(result, name);
+        Ok(())
+    }
+
     fn write_named_expr(
         &mut self,
         handle: Handle<crate::Expression>,
-        name: String,
         // The expression which is being named.
         // Generally, this is the same as handle, except in WorkGroupUniformLoad
         named: Handle<crate::Expression>,
         ctx: &back::FunctionCtx,
     ) -> BackendResult {
-        match ctx.info[named].ty {
-            proc::TypeResolution::Handle(ty_handle) => match self.module.types[ty_handle].inner {
-                TypeInner::Struct { .. } => {
-                    let ty_name = &self.names[&NameKey::Type(ty_handle)];
-                    write!(self.out, "{ty_name}")?;
-                }
-                _ => {
-                    self.write_type(ty_handle)?;
-                }
-            },
-            proc::TypeResolution::Value(ref inner) => {
-                self.write_value_type(inner)?;
+        // A temporary already declared ahead of an enclosing loop just needs
+        // assigning to.
+        let name = match self.hoisted_loop_expressions.remove(&named) {
+            Some(name) => {
+                write!(self.out, "{name}")?;
+                name
             }
-        }
-
-        let resolved = ctx.resolve_type(named, &self.module.types);
-
-        write!(self.out, " {name}")?;
-        if let TypeInner::Array { base, size, .. } = *resolved {
-            self.write_array_size(base, size)?;
-        }
+            None => {
+                let name = self.baked_name(named, ctx);
+                self.write_temporary_declaration(named, &name, ctx)?;
+                name
+            }
+        };
         write!(self.out, " = ")?;
         self.write_expr(handle, ctx)?;
         writeln!(self.out, ";")?;
@@ -4480,23 +4566,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
 
     /// Helper function that write string with default zero initialization for supported types
     fn write_zero_init_value(&mut self, ty: Handle<crate::Type>) -> BackendResult {
-        let inner = &self.module.types[ty].inner;
-        match *inner {
-            TypeInner::Scalar(scalar) | TypeInner::Atomic(scalar) => {
-                self.write_zero_init_scalar(scalar.kind)?;
-            }
-            TypeInner::Vector { scalar, .. } => {
-                self.write_value_type(inner)?;
-                write!(self.out, "(")?;
-                self.write_zero_init_scalar(scalar.kind)?;
-                write!(self.out, ")")?;
-            }
-            TypeInner::Matrix { .. } => {
-                self.write_value_type(inner)?;
-                write!(self.out, "(")?;
-                self.write_zero_init_scalar(crate::ScalarKind::Float)?;
-                write!(self.out, ")")?;
-            }
+        match self.module.types[ty].inner {
             TypeInner::Array { base, size, .. } => {
                 let count = match size.resolve(self.module.to_ctx())? {
                     proc::IndexableLength::Known(count) => count,
@@ -4522,6 +4592,31 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                     }
                     self.write_zero_init_value(member.ty)?;
                 }
+                write!(self.out, ")")?;
+            }
+            ref inner => self.write_zero_init_inner(inner)?,
+        }
+
+        Ok(())
+    }
+
+    /// Helper function that write string with default zero initialization for
+    /// supported types that are neither arrays nor structs
+    fn write_zero_init_inner(&mut self, inner: &TypeInner) -> BackendResult {
+        match *inner {
+            TypeInner::Scalar(scalar) | TypeInner::Atomic(scalar) => {
+                self.write_zero_init_scalar(scalar.kind)?;
+            }
+            TypeInner::Vector { scalar, .. } => {
+                self.write_value_type(inner)?;
+                write!(self.out, "(")?;
+                self.write_zero_init_scalar(scalar.kind)?;
+                write!(self.out, ")")?;
+            }
+            TypeInner::Matrix { .. } => {
+                self.write_value_type(inner)?;
+                write!(self.out, "(")?;
+                self.write_zero_init_scalar(crate::ScalarKind::Float)?;
                 write!(self.out, ")")?;
             }
             _ => unreachable!(),

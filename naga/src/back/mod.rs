@@ -29,6 +29,9 @@ pub mod pipeline_constants;
 #[cfg(any(hlsl_out, glsl_out))]
 mod continue_forward;
 
+#[cfg(any(glsl_out, hlsl_out, msl_out))]
+mod hoist;
+
 pub use nt::TaskDispatchLimits;
 
 /// Names of vector components.
@@ -186,6 +189,15 @@ pub struct FunctionCtx<'a> {
 }
 
 impl FunctionCtx<'_> {
+    /// Returns the function being written.
+    #[cfg(any(glsl_out, hlsl_out))]
+    pub(crate) fn function<'a>(&self, module: &'a crate::Module) -> &'a crate::Function {
+        match self.ty {
+            FunctionType::Function(handle) => &module.functions[handle],
+            FunctionType::EntryPoint(index) => &module.entry_points[index as usize].function,
+        }
+    }
+
     /// Helper method that resolves a type of a given expression.
     pub fn resolve_type<'a>(
         &'a self,
