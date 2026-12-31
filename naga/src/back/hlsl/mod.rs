@@ -523,6 +523,9 @@ pub struct Options {
     /// series of [`D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS`], whose binding
     /// information is given here.
     ///
+    /// If this is `None`, it is an error to write an entry point that uses an
+    /// [`Immediate`] global.
+    ///
     /// [`Immediate`]: crate::ir::AddressSpace::Immediate
     /// [`D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS`]: https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_root_parameter_type
     pub immediates_target: Option<BindTarget>,

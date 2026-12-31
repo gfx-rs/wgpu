@@ -10,6 +10,7 @@ use wgpu_test::{
 pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
     vec.extend([
         PARTIAL_UPDATE,
+        UNUSED_IMMEDIATE,
         RENDER_PASS_TEST,
         NESTED_STRUCT,
         BEYOND_LAYOUT_SIZE,
@@ -280,6 +281,32 @@ async fn partial_update_test(ctx: TestingContext) {
     // first 4 floats the initial value
     // second 4 floats the first update
     assert_eq!(floats, [1.0, 2.0, 3.0, 4.0, 1.0, 5.0, 3.0, 4.0]);
+}
+
+/// A module can declare an immediate that its entry point does not use, with a layout of size 0.
+#[apply(gpu_test!)]
+static UNUSED_IMMEDIATE: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .features(Features::IMMEDIATES)
+            .downlevel_flags(DownlevelFlags::COMPUTE_SHADERS)
+            .limits(Limits::downlevel_defaults()),
+    )
+    .run_async(unused_immediate_test);
+
+async fn unused_immediate_test(ctx: TestingContext) {
+    let module = create_wgsl_module(
+        &ctx,
+        "
+        struct Inner { a: u32, b: u32 }
+        struct Data { x: f32, inner: Inner, y: u32 }
+        var<immediate> data: Data;
+        fn uncalled() -> u32 { return data.inner.b; }
+        @compute @workgroup_size(1) fn main() {}
+        ",
+    );
+    let layout = create_pipeline_layout(&ctx, &[], 0);
+    create_compute_pipeline(&ctx, &module, &layout);
 }
 
 #[apply(gpu_test!)]
