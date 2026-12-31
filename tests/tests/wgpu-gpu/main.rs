@@ -34,6 +34,7 @@ mod cloneable_types;
 mod compute_pass_ownership;
 mod compute_pass_transition_resources;
 mod create_surface_error;
+mod depth_copy;
 mod device;
 mod dispatch_workgroups_indirect;
 #[cfg(all(target_os = "linux", not(wasm_test)))]
@@ -120,6 +121,7 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
     #[cfg(wasm_test)]
     create_surface_error::all_tests(&mut tests);
 
+    depth_copy::all_tests(&mut tests);
     device::all_tests(&mut tests);
     dispatch_workgroups_indirect::all_tests(&mut tests);
     #[cfg(all(target_os = "linux", not(wasm_test)))]
