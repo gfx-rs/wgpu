@@ -1717,6 +1717,69 @@ impl crate::Device for super::Device {
                         }
                         inner.stage.push(handle);
                     }
+                    // As for textures below: the table range reserves the full `layout.count`,
+                    // so pad a partially-bound buffer array with null views.
+                    let array_size = layout.count.map_or(1, NonZeroU32::get);
+                    for _ in entry.count..array_size {
+                        let inner = cpu_views.as_mut().unwrap();
+                        let cpu_index = inner.stage.len() as u32;
+                        let handle = desc.layout.cpu_heap_views.as_ref().unwrap().at(cpu_index);
+                        match ty {
+                            wgt::BufferBindingType::Uniform => {
+                                let raw_desc = Direct3D12::D3D12_CONSTANT_BUFFER_VIEW_DESC {
+                                    BufferLocation: 0,
+                                    SizeInBytes: 0,
+                                };
+                                unsafe {
+                                    self.raw.CreateConstantBufferView(Some(&raw_desc), handle)
+                                };
+                            }
+                            wgt::BufferBindingType::Storage { read_only: true } => {
+                                let raw_desc = Direct3D12::D3D12_SHADER_RESOURCE_VIEW_DESC {
+                                    Format: Dxgi::Common::DXGI_FORMAT_R32_TYPELESS,
+                                    Shader4ComponentMapping:
+                                        Direct3D12::D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+                                    ViewDimension: Direct3D12::D3D12_SRV_DIMENSION_BUFFER,
+                                    Anonymous: Direct3D12::D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                                        Buffer: Direct3D12::D3D12_BUFFER_SRV {
+                                            FirstElement: 0,
+                                            NumElements: 0,
+                                            StructureByteStride: 0,
+                                            Flags: Direct3D12::D3D12_BUFFER_SRV_FLAG_RAW,
+                                        },
+                                    },
+                                };
+                                unsafe {
+                                    self.raw
+                                        .CreateShaderResourceView(None, Some(&raw_desc), handle)
+                                };
+                            }
+                            wgt::BufferBindingType::Storage { read_only: false } => {
+                                let raw_desc = Direct3D12::D3D12_UNORDERED_ACCESS_VIEW_DESC {
+                                    Format: Dxgi::Common::DXGI_FORMAT_R32_TYPELESS,
+                                    ViewDimension: Direct3D12::D3D12_UAV_DIMENSION_BUFFER,
+                                    Anonymous: Direct3D12::D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+                                        Buffer: Direct3D12::D3D12_BUFFER_UAV {
+                                            FirstElement: 0,
+                                            NumElements: 0,
+                                            StructureByteStride: 0,
+                                            CounterOffsetInBytes: 0,
+                                            Flags: Direct3D12::D3D12_BUFFER_UAV_FLAG_RAW,
+                                        },
+                                    },
+                                };
+                                unsafe {
+                                    self.raw.CreateUnorderedAccessView(
+                                        None,
+                                        None,
+                                        Some(&raw_desc),
+                                        handle,
+                                    )
+                                };
+                            }
+                        }
+                        inner.stage.push(handle);
+                    }
                 }
                 wgt::BindingType::Texture { .. } => {
                     let start = entry.resource_index as usize;

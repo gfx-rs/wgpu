@@ -818,9 +818,9 @@ pub fn supported_capabilities() -> crate::valid::Capabilities {
         | Caps::FLOAT64 // Unsupported by wgpu but supported by naga
         | Caps::PRIMITIVE_INDEX
         | Caps::TEXTURE_AND_SAMPLER_BINDING_ARRAY
-        // No BUFFER_BINDING_ARRAY
+        | Caps::BUFFER_BINDING_ARRAY
         | Caps::STORAGE_TEXTURE_BINDING_ARRAY
-        // No STORAGE_BUFFER_BINDING_ARRAY
+        | Caps::STORAGE_BUFFER_BINDING_ARRAY
         | Caps::ACCELERATION_STRUCTURE_BINDING_ARRAY
         // No CLIP_DISTANCES
         // No CULL_DISTANCE
@@ -848,7 +848,7 @@ pub fn supported_capabilities() -> crate::valid::Capabilities {
         | Caps::MESH_SHADER
         // No MESH_SHADER_POINT_TOPOLOGY
         | Caps::TEXTURE_AND_SAMPLER_BINDING_ARRAY_NON_UNIFORM_INDEXING
-        // No BUFFER_BINDING_ARRAY_NON_UNIFORM_INDEXING
+        | Caps::BUFFER_BINDING_ARRAY_NON_UNIFORM_INDEXING
         | Caps::STORAGE_TEXTURE_BINDING_ARRAY_NON_UNIFORM_INDEXING
         | Caps::STORAGE_BUFFER_BINDING_ARRAY_NON_UNIFORM_INDEXING
         // No COOPERATIVE_MATRIX
