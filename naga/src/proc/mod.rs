@@ -545,18 +545,6 @@ impl GlobalCtx<'_> {
     /// This currently only evaluates scalar expressions. If adding support for vectors,
     /// consider changing `valid::expression::validate_constant_shift_amounts` to use that
     /// support.
-    #[cfg_attr(
-        not(any(
-            feature = "glsl-in",
-            feature = "spv-in",
-            feature = "wgsl-in",
-            glsl_out,
-            hlsl_out,
-            msl_out,
-            wgsl_out
-        )),
-        allow(dead_code)
-    )]
     pub(super) fn get_const_val<T, E>(
         &self,
         handle: crate::Handle<crate::Expression>,
@@ -753,7 +741,10 @@ impl crate::Module {
     /// treated as expressions elsewhere, but that requires mutably modifying the
     /// module and the expressions should only be created at parse time, not validation
     /// time.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "returns the mesh info with its override handles and an optional error"
+    )]
     pub fn analyze_mesh_shader_info(
         &self,
         gv: crate::Handle<crate::GlobalVariable>,

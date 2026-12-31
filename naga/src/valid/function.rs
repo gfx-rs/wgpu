@@ -867,7 +867,11 @@ impl super::Validator {
         Ok(())
     }
 
-    #[allow(clippy::large_stack_frames)] // TODO(https://github.com/gfx-rs/wgpu/issues/9456)
+    #[allow(
+        clippy::allow_attributes,
+        clippy::large_stack_frames,
+        reason = "the frame size depends on the target, so the lint only fires on some"
+    )] // TODO(https://github.com/gfx-rs/wgpu/issues/9456)
     fn validate_block_impl(
         &mut self,
         statements: &crate::Block,

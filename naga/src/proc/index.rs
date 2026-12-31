@@ -340,7 +340,10 @@ pub fn access_needs_check(
 }
 
 /// Items returned by the [`bounds_check_iter`] iterator.
-#[cfg_attr(not(feature = "msl-out"), allow(dead_code))]
+#[cfg_attr(
+    not(feature = "msl-out"),
+    expect(dead_code, reason = "only the MSL backend uses bounds check iteration")
+)]
 pub(crate) struct BoundsCheck {
     /// The base of the [`Access`] or [`AccessIndex`] expression.
     ///

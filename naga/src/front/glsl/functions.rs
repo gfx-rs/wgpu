@@ -205,7 +205,10 @@ impl Frontend {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the matrix shape and the source value are passed separately"
+    )]
     fn matrix_one_arg(
         &mut self,
         ctx: &mut Context,
@@ -867,7 +870,10 @@ impl Frontend {
 
     /// Processes a function call argument that appears in place of an output
     /// parameter.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the parameter, the argument and the call's output lists are passed separately"
+    )]
     fn process_lhs_argument(
         &mut self,
         ctx: &mut Context,

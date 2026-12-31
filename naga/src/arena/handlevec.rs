@@ -34,7 +34,10 @@ impl<T, U> Default for HandleVec<T, U> {
     }
 }
 
-#[allow(dead_code)]
+#[cfg_attr(
+    not(spv_out),
+    expect(dead_code, reason = "some methods are only used by the SPIR-V backend")
+)]
 impl<T, U> HandleVec<T, U> {
     pub(crate) const fn new() -> Self {
         Self {

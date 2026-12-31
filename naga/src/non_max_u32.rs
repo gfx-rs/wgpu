@@ -14,7 +14,6 @@
 //!
 //! [`Handle`]: crate::arena::Handle
 //! [`NonZeroU32`]: core::num::NonZeroU32
-#![allow(dead_code)]
 
 use core::num::NonZeroU32;
 

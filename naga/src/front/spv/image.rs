@@ -485,7 +485,10 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the block-parsing state is passed as separate arguments"
+    )]
     pub(super) fn parse_image_sample(
         &mut self,
         mut words_left: u16,
