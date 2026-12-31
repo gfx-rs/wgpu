@@ -46,7 +46,7 @@ use core::fmt;
 ///
 /// - For any given overload, all its arguments must have the same
 ///   type.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub(in crate::proc::overloads) struct Regular {
     /// The number of arguments in the rules.
     pub arity: usize,

@@ -4342,7 +4342,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
         O: proc::OverloadSet,
         F: TryToWgsl + core::fmt::Debug + Copy,
     {
-        let mut remaining_overloads = overloads.clone();
+        let mut remaining_overloads = overloads;
         let min_arguments = remaining_overloads.min_arguments();
         let max_arguments = remaining_overloads.max_arguments();
         if arguments.len() < min_arguments {
