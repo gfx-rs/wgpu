@@ -88,7 +88,7 @@ void argument_nested_x2_(
 ) {
     int oob_4 = {};
     type_2 oob_5 = {};
-    takes_ptr(uint(j) < 4 && uint(i_3) < 4 ? v_1.inner[i_3].inner[j] : oob_4);
+    takes_ptr(uint(i_3) < 4 && uint(j) < 4 ? v_1.inner[i_3].inner[j] : oob_4);
     takes_ptr(uint(i_3) < 4 ? v_1.inner[i_3].inner[0] : oob_4);
     takes_ptr(uint(j) < 4 ? v_1.inner[0].inner[j] : oob_4);
     takes_array_ptr(uint(i_3) < 4 ? v_1.inner[i_3] : oob_5);
@@ -101,9 +101,9 @@ void argument_nested_x3_(
     uint j_1
 ) {
     int oob_6 = {};
-    takes_ptr(uint(j_1) < 4 && uint(i_4) < 4 ? v_2.inner[i_4].inner[0].inner[j_1] : oob_6);
-    takes_ptr(uint(j_1) < 4 && uint(i_4) < 4 ? v_2.inner[i_4].inner[j_1].inner[0] : oob_6);
-    takes_ptr(uint(j_1) < 4 && uint(i_4) < 4 ? v_2.inner[0].inner[i_4].inner[j_1] : oob_6);
+    takes_ptr(uint(i_4) < 4 && uint(j_1) < 4 ? v_2.inner[i_4].inner[0].inner[j_1] : oob_6);
+    takes_ptr(uint(i_4) < 4 && uint(j_1) < 4 ? v_2.inner[i_4].inner[j_1].inner[0] : oob_6);
+    takes_ptr(uint(i_4) < 4 && uint(j_1) < 4 ? v_2.inner[0].inner[i_4].inner[j_1] : oob_6);
     return;
 }
 
