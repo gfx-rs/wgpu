@@ -383,9 +383,12 @@ impl ParsingContext<'_> {
                 let mut meta = self.bump(frontend)?.meta;
 
                 let loop_body = ctx.new_body(|ctx| {
-                    let mut terminator = None;
-                    self.parse_statement(frontend, ctx, &mut terminator, true)?;
+                    self.parse_statement(frontend, ctx, &mut None, true)?;
+                    Ok(())
+                })?;
 
+                // The condition lives in `continuing`, so a `continue` in the body reaches it.
+                let (continuing, break_if) = ctx.new_body_with_ret(|ctx| {
                     let mut stmt = ctx.stmt_ctx();
 
                     self.expect(frontend, TokenValue::While)?;
@@ -396,36 +399,20 @@ impl ParsingContext<'_> {
                     meta.subsume(end_meta);
 
                     let (expr, expr_meta) = ctx.lower_expect(stmt, frontend, root, ExprPos::Rhs)?;
-                    let condition = ctx.add_expression(
+                    ctx.add_expression(
                         Expression::Unary {
                             op: UnaryOperator::LogicalNot,
                             expr,
                         },
                         expr_meta,
-                    )?;
-
-                    ctx.emit_restart();
-
-                    ctx.body.push(
-                        Statement::If {
-                            condition,
-                            accept: new_break(),
-                            reject: Block::new(),
-                        },
-                        Span::default(),
-                    );
-
-                    if let Some(idx) = terminator {
-                        ctx.body.cull(idx..)
-                    }
-                    Ok(())
+                    )
                 })?;
 
                 ctx.body.push(
                     Statement::Loop {
                         body: loop_body,
-                        continuing: Block::new(),
-                        break_if: None,
+                        continuing,
+                        break_if: Some(break_if),
                     },
                     meta,
                 );
