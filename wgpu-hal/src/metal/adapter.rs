@@ -1042,8 +1042,11 @@ impl super::CapabilitiesQuery {
         // (A10X) and costs 5-10% of a frame on every Apple4-or-later GPU
         // measured (A12, A14, A18 Pro, M4 Max), so it is kept only where it has
         // not been measured to lose: Apple3 and GPUs outside the Apple families.
-        let indirect_command_buffers_optimize =
-            !(family_check && device.supportsFamily(MTLGPUFamily::Apple4));
+        // It gains nothing on the Intel Iris Plus 655, where an optimized ICB
+        // would also need a reset before every reuse.
+        let indirect_command_buffers_optimize = !(family_check
+            && device.supportsFamily(MTLGPUFamily::Apple4))
+            && !device.name().to_string().starts_with("Intel");
 
         // The feature set tables have no watchOS entries. S8-class watches on
         // watchOS 11 are the verified floor for indirect drawing.
@@ -2183,6 +2186,8 @@ impl super::PrivateDisabilities {
             broken_viewport_near_depth: is_intel
                 && !device.supportsFeatureSet(MTLFeatureSet::macOS_GPUFamily1_v4),
             broken_layered_clear_image: is_intel,
+            broken_private_indirect_command_buffers: is_intel,
+            broken_indirect_command_buffer_reuse: is_intel,
         }
     }
 }
