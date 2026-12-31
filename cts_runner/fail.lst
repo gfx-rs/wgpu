@@ -107,7 +107,6 @@ webgpu:shader,validation,expression,call,builtin,textureSampleCompare:* // 99%, 
 webgpu:shader,validation,expression,call,builtin,textureSampleCompareLevel:* // 99%, missing offset range validation (-8 to +7)
 webgpu:shader,validation,expression,call,builtin,textureSampleGrad:* // 99%, missing offset range validation + depth textures incorrectly accepted
 webgpu:shader,validation,expression,call,builtin,textureSampleLevel:* // 99%, missing offset validation (cube texture & value range)
-webgpu:shader,validation,expression,call,builtin,transpose:* // 86%, missing const eval
 webgpu:shader,validation,expression,call,builtin,unpack2x16float:* // 81%, missing const eval (#4507)
 webgpu:shader,validation,expression,call,builtin,unpack2x16snorm:* // 81%, missing const eval (#4507)
 webgpu:shader,validation,expression,call,builtin,unpack2x16unorm:* // 81%, missing const eval (#4507)

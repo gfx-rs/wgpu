@@ -2053,6 +2053,86 @@ impl<'a> ConstantEvaluator<'a> {
                 result.register_as_evaluated_expr(self, span)
             }
 
+            crate::MathFunction::Transpose => {
+                // https://www.w3.org/TR/WGSL/#transpose-builtin
+                let arg = self.eval_zero_value_and_splat(arg, span)?;
+                let Expression::Compose { ty, ref components } = self.expressions[arg] else {
+                    return Err(ConstantEvaluatorError::InvalidMathArg);
+                };
+                let TypeInner::Matrix {
+                    columns,
+                    rows,
+                    scalar,
+                } = self.types[ty].inner
+                else {
+                    return Err(ConstantEvaluatorError::InvalidMathArg);
+                };
+
+                // The elements of the argument, in column-major order.
+                let mut elements = Vec::with_capacity(columns as usize * rows as usize);
+                for &column in components {
+                    let Expression::Compose {
+                        ty: column_ty,
+                        components: ref column_components,
+                    } = self.expressions[column]
+                    else {
+                        return Err(ConstantEvaluatorError::InvalidMathArg);
+                    };
+                    elements.extend(crate::proc::flatten_compose(
+                        column_ty,
+                        column_components,
+                        self.expressions,
+                        self.types,
+                    ));
+                }
+                if elements.len() != columns as usize * rows as usize {
+                    return Err(ConstantEvaluatorError::InvalidMathArg);
+                }
+
+                let result_ty = self.types.insert(
+                    Type {
+                        name: None,
+                        inner: TypeInner::Matrix {
+                            columns: rows,
+                            rows: columns,
+                            scalar,
+                        },
+                    },
+                    span,
+                );
+                let result_column_ty = self.types.insert(
+                    Type {
+                        name: None,
+                        inner: TypeInner::Vector {
+                            size: columns,
+                            scalar,
+                        },
+                    },
+                    span,
+                );
+
+                // Row `r` of the argument becomes column `r` of the result.
+                let rows = rows as usize;
+                let mut result_columns = Vec::with_capacity(rows);
+                for r in 0..rows {
+                    let components = elements.iter().skip(r).step_by(rows).copied().collect();
+                    result_columns.push(self.register_evaluated_expr(
+                        Expression::Compose {
+                            ty: result_column_ty,
+                            components,
+                        },
+                        span,
+                    )?);
+                }
+                self.register_evaluated_expr(
+                    Expression::Compose {
+                        ty: result_ty,
+                        components: result_columns,
+                    },
+                    span,
+                )
+            }
+
             // unimplemented
             crate::MathFunction::Modf
             | crate::MathFunction::Frexp
@@ -2061,7 +2141,6 @@ impl<'a> ConstantEvaluator<'a> {
             | crate::MathFunction::Mix
             | crate::MathFunction::SmoothStep
             | crate::MathFunction::Inverse
-            | crate::MathFunction::Transpose
             | crate::MathFunction::Determinant
             | crate::MathFunction::QuantizeToF16
             | crate::MathFunction::Pack4x8snorm

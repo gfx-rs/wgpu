@@ -506,6 +506,7 @@ webgpu:shader,validation,expression,call,builtin,textureNumSamples:*
 // Uses external textures
 fails-if(vulkan) webgpu:shader,validation,expression,call,builtin,textureSampleBaseClampToEdge:*
 webgpu:shader,validation,expression,call,builtin,textureStore:*
+webgpu:shader,validation,expression,call,builtin,transpose:*
 webgpu:shader,validation,expression,call,builtin,trunc:*
 webgpu:shader,validation,expression,call,builtin,value_constructor:*
 webgpu:shader,validation,expression,call,builtin,workgroupUniformLoad:*
