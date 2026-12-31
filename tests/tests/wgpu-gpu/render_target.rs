@@ -29,26 +29,12 @@ static DRAW_TO_2D_ARRAY_VIEW: GpuTestConfiguration = GpuTestConfiguration::new()
 
 #[apply(gpu_test!)]
 static RESOLVE_TO_2D_VIEW: GpuTestConfiguration = GpuTestConfiguration::new()
-    .parameters(
-        TestParameters::default()
-            // Exposed by https://github.com/gfx-rs/wgpu/pull/11225
-            .expect_fail(
-                FailureCase::backend(wgpu::Backends::DX12)
-                    .validation_error("RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED"),
-            ),
-    )
+    .parameters(TestParameters::default())
     .run_async(|ctx| run_test(ctx, wgpu::TextureViewDimension::D2, true));
 
 #[apply(gpu_test!)]
 static RESOLVE_TO_2D_ARRAY_VIEW: GpuTestConfiguration = GpuTestConfiguration::new()
-    .parameters(
-        TestParameters::default()
-            // Exposed by https://github.com/gfx-rs/wgpu/pull/11225
-            .expect_fail(
-                FailureCase::backend(wgpu::Backends::DX12)
-                    .validation_error("RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED"),
-            ),
-    )
+    .parameters(TestParameters::default())
     .run_async(|ctx| run_test(ctx, wgpu::TextureViewDimension::D2Array, true));
 
 async fn run_test(

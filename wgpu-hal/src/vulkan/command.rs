@@ -230,6 +230,103 @@ impl super::CommandEncoder {
     }
 }
 
+impl super::CommandEncoder {
+    /// Resolves with `vkCmdResolveImage`, for
+    /// [`super::Workarounds::RESOLVE_WITH_COMMAND`]. Both images are in
+    /// `COLOR_ATTACHMENT_OPTIMAL` before and after.
+    unsafe fn resolve_with_command(&mut self, resolve: &super::PendingResolve) {
+        let range = |subresource: vk::ImageSubresourceLayers| vk::ImageSubresourceRange {
+            aspect_mask: subresource.aspect_mask,
+            base_mip_level: subresource.mip_level,
+            level_count: 1,
+            base_array_layer: subresource.base_array_layer,
+            layer_count: subresource.layer_count,
+        };
+        let barrier = |image, subresource, old_layout, new_layout, src_access, dst_access| {
+            vk::ImageMemoryBarrier::default()
+                .image(image)
+                .subresource_range(range(subresource))
+                .old_layout(old_layout)
+                .new_layout(new_layout)
+                .src_access_mask(src_access)
+                .dst_access_mask(dst_access)
+        };
+        let attachment_access =
+            vk::AccessFlags::COLOR_ATTACHMENT_READ | vk::AccessFlags::COLOR_ATTACHMENT_WRITE;
+        let before = [
+            barrier(
+                resolve.src,
+                resolve.src_subresource,
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                attachment_access,
+                vk::AccessFlags::TRANSFER_READ,
+            ),
+            barrier(
+                resolve.dst,
+                resolve.dst_subresource,
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                attachment_access,
+                vk::AccessFlags::TRANSFER_WRITE,
+            ),
+        ];
+        let after = [
+            barrier(
+                resolve.src,
+                resolve.src_subresource,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                vk::AccessFlags::empty(),
+                attachment_access,
+            ),
+            barrier(
+                resolve.dst,
+                resolve.dst_subresource,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                vk::AccessFlags::TRANSFER_WRITE,
+                attachment_access,
+            ),
+        ];
+        let region = vk::ImageResolve {
+            src_subresource: resolve.src_subresource,
+            src_offset: vk::Offset3D::default(),
+            dst_subresource: resolve.dst_subresource,
+            dst_offset: vk::Offset3D::default(),
+            extent: resolve.extent,
+        };
+        unsafe {
+            self.device.raw.cmd_pipeline_barrier(
+                self.active,
+                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &before,
+            );
+            self.device.raw.cmd_resolve_image(
+                self.active,
+                resolve.src,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                resolve.dst,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[region],
+            );
+            self.device.raw.cmd_pipeline_barrier(
+                self.active,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &after,
+            );
+        }
+    }
+}
+
 impl crate::CommandEncoder for super::CommandEncoder {
     type A = super::Api;
 
@@ -957,6 +1054,13 @@ impl crate::CommandEncoder for super::CommandEncoder {
             depth_read_only: false,
             stencil_read_only: false,
         };
+        let resolve_with_command = self
+            .device
+            .workarounds
+            .contains(super::Workarounds::RESOLVE_WITH_COMMAND)
+            && desc.multiview_mask.is_none();
+        self.rpass_has_draws = false;
+        self.pending_resolves.clear();
         let mut fb_key = super::FramebufferKey {
             raw_pass: vk::RenderPass::null(),
             attachment_views: ArrayVec::default(),
@@ -982,9 +1086,38 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 vk_clear_values.push(vk::ClearValue {
                     color: unsafe { cat.make_vk_clear_color() },
                 });
+                let mut ops = cat.ops;
+                let mut resolve_target = cat.resolve_target.as_ref();
+                if let Some(target) = resolve_target.filter(|target| {
+                    resolve_with_command
+                        && cat.target.view.resolve_with_command
+                        && target.view.resolve_with_command
+                }) {
+                    let always = cat.target.view.format.has_srgb_suffix();
+                    if always || ops.contains(crate::AttachmentOps::LOAD) {
+                        self.pending_resolves.push(super::PendingResolve {
+                            src: cat.target.view.raw_texture,
+                            src_subresource: cat.target.view.subresource_layers(),
+                            dst: target.view.raw_texture,
+                            dst_subresource: target.view.subresource_layers(),
+                            extent: vk::Extent3D {
+                                width: desc.extent.width,
+                                height: desc.extent.height,
+                                depth: 1,
+                            },
+                            always,
+                        });
+                    }
+                    if always {
+                        // Keep the samples for `vkCmdResolveImage` after the pass.
+                        ops = (ops - crate::AttachmentOps::STORE_DISCARD)
+                            | crate::AttachmentOps::STORE;
+                        resolve_target = None;
+                    }
+                }
                 let color = super::ColorAttachmentKey {
-                    base: cat.target.make_attachment_key(cat.ops),
-                    resolve: cat.resolve_target.as_ref().map(|target| {
+                    base: cat.target.make_attachment_key(ops),
+                    resolve: resolve_target.map(|target| {
                         target.make_attachment_key(
                             crate::AttachmentOps::LOAD_CLEAR | crate::AttachmentOps::STORE,
                         )
@@ -993,7 +1126,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
                 rp_key.colors.push(Some(color));
                 fb_key.push_view(color_view);
-                if let Some(ref at) = cat.resolve_target {
+                if let Some(at) = resolve_target {
                     vk_clear_values.push(unsafe { mem::zeroed() });
                     fb_key.push_view(at.view.identified_raw_view());
                 }
@@ -1082,6 +1215,16 @@ impl crate::CommandEncoder for super::CommandEncoder {
         unsafe {
             self.device.raw.cmd_end_render_pass(self.active);
         }
+        let mut resolves = mem::take(&mut self.pending_resolves);
+        let has_draws = self.rpass_has_draws;
+        for resolve in resolves
+            .iter()
+            .filter(|resolve| resolve.always || !has_draws)
+        {
+            unsafe { self.resolve_with_command(resolve) };
+        }
+        resolves.clear();
+        self.pending_resolves = resolves;
 
         // After all other commands but before debug marker, so this is still seen as part of this pass.
         self.write_pass_end_timestamp_if_requested();
@@ -1240,6 +1383,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         first_instance: u32,
         instance_count: u32,
     ) {
+        self.rpass_has_draws = true;
         if self.current_pipeline_is_multiview
             && (first_instance as u64 + instance_count as u64 - 1)
                 > self.device.private_caps.multiview_instance_index_limit as u64
@@ -1264,6 +1408,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         first_instance: u32,
         instance_count: u32,
     ) {
+        self.rpass_has_draws = true;
         if self.current_pipeline_is_multiview
             && (first_instance as u64 + instance_count as u64 - 1)
                 > self.device.private_caps.multiview_instance_index_limit as u64
@@ -1287,6 +1432,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         group_count_y: u32,
         group_count_z: u32,
     ) {
+        self.rpass_has_draws = true;
         if let Some(ref t) = self.device.extension_fns.mesh_shading {
             unsafe {
                 t.cmd_draw_mesh_tasks(self.active, group_count_x, group_count_y, group_count_z);
@@ -1301,6 +1447,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         offset: wgt::BufferAddress,
         draw_count: u32,
     ) {
+        self.rpass_has_draws = true;
         if draw_count >= 1
             && self.device.private_caps.multi_draw_indirect
             && draw_count <= self.device.private_caps.max_draw_indirect_count
@@ -1337,6 +1484,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         offset: wgt::BufferAddress,
         draw_count: u32,
     ) {
+        self.rpass_has_draws = true;
         if draw_count >= 1
             && self.device.private_caps.multi_draw_indirect
             && draw_count <= self.device.private_caps.max_draw_indirect_count
@@ -1373,6 +1521,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         offset: wgt::BufferAddress,
         draw_count: u32,
     ) {
+        self.rpass_has_draws = true;
         if let Some(ref t) = self.device.extension_fns.mesh_shading {
             unsafe {
                 t.cmd_draw_mesh_tasks_indirect(
@@ -1395,6 +1544,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         count_offset: wgt::BufferAddress,
         max_count: u32,
     ) {
+        self.rpass_has_draws = true;
         let stride = size_of::<wgt::DrawIndirectArgs>() as u32;
         match self.device.extension_fns.draw_indirect_count {
             Some(ref t) => {
@@ -1421,6 +1571,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         count_offset: wgt::BufferAddress,
         max_count: u32,
     ) {
+        self.rpass_has_draws = true;
         let stride = size_of::<wgt::DrawIndexedIndirectArgs>() as u32;
         match self.device.extension_fns.draw_indirect_count {
             Some(ref t) => {
@@ -1447,6 +1598,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         count_offset: wgt::BufferAddress,
         max_count: u32,
     ) {
+        self.rpass_has_draws = true;
         if self.device.extension_fns.draw_indirect_count.is_none() {
             panic!("Feature `DRAW_INDIRECT_COUNT` not enabled");
         }

@@ -1229,6 +1229,19 @@ impl crate::CommandEncoder for super::CommandEncoder {
             let list = self.list.as_ref().unwrap();
             self.temp.barriers.clear();
 
+            // A resolve overwrites its whole destination subresource. Render
+            // targets in heaps created without zeroing must be discarded,
+            // cleared or copied to before a resolve may write them.
+            for resolve in self.pass.resolves.iter() {
+                let region = Direct3D12::D3D12_DISCARD_REGION {
+                    NumRects: 0,
+                    pRects: core::ptr::null(),
+                    FirstSubresource: resolve.dst.1,
+                    NumSubresources: 1,
+                };
+                unsafe { list.DiscardResource(&resolve.dst.0, Some(&region)) };
+            }
+
             // All the targets are expected to be in `COLOR_TARGET` state,
             // but D3D12 has special source/destination states for the resolves.
             for resolve in self.pass.resolves.iter() {
