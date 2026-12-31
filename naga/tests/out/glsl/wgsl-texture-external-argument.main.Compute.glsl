@@ -1,0 +1,94 @@
+#version 310 es
+#extension GL_OES_EGL_image_external_essl3 : require
+
+precision highp float;
+precision highp int;
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+struct NagaExternalTextureTransferFn {
+    float a;
+    float b;
+    float g;
+    float k;
+};
+struct NagaExternalTextureParams {
+    mat4x4 yuv_conversion_matrix;
+    mat3x3 gamut_conversion_matrix;
+    NagaExternalTextureTransferFn src_tf;
+    NagaExternalTextureTransferFn dst_tf;
+    vec2 sample_transform_0;
+    vec2 sample_transform_1;
+    vec2 sample_transform_2;
+    vec2 load_transform_0;
+    vec2 load_transform_1;
+    vec2 load_transform_2;
+    uvec2 size;
+    uint num_planes;
+};
+layout(binding = 0) uniform highp samplerExternalOES _group_0_binding_0_cs;
+
+layout(std140, binding = 0) uniform NagaExternalTextureParams_block_0Compute { NagaExternalTextureParams _member; } _group_0_binding_0_cs_params;
+
+
+vec4 nagaSampleExternalTexture(highp samplerExternalOES tex, NagaExternalTextureParams params, vec2 coords) {
+    mat3x2 sample_transform = mat3x2(params.sample_transform_0, params.sample_transform_1, params.sample_transform_2);
+    coords = sample_transform * vec3(coords, 1.0);
+    vec2 bounds_min = sample_transform * vec3(0.0, 0.0, 1.0);
+    vec2 bounds_max = sample_transform * vec3(1.0, 1.0, 1.0);
+    vec4 bounds = vec4(min(bounds_min, bounds_max), max(bounds_min, bounds_max));
+    vec2 size = vec2(textureSize(tex, 0));
+    vec2 half_texel = vec2(0.5) / size;
+    vec2 clamped = clamp(coords, bounds.xy + half_texel, bounds.zw - half_texel);
+    vec4 srcColor = texture(tex, clamped);
+    vec3 srcGammaRgb = srcColor.rgb;
+    vec3 srcLinearRgb = mix(
+        pow(max((srcGammaRgb + params.src_tf.a - 1.0) / params.src_tf.a, vec3(0.0)), vec3(params.src_tf.g)),
+        srcGammaRgb / params.src_tf.k,
+        lessThan(srcGammaRgb, vec3(params.src_tf.k * params.src_tf.b)));
+    vec3 dstLinearRgb = params.gamut_conversion_matrix * srcLinearRgb;
+    vec3 dstGammaRgb = mix(
+        params.dst_tf.a * pow(max(dstLinearRgb, vec3(0.0)), vec3(1.0 / params.dst_tf.g)) - (params.dst_tf.a - 1.0),
+        params.dst_tf.k * dstLinearRgb,
+        lessThan(dstLinearRgb, vec3(params.dst_tf.b)));
+    return vec4(dstGammaRgb, srcColor.a);
+}
+
+vec4 nagaTextureLoadExternal(highp samplerExternalOES tex, NagaExternalTextureParams params, uvec2 coords) {
+    uvec2 tex_size = uvec2(textureSize(tex, 0));
+    uvec2 cropped_size = any(notEqual(params.size, uvec2(0u))) ? params.size : tex_size;
+    coords = min(coords, cropped_size - uvec2(1u));
+    mat3x2 load_transform = mat3x2(params.load_transform_0, params.load_transform_1, params.load_transform_2);
+    ivec2 transformed = ivec2(round(load_transform * vec3(vec2(coords), 1.0)));
+    vec4 srcColor = texelFetch(tex, transformed, 0);
+    vec3 srcGammaRgb = srcColor.rgb;
+    vec3 srcLinearRgb = mix(
+        pow(max((srcGammaRgb + params.src_tf.a - 1.0) / params.src_tf.a, vec3(0.0)), vec3(params.src_tf.g)),
+        srcGammaRgb / params.src_tf.k,
+        lessThan(srcGammaRgb, vec3(params.src_tf.k * params.src_tf.b)));
+    vec3 dstLinearRgb = params.gamut_conversion_matrix * srcLinearRgb;
+    vec3 dstGammaRgb = mix(
+        params.dst_tf.a * pow(max(dstLinearRgb, vec3(0.0)), vec3(1.0 / params.dst_tf.g)) - (params.dst_tf.a - 1.0),
+        params.dst_tf.k * dstLinearRgb,
+        lessThan(dstLinearRgb, vec3(params.dst_tf.b)));
+    return vec4(dstGammaRgb, srcColor.a);
+}
+
+uvec2 nagaTextureDimensionsExternal(highp samplerExternalOES tex, NagaExternalTextureParams params) {
+    return any(notEqual(params.size, uvec2(0u))) ? params.size : uvec2(textureSize(tex, 0));
+}
+
+uint inner(highp samplerExternalOES t, NagaExternalTextureParams t_params) {
+    return 0u;
+}
+
+uint outer(highp samplerExternalOES t_1, NagaExternalTextureParams t_params_1) {
+    uint _e1 = inner(t_1, t_params_1);
+    return _e1;
+}
+
+void main() {
+    uint _e1 = outer(_group_0_binding_0_cs, _group_0_binding_0_cs_params._member);
+    return;
+}
+

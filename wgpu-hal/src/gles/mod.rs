@@ -138,6 +138,8 @@ const ZERO_BUFFER_SIZE: usize = 256 << 10;
 const MAX_IMMEDIATES: usize = 64;
 // We have to account for each immediate data may need to be set for every shader.
 const MAX_IMMEDIATES_COMMANDS: usize = MAX_IMMEDIATES * crate::MAX_CONCURRENT_SHADER_STAGES;
+/// `GL_TEXTURE_EXTERNAL_OES` target from `GL_OES_EGL_image_external`.
+pub const TEXTURE_EXTERNAL_OES: u32 = 0x8D65;
 
 impl crate::Api for Api {
     const VARIANT: wgt::Backend = wgt::Backend::Gl;
@@ -567,6 +569,7 @@ impl crate::DynTextureView for TextureView {}
 #[derive(Debug)]
 pub struct Sampler {
     raw: glow::Sampler,
+    raw_external: Option<glow::Sampler>,
 }
 
 impl crate::DynSampler for Sampler {}
@@ -605,6 +608,14 @@ impl PipelineLayout {
         let group_info = self.group_infos[br.group as usize].as_ref().unwrap();
         group_info.binding_to_slot[br.binding as usize]
     }
+
+    fn get_external_texture_params_slot(&self, br: &naga::ResourceBinding) -> u8 {
+        self.naga_options
+            .binding_map
+            .get(br)
+            .and_then(|t| t.params)
+            .expect("external texture binding missing params slot")
+    }
 }
 
 #[derive(Debug)]
@@ -630,7 +641,17 @@ enum RawBinding {
         //TODO: array layers
     },
     Image(ImageBinding),
-    Sampler(glow::Sampler),
+    Sampler {
+        raw: glow::Sampler,
+        raw_external: Option<glow::Sampler>,
+    },
+    ExternalTexture {
+        raw: glow::Texture,
+        target: BindTarget,
+        params_raw: glow::Buffer,
+        params_offset: i32,
+        params_size: i32,
+    },
 }
 
 #[derive(Debug)]

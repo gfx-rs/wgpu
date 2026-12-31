@@ -81,6 +81,9 @@ pub(super) struct ModuleWriter<'a, W> {
     names: crate::FastHashMap<NameKey, String>,
     /// A map with the names of global variables needed for reflections.
     reflection_names_globals: crate::FastHashMap<Handle<crate::GlobalVariable>, String>,
+    /// A map with the params UBO block names of external texture globals needed for reflections.
+    reflection_names_external_texture_params:
+        crate::FastHashMap<Handle<crate::GlobalVariable>, String>,
     /// The selected entry point.
     pub(in crate::back::glsl) entry_point: &'a crate::EntryPoint,
     /// The index of the selected entry point.
@@ -156,6 +159,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
             features: FeaturesManager::new(),
             names,
             reflection_names_globals: crate::FastHashMap::default(),
+            reflection_names_external_texture_params: crate::FastHashMap::default(),
             entry_point: &module.entry_points[ep_idx],
             entry_point_idx: ep_idx as u16,
             multiview: pipeline_options.multiview,
@@ -394,7 +398,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                     // Gether the location if needed
                     let layout_binding = if self.options.version.supports_explicit_locations() {
                         let br = global.binding.as_ref().unwrap();
-                        self.options.binding_map.get(br).cloned()
+                        self.options.binding_map.get(br).map(|t| t.binding)
                     } else {
                         None
                     };
@@ -436,7 +440,41 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                     writeln!(self.out, " {global_name};")?;
                     writeln!(self.out)?;
 
-                    self.reflection_names_globals.insert(handle, global_name);
+                    self.reflection_names_globals
+                        .insert(handle, global_name.clone());
+
+                    if class == crate::ImageClass::External {
+                        let params_ty = self.module.special_types.external_texture_params.unwrap();
+                        let params_ty_name = self.names[&NameKey::Type(params_ty)].clone();
+                        let block_name = format!(
+                            "{}_block_{}{:?}",
+                            params_ty_name.trim_end_matches('_'),
+                            self.block_id.generate(),
+                            self.entry_point.stage,
+                        );
+                        let params_binding = if self.options.version.supports_explicit_locations() {
+                            global
+                                .binding
+                                .as_ref()
+                                .and_then(|br| self.options.binding_map.get(br))
+                                .and_then(|t| t.params)
+                        } else {
+                            None
+                        };
+                        if let Some(binding) = params_binding {
+                            write!(self.out, "layout(std140, binding = {binding}) ")?;
+                        } else {
+                            write!(self.out, "layout(std140) ")?;
+                        }
+                        writeln!(
+                            self.out,
+                            "uniform {block_name} {{ {params_ty_name} _member; }} {global_name}_params;"
+                        )?;
+                        writeln!(self.out)?;
+
+                        self.reflection_names_external_texture_params
+                            .insert(handle, block_name);
+                    }
                 }
                 // glsl has no concept of samplers so we just ignore it
                 TypeInner::Sampler { .. } => continue,
@@ -456,6 +494,11 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
             self.write_varying(result.binding.as_ref(), result.ty, true)?;
         }
         writeln!(self.out)?;
+
+        if self.features.contains(Features::EXTERNAL_TEXTURE) {
+            self.write_external_texture_helpers()?;
+            writeln!(self.out)?;
+        }
 
         // Write all regular functions
         for (handle, function) in self.module.functions.iter() {
@@ -643,7 +686,10 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
             Ic::Depth { multi: true } => ("sampler", float, "MS", ""),
             Ic::Depth { multi: false } => ("sampler", float, "", "Shadow"),
             Ic::Storage { format, .. } => ("image", format.into(), "", ""),
-            Ic::External => unimplemented!(),
+            Ic::External => {
+                write!(self.out, "highp samplerExternalOES")?;
+                return Ok(());
+            }
         };
 
         let precision = if self.options.version.is_es() {
@@ -702,14 +748,14 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
         if self.options.version.supports_explicit_locations() {
             if let Some(ref br) = global.binding {
                 match self.options.binding_map.get(br) {
-                    Some(binding) => {
+                    Some(target) => {
                         write!(self.out, "layout(")?;
 
                         if let Some(layout) = layout {
                             write!(self.out, "{layout}, ")?;
                         }
 
-                        write!(self.out, "binding = {binding}) ")?;
+                        write!(self.out, "binding = {}) ", target.binding)?;
 
                         return Ok(());
                     }
@@ -1389,6 +1435,15 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                 _ => {}
             }
 
+            if this.module.types[arg.ty].inner.is_external_image() {
+                let params_ty = this.module.special_types.external_texture_params.unwrap();
+                let params_ty_name = this.names[&NameKey::Type(params_ty)].clone();
+                let params_arg_name = this.names[&ctx
+                    .external_texture_argument_key(i as u32, proc::ExternalTextureNameKey::Params)]
+                    .clone();
+                write!(this.out, ", {params_ty_name} {params_arg_name}")?;
+            }
+
             Ok(())
         })?;
 
@@ -1561,6 +1616,139 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
         Ok(())
     }
 
+    fn write_external_color_conversion(&mut self, src_color: &str) -> BackendResult {
+        writeln!(self.out, "    vec3 srcGammaRgb = {src_color}.rgb;")?;
+        writeln!(self.out, "    vec3 srcLinearRgb = mix(")?;
+        writeln!(
+            self.out,
+            "        pow(max((srcGammaRgb + params.src_tf.a - 1.0) / params.src_tf.a, vec3(0.0)), vec3(params.src_tf.g)),"
+        )?;
+        writeln!(self.out, "        srcGammaRgb / params.src_tf.k,")?;
+        writeln!(
+            self.out,
+            "        lessThan(srcGammaRgb, vec3(params.src_tf.k * params.src_tf.b)));"
+        )?;
+        writeln!(
+            self.out,
+            "    vec3 dstLinearRgb = params.gamut_conversion_matrix * srcLinearRgb;"
+        )?;
+        writeln!(self.out, "    vec3 dstGammaRgb = mix(")?;
+        writeln!(
+            self.out,
+            "        params.dst_tf.a * pow(max(dstLinearRgb, vec3(0.0)), vec3(1.0 / params.dst_tf.g)) - (params.dst_tf.a - 1.0),"
+        )?;
+        writeln!(self.out, "        params.dst_tf.k * dstLinearRgb,")?;
+        writeln!(
+            self.out,
+            "        lessThan(dstLinearRgb, vec3(params.dst_tf.b)));"
+        )?;
+        writeln!(self.out, "    return vec4(dstGammaRgb, {src_color}.a);")?;
+        Ok(())
+    }
+
+    fn write_external_texture_helpers(&mut self) -> BackendResult {
+        let params_ty = self.module.special_types.external_texture_params.unwrap();
+        let params_ty_name = self.names[&NameKey::Type(params_ty)].clone();
+
+        writeln!(
+            self.out,
+            "vec4 {SAMPLE_EXTERNAL_TEXTURE_FUNCTION}(highp samplerExternalOES tex, {params_ty_name} params, vec2 coords) {{"
+        )?;
+        writeln!(
+            self.out,
+            "    mat3x2 sample_transform = mat3x2(params.sample_transform_0, params.sample_transform_1, params.sample_transform_2);"
+        )?;
+        writeln!(
+            self.out,
+            "    coords = sample_transform * vec3(coords, 1.0);"
+        )?;
+        writeln!(
+            self.out,
+            "    vec2 bounds_min = sample_transform * vec3(0.0, 0.0, 1.0);"
+        )?;
+        writeln!(
+            self.out,
+            "    vec2 bounds_max = sample_transform * vec3(1.0, 1.0, 1.0);"
+        )?;
+        writeln!(
+            self.out,
+            "    vec4 bounds = vec4(min(bounds_min, bounds_max), max(bounds_min, bounds_max));"
+        )?;
+        writeln!(self.out, "    vec2 size = vec2(textureSize(tex, 0));")?;
+        writeln!(self.out, "    vec2 half_texel = vec2(0.5) / size;")?;
+        writeln!(
+            self.out,
+            "    vec2 clamped = clamp(coords, bounds.xy + half_texel, bounds.zw - half_texel);"
+        )?;
+        writeln!(self.out, "    vec4 srcColor = texture(tex, clamped);")?;
+        self.write_external_color_conversion("srcColor")?;
+        writeln!(self.out, "}}")?;
+        writeln!(self.out)?;
+
+        writeln!(
+            self.out,
+            "vec4 {IMAGE_LOAD_EXTERNAL_FUNCTION}(highp samplerExternalOES tex, {params_ty_name} params, uvec2 coords) {{"
+        )?;
+        writeln!(self.out, "    uvec2 tex_size = uvec2(textureSize(tex, 0));")?;
+        writeln!(
+            self.out,
+            "    uvec2 cropped_size = any(notEqual(params.size, uvec2(0u))) ? params.size : tex_size;"
+        )?;
+        writeln!(
+            self.out,
+            "    coords = min(coords, cropped_size - uvec2(1u));"
+        )?;
+        writeln!(
+            self.out,
+            "    mat3x2 load_transform = mat3x2(params.load_transform_0, params.load_transform_1, params.load_transform_2);"
+        )?;
+        writeln!(
+            self.out,
+            "    ivec2 transformed = ivec2(round(load_transform * vec3(vec2(coords), 1.0)));"
+        )?;
+        writeln!(
+            self.out,
+            "    vec4 srcColor = texelFetch(tex, transformed, 0);"
+        )?;
+        self.write_external_color_conversion("srcColor")?;
+        writeln!(self.out, "}}")?;
+        writeln!(self.out)?;
+
+        writeln!(
+            self.out,
+            "uvec2 {IMAGE_SIZE_EXTERNAL_FUNCTION}(highp samplerExternalOES tex, {params_ty_name} params) {{"
+        )?;
+        writeln!(
+            self.out,
+            "    return any(notEqual(params.size, uvec2(0u))) ? params.size : uvec2(textureSize(tex, 0));"
+        )?;
+        writeln!(self.out, "}}")?;
+
+        Ok(())
+    }
+
+    fn write_external_texture_params(
+        &mut self,
+        image: Handle<crate::Expression>,
+        ctx: &back::FunctionCtx,
+    ) -> BackendResult {
+        match ctx.expressions[image] {
+            crate::Expression::GlobalVariable(handle) => {
+                let global = &self.module.global_variables[handle];
+                let name = self.get_global_name(handle, global);
+                write!(self.out, "{name}_params._member")?;
+            }
+            crate::Expression::FunctionArgument(index) => {
+                let name = self.names[&ctx
+                    .external_texture_argument_key(index, proc::ExternalTextureNameKey::Params)]
+                    .clone();
+                write!(self.out, "{name}")?;
+            }
+            _ => unreachable!("External texture must be a global variable or function argument"),
+        }
+        Ok(())
+    }
+
     /// Helper method used to output a dot product as an arithmetic expression
     ///
     fn write_dot_product(
@@ -1616,11 +1804,29 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
         //      | `name` is the member name
         writeln!(self.out, "{{")?;
 
+        let is_external_params = Some(handle) == self.module.special_types.external_texture_params;
+
         for (idx, member) in members.iter().enumerate() {
             // The indentation is only for readability
             write!(self.out, "{}", back::INDENT)?;
 
             match self.module.types[member.ty].inner {
+                // In GLSL std140, mat3x2 has 16-byte column stride (48 bytes), whereas
+                // ExternalTextureParams packs them as [f32; 6] (24 bytes). Decomposing
+                // into three vec2 fields matches std140 byte-for-byte.
+                TypeInner::Matrix {
+                    columns: crate::VectorSize::Tri,
+                    rows: crate::VectorSize::Bi,
+                    scalar: crate::Scalar::F32,
+                } if is_external_params => {
+                    let member_name = &self.names[&NameKey::StructMember(handle, idx as u32)];
+                    for col in 0..3 {
+                        if col > 0 {
+                            write!(self.out, "{}", back::INDENT)?;
+                        }
+                        writeln!(self.out, "vec2 {member_name}_{col};")?;
+                    }
+                }
                 TypeInner::Array {
                     base,
                     size,
@@ -2131,11 +2337,19 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                         let arg_ty = self.module.functions[function].arguments[i].ty;
                         match self.module.types[arg_ty].inner {
                             TypeInner::Sampler { .. } => None,
-                            _ => Some(*arg),
+                            _ => Some((i, *arg)),
                         }
                     })
                     .collect();
-                self.write_slice(&arguments, |this, _, arg| this.write_expr(*arg, ctx))?;
+                self.write_slice(&arguments, |this, _, &(orig_idx, arg)| {
+                    this.write_expr(arg, ctx)?;
+                    let arg_ty = this.module.functions[function].arguments[orig_idx].ty;
+                    if this.module.types[arg_ty].inner.is_external_image() {
+                        write!(this.out, ", ")?;
+                        this.write_external_texture_params(arg, ctx)?;
+                    }
+                    Ok(())
+                })?;
                 writeln!(self.out, ");")?
             }
             Statement::Atomic {
@@ -2650,6 +2864,17 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                     } => (dim, class, arrayed),
                     _ => unreachable!(),
                 };
+
+                if class == crate::ImageClass::External {
+                    write!(self.out, "{SAMPLE_EXTERNAL_TEXTURE_FUNCTION}(")?;
+                    self.write_expr(image, ctx)?;
+                    write!(self.out, ", ")?;
+                    self.write_external_texture_params(image, ctx)?;
+                    write!(self.out, ", ")?;
+                    self.write_expr(coordinate, ctx)?;
+                    write!(self.out, ")")?;
+                    return Ok(());
+                }
                 let mut err = None;
                 if dim == crate::ImageDimension::Cube {
                     if offset.is_some() {
@@ -2868,7 +3093,12 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                                 write!(self.out, "imageSize(")?;
                                 self.write_expr(image, ctx)?;
                             }
-                            ImageClass::External => unimplemented!(),
+                            ImageClass::External => {
+                                write!(self.out, "{IMAGE_SIZE_EXTERNAL_FUNCTION}(")?;
+                                self.write_expr(image, ctx)?;
+                                write!(self.out, ", ")?;
+                                self.write_external_texture_params(image, ctx)?;
+                            }
                         }
                         write!(self.out, ")")?;
                         if components != 1 || self.options.version.is_es() {
@@ -2884,7 +3114,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                         let fun_name = match class {
                             ImageClass::Sampled { .. } | ImageClass::Depth { .. } => "textureSize",
                             ImageClass::Storage { .. } => "imageSize",
-                            ImageClass::External => unimplemented!(),
+                            ImageClass::External => unreachable!(),
                         };
                         write!(self.out, "{fun_name}(")?;
                         self.write_expr(image, ctx)?;
@@ -2904,7 +3134,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                                 "textureSamples"
                             }
                             ImageClass::Storage { .. } => "imageSamples",
-                            ImageClass::External => unimplemented!(),
+                            ImageClass::External => unreachable!(),
                         };
                         write!(self.out, "{fun_name}(")?;
                         self.write_expr(image, ctx)?;
@@ -4217,6 +4447,17 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
 
         // Get the name of the function to be used for the load operation
         // and the policy to be used with it.
+        if class == crate::ImageClass::External {
+            write!(self.out, "{IMAGE_LOAD_EXTERNAL_FUNCTION}(")?;
+            self.write_expr(image, ctx)?;
+            write!(self.out, ", ")?;
+            self.write_external_texture_params(image, ctx)?;
+            write!(self.out, ", uvec2(")?;
+            self.write_expr(coordinate, ctx)?;
+            write!(self.out, "))")?;
+            return Ok(());
+        }
+
         let (fun_name, policy) = match class {
             // Sampled images inherit the policy from the user passed policies
             crate::ImageClass::Sampled { .. } => ("texelFetch", self.policies.image_load),
@@ -4242,7 +4483,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                     "WGSL `textureLoad` from depth textures is not supported in GLSL".to_string(),
                 ))
             }
-            crate::ImageClass::External => unimplemented!(),
+            crate::ImageClass::External => unreachable!(),
         };
 
         // openGL es doesn't have 1D images so we need workaround it
@@ -4598,6 +4839,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
         let info = self.info.get_entry_point(self.entry_point_idx as usize);
         let mut texture_mapping = crate::FastHashMap::default();
         let mut uniforms = crate::FastHashMap::default();
+        let mut external_texture_params = crate::FastHashMap::default();
 
         for sampling in info.sampling_set.iter() {
             let tex_name = self.reflection_names_globals[&sampling.image].clone();
@@ -4624,7 +4866,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                 continue;
             }
             match self.module.types[var.ty].inner {
-                TypeInner::Image { .. } => {
+                TypeInner::Image { class, .. } => {
                     let tex_name = self.reflection_names_globals[&handle].clone();
                     match texture_mapping.entry(tex_name) {
                         hash_map::Entry::Vacant(v) => {
@@ -4635,6 +4877,13 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                         }
                         hash_map::Entry::Occupied(_) => {
                             // already used with a sampler, do nothing
+                        }
+                    }
+                    if class == crate::ImageClass::External {
+                        if let Some(block_name) =
+                            self.reflection_names_external_texture_params.get(&handle)
+                        {
+                            external_texture_params.insert(handle, block_name.clone());
                         }
                     }
                 }
@@ -4679,6 +4928,7 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
         Ok(ReflectionInfo {
             texture_mapping,
             uniforms,
+            external_texture_params,
             varying: mem::take(&mut self.varying),
             immediates_items,
             clip_distance_count: self.clip_distance_count,

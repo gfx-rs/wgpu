@@ -87,12 +87,15 @@ const CLAMPED_LOD_SUFFIX: &str = "_clamped_lod";
 
 pub(crate) const MODF_FUNCTION: &str = "naga_modf";
 pub(crate) const FREXP_FUNCTION: &str = "naga_frexp";
+pub(crate) const SAMPLE_EXTERNAL_TEXTURE_FUNCTION: &str = "nagaSampleExternalTexture";
+pub(crate) const IMAGE_LOAD_EXTERNAL_FUNCTION: &str = "nagaTextureLoadExternal";
+pub(crate) const IMAGE_SIZE_EXTERNAL_FUNCTION: &str = "nagaTextureDimensionsExternal";
 
 #[cfg(feature = "deserialize")]
 #[derive(serde::Deserialize)]
 struct BindingMapSerialization {
     resource_binding: crate::ResourceBinding,
-    bind_target: u8,
+    bind_target: BindTarget,
 }
 
 #[cfg(feature = "deserialize")]
@@ -236,6 +239,8 @@ pub struct ReflectionInfo {
     pub texture_mapping: crate::FastHashMap<String, TextureMapping>,
     /// Mapping between uniform variables and names.
     pub uniforms: crate::FastHashMap<Handle<crate::GlobalVariable>, String>,
+    /// Mapping between external texture variables and their params UBO block names.
+    pub external_texture_params: crate::FastHashMap<Handle<crate::GlobalVariable>, String>,
     /// Mapping between names and attribute locations.
     pub varying: crate::FastHashMap<String, VaryingLocation>,
     /// List of immediate data items in the shader.
@@ -506,5 +511,110 @@ pub fn supported_capabilities() -> valid::Capabilities {
         | Caps::MEMORY_DECORATION_VOLATILE
         | Caps::STORAGE_TEXTURE_16BIT_NORM_FORMATS
         | Caps::LINEAR_INTERPOLATION
+        | Caps::TEXTURE_EXTERNAL
         | Caps::UNRESTRICTED_POINTER_PARAMETERS // only while address spaces remain restricted
+}
+
+#[cfg(all(test, feature = "wgsl-in"))]
+mod tests {
+    use super::*;
+
+    const EXTERNAL_TEXTURE_WGSL: &str = r#"
+        @group(0) @binding(0) var tex: texture_external;
+        @group(0) @binding(1) var samp: sampler;
+
+        @fragment
+        fn fs_main() -> @location(0) vec4<f32> {
+            return textureSampleBaseClampToEdge(tex, samp, vec2<f32>(0.5, 0.5));
+        }
+    "#;
+
+    fn parse_and_validate(src: &str) -> (crate::Module, valid::ModuleInfo) {
+        let module = crate::front::wgsl::parse_str(src).unwrap();
+        let info = valid::Validator::new(valid::ValidationFlags::all(), supported_capabilities())
+            .validate(&module)
+            .unwrap();
+        (module, info)
+    }
+
+    fn write_external_texture_glsl(version: Version) -> Result<(String, ReflectionInfo), Error> {
+        let (module, info) = parse_and_validate(EXTERNAL_TEXTURE_WGSL);
+        let mut binding_map = BindingMap::default();
+        binding_map.insert(
+            crate::ResourceBinding {
+                group: 0,
+                binding: 0,
+            },
+            BindTarget {
+                binding: 0,
+                params: Some(2),
+            },
+        );
+        binding_map.insert(
+            crate::ResourceBinding {
+                group: 0,
+                binding: 1,
+            },
+            BindTarget {
+                binding: 0,
+                params: None,
+            },
+        );
+        let options = Options {
+            version,
+            writer_flags: WriterFlags::empty(),
+            binding_map,
+            zero_initialize_workgroup_memory: true,
+        };
+        let pipeline_options = PipelineOptions {
+            shader_stage: ShaderStage::Fragment,
+            entry_point: "fs_main".into(),
+            multiview: None,
+        };
+        let mut out = String::new();
+        let mut writer = Writer::new(
+            &mut out,
+            &options,
+            &pipeline_options,
+            proc::BoundsCheckPolicies::default(),
+        );
+        let reflection = writer.write(&module, &info)?;
+        Ok((out, reflection))
+    }
+
+    #[test]
+    fn external_texture_rejected_on_desktop_and_webgl() {
+        for version in [
+            Version::Desktop(330),
+            Version::Embedded {
+                version: 300,
+                is_webgl: true,
+            },
+        ] {
+            let err = write_external_texture_glsl(version).unwrap_err();
+            match err {
+                Error::MissingFeatures(features, _) => {
+                    assert!(features.contains(Features::EXTERNAL_TEXTURE));
+                }
+                other => panic!("expected MissingFeatures, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn external_texture_gles300_reflection_and_no_explicit_binding() {
+        let (glsl, reflection) = write_external_texture_glsl(Version::Embedded {
+            version: 300,
+            is_webgl: false,
+        })
+        .unwrap();
+
+        assert!(!glsl.contains("binding = "));
+        assert!(glsl.contains("#extension GL_OES_EGL_image_external_essl3 : require"));
+        assert!(glsl.contains("layout(std140) uniform NagaExternalTextureParams_block_"));
+        assert_eq!(reflection.external_texture_params.len(), 1);
+        assert_eq!(reflection.texture_mapping.len(), 1);
+        let mapping = reflection.texture_mapping.values().next().unwrap();
+        assert!(mapping.sampler.is_some());
+    }
 }
