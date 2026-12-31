@@ -3,12 +3,12 @@ use std::mem::size_of;
 use crate::ray_tracing::acceleration_structure_limits;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::{
-    include_wgsl, AccelerationStructureFlags, AccelerationStructureGeometryFlags,
-    AccelerationStructureUpdateMode, BindGroupDescriptor, BindGroupEntry, BindingResource,
+    include_wgsl, AccelerationStructureBuildMode, AccelerationStructureFlags,
+    AccelerationStructureGeometryFlags, BindGroupDescriptor, BindGroupEntry, BindingResource,
     BlasAABBGeometrySizeDescriptor, BlasAabbGeometry, BlasBuildEntry, BlasGeometries,
     BlasGeometrySizeDescriptors, BufferAddress, BufferDescriptor, BufferUsages,
     CommandEncoderDescriptor, ComputePassDescriptor, ComputePipelineDescriptor,
-    CreateBlasDescriptor, CreateTlasDescriptor, TlasInstance,
+    CreateBlasDescriptor, CreateTlasDescriptor, TlasBuildEntry, TlasInstance,
 };
 use wgpu_test::{
     apply, gpu_test, GpuTestConfiguration, GpuTestInitializer, TestParameters, TestingContext,
@@ -111,7 +111,6 @@ async fn trace(ctx: &TestingContext, aabbs: &[AabbPrimitive], entry_point: &str)
         &CreateBlasDescriptor {
             label: Some("AABB BLAS"),
             flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: AccelerationStructureUpdateMode::Build,
         },
         BlasGeometrySizeDescriptors::AABBs {
             descriptors: vec![blas_size.clone()],
@@ -122,7 +121,6 @@ async fn trace(ctx: &TestingContext, aabbs: &[AabbPrimitive], entry_point: &str)
         label: Some("TLAS"),
         max_instances: 1,
         flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-        update_mode: AccelerationStructureUpdateMode::Build,
     });
     tlas[0] = Some(TlasInstance::from_blas_untransformed(&blas));
 
@@ -140,8 +138,12 @@ async fn trace(ctx: &TestingContext, aabbs: &[AabbPrimitive], entry_point: &str)
                 aabb_buffer: &aabb_buffer,
                 primitive_offset: 0,
             }]),
+            mode: AccelerationStructureBuildMode::Build,
         }],
-        [&tlas],
+        [&TlasBuildEntry {
+            tlas: &tlas,
+            mode: AccelerationStructureBuildMode::Build,
+        }],
     );
     ctx.queue.submit([build_encoder.finish()]);
 

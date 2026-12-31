@@ -6,11 +6,16 @@ use core::{
     ops::{Deref, Range},
 };
 
+use bit_vec::BitVec;
+use smallvec::SmallVec;
 use wgt::{math::align_to, BufferUsages, BufferUses, Features};
 
 use crate::{
     command::encoder::EncodingState,
-    ray_tracing::{AsAction, AsBuild, TlasBuild, ValidateAsActionsError},
+    ray_tracing::{
+        AsAction, AsBuild, BlasBuild, BlasBuildSignature, BlasGeometrySignature, TlasBuild,
+        ValidateAsActionsError,
+    },
     resource::{Buffer, InvalidResourceError},
 };
 use crate::{command::EncoderStateError, device::resource::CommandIndices};
@@ -35,12 +40,81 @@ struct BlasStore<'a> {
     blas: Arc<Blas>,
     entries: hal::AccelerationStructureEntries<'a, dyn hal::DynBuffer>,
     scratch_buffer_offset: u64,
+    update: bool,
 }
 
 struct UnsafeTlasStore<'a> {
     tlas: Arc<Tlas>,
     entries: hal::AccelerationStructureEntries<'a, dyn hal::DynBuffer>,
     scratch_buffer_offset: u64,
+    update: bool,
+}
+
+/// Reserves `size` bytes in a scratch buffer whose reserved size is `total`, and returns their
+/// offset.
+fn reserve_scratch(total: &mut u64, size: u64, alignment: u32) -> u64 {
+    if size == 0 {
+        // Keeps the offset inside the buffer.
+        return 0;
+    }
+    let offset = *total;
+    *total = total.saturating_add(align_to(size, u64::from(alignment)));
+    offset
+}
+
+/// The updatable acceleration structures built by the command buffers of one submission.
+///
+/// Validating a command buffer records the inputs of its builds. If the submission then fails,
+/// none of its builds execute, so [`Self::invalidate_last_builds`] forgets the recorded inputs, and
+/// the next build of each of these acceleration structures must be a full build.
+#[derive(Default)]
+pub struct SubmissionAsBuilds {
+    blases: Vec<Arc<Blas>>,
+    tlases: Vec<Arc<Tlas>>,
+}
+
+impl SubmissionAsBuilds {
+    /// Must be called before validating `cmd_buf`, which records the inputs of its builds.
+    pub fn add(&mut self, cmd_buf: &CommandBufferMutable) {
+        for action in &cmd_buf.as_actions {
+            if let AsAction::Build(build) = action {
+                for blas_build in &build.blas_s_built {
+                    if blas_build
+                        .blas
+                        .flags
+                        .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+                    {
+                        self.blases.push(blas_build.blas.clone());
+                    }
+                }
+                for tlas_build in &build.tlas_s_built {
+                    if tlas_build
+                        .tlas
+                        .flags
+                        .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+                    {
+                        self.tlases.push(tlas_build.tlas.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Forgets the recorded inputs of the builds in a submission that did not execute, so that
+    /// they cannot be the source of an update.
+    pub fn invalidate_last_builds(&mut self) {
+        for blas in self.blases.drain(..) {
+            *blas.last_build.lock() = None;
+        }
+        for tlas in self.tlases.drain(..) {
+            *tlas.last_build.lock() = None;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.blases.clear();
+        self.tlases.clear();
+    }
 }
 
 struct TlasStore<'a> {
@@ -69,7 +143,11 @@ impl super::CommandEncoder {
                 for blas in blases {
                     let blas = blas.clone();
                     blas.check_is_valid()?;
-                    build_command.blas_s_built.push(blas);
+                    build_command.blas_s_built.push(BlasBuild {
+                        blas,
+                        signature: None,
+                        update: false,
+                    });
                 }
 
                 for tlas in tlases {
@@ -80,6 +158,8 @@ impl super::CommandEncoder {
                         dependencies: Vec::new(),
                         max_intersection_idx: None,
                         required_intersection_types: Vec::new(),
+                        active_instances: None,
+                        update: false,
                     });
                 }
 
@@ -164,7 +244,11 @@ impl super::CommandEncoder {
                     };
                     let blas = blas_entry.blas;
                     blas.check_is_valid()?;
-                    Ok(ArcBlasBuildEntry { blas, geometries })
+                    Ok(ArcBlasBuildEntry {
+                        blas,
+                        geometries,
+                        mode: blas_entry.mode,
+                    })
                 })
                 .collect::<Result<_, BuildAccelerationStructureError>>()?;
 
@@ -226,12 +310,6 @@ pub(crate) fn build_acceleration_structures(
         let tlas = &package.tlas;
         state.tracker.tlas_s.insert_single(tlas.clone());
 
-        let scratch_buffer_offset = scratch_buffer_tlas_size;
-        scratch_buffer_tlas_size = scratch_buffer_tlas_size.saturating_add(align_to(
-            tlas.size_info.build_scratch_size,
-            u64::from(state.device.alignments.ray_tracing_scratch_buffer_alignment),
-        ));
-
         let first_byte_index = instance_buffer_staging_source.len();
 
         let mut dependencies = Vec::new();
@@ -242,10 +320,12 @@ pub(crate) fn build_acceleration_structures(
             FastHashSet::<crate::resource::TlasIntersectionType>::default();
 
         let mut instance_count = 0;
+        let mut active_instances = BitVec::new();
 
         let mut max_intersection_idx = None;
         for (instance_idx, instance) in mem::take(&mut package.instances)
             .into_iter()
+            .inspect(|instance| active_instances.push(instance.is_some()))
             .enumerate()
             .flat_map(|(idx, instance)| instance.map(|inst| (idx, inst)))
         {
@@ -342,13 +422,6 @@ pub(crate) fn build_acceleration_structures(
             }
         }
 
-        build_command.tlas_s_built.push(TlasBuild {
-            tlas: tlas.clone(),
-            dependencies,
-            max_intersection_idx,
-            required_intersection_types,
-        });
-
         if instance_count > tlas.max_instance_count {
             return Err(BuildAccelerationStructureError::TlasInstanceCountExceeded(
                 tlas.error_ident(),
@@ -356,6 +429,39 @@ pub(crate) fn build_acceleration_structures(
                 tlas.max_instance_count,
             ));
         }
+
+        let update = package.mode == wgt::AccelerationStructureBuildMode::Update;
+        if update
+            && !tlas
+                .flags
+                .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+        {
+            return Err(BuildAccelerationStructureError::UpdateWithoutAllowUpdate(
+                tlas.error_ident(),
+            ));
+        }
+
+        let scratch_buffer_offset = reserve_scratch(
+            &mut scratch_buffer_tlas_size,
+            if update {
+                tlas.size_info.update_scratch_size
+            } else {
+                tlas.size_info.build_scratch_size
+            },
+            state.device.alignments.ray_tracing_scratch_buffer_alignment,
+        );
+
+        build_command.tlas_s_built.push(TlasBuild {
+            tlas: tlas.clone(),
+            dependencies,
+            max_intersection_idx,
+            required_intersection_types,
+            active_instances: tlas
+                .flags
+                .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+                .then_some(active_instances),
+            update,
+        });
 
         tlas_storage.push(TlasStore {
             internal: UnsafeTlasStore {
@@ -368,17 +474,20 @@ pub(crate) fn build_acceleration_structures(
                     },
                 ),
                 scratch_buffer_offset,
+                update,
             },
             range: first_byte_index..instance_buffer_staging_source.len(),
         });
     }
 
-    let Some(scratch_size) =
-        wgt::BufferSize::new(max(scratch_buffer_blas_size, scratch_buffer_tlas_size))
-    else {
-        // if the size is zero there is nothing to build
+    if blas_storage.is_empty() && tlas_storage.is_empty() {
         return Ok(());
-    };
+    }
+
+    // Updates may need no scratch memory, but the backends still take a scratch buffer.
+    let scratch_size =
+        wgt::BufferSize::new(max(scratch_buffer_blas_size, scratch_buffer_tlas_size).max(1))
+            .unwrap();
 
     if scratch_size.get() == u64::MAX {
         return Err(crate::device::DeviceError::OutOfMemory.into());
@@ -402,19 +511,22 @@ pub(crate) fn build_acceleration_structures(
                 ref tlas,
                 ref entries,
                 ref scratch_buffer_offset,
+                update,
             },
         ..
     } in &tlas_storage
     {
-        if tlas.update_mode == wgt::AccelerationStructureUpdateMode::PreferUpdate {
-            log::warn!("build_acceleration_structures called with PreferUpdate, but only rebuild is implemented");
-        }
+        let raw = tlas.try_raw(state.snatch_guard)?;
         tlas_descriptors.push(hal::BuildAccelerationStructureDescriptor {
             entries,
-            mode: hal::AccelerationStructureBuildMode::Build,
+            mode: if update {
+                hal::AccelerationStructureBuildMode::Update
+            } else {
+                hal::AccelerationStructureBuildMode::Build
+            },
             flags: tlas.flags,
-            source_acceleration_structure: None,
-            destination_acceleration_structure: tlas.try_raw(state.snatch_guard)?,
+            source_acceleration_structure: update.then_some(raw),
+            destination_acceleration_structure: raw,
             scratch_buffer: scratch_buffer.raw(),
             scratch_buffer_offset: *scratch_buffer_offset,
         })
@@ -422,6 +534,7 @@ pub(crate) fn build_acceleration_structures(
 
     let blas_present = !blas_storage.is_empty();
     let tlas_present = !tlas_storage.is_empty();
+    let tlas_update_present = tlas_storage.iter().any(|store| store.internal.update);
 
     let raw_encoder = &mut state.raw_encoder;
 
@@ -441,6 +554,7 @@ pub(crate) fn build_acceleration_structures(
         *raw_encoder,
         blas_present,
         tlas_present,
+        tlas_update_present,
         input_barriers,
         &descriptors,
         scratch_buffer_barrier,
@@ -556,7 +670,22 @@ impl CommandBufferMutable {
                     .unwrap();
 
                     command_index_guard.next_acceleration_structure_build_command_index += 1;
-                    for blas in build.blas_s_built.iter() {
+                    for blas_build in build.blas_s_built.iter() {
+                        let blas = &blas_build.blas;
+                        // `build_acceleration_structures` rejects updates of acceleration
+                        // structures without `ALLOW_UPDATE`; we don't need to track others.
+                        if blas
+                            .flags
+                            .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+                        {
+                            let mut last_build = blas.last_build.lock();
+                            if blas_build.update && *last_build != blas_build.signature {
+                                return Err(ValidateAsActionsError::InvalidUpdateSource(
+                                    blas.error_ident(),
+                                ));
+                            }
+                            last_build.clone_from(&blas_build.signature);
+                        }
                         let mut state_lock = blas.compacted_state.lock();
                         *state_lock = match *state_lock {
                             BlasCompactState::Compacted => {
@@ -570,6 +699,19 @@ impl CommandBufferMutable {
                     }
 
                     for tlas_build in build.tlas_s_built.iter() {
+                        if tlas_build
+                            .tlas
+                            .flags
+                            .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+                        {
+                            let mut last_build = tlas_build.tlas.last_build.lock();
+                            if tlas_build.update && *last_build != tlas_build.active_instances {
+                                return Err(ValidateAsActionsError::InvalidUpdateSource(
+                                    tlas_build.tlas.error_ident(),
+                                ));
+                            }
+                            last_build.clone_from(&tlas_build.active_instances);
+                        }
                         for blas in &tlas_build.dependencies {
                             if blas.built_index.read().is_none() {
                                 return Err(ValidateAsActionsError::UsedUnbuiltBlas(
@@ -714,9 +856,23 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
         let blas = &entry.blas;
         state.tracker.blas_s.insert_single(blas.clone());
 
-        build_command.blas_s_built.push(blas.clone());
+        let update = entry.mode == wgt::AccelerationStructureBuildMode::Update;
+        if update
+            && !blas
+                .flags
+                .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+        {
+            return Err(BuildAccelerationStructureError::UpdateWithoutAllowUpdate(
+                blas.error_ident(),
+            ));
+        }
 
-        match &entry.geometries {
+        let mut geometry_signatures = blas
+            .flags
+            .contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+            .then(SmallVec::<[BlasGeometrySignature; 4]>::new);
+
+        let entries = match &entry.geometries {
             ArcBlasGeometries::TriangleGeometries(triangle_geometries) => {
                 let mut triangle_entries =
                     Vec::<hal::AccelerationStructureTriangles<dyn hal::DynBuffer>>::new();
@@ -1045,22 +1201,16 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
                         }),
                         flags: mesh.size.flags,
                     };
+                    if let Some(signatures) = &mut geometry_signatures {
+                        signatures.push(BlasGeometrySignature::Triangles {
+                            vertex_count: mesh.size.vertex_count,
+                            index_count: mesh.size.index_count,
+                            vertex_stride: mesh.vertex_stride,
+                        });
+                    }
                     triangle_entries.push(triangles);
                 }
-
-                {
-                    let scratch_buffer_offset = *scratch_buffer_blas_size;
-                    *scratch_buffer_blas_size = scratch_buffer_blas_size.saturating_add(align_to(
-                        blas.size_info.build_scratch_size,
-                        u64::from(state.device.alignments.ray_tracing_scratch_buffer_alignment),
-                    ));
-
-                    blas_storage.push(BlasStore {
-                        blas: blas.clone(),
-                        entries: hal::AccelerationStructureEntries::Triangles(triangle_entries),
-                        scratch_buffer_offset,
-                    });
-                }
+                hal::AccelerationStructureEntries::Triangles(triangle_entries)
             }
             ArcBlasGeometries::AabbGeometries(aabb_geometries) => {
                 let mut aabb_entries =
@@ -1175,23 +1325,47 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
                         stride: aabb.stride,
                         flags: aabb.size.flags,
                     });
+                    if let Some(signatures) = &mut geometry_signatures {
+                        signatures.push(BlasGeometrySignature::Aabbs {
+                            primitive_count: aabb.size.primitive_count,
+                            stride: aabb.stride,
+                        });
+                    }
                 }
-
-                {
-                    let scratch_buffer_offset = *scratch_buffer_blas_size;
-                    *scratch_buffer_blas_size = scratch_buffer_blas_size.saturating_add(align_to(
-                        blas.size_info.build_scratch_size,
-                        u64::from(state.device.alignments.ray_tracing_scratch_buffer_alignment),
-                    ));
-
-                    blas_storage.push(BlasStore {
-                        blas: blas.clone(),
-                        entries: hal::AccelerationStructureEntries::AABBs(aabb_entries),
-                        scratch_buffer_offset,
-                    });
-                }
+                hal::AccelerationStructureEntries::AABBs(aabb_entries)
             }
-        }
+        };
+
+        let signature = geometry_signatures.map(|signatures| {
+            // Shares the recorded inputs when they did not change, which avoids an allocation
+            // for most updates.
+            match &*blas.last_build.lock() {
+                Some(last) if **last == *signatures => last.clone(),
+                _ => BlasBuildSignature::from(signatures.as_slice()),
+            }
+        });
+
+        let scratch_buffer_offset = reserve_scratch(
+            scratch_buffer_blas_size,
+            if update {
+                blas.size_info.update_scratch_size
+            } else {
+                blas.size_info.build_scratch_size
+            },
+            state.device.alignments.ray_tracing_scratch_buffer_alignment,
+        );
+
+        build_command.blas_s_built.push(BlasBuild {
+            blas: blas.clone(),
+            signature,
+            update,
+        });
+        blas_storage.push(BlasStore {
+            blas: blas.clone(),
+            entries,
+            scratch_buffer_offset,
+            update,
+        });
     }
     Ok(())
 }
@@ -1216,10 +1390,8 @@ fn map_blas<'a>(
         blas,
         entries,
         scratch_buffer_offset,
+        update,
     } = storage;
-    if blas.update_mode == wgt::AccelerationStructureUpdateMode::PreferUpdate {
-        log::debug!("only rebuild implemented")
-    }
     let raw = blas.try_raw(snatch_guard)?;
 
     let state_lock = blas.compacted_state.lock();
@@ -1237,9 +1409,13 @@ fn map_blas<'a>(
     }
     Ok(hal::BuildAccelerationStructureDescriptor {
         entries,
-        mode: hal::AccelerationStructureBuildMode::Build,
+        mode: if *update {
+            hal::AccelerationStructureBuildMode::Update
+        } else {
+            hal::AccelerationStructureBuildMode::Build
+        },
         flags: blas.flags,
-        source_acceleration_structure: None,
+        source_acceleration_structure: update.then_some(raw),
         destination_acceleration_structure: raw,
         scratch_buffer,
         scratch_buffer_offset: *scratch_buffer_offset,
@@ -1250,6 +1426,7 @@ fn build_blas<'a>(
     cmd_buf_raw: &mut dyn hal::DynCommandEncoder,
     blas_present: bool,
     tlas_present: bool,
+    tlas_update_present: bool,
     input_barriers: Vec<hal::BufferBarrier<dyn hal::DynBuffer>>,
     blas_descriptors: &[hal::BuildAccelerationStructureDescriptor<
         'a,
@@ -1308,6 +1485,11 @@ fn build_blas<'a>(
     if tlas_present {
         source_usage |= hal::AccelerationStructureUses::SHADER_INPUT;
         destination_usage |= hal::AccelerationStructureUses::BUILD_OUTPUT;
+    }
+    if tlas_update_present {
+        // TLAS updates read the result of their previous build.
+        source_usage |= hal::AccelerationStructureUses::BUILD_OUTPUT;
+        destination_usage |= hal::AccelerationStructureUses::BUILD_INPUT;
     }
     unsafe {
         cmd_buf_raw.place_acceleration_structure_barrier(hal::AccelerationStructureBarrier {
