@@ -41,17 +41,17 @@ fn evaluate() -> vec4f {
 }
 "#;
 
-// Scales and translates to land each channel at a distinct value in [0, 1].
+// Scales and translates to (0.2, 0.4, 0.6, 0.8), which `Rgba8Unorm` holds exactly.
 const MATRIX: [f32; 16] = [
-    0.1, 0.0, 0.0, 0.0, //
-    0.0, 0.2, 0.0, 0.0, //
-    0.0, 0.0, 0.3, 0.0, //
-    0.0, 0.1, 0.2, 0.25, //
+    0.2, 0.0, 0.0, 0.0, //
+    0.0, 0.4, 0.0, 0.0, //
+    0.0, 0.0, 0.6, 0.0, //
+    0.16, 0.24, 0.24, 0.8, //
 ];
 
 fn expected() -> [f32; 4] {
-    // n * (1, 1, 1) = (0.1, 0.2, 0.3), then m4 * (0.1, 0.2, 0.3, 1).
-    let v = [0.1, 0.2, 0.3, 1.0];
+    // n * (1, 1, 1) = (0.2, 0.4, 0.6), then m4 * (0.2, 0.4, 0.6, 1).
+    let v = [0.2, 0.4, 0.6, 1.0];
     let mut out = [0.0; 4];
     for (row, out) in out.iter_mut().enumerate() {
         for (col, v) in v.iter().enumerate() {
