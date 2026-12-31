@@ -542,12 +542,14 @@ impl ParsingContext<'_> {
         let layout = match qualifiers.layout_qualifiers.remove(&QualifierKey::Layout) {
             Some((QualifierValue::Layout(l), _)) => l,
             None => {
+                let push_constant = QualifierKey::String("push_constant".into());
                 if matches!(
                     qualifiers.storage.0,
                     StorageQualifier::AddressSpace(AddressSpace::Storage { .. })
                         | StorageQualifier::Input
                         | StorageQualifier::Output
-                ) {
+                ) || qualifiers.layout_qualifiers.contains_key(&push_constant)
+                {
                     StructLayout::Std430
                 } else {
                     StructLayout::Std140
