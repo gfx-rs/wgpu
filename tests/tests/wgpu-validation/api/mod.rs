@@ -10,6 +10,7 @@ mod encoding;
 mod error_scopes;
 mod experimental;
 mod external_texture;
+mod group_index_limit;
 mod immediates;
 mod inlined_size;
 mod instance;
