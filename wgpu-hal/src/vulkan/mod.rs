@@ -314,8 +314,8 @@ impl Surface {
     /// is a native Vulkan swapchain.
     ///
     /// Drop the returned reference before the surface is configured again or dropped.
-    /// While it is held, configuring fails with [`wgt::VulkanSwapchainKind::DxgiFromHwnd`].
-    /// Once the surface is dropped, the DXGI and D3D12 libraries may be unloaded.
+    /// With [`wgt::VulkanSwapchainKind::DxgiFromHwnd`], configuring fails while it is held.
+    /// The DXGI and D3D12 libraries may be unloaded once the surface is dropped.
     #[cfg(windows)]
     pub fn raw_dxgi_swapchain(&self) -> Option<windows::Win32::Graphics::Dxgi::IDXGISwapChain3> {
         let read = self.swapchain.read();
