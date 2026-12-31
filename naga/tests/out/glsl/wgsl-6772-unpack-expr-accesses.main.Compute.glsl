@@ -7,8 +7,11 @@ layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
 
 void main() {
-    int phony = ivec4(bitfieldExtract(int(12u), 0, 8), bitfieldExtract(int(12u), 8, 8), bitfieldExtract(int(12u), 16, 8), bitfieldExtract(int(12u), 24, 8))[2];
-    uint phony_1 = uvec4(bitfieldExtract(12u, 0, 8), bitfieldExtract(12u, 8, 8), bitfieldExtract(12u, 16, 8), bitfieldExtract(12u, 24, 8)).y;
+    uint packed_ = 12u;
+    uint _e3 = packed_;
+    int phony = ivec4(bitfieldExtract(int(_e3), 0, 8), bitfieldExtract(int(_e3), 8, 8), bitfieldExtract(int(_e3), 16, 8), bitfieldExtract(int(_e3), 24, 8))[2];
+    uint _e6 = packed_;
+    uint phony_1 = uvec4(bitfieldExtract(_e6, 0, 8), bitfieldExtract(_e6, 8, 8), bitfieldExtract(_e6, 16, 8), bitfieldExtract(_e6, 24, 8)).y;
     return;
 }
 

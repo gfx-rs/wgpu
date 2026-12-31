@@ -1870,6 +1870,51 @@ impl<'a> ConstantEvaluator<'a> {
                 component_wise_concrete_int(self, span, [arg], |ci| Ok(first_leading_bit(ci)))
             }
 
+            // data packing
+            crate::MathFunction::Pack4xI8
+            | crate::MathFunction::Pack4xU8
+            | crate::MathFunction::Pack4xI8Clamp
+            | crate::MathFunction::Pack4xU8Clamp => {
+                // https://www.w3.org/TR/WGSL/#pack4xI8-builtin and the three
+                // functions after it: component `i` goes in bits `8 * i`
+                // through `8 * i + 7` of the result.
+                let (e, _) = self.extract_vec_with_size::<4>(arg)?;
+                let mut packed = 0u32;
+                for (i, component) in e.into_iter().enumerate() {
+                    let byte = match (fun, component) {
+                        (crate::MathFunction::Pack4xI8, Literal::I32(v)) => v as u8,
+                        (crate::MathFunction::Pack4xU8, Literal::U32(v)) => v as u8,
+                        (crate::MathFunction::Pack4xI8Clamp, Literal::I32(v)) => {
+                            v.clamp(i8::MIN.into(), i8::MAX.into()) as u8
+                        }
+                        (crate::MathFunction::Pack4xU8Clamp, Literal::U32(v)) => {
+                            v.min(u8::MAX.into()) as u8
+                        }
+                        _ => return Err(ConstantEvaluatorError::InvalidMathArg),
+                    };
+                    packed |= u32::from(byte) << (8 * i);
+                }
+                self.register_evaluated_expr(Expression::Literal(Literal::U32(packed)), span)
+            }
+
+            // data unpacking
+            crate::MathFunction::Unpack4xI8 | crate::MathFunction::Unpack4xU8 => {
+                // https://www.w3.org/TR/WGSL/#unpack4xI8-builtin: bits `8 * i`
+                // through `8 * i + 7` of the argument become component `i`,
+                // sign-extended for `unpack4xI8`.
+                let e = self.eval_zero_value_and_splat(arg, span)?;
+                let Expression::Literal(Literal::U32(e)) = self.expressions[e] else {
+                    return Err(ConstantEvaluatorError::InvalidMathArg);
+                };
+                let bytes = e.to_le_bytes();
+                let result = if fun == crate::MathFunction::Unpack4xI8 {
+                    LiteralVector::I32(bytes.iter().map(|&b| i32::from(b as i8)).collect())
+                } else {
+                    LiteralVector::U32(bytes.iter().map(|&b| u32::from(b)).collect())
+                };
+                result.register_as_evaluated_expr(self, span)
+            }
+
             // vector
             crate::MathFunction::Dot4I8Packed => {
                 self.packed_dot_product(arg, arg1.unwrap(), span, true)
@@ -2069,17 +2114,11 @@ impl<'a> ConstantEvaluator<'a> {
             | crate::MathFunction::Pack2x16snorm
             | crate::MathFunction::Pack2x16unorm
             | crate::MathFunction::Pack2x16float
-            | crate::MathFunction::Pack4xI8
-            | crate::MathFunction::Pack4xU8
-            | crate::MathFunction::Pack4xI8Clamp
-            | crate::MathFunction::Pack4xU8Clamp
             | crate::MathFunction::Unpack4x8snorm
             | crate::MathFunction::Unpack4x8unorm
             | crate::MathFunction::Unpack2x16snorm
             | crate::MathFunction::Unpack2x16unorm
-            | crate::MathFunction::Unpack2x16float
-            | crate::MathFunction::Unpack4xI8
-            | crate::MathFunction::Unpack4xU8 => Err(ConstantEvaluatorError::NotImplemented(
+            | crate::MathFunction::Unpack2x16float => Err(ConstantEvaluatorError::NotImplemented(
                 format!("{fun:?} built-in function"),
             )),
         }

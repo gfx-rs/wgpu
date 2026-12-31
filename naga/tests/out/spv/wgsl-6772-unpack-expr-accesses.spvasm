@@ -1,34 +1,38 @@
 ; SPIR-V
 ; Version: 1.1
 ; Generator: rspirv
-; Bound: 23
+; Bound: 27
 OpCapability Shader
 OpCapability Int8
 %1 = OpExtInstImport "GLSL.std.450"
 OpMemoryModel Logical GLSL450
-OpEntryPoint GLCompute %4 "main"
-OpExecutionMode %4 LocalSize 1 1 1
+OpEntryPoint GLCompute %5 "main"
+OpExecutionMode %5 LocalSize 1 1 1
 %2 = OpTypeVoid
-%5 = OpTypeFunction %2
-%6 = OpTypeInt 32 1
-%7 = OpConstant  %6  2
-%8 = OpTypeInt 32 0
-%9 = OpConstant  %8  12
-%11 = OpTypeVector %6 4
-%14 = OpTypeInt 8 1
-%13 = OpTypeVector %14 4
-%17 = OpTypeVector %8 4
-%20 = OpTypeInt 8 0
-%19 = OpTypeVector %20 4
-%4 = OpFunction  %2  None %5
-%3 = OpLabel
-OpBranch %10
-%10 = OpLabel
-%15 = OpBitcast  %13  %9
-%12 = OpSConvert  %11  %15
-%16 = OpCompositeExtract  %6  %12 2
-%21 = OpBitcast  %19  %9
-%18 = OpUConvert  %17  %21
-%22 = OpCompositeExtract  %8  %18 1
+%3 = OpTypeInt 32 0
+%6 = OpTypeFunction %2
+%7 = OpTypeInt 32 1
+%8 = OpConstant  %7  2
+%9 = OpConstant  %3  12
+%11 = OpTypePointer Function %3
+%14 = OpTypeVector %7 4
+%17 = OpTypeInt 8 1
+%16 = OpTypeVector %17 4
+%21 = OpTypeVector %3 4
+%24 = OpTypeInt 8 0
+%23 = OpTypeVector %24 4
+%5 = OpFunction  %2  None %6
+%4 = OpLabel
+%10 = OpVariable  %11  Function %9
+OpBranch %12
+%12 = OpLabel
+%13 = OpLoad  %3  %10
+%18 = OpBitcast  %16  %13
+%15 = OpSConvert  %14  %18
+%19 = OpCompositeExtract  %7  %15 2
+%20 = OpLoad  %3  %10
+%25 = OpBitcast  %23  %20
+%22 = OpUConvert  %21  %25
+%26 = OpCompositeExtract  %3  %22 1
 OpReturn
 OpFunctionEnd

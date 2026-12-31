@@ -88,10 +88,6 @@ webgpu:shader,validation,expression,call,builtin,pack2x16snorm:* // 88%, missing
 webgpu:shader,validation,expression,call,builtin,pack2x16unorm:* // 88%, missing const eval (#4507)
 webgpu:shader,validation,expression,call,builtin,pack4x8snorm:* // 88%, missing const eval (#4507)
 webgpu:shader,validation,expression,call,builtin,pack4x8unorm:* // 88%, missing const eval (#4507)
-webgpu:shader,validation,expression,call,builtin,pack4xI8:* // 74%, missing const eval (#4507)
-webgpu:shader,validation,expression,call,builtin,pack4xI8Clamp:* // 74%, missing const eval (#4507)
-webgpu:shader,validation,expression,call,builtin,pack4xU8:* // 74%, missing const eval (#4507)
-webgpu:shader,validation,expression,call,builtin,pack4xU8Clamp:* // 74%, missing const eval (#4507)
 webgpu:shader,validation,expression,call,builtin,quantizeToF16:* // 77%, overflow validation issues
 webgpu:shader,validation,expression,call,builtin,reflect:values:* // 67%, abstract-float operands are concretized to f32 rather than kept abstract, https://github.com/gfx-rs/wgpu/issues/7405
 webgpu:shader,validation,expression,call,builtin,refract:values:* // 67%, abstract-float operands are concretized to f32 rather than kept abstract, https://github.com/gfx-rs/wgpu/issues/7405
@@ -113,8 +109,6 @@ webgpu:shader,validation,expression,call,builtin,unpack2x16snorm:* // 81%, missi
 webgpu:shader,validation,expression,call,builtin,unpack2x16unorm:* // 81%, missing const eval (#4507)
 webgpu:shader,validation,expression,call,builtin,unpack4x8snorm:* // 81%, missing const eval (#4507)
 webgpu:shader,validation,expression,call,builtin,unpack4x8unorm:* // 81%, missing const eval (#4507)
-webgpu:shader,validation,expression,call,builtin,unpack4xI8:* // 75%, missing const eval (#4507)
-webgpu:shader,validation,expression,call,builtin,unpack4xU8:* // 75%, missing const eval (#4507)
 webgpu:shader,validation,expression,early_evaluation:* // 67%, mixed override/runtime composite evaluation
 webgpu:shader,validation,expression,precedence:* // 76%, https://github.com/gfx-rs/wgpu/issues/4536
 webgpu:shader,validation,extension,readonly_and_readwrite_storage_textures:* // 50%, interaction w/ texture_formats_tier1, https://github.com/gfx-rs/wgpu/issues/8962#issuecomment-3819427894
