@@ -555,18 +555,18 @@ impl crate::Module {
                     Span::UNDEFINED,
                 );
 
+                // The exponent is an `i32` for every float type, including
+                // `f16` and `f64`.
+                let int_scalar = crate::Scalar::I32;
                 let int_ty = self.types.insert(
                     crate::Type {
                         name: None,
-                        inner: crate::TypeInner::Scalar(crate::Scalar {
-                            kind: crate::ScalarKind::Sint,
-                            width: scalar.width,
-                        }),
+                        inner: crate::TypeInner::Scalar(int_scalar),
                     },
                     Span::UNDEFINED,
                 );
 
-                let (fract_member_ty, exp_member_ty, second_offset) = if let Some(size) = size {
+                let (fract_member_ty, exp_member_ty, components) = if let Some(size) = size {
                     let vec_float_ty = self.types.insert(
                         crate::Type {
                             name: None,
@@ -579,18 +579,26 @@ impl crate::Module {
                             name: None,
                             inner: crate::TypeInner::Vector {
                                 size,
-                                scalar: crate::Scalar {
-                                    kind: crate::ScalarKind::Sint,
-                                    width: scalar.width,
-                                },
+                                scalar: int_scalar,
                             },
                         },
                         Span::UNDEFINED,
                     );
-                    (vec_float_ty, vec_int_ty, size as u32 * scalar.width as u32)
+                    (vec_float_ty, vec_int_ty, size as u32)
                 } else {
-                    (float_ty, int_ty, scalar.width as u32)
+                    (float_ty, int_ty, 1)
                 };
+
+                // The members can have different widths, so place `exp` at its
+                // own alignment. Three-component vectors are aligned like
+                // four-component ones.
+                let aligned_components = if components == 3 { 4 } else { components };
+                let fract_alignment = aligned_components * scalar.width as u32;
+                let exp_alignment = aligned_components * int_scalar.width as u32;
+                let second_offset =
+                    (components * scalar.width as u32).next_multiple_of(exp_alignment);
+                let span = (second_offset + components * int_scalar.width as u32)
+                    .next_multiple_of(fract_alignment.max(exp_alignment));
 
                 crate::Type {
                     name: Some(name),
@@ -609,7 +617,7 @@ impl crate::Module {
                                 offset: second_offset,
                             },
                         ],
-                        span: second_offset * 2,
+                        span,
                     },
                 }
             }
