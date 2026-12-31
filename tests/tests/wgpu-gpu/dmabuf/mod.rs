@@ -35,5 +35,6 @@ fn hal_descriptor(desc: &wgpu::TextureDescriptor) -> wgpu::hal::TextureDescripto
         memory_flags: wgpu::hal::MemoryFlags::empty(),
         view_formats: Vec::new(),
         texture_binding_view_dimension: None,
+        start_in_host_copy_state: false,
     }
 }

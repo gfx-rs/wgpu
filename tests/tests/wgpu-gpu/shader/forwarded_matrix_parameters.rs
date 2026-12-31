@@ -222,6 +222,7 @@ static FORWARDED_MATRIX_PARAMETERS_FRAGMENT: GpuTestConfiguration = GpuTestConfi
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
             texture_binding_view_dimension: None,
+            mapped_at_creation: false,
         });
         let view = texture.create_view(&Default::default());
         let readback = ReadbackBuffers::new(&ctx.device, &texture);
