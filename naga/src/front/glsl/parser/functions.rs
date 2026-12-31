@@ -273,8 +273,12 @@ impl ParsingContext<'_> {
                         }
 
                         if let Some(mut idx) = case_terminator {
+                            // The case ends with a statement that leaves it, such as
+                            // `break`, `return`, or a block that ends with one, so
+                            // control never reaches the next case.
+                            fall_through = false;
+
                             if let Statement::Break = ctx.body[idx - 1] {
-                                fall_through = false;
                                 idx -= 1;
                             }
 
