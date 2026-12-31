@@ -103,7 +103,7 @@ short int16_function(
     short _e76 = val;
     short _e77 = val;
     short _e78 = val;
-    val = metal::clamp(_e76, _e77, _e78);
+    val = metal::min(metal::max(_e76, _e77), _e78);
     short _e80 = val;
     val = metal::select(metal::select(short(-1), short(1), (_e80 > 0)), short(0), (_e80 == 0));
     short _e82 = val;
@@ -218,7 +218,7 @@ ushort uint16_function(
     ushort _e74 = val_1;
     ushort _e75 = val_1;
     ushort _e76 = val_1;
-    val_1 = metal::clamp(_e74, _e75, _e76);
+    val_1 = metal::min(metal::max(_e74, _e75), _e76);
     ushort _e78 = val_1;
     val_1 = _e78 - static_cast<ushort>(1);
     ushort _e81 = val_1;

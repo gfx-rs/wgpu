@@ -113,7 +113,7 @@ long int64_function(
     long _e127 = val;
     long _e128 = val;
     long _e129 = val;
-    val = as_type<long>(as_type<ulong>(_e126) + as_type<ulong>(metal::clamp(_e127, _e128, _e129)));
+    val = as_type<long>(as_type<ulong>(_e126) + as_type<ulong>(metal::min(metal::max(_e127, _e128), _e129)));
     long _e132 = val;
     long _e133 = val;
     long _e135 = val;
@@ -203,7 +203,7 @@ ulong uint64_function(
     ulong _e122 = val_1;
     ulong _e123 = val_1;
     ulong _e124 = val_1;
-    val_1 = _e121 + metal::clamp(_e122, _e123, _e124);
+    val_1 = _e121 + metal::min(metal::max(_e122, _e123), _e124);
     ulong _e127 = val_1;
     ulong _e128 = val_1;
     ulong _e130 = val_1;

@@ -3205,28 +3205,20 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                     Mf::Abs => "abs",
                     Mf::Min => "min",
                     Mf::Max => "max",
+                    // Clamp is undefined if min > max, and drivers can fold constant arguments to
+                    // neither the min-max nor the median result (the NVIDIA GL driver folds
+                    // `clamp(0.0, 2.0, 1.0)` to `2.0`). WGSL requires the min-max result for
+                    // integers and allows min-max for floats, so write out min/max.
                     Mf::Clamp => {
-                        let scalar_kind = ctx
-                            .resolve_type(arg, &self.module.types)
-                            .scalar_kind()
-                            .unwrap();
-                        match scalar_kind {
-                            crate::ScalarKind::Float => "clamp",
-                            // Clamp is undefined if min > max. In practice this means it can use a median-of-three
-                            // instruction to determine the value. This is fine according to the WGSL spec for float
-                            // clamp, but integer clamp _must_ use min-max. As such we write out min/max.
-                            _ => {
-                                write!(self.out, "min(max(")?;
-                                self.write_expr(arg, ctx)?;
-                                write!(self.out, ", ")?;
-                                self.write_expr(arg1.unwrap(), ctx)?;
-                                write!(self.out, "), ")?;
-                                self.write_expr(arg2.unwrap(), ctx)?;
-                                write!(self.out, ")")?;
+                        write!(self.out, "min(max(")?;
+                        self.write_expr(arg, ctx)?;
+                        write!(self.out, ", ")?;
+                        self.write_expr(arg1.unwrap(), ctx)?;
+                        write!(self.out, "), ")?;
+                        self.write_expr(arg2.unwrap(), ctx)?;
+                        write!(self.out, ")")?;
 
-                                return Ok(());
-                            }
-                        }
+                        return Ok(());
                     }
                     Mf::Saturate => {
                         write!(self.out, "clamp(")?;

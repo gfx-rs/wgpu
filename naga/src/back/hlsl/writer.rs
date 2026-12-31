@@ -3406,6 +3406,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
             Dot4U8Packed,
             QuantizeToF16,
             Sign,
+            Clamp,
             Regular(&'static str),
             MissingIntOverload(&'static str),
             MissingIntReturnType(&'static str),
@@ -3421,7 +3422,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
             },
             Mf::Min => Function::Regular("min"),
             Mf::Max => Function::Regular("max"),
-            Mf::Clamp => Function::Regular("clamp"),
+            Mf::Clamp => Function::Clamp,
             Mf::Saturate => Function::Regular("saturate"),
             // trigonometry
             Mf::Cos => Function::Regular("cos"),
@@ -3766,6 +3767,17 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                 if is_float {
                     write!(self.out, ")")?;
                 }
+            }
+            // HLSL's `clamp` is undefined if `low > high`, and DXC and FXC can fold constant
+            // arguments to `max(min(e, high), low)`. WGSL requires the min-max result.
+            Function::Clamp => {
+                write!(self.out, "min(max(")?;
+                self.write_expr(module, arg, func_ctx)?;
+                write!(self.out, ", ")?;
+                self.write_expr(module, arg1.unwrap(), func_ctx)?;
+                write!(self.out, "), ")?;
+                self.write_expr(module, arg2.unwrap(), func_ctx)?;
+                write!(self.out, ")")?;
             }
             Function::Regular(fun_name) => {
                 write!(self.out, "{fun_name}(")?;

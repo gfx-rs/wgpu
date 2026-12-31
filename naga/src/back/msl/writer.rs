@@ -3076,6 +3076,17 @@ impl<W: Write> Writer<W> {
                         self.put_expression(arg2.unwrap(), context, true)?;
                         write!(self.out, ", {scalar_bits}u)))")?;
                     }
+                    // MSL's `clamp` is undefined if `low > high`, but WGSL requires the
+                    // min-max result there, so write out min/max.
+                    Mf::Clamp => {
+                        write!(self.out, "{NAMESPACE}::min({NAMESPACE}::max(")?;
+                        self.put_expression(arg, context, true)?;
+                        write!(self.out, ", ")?;
+                        self.put_expression(arg1.unwrap(), context, true)?;
+                        write!(self.out, "), ")?;
+                        self.put_expression(arg2.unwrap(), context, true)?;
+                        write!(self.out, ")")?;
+                    }
                     Mf::Radians => {
                         write!(self.out, "((")?;
                         self.put_expression(arg, context, false)?;
