@@ -70,7 +70,8 @@ impl Device {
             self.require_features(Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN)?;
         }
 
-        let size_info = match &sizes {
+        let mut primitive_count = 0u64;
+        let entries = match &sizes {
             wgt::BlasGeometrySizeDescriptors::Triangles { descriptors } => {
                 if descriptors.len() as u32 > self.limits.max_blas_geometry_count {
                     return Err(CreateBlasError::TooManyGeometries(
@@ -120,12 +121,7 @@ impl Device {
                         })
                     }
 
-                    if desc.vertex_count > self.limits.max_blas_primitive_count {
-                        return Err(CreateBlasError::TooManyPrimitives(
-                            self.limits.max_blas_primitive_count,
-                            desc.vertex_count,
-                        ));
-                    }
+                    primitive_count += u64::from(desc.index_count.unwrap_or(desc.vertex_count) / 3);
 
                     entries.push(hal::AccelerationStructureTriangles::<dyn hal::DynBuffer> {
                         vertex_buffer: Some(self.zero_buffer.as_ref()),
@@ -138,14 +134,7 @@ impl Device {
                         flags: desc.flags,
                     });
                 }
-                unsafe {
-                    self.raw().get_acceleration_structure_build_sizes(
-                        &hal::GetAccelerationStructureBuildSizesDescriptor {
-                            entries: &hal::AccelerationStructureEntries::Triangles(entries),
-                            flags: blas_desc.flags,
-                        },
-                    )
-                }
+                hal::AccelerationStructureEntries::Triangles(entries)
             }
             wgt::BlasGeometrySizeDescriptors::AABBs { descriptors } => {
                 if descriptors.len() as u32 > self.limits.max_blas_geometry_count {
@@ -160,12 +149,7 @@ impl Device {
                         descriptors.len(),
                     );
                 for desc in descriptors {
-                    if desc.primitive_count > self.limits.max_blas_primitive_count {
-                        return Err(CreateBlasError::TooManyPrimitives(
-                            self.limits.max_blas_primitive_count,
-                            desc.primitive_count,
-                        ));
-                    }
+                    primitive_count += u64::from(desc.primitive_count);
 
                     entries.push(hal::AccelerationStructureAABBs::<dyn hal::DynBuffer> {
                         buffer: Some(self.zero_buffer.as_ref()),
@@ -175,15 +159,22 @@ impl Device {
                         flags: desc.flags,
                     });
                 }
-                unsafe {
-                    self.raw().get_acceleration_structure_build_sizes(
-                        &hal::GetAccelerationStructureBuildSizesDescriptor {
-                            entries: &hal::AccelerationStructureEntries::AABBs(entries),
-                            flags: blas_desc.flags,
-                        },
-                    )
-                }
+                hal::AccelerationStructureEntries::AABBs(entries)
             }
+        };
+
+        let limit = self.limits.max_blas_primitive_count;
+        if primitive_count > u64::from(limit) {
+            return Err(CreateBlasError::TooManyPrimitives(limit, primitive_count));
+        }
+
+        let size_info = unsafe {
+            self.raw().get_acceleration_structure_build_sizes(
+                &hal::GetAccelerationStructureBuildSizesDescriptor {
+                    entries: &entries,
+                    flags: blas_desc.flags,
+                },
+            )
         };
 
         let raw = unsafe {
