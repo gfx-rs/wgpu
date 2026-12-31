@@ -19,6 +19,7 @@ pub mod array_size_overrides;
 pub mod compilation_messages;
 pub mod data_builtins;
 pub mod forwarded_matrix_parameters;
+pub mod masked_buffer_index;
 pub mod module_label;
 pub mod numeric_builtins;
 pub mod struct_layout;
@@ -30,6 +31,7 @@ pub fn all_tests(tests: &mut Vec<GpuTestInitializer>) {
     compilation_messages::all_tests(tests);
     data_builtins::all_tests(tests);
     forwarded_matrix_parameters::all_tests(tests);
+    masked_buffer_index::all_tests(tests);
     module_label::all_tests(tests);
     numeric_builtins::all_tests(tests);
     struct_layout::all_tests(tests);

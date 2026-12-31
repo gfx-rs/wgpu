@@ -401,6 +401,19 @@ fn dmabuf_size(fd: &std::os::fd::OwnedFd) -> Result<u64, ImportTextureError> {
 }
 
 impl super::Device {
+    /// The buffer bounds check policy for shaders compiled without runtime checks.
+    fn unchecked_buffer_policy(&self) -> naga::proc::BoundsCheckPolicy {
+        if self
+            .shared
+            .workarounds
+            .contains(super::Workarounds::BOUNDS_CHECK_BUFFER_ACCESSES)
+        {
+            naga::proc::BoundsCheckPolicy::Restrict
+        } else {
+            naga::proc::BoundsCheckPolicy::Unchecked
+        }
+    }
+
     /// # Safety
     ///
     /// - `vk_image` must be created respecting `desc`
@@ -1414,7 +1427,7 @@ impl super::Device {
                     if !runtime_checks.bounds_checks {
                         temp_options.bounds_check_policies = naga::proc::BoundsCheckPolicies {
                             index: naga::proc::BoundsCheckPolicy::Unchecked,
-                            buffer: naga::proc::BoundsCheckPolicy::Unchecked,
+                            buffer: self.unchecked_buffer_policy(),
                             image_load: naga::proc::BoundsCheckPolicy::Unchecked,
                             binding_array: naga::proc::BoundsCheckPolicy::Unchecked,
                         };
@@ -2734,7 +2747,7 @@ impl crate::Device for super::Device {
                 if !desc.runtime_checks.bounds_checks {
                     naga_options.bounds_check_policies = naga::proc::BoundsCheckPolicies {
                         index: naga::proc::BoundsCheckPolicy::Unchecked,
-                        buffer: naga::proc::BoundsCheckPolicy::Unchecked,
+                        buffer: self.unchecked_buffer_policy(),
                         image_load: naga::proc::BoundsCheckPolicy::Unchecked,
                         binding_array: naga::proc::BoundsCheckPolicy::Unchecked,
                     };
