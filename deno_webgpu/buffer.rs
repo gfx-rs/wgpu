@@ -269,11 +269,15 @@ impl GPUBuffer {
     let done_ = done.clone();
     let device_poll_fut = async move {
       while !*done.borrow() {
+        match self
+          .wgpu_device
+          .poll(wgpu_types::PollType::wait_indefinitely())
         {
-          self
-            .wgpu_device
-            .poll(wgpu_types::PollType::wait_indefinitely())
-            .unwrap();
+          // `WaitIdleError` is a wgpu extension. Poll errors trigger device loss;
+          // WebGPU specifies that lost devices do not report errors.
+          // <https://gpuweb.github.io/gpuweb/#errors-and-debugging>
+          Ok(_) | Err(wgpu_core::device::WaitIdleError::Device(_)) => {}
+          Err(err) => panic!("{err}"),
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
       }

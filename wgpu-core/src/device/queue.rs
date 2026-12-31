@@ -231,14 +231,18 @@ impl Queue {
 
     /// Maintains the queue's list of finished command buffers.
     ///
-    /// Command buffers submitted before `submission_index` was submitted
-    /// stop being tracked and callbacks which are waiting for them are
-    /// returned. Also returned is whether the queue is empty. This may
-    /// be stale unless new submissions are prevented by locking
-    /// [`Device::command_indices`]
+    /// In [`QueueMaintainMode::Normal`], command buffers submitted at or before
+    /// `submission_index` stop being tracked and callbacks waiting for them are
+    /// returned. In [`QueueMaintainMode::Lost`], any submissions confirmed
+    /// finished by `last_done` are retired as usual, and pending callbacks on
+    /// remaining in-flight submissions are accelerated without dropping those
+    /// submissions.
+    ///
+    /// Also returned is whether the queue is empty. This may be stale unless
+    /// new submissions are prevented by locking [`Device::command_indices`].
     pub(crate) fn maintain(
         &self,
-        submission_index: u64,
+        mode: QueueMaintainMode,
         snatch_guard: &SnatchGuard,
     ) -> (
         SmallVec<[SubmittedWorkDoneClosure; 1]>,
@@ -247,8 +251,19 @@ impl Queue {
         bool,
     ) {
         let mut life_tracker = self.lock_life();
-        let submission_closures = life_tracker.triage_submissions(submission_index);
+        match mode {
+            QueueMaintainMode::Normal(submission_index) => {
+                life_tracker.triage_submissions(submission_index);
+            }
+            QueueMaintainMode::Lost { last_done } => {
+                if let Some(submission_index) = last_done {
+                    life_tracker.triage_submissions(submission_index);
+                }
+                life_tracker.accelerate_completions_for_lost_device();
+            }
+        }
 
+        let submission_closures = life_tracker.take_work_done_closures();
         let mapping_closures = life_tracker.handle_mapping(snatch_guard);
         let blas_closures = life_tracker.handle_compact_read_back();
 
@@ -261,6 +276,16 @@ impl Queue {
             queue_empty,
         )
     }
+}
+
+/// Selects how [`Queue::maintain`] processes in-flight submissions.
+pub(crate) enum QueueMaintainMode {
+    /// Retire submissions up through the given index.
+    Normal(SubmissionIndex),
+    /// The device is lost: retire any submissions confirmed finished by
+    /// `last_done`, and accelerate pending completions for remaining in-flight
+    /// submissions without dropping them.
+    Lost { last_done: Option<SubmissionIndex> },
 }
 
 crate::impl_resource_type!(Queue);
@@ -303,7 +328,10 @@ impl Drop for Queue {
 
         let snatch_guard = self.device.snatchable_lock.read();
         let (submission_closures, mapping_closures, blas_compact_ready_closures, queue_empty) =
-            self.maintain(last_successful_submission_index, &snatch_guard);
+            self.maintain(
+                QueueMaintainMode::Normal(last_successful_submission_index),
+                &snatch_guard,
+            );
         drop(snatch_guard);
 
         assert!(queue_empty);
@@ -1649,21 +1677,17 @@ impl Queue {
     fn submit_inner(
         &self,
         command_buffers: &[Arc<CommandBuffer>],
-    ) -> Result<SubmissionIndex, Box<(Option<SubmissionIndex>, QueueSubmitError)>> {
+    ) -> Result<SubmissionIndex, QueueSubmitError> {
         profiling::scope!("Queue::submit");
         api_log!("Queue::submit");
 
         let snatch_guard = self.device.snatchable_lock.read();
-        let mut submission = self
-            .allocate_submission(snatch_guard)
-            .map_err(|e| (None, e.into()))?;
+        let mut submission = self.allocate_submission(snatch_guard)?;
         let submit_index = submission.index;
 
-        // If we encounter an error after we have started updating global state and before
-        // successful submission, we must lose the device to avoid continuing with
-        // potentially inaccurate resource state.
+        // Once we start updating global state, any error must lose the device
+        // to avoid continuing with potentially inaccurate resource state.
         let mut lose_device_on_error = false;
-        let mut successfully_submitted = false;
 
         let res = 'error: {
             let mut used_surface_textures = track::TextureUsageScope::default();
@@ -1751,9 +1775,7 @@ impl Queue {
                 }
 
                 // At this point we have validated all the command buffers, and we start
-                // making updates to global state. If we fail between here and successful
-                // submission, we must lose the device, or else we could leave that global
-                // state inaccurate or inconsistent.
+                // making updates to global state.
                 //
                 // At time of writing, there were two kinds of errors that can occur in
                 // this stage:
@@ -1871,14 +1893,7 @@ impl Queue {
                 Ok(result) => result,
                 Err(e) => break 'error Err(e.into()),
             };
-            successfully_submitted = true;
-
             profiling::scope!("cleanup");
-
-            // Failing in `Device::maintain` won't put resource state at risk, but returning
-            // an error from a successful submission could be confusing, do we really want
-            // to do that?
-            lose_device_on_error = false;
 
             // This will schedule destruction of all resources that are no longer needed
             // by the user but used in the command stream, among other things.
@@ -1891,7 +1906,10 @@ impl Queue {
                         wgt::PollStatus::QueueEmpty | wgt::PollStatus::Poll
                     ));
                 }
-                Err(WaitIdleError::Device(err)) => break 'error Err(QueueSubmitError::Queue(err)),
+                Err(WaitIdleError::Device(_)) => {
+                    // The submission already succeeded and `maintain` has already
+                    // handled the device loss and collected pending closures.
+                }
                 Err(WaitIdleError::WrongSubmissionIndex(..)) => {
                     unreachable!("Cannot get WrongSubmissionIndex from Poll")
                 }
@@ -1905,12 +1923,9 @@ impl Queue {
             Ok(ok) => ok,
             Err(e) => {
                 if lose_device_on_error {
-                    self.device.lose("submission failed");
+                    self.device.lose_for_hal_error("submission failed");
                 }
-                return Err(Box::new((
-                    successfully_submitted.then_some(submit_index),
-                    e,
-                )));
+                return Err(e);
             }
         };
 
@@ -1928,10 +1943,9 @@ impl Queue {
         match self.submit_inner(command_buffers) {
             Ok(submit_index) => Some(submit_index),
             Err(e) => {
-                let (submit_index, e) = *e;
                 self.device
                     .handle_error(e, Some(self.label()), "Queue::submit");
-                submit_index
+                None
             }
         }
     }
