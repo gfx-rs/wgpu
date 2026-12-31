@@ -406,6 +406,9 @@ struct PrivateDisabilities {
     /// Multi-target clears don't appear to work properly on Intel GPUs.
     #[allow(dead_code)]
     broken_layered_clear_image: bool,
+    /// The Metal compiler of iOS and tvOS 16 can reuse a value loaded from a
+    /// workgroup variable before a barrier after it.
+    stale_workgroup_loads_after_barrier: bool,
 }
 
 #[derive(Debug)]

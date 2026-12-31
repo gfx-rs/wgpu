@@ -268,6 +268,10 @@ impl super::Device {
                         .runtime_checks
                         .mesh_shader_primitive_indices_clamp,
                     emit_int_div_checks: stage.module.runtime_checks.int_div_checks,
+                    reload_workgroup_variables_through_pointers: self
+                        .shared
+                        .disabilities
+                        .stale_workgroup_loads_after_barrier,
                     ray_query_initialization_tracking: stage
                         .module
                         .runtime_checks

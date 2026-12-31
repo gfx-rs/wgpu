@@ -332,6 +332,13 @@ pub struct Options {
     pub emit_int_div_checks: bool,
     /// Whether to validate ray query calls
     pub ray_query_initialization_tracking: bool,
+    /// Access workgroup variables through `volatile` pointers.
+    ///
+    /// The Metal compiler of iOS 16 can reuse a value loaded from a
+    /// `threadgroup` argument before a `threadgroup_barrier` for a load after
+    /// it, so the other invocations' writes are not seen. A pointer the
+    /// compiler can't see through makes it load again.
+    pub reload_workgroup_variables_through_pointers: bool,
 }
 
 impl Default for Options {
@@ -349,6 +356,7 @@ impl Default for Options {
             mesh_shader_primitive_indices_clamp: true,
             ray_query_initialization_tracking: true,
             emit_int_div_checks: true,
+            reload_workgroup_variables_through_pointers: false,
         }
     }
 }
