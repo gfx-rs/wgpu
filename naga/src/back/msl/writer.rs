@@ -118,7 +118,8 @@ const fn scalar_is_int(scalar: crate::Scalar) -> bool {
     }
 }
 
-/// Prefix for cached clamped level-of-detail values for `ImageLoad` expressions.
+/// Prefix for cached clamped level-of-detail values for `ImageLoad` and
+/// `ImageQuery` expressions.
 const CLAMPED_LOD_LOAD_PREFIX: &str = "clamped_lod_e";
 
 /// Prefix for reinterpreted expressions using `as_type<T>(...)`.
@@ -128,7 +129,7 @@ const REINTERPRET_PREFIX: &str = "reinterpreted_";
 ///
 /// Values of this type implement [`core::fmt::Display`], formatting as
 /// the name of the variable used to hold the cached clamped
-/// level-of-detail value for an `ImageLoad` expression.
+/// level-of-detail value for an `ImageLoad` or `ImageQuery` expression.
 struct ClampedLod(Handle<crate::Expression>);
 
 impl Display for ClampedLod {
@@ -828,13 +829,14 @@ impl NameKeyExt for NameKey {}
 
 /// A level of detail argument.
 ///
-/// When [`BoundsCheckPolicy::Restrict`] applies to an [`ImageLoad`] access, we
-/// save the clamped level of detail in a temporary variable whose name is based
-/// on the handle of the `ImageLoad` expression. But for other policies, we just
-/// use the expression directly.
+/// When [`BoundsCheckPolicy::Restrict`] applies to an [`ImageLoad`] access or
+/// an [`ImageQuery::Size`] query, we save the clamped level of detail in a
+/// temporary variable whose name is based on the handle of that expression. But
+/// for other policies, we just use the expression directly.
 ///
 /// [`BoundsCheckPolicy::Restrict`]: index::BoundsCheckPolicy::Restrict
 /// [`ImageLoad`]: crate::Expression::ImageLoad
+/// [`ImageQuery::Size`]: crate::ImageQuery::Size
 #[derive(Clone, Copy)]
 enum LevelOfDetail {
     Direct(Handle<crate::Expression>),
@@ -1366,6 +1368,54 @@ impl<W: Write> Writer<W> {
                 write!(self.out, "{NAMESPACE}::{coordinate_type}2(")?;
                 self.put_image_query(image, "width", level, context)?;
                 write!(self.out, ")")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Write an [`ImageQuery::Size`] expression, applying the
+    /// [`BoundsCheckPolicies::image_load`] policy to its level of detail.
+    ///
+    /// [`ImageQuery::Size`]: crate::ImageQuery::Size
+    /// [`BoundsCheckPolicies::image_load`]: index::BoundsCheckPolicies::image_load
+    fn put_checked_image_size_query(
+        &mut self,
+        query: Handle<crate::Expression>,
+        image: Handle<crate::Expression>,
+        level: Option<Handle<crate::Expression>>,
+        context: &ExpressionContext,
+    ) -> BackendResult {
+        let checked_level = level.filter(|_| context.image_needs_lod(image));
+        match (checked_level, context.policies.image_load) {
+            (Some(_), index::BoundsCheckPolicy::Restrict) => {
+                self.put_image_size_query(
+                    image,
+                    Some(LevelOfDetail::Restricted(query)),
+                    crate::ScalarKind::Uint,
+                    context,
+                )?;
+            }
+            (Some(level), index::BoundsCheckPolicy::ReadZeroSkipWrite) => {
+                write!(self.out, "(uint(")?;
+                self.put_expression(level, context, true)?;
+                write!(self.out, ") < ")?;
+                self.put_expression(image, context, true)?;
+                write!(self.out, ".get_num_mip_levels() ? ")?;
+                self.put_image_size_query(
+                    image,
+                    Some(LevelOfDetail::Direct(level)),
+                    crate::ScalarKind::Uint,
+                    context,
+                )?;
+                write!(self.out, " : DefaultConstructible())")?;
+            }
+            _ => {
+                self.put_image_size_query(
+                    image,
+                    level.map(LevelOfDetail::Direct),
+                    crate::ScalarKind::Uint,
+                    context,
+                )?;
             }
         }
         Ok(())
@@ -2557,12 +2607,7 @@ impl<W: Write> Writer<W> {
             // so a conversion is needed.
             crate::Expression::ImageQuery { image, query } => match query {
                 crate::ImageQuery::Size { level } => {
-                    self.put_image_size_query(
-                        image,
-                        level.map(LevelOfDetail::Direct),
-                        crate::ScalarKind::Uint,
-                        context,
-                    )?;
+                    self.put_checked_image_size_query(expr_handle, image, level, context)?;
                 }
                 crate::ImageQuery::NumLevels => {
                     self.put_expression(image, context, false)?;
@@ -3972,6 +4017,20 @@ impl<W: Write> Writer<W> {
                 }
             }
 
+            // The size query refers to the clamped level of detail cached where
+            // it is emitted, so it must not be re-evaluated anywhere else.
+            if let Expression::ImageQuery {
+                image,
+                query: crate::ImageQuery::Size { level: Some(_) },
+            } = *expr
+            {
+                if context.policies.image_load == index::BoundsCheckPolicy::Restrict
+                    && context.image_needs_lod(image)
+                {
+                    self.need_bake_expressions.insert(expr_handle);
+                }
+            }
+
             if let Expression::Math {
                 fun,
                 arg,
@@ -4141,11 +4200,13 @@ impl<W: Write> Writer<W> {
     /// [`ImageLoad`] accesses covered by [`BoundsCheckPolicy::Restrict`] use a
     /// properly clamped level of detail value both in the access itself, and
     /// for fetching the size of the requested MIP level, needed to clamp the
-    /// coordinates. To avoid recomputing this clamped level of detail, we cache
-    /// it in a temporary variable, as part of the [`Emit`] statement covering
-    /// the [`ImageLoad`] expression.
+    /// coordinates. [`ImageQuery::Size`] queries under the same policy use it
+    /// for each dimension they return. To avoid recomputing this clamped level
+    /// of detail, we cache it in a temporary variable, as part of the [`Emit`]
+    /// statement covering the expression.
     ///
     /// [`ImageLoad`]: crate::Expression::ImageLoad
+    /// [`ImageQuery::Size`]: crate::ImageQuery::Size
     /// [`BoundsCheckPolicy::Restrict`]: index::BoundsCheckPolicy::Restrict
     /// [`Emit`]: crate::Statement::Emit
     fn put_cache_restricted_level(
@@ -4280,12 +4341,17 @@ impl<W: Write> Writer<W> {
                         use crate::MathFunction as Mf;
 
                         match context.expression.function.expressions[handle] {
-                            // `ImageLoad` expressions covered by the `Restrict` bounds check policy
-                            // may need to cache a clamped version of their level-of-detail argument.
+                            // `ImageLoad` and `ImageQuery::Size` expressions covered by the `Restrict`
+                            // bounds check policy may need to cache a clamped version of their
+                            // level-of-detail argument.
                             crate::Expression::ImageLoad {
                                 image,
                                 level: mip_level,
                                 ..
+                            }
+                            | crate::Expression::ImageQuery {
+                                image,
+                                query: crate::ImageQuery::Size { level: mip_level },
                             } => {
                                 self.put_cache_restricted_level(
                                     handle, image, mip_level, level, context,
