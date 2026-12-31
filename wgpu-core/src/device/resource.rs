@@ -4815,7 +4815,7 @@ impl Device {
                 if vb_state.array_stride > self.limits.max_vertex_buffer_array_stride as u64 {
                     return Err(pipeline::RenderError::VertexStrideTooLarge {
                         index: i as u32,
-                        given: vb_state.array_stride as u32,
+                        given: vb_state.array_stride,
                         limit: self.limits.max_vertex_buffer_array_stride,
                     }
                     .into());
@@ -4835,12 +4835,20 @@ impl Device {
                 };
                 let mut last_stride = 0;
                 for attribute in vb_state.attributes.iter() {
-                    let attribute_stride = attribute.offset + attribute.format.size();
+                    let Some(attribute_stride) =
+                        attribute.offset.checked_add(attribute.format.size())
+                    else {
+                        return Err(pipeline::RenderError::InvalidVertexAttributeOffset {
+                            location: attribute.shader_location,
+                            offset: attribute.offset,
+                        }
+                        .into());
+                    };
                     if attribute_stride > max_stride {
                         return Err(pipeline::RenderError::VertexAttributeStrideTooLarge {
                             location: attribute.shader_location,
-                            given: attribute_stride as u32,
-                            limit: max_stride as u32,
+                            given: attribute_stride,
+                            limit: max_stride,
                         }
                         .into());
                     }

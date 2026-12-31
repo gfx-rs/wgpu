@@ -1129,12 +1129,16 @@ pub enum RenderError {
     #[error("Vertex attribute location {given} must be less than limit {limit}")]
     VertexAttributeLocationTooLarge { given: u32, limit: u32 },
     #[error("Vertex buffer {index} stride {given} exceeds the limit {limit}")]
-    VertexStrideTooLarge { index: u32, given: u32, limit: u32 },
+    VertexStrideTooLarge {
+        index: u32,
+        given: wgt::BufferAddress,
+        limit: u32,
+    },
     #[error("Vertex attribute at location {location} stride {given} exceeds the limit {limit}")]
     VertexAttributeStrideTooLarge {
         location: wgt::ShaderLocation,
-        given: u32,
-        limit: u32,
+        given: wgt::BufferAddress,
+        limit: wgt::BufferAddress,
     },
     #[error("Vertex buffer {index} stride {stride} does not respect `VERTEX_ALIGNMENT`")]
     UnalignedVertexStride {
