@@ -109,6 +109,12 @@ impl super::Adapter {
         }
     }
 
+    /// Finds the Mesa version in the vendor-specific part of `GL_VERSION`.
+    fn parse_mesa_version(src: &str) -> Option<(u8, u8)> {
+        let (_, mesa) = src.rsplit_once("Mesa ")?;
+        Self::parse_full_version(mesa).ok()
+    }
+
     fn make_info(vendor_orig: String, renderer_orig: String, version: String) -> wgt::AdapterInfo {
         let vendor = vendor_orig.to_lowercase();
         let renderer = renderer_orig.to_lowercase();
@@ -980,6 +986,7 @@ impl super::Adapter {
             && r.contains("intel")
             && r.split(&[' ', '(', ')'][..])
                 .any(|substr| substr.len() == 3 && substr.chars().nth(2) == Some('l'))
+            && Self::parse_mesa_version(&version).is_none_or(|mesa| mesa < (22, 0))
         {
             log::debug!(
                 "Detected skylake derivative running on mesa i915. Clears to srgb textures will \
@@ -1534,5 +1541,21 @@ mod tests {
             Adapter::parse_version("WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)").unwrap(),
             (3, 0)
         );
+    }
+
+    #[test]
+    fn test_mesa_version_parse() {
+        for (version, expected) in [
+            ("OpenGL ES 3.2 Mesa 20.0.8", Some((20, 0))),
+            ("4.6 (Core Profile) Mesa 22.0.0-rc1", Some((22, 0))),
+            (
+                "4.6 (Core Profile) Mesa 26.1.2 (git-18b3910ac0)",
+                Some((26, 1)),
+            ),
+            ("4.6.0 NVIDIA 620.85.02", None),
+            ("4.6 (Core Profile) Mesa", None),
+        ] {
+            assert_eq!(Adapter::parse_mesa_version(version), expected, "{version}");
+        }
     }
 }

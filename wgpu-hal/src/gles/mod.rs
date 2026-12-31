@@ -272,6 +272,7 @@ bitflags::bitflags! {
     struct Workarounds: u32 {
         // Needs workaround for Intel Mesa bug:
         // https://gitlab.freedesktop.org/mesa/mesa/-/issues/2565.
+        // Mesa 20.2 fixed it in iris, and Mesa 22.0 removed i965, the other driver that had it.
         //
         // This comment
         // (https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/4972/diffs?diff_id=75888#22f5d1004713c9bbf857988c7efb81631ab88f99_323_327)
