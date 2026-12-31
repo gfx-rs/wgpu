@@ -104,6 +104,20 @@ impl super::Queue {
         *current_index_buffer = None;
     }
 
+    /// Detaches every color, depth and stencil attachment of the framebuffer bound to
+    /// `fbo_target`.
+    unsafe fn detach_all(&self, gl: &glow::Context, fbo_target: u32) {
+        let attachments = (0..self.shared.limits.max_color_attachments)
+            .map(|i| glow::COLOR_ATTACHMENT0 + i)
+            .chain([glow::DEPTH_STENCIL_ATTACHMENT]);
+        for attachment in attachments {
+            unsafe {
+                gl.framebuffer_renderbuffer(fbo_target, attachment, glow::RENDERBUFFER, None);
+                gl.framebuffer_texture_2d(fbo_target, attachment, glow::TEXTURE_2D, None, 0);
+            }
+        }
+    }
+
     unsafe fn set_attachment(
         &self,
         gl: &glow::Context,
@@ -722,6 +736,70 @@ impl super::Queue {
                 dst,
                 dst_target,
                 ref copy,
+                aspects,
+            } if aspects.intersects(crate::FormatAspects::DEPTH_STENCIL) => {
+                // `glCopyTexSubImage*` only copies color, so depth and stencil are blitted
+                // between two framebuffers instead.
+                let (attachment, mask) = match aspects {
+                    crate::FormatAspects::DEPTH => (glow::DEPTH_ATTACHMENT, glow::DEPTH_BUFFER_BIT),
+                    crate::FormatAspects::STENCIL => {
+                        (glow::STENCIL_ATTACHMENT, glow::STENCIL_BUFFER_BIT)
+                    }
+                    _ => (
+                        glow::DEPTH_STENCIL_ATTACHMENT,
+                        glow::DEPTH_BUFFER_BIT | glow::STENCIL_BUFFER_BIT,
+                    ),
+                };
+                unsafe { gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(self.copy_fbo)) };
+                unsafe { self.detach_all(gl, glow::READ_FRAMEBUFFER) };
+                unsafe { gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(self.draw_fbo)) };
+                unsafe { self.detach_all(gl, glow::DRAW_FRAMEBUFFER) };
+                unsafe { gl.disable(glow::SCISSOR_TEST) };
+                for z in 0..copy.size.depth {
+                    unsafe {
+                        attach_texture_slice(
+                            gl,
+                            glow::READ_FRAMEBUFFER,
+                            attachment,
+                            src,
+                            src_target,
+                            &copy.src_base,
+                            z,
+                        );
+                        attach_texture_slice(
+                            gl,
+                            glow::DRAW_FRAMEBUFFER,
+                            attachment,
+                            dst,
+                            dst_target,
+                            &copy.dst_base,
+                            z,
+                        );
+                        gl.blit_framebuffer(
+                            copy.src_base.origin.x as i32,
+                            copy.src_base.origin.y as i32,
+                            (copy.src_base.origin.x + copy.size.width) as i32,
+                            (copy.src_base.origin.y + copy.size.height) as i32,
+                            copy.dst_base.origin.x as i32,
+                            copy.dst_base.origin.y as i32,
+                            (copy.dst_base.origin.x + copy.size.width) as i32,
+                            (copy.dst_base.origin.y + copy.size.height) as i32,
+                            mask,
+                            glow::NEAREST,
+                        );
+                    }
+                }
+                unsafe { self.detach_all(gl, glow::READ_FRAMEBUFFER) };
+                unsafe { self.detach_all(gl, glow::DRAW_FRAMEBUFFER) };
+                unsafe { gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None) };
+            }
+            C::CopyTextureToTexture {
+                src,
+                src_target,
+                dst,
+                dst_target,
+                ref copy,
+                aspects: _,
             } => {
                 unsafe { gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(self.copy_fbo)) };
                 unsafe { gl.bind_texture(dst_target, Some(dst)) };
@@ -2035,3 +2113,37 @@ impl crate::Queue for super::Queue {
 unsafe impl Sync for super::Queue {}
 #[cfg(send_sync)]
 unsafe impl Send for super::Queue {}
+
+/// Attaches slice `z` of a texture copy's subresource to the framebuffer bound to
+/// `fbo_target`.
+unsafe fn attach_texture_slice(
+    gl: &glow::Context,
+    fbo_target: u32,
+    attachment: u32,
+    texture: glow::Texture,
+    target: super::BindTarget,
+    base: &crate::TextureCopyBase,
+    z: u32,
+) {
+    if is_layered_target(target) {
+        unsafe {
+            gl.framebuffer_texture_layer(
+                fbo_target,
+                attachment,
+                Some(texture),
+                base.mip_level as i32,
+                (get_z_offset(target, base) + z) as i32,
+            )
+        };
+    } else {
+        unsafe {
+            gl.framebuffer_texture_2d(
+                fbo_target,
+                attachment,
+                get_2d_target(target, base.array_layer + z),
+                Some(texture),
+                base.mip_level as i32,
+            )
+        };
+    }
+}
