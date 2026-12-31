@@ -993,8 +993,7 @@ impl Buffer {
         // - `Some(0)`, if we have a queue and there is no submission to wait for.
         // - `None`, if we don't have a queue.
         //
-        // TODO(https://github.com/gfx-rs/wgpu/issues/9306): we are ignoring the transition
-        // here, I think we need to add a barrier at the end of the submission
+        // Already in MAP_READ: each submission using the buffer ends with that transition.
         device
             .trackers
             .lock()
