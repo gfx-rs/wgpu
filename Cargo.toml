@@ -219,7 +219,7 @@ tracy-client = "0.19"
 thiserror = { version = "2.0.12", default-features = false }
 ureq = { version = "3.2.0", default-features = false }
 unicode-ident = "1.0.5"
-walkdir = "2.3"
+walkdir = "3.0"
 winit = { version = "0.30.8", features = ["android-native-activity"] }
 which = "8"
 xshell = "0.2.6"
