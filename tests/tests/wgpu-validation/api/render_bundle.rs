@@ -314,17 +314,7 @@ fn bundle_resource_lifetimes() {
     }
 }
 
-#[test]
-fn draw_errors_reported_at_finish() {
-    let (device, _queue) = Device::noop(&Default::default());
-    let mut bundle = encode(&device, "");
-    valid(&device, || bundle.draw(0..3, 0..1));
-    fail(
-        &device,
-        || bundle.finish(&Default::default()),
-        Some("Pipeline must be set"),
-    );
-
+fn color_pipeline(device: &Device, format: TextureFormat) -> RenderPipeline {
     let shader = device.create_shader_module(ShaderModuleDescriptor {
         label: None,
         source: ShaderSource::Wgsl(
@@ -333,7 +323,7 @@ fn draw_errors_reported_at_finish() {
                 .into(),
         ),
     });
-    let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+    device.create_render_pipeline(&RenderPipelineDescriptor {
         label: None,
         layout: None,
         vertex: VertexState {
@@ -349,11 +339,77 @@ fn draw_errors_reported_at_finish() {
             module: &shader,
             entry_point: Some("fs"),
             compilation_options: Default::default(),
-            targets: &[Some(TextureFormat::Bgra8Unorm.into())],
+            targets: &[Some(format.into())],
         }),
         multiview_mask: None,
         cache: None,
+    })
+}
+
+#[test]
+fn executing_zero_bundles_resets_pipeline() {
+    let (device, _queue) = Device::noop(&Default::default());
+    let format = TextureFormat::Rgba8Unorm;
+    let pipeline = color_pipeline(&device, format);
+    let texture = device.create_texture(&TextureDescriptor {
+        label: None,
+        size: Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format,
+        usage: TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
     });
+    let view = texture.create_view(&Default::default());
+    let empty = encode(&device, "").finish(&Default::default());
+    for bundles in [&[][..], &[&empty][..]] {
+        for rebind in [false, true] {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: Operations::default(),
+                    })],
+                    ..Default::default()
+                });
+                pass.set_pipeline(&pipeline);
+                pass.execute_bundles(bundles.iter().copied());
+                if rebind {
+                    pass.set_pipeline(&pipeline);
+                }
+                pass.draw(0..3, 0..1);
+            }
+            fail_if(
+                &device,
+                !rebind,
+                || encoder.finish(),
+                (!rebind).then_some("Pipeline must be set"),
+            );
+        }
+    }
+}
+
+#[test]
+fn draw_errors_reported_at_finish() {
+    let (device, _queue) = Device::noop(&Default::default());
+    let mut bundle = encode(&device, "");
+    valid(&device, || bundle.draw(0..3, 0..1));
+    fail(
+        &device,
+        || bundle.finish(&Default::default()),
+        Some("Pipeline must be set"),
+    );
+
+    let pipeline = color_pipeline(&device, TextureFormat::Bgra8Unorm);
     let mut bundle = encode(&device, "");
     valid(&device, || bundle.set_pipeline(&pipeline));
     fail(

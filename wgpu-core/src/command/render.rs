@@ -2638,6 +2638,7 @@ pub(super) fn encode_render_pass(
                     )
                     .map_pass_err(scope)?;
                 }
+                ArcRenderCommand::ResetBundleState => state.reset_bundle(),
                 ArcRenderCommand::ExecuteBundle(bundle) => {
                     let scope = PassErrorScope::ExecuteBundle;
                     execute_bundle(
@@ -4537,6 +4538,11 @@ impl RenderPass {
         let scope = PassErrorScope::ExecuteBundle;
         let base = pass_base!(self, scope);
 
+        // Executing a bundle resets validation state during playback. An empty
+        // list has the same effect even though it emits no bundle to execute.
+        if render_bundles.is_empty() {
+            base.commands.push(ArcRenderCommand::ResetBundleState);
+        }
         for bundle in render_bundles {
             pass_try!(base, scope, bundle.check_is_valid());
 
