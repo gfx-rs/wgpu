@@ -1,0 +1,39 @@
+; The value of the atomic is defined inside of the loop and used after it
+               OpCapability Shader
+               OpExtension "SPV_KHR_storage_buffer_storage_class"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+               OpDecorate %Buffer Block
+               OpMemberDecorate %Buffer 0 Offset 0
+               OpDecorate %buffer Binding 0
+               OpDecorate %buffer DescriptorSet 0
+       %void = OpTypeVoid
+       %bool = OpTypeBool
+       %uint = OpTypeInt 32 0
+     %Buffer = OpTypeStruct %uint
+ %ptr_Buffer = OpTypePointer StorageBuffer %Buffer
+   %ptr_uint = OpTypePointer StorageBuffer %uint
+    %fn_void = OpTypeFunction %void
+     %uint_0 = OpConstant %uint 0
+     %uint_1 = OpConstant %uint 1
+     %uint_4 = OpConstant %uint 4
+     %buffer = OpVariable %ptr_Buffer StorageBuffer
+       %main = OpFunction %void None %fn_void
+      %entry = OpLabel
+               OpBranch %header
+     %header = OpLabel
+          %i = OpPhi %uint %uint_0 %entry %next %continue
+               OpLoopMerge %merge %continue None
+               OpBranch %body
+       %body = OpLabel
+  %condition = OpULessThan %bool %i %uint_4
+               OpBranchConditional %condition %continue %merge
+   %continue = OpLabel
+       %next = OpIAdd %uint %i %uint_1
+               OpBranch %header
+      %merge = OpLabel
+    %pointer = OpAccessChain %ptr_uint %buffer %uint_0
+     %result = OpAtomicIAdd %uint %pointer %uint_1 %uint_0 %i
+               OpReturn
+               OpFunctionEnd
