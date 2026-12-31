@@ -1,0 +1,8 @@
+capabilities = "FLOAT64"
+targets = "SPIRV | GLSL | WGSL"
+
+[glsl]
+version.Desktop = 420
+
+[spv]
+version = [1, 0]
