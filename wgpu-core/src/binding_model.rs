@@ -1429,13 +1429,6 @@ impl WebGpuError for CreatePipelineLayoutError {
 #[non_exhaustive]
 pub enum ImmediateUploadError {
     #[error(
-        "Provided immediate data start offset {start_offset} overruns the range with a size of {immediate_size}"
-    )]
-    StartOffsetOverrun {
-        start_offset: u32,
-        immediate_size: u32,
-    },
-    #[error(
         "Provided immediate data start offset {0} does not respect \
         `IMMEDIATE_DATA_ALIGNMENT` ({ida})",
         ida = wgt::IMMEDIATE_DATA_ALIGNMENT

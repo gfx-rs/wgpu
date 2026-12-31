@@ -18,7 +18,7 @@ pub enum RayTracingCommand<R: ReferenceType> {
 
     SetPipeline(R::RayTracingPipeline),
 
-    /// Set a range of immediates to values stored in `immediates_data`.
+    /// Set a range of immediate data to `data`.
     SetImmediate {
         /// The byte offset within the immediate data storage to write to.  This
         /// must be a multiple of four.

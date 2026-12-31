@@ -1680,7 +1680,10 @@ pub trait CommandEncoder: WasmNotSendSync + fmt::Debug {
     ///
     /// - `offset_bytes` must be a multiple of 4.
     /// - `data` must not be empty.
-    /// - The range of immediates written must be valid for the pipeline layout at draw time.
+    /// - A pipeline that was created with `layout` must be set.
+    /// - The written range must be within the `immediate_size` of `layout`.
+    /// - At each draw, dispatch, or trace, all immediates that the pipeline uses must be set.
+    ///   A new pass, or a change to a pipeline with a different layout, clears them.
     unsafe fn set_immediates(
         &mut self,
         layout: &<Self::A as Api>::PipelineLayout,

@@ -239,6 +239,15 @@ impl RenderBundleEncoder<'_> {
     ///
     /// For example, if `offset` is `4` and `data` is eight bytes long, this
     /// call will write `data` to bytes `4..12` of immediate data storage.
+    ///
+    /// The written range must be within [`Limits::max_immediate_size`]. The
+    /// [`immediate_size`](PipelineLayoutDescriptor::immediate_size) of the pipeline layout does
+    /// not limit it.
+    ///
+    /// At each draw call, all bytes of each `var<immediate>` that the pipeline uses must be set,
+    /// except padding. The data stays set for later draw calls, even after a pipeline change.
+    ///
+    /// A bundle does not inherit immediate data from the render pass.
     pub fn set_immediates(&mut self, offset: u32, data: &[u8]) {
         self.inner.set_immediates(offset, data);
     }
