@@ -1747,6 +1747,14 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                 Op::ModuleProcessed => self.parse_module_processed(inst),
                 Op::Decorate => self.parse_decorate(inst),
                 Op::MemberDecorate => self.parse_member_decorate(inst),
+                Op::Line => {
+                    inst.expect(4)?;
+                    let _file_id = self.next()?;
+                    let _row_id = self.next()?;
+                    let _col_id = self.next()?;
+                    Ok(())
+                }
+                Op::NoLine => inst.expect(1),
                 Op::TypeVoid => self.parse_type_void(inst),
                 Op::TypeBool => self.parse_type_bool(inst, &mut module),
                 Op::TypeInt => self.parse_type_int(inst, &mut module),
@@ -3258,6 +3266,26 @@ fn is_parent(mut child: usize, parent: usize, block_ctx: &BlockContext) -> bool 
 #[cfg(test)]
 mod test {
     use alloc::vec;
+
+    #[test]
+    fn module_line_instructions() {
+        use spirv::Op;
+
+        #[rustfmt::skip]
+        let words = [
+            spirv::MAGIC_NUMBER, 0x0001_0300, 0, 4, 0,
+            (2 << 16) | Op::Capability as u32, spirv::Capability::Shader as u32,
+            (3 << 16) | Op::MemoryModel as u32, 0, 1,
+            (3 << 16) | Op::String as u32, 1, 0,
+            (2 << 16) | Op::TypeVoid as u32, 2,
+            (4 << 16) | Op::Line as u32, 1, 10, 2,
+            (2 << 16) | Op::TypeBool as u32, 3,
+            (1 << 16) | Op::NoLine as u32,
+        ];
+        super::Frontend::new(words.into_iter(), &Default::default())
+            .parse()
+            .unwrap();
+    }
 
     #[test]
     fn parse() {
