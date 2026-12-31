@@ -4,6 +4,7 @@ Shader validator.
 
 mod analyzer;
 mod compose;
+mod cooperative;
 mod expression;
 mod function;
 mod handles;

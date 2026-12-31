@@ -368,8 +368,9 @@ impl<W: Write> Writer<W> {
                 TypeInner::Atomic(scalar) => {
                     needed.int64 |= scalar == crate::Scalar::I64 || scalar == crate::Scalar::U64;
                 }
-                TypeInner::CooperativeMatrix { .. } => {
+                TypeInner::CooperativeMatrix { scalar, .. } => {
                     needed.cooperative_matrix = true;
+                    needed.f16 |= scalar == crate::Scalar::F16;
                 }
                 TypeInner::AccelerationStructure { .. } => {
                     needed.ray_tracing_pipeline = true;
@@ -379,6 +380,16 @@ impl<W: Write> Writer<W> {
                 }
                 _ => {}
             }
+        }
+
+        if !needed.cooperative_matrix {
+            let functions = module.functions.iter().map(|(_, f)| f);
+            let entry_points = module.entry_points.iter().map(|ep| &ep.function);
+            needed.cooperative_matrix = functions.chain(entry_points).any(|func| {
+                func.expressions
+                    .iter()
+                    .any(|(_, expr)| matches!(*expr, crate::Expression::CooperativeLoad { .. }))
+            });
         }
 
         for ep in &module.entry_points {

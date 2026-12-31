@@ -228,6 +228,8 @@ pub enum FunctionError {
     InvalidCooperativeStoreTarget(Handle<crate::Expression>),
     #[error("Cooperative load/store data pointer has invalid type")]
     InvalidCooperativeDataPointer(Handle<crate::Expression>),
+    #[error("Cooperative store stride {0:?} must be a positive integer scalar")]
+    InvalidCooperativeStride(Handle<crate::Expression>),
     #[error("Emit statement should not cover \"result\" expressions like {0:?}")]
     EmitResult(Handle<crate::Expression>),
     #[error("Expression not visited by the appropriate statement")]
@@ -1774,6 +1776,15 @@ impl super::Validator {
                 }
                 S::CooperativeStore { target, ref data } => {
                     stages &= super::ShaderStages::COMPUTE;
+                    if !self
+                        .capabilities
+                        .contains(super::Capabilities::COOPERATIVE_MATRIX)
+                    {
+                        return Err(FunctionError::MissingCapability(
+                            super::Capabilities::COOPERATIVE_MATRIX,
+                        )
+                        .with_span_static(span, "missing capability for this operation"));
+                    }
 
                     let target_scalar =
                         match *context.resolve_type_inner(target, &self.valid_expression_set)? {
@@ -1785,22 +1796,41 @@ impl super::Validator {
                             }
                         };
 
-                    let ptr_ty = context.resolve_pointer_type(data.pointer);
-                    let ptr_scalar = ptr_ty
-                        .pointer_base_type()
-                        .and_then(|tr| tr.inner_with(context.types).scalar());
-                    if ptr_scalar != Some(target_scalar) {
-                        return Err(FunctionError::InvalidCooperativeDataPointer(data.pointer)
-                            .with_span_handle(data.pointer, context.expressions));
+                    context.resolve_type(data.stride, &self.valid_expression_set)?;
+                    if !super::cooperative::cooperative_stride_is_valid(
+                        context.gctx,
+                        context.expressions,
+                        context.info,
+                        data.stride,
+                        true,
+                    ) {
+                        return Err(FunctionError::InvalidCooperativeStride(data.stride)
+                            .with_span_handle(data.stride, context.expressions));
                     }
 
-                    let ptr_space = ptr_ty.pointer_space().unwrap_or(AddressSpace::Handle);
-                    if !ptr_space.access().contains(crate::StorageAccess::STORE) {
-                        return Err(FunctionError::InvalidStorePointer(data.pointer)
-                            .with_span_static(
-                                context.expressions.get_span(data.pointer),
-                                "writing to this location is not permitted",
-                            ));
+                    let ptr_ty =
+                        context.resolve_type_inner(data.pointer, &self.valid_expression_set)?;
+                    match super::cooperative::validate_cooperative_data_pointer(
+                        context.expressions,
+                        context.info,
+                        context.types,
+                        data.pointer,
+                        ptr_ty,
+                        Some(target_scalar),
+                        crate::StorageAccess::STORE,
+                    ) {
+                        Ok(_) => {}
+                        Err(super::cooperative::CooperativeDataPointerError::InvalidPointer) => {
+                            return Err(FunctionError::InvalidCooperativeDataPointer(data.pointer)
+                                .with_span_handle(data.pointer, context.expressions));
+                        }
+                        Err(super::cooperative::CooperativeDataPointerError::MissingAccess) => {
+                            return Err(FunctionError::InvalidStorePointer(data.pointer)
+                                .with_span_static(
+                                    context.expressions.get_span(data.pointer),
+                                    "writing to this location is not permitted",
+                                ));
+                        }
                     }
                 }
                 S::RayPipelineFunction(ref fun) => match *fun {
@@ -2243,6 +2273,9 @@ impl super::Validator {
                     | super::ShaderStages::CLOSEST_HIT
                     | super::ShaderStages::MISS;
             }
+            if self.types[var.ty.index()].contains_cooperative_matrix {
+                info.available_stages &= super::ShaderStages::COMPUTE;
+            }
         }
 
         for (index, argument) in fun.arguments.iter().enumerate() {
@@ -2275,6 +2308,10 @@ impl super::Validator {
                 }
                 .with_span_handle(argument.ty, &module.types));
             }
+
+            if self.types[argument.ty.index()].contains_cooperative_matrix {
+                info.available_stages &= super::ShaderStages::COMPUTE;
+            }
         }
 
         if let Some(ref result) = fun.result {
@@ -2290,6 +2327,10 @@ impl super::Validator {
             if !entry_point && result.binding.is_some() {
                 return Err(FunctionError::PipelineOutputRegularFunction
                     .with_span_handle(result.ty, &module.types));
+            }
+
+            if self.types[result.ty.index()].contains_cooperative_matrix {
+                info.available_stages &= super::ShaderStages::COMPUTE;
             }
         }
 

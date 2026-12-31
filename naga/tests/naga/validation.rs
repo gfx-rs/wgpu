@@ -2439,14 +2439,26 @@ fn cooperative_matrix_configurations_come_from_the_caller() {
     )));
 
     // The component type of a load comes from the pointer.
-    let load = |pointee| {
-        format!(
-            "var data: array<{pointee}, 256>;
-             let a = coopLoad<coop_mat16x8<f16, A>>(&data[0]);"
-        )
+    let validate_load = |pointee| {
+        let module = naga::front::wgsl::parse_str(&format!(
+            "enable f16;
+             enable wgpu_cooperative_matrix;
+             var<workgroup> data: array<{pointee}, 256>;
+             @compute @workgroup_size(32)
+             fn main() {{
+                 let a = coopLoad<coop_mat16x8<f16, A>>(&data[0]);
+             }}"
+        ))
+        .unwrap();
+        let mut validator = valid::Validator::new(
+            ValidationFlags::default(),
+            Capabilities::COOPERATIVE_MATRIX | Capabilities::SHADER_FLOAT16,
+        );
+        validator.cooperative_matrix_configurations(rectangular.iter().copied());
+        validator.validate(&module)
     };
-    validate(Some(&rectangular), &load("f16")).expect("f16 load");
-    let err = validate(Some(&rectangular), &load("f32")).unwrap_err();
+    validate_load("f16").expect("f16 load");
+    let err = validate_load("f32").unwrap_err();
     assert!(matches!(
         err.as_inner(),
         valid::ValidationError::EntryPoint {
@@ -2482,4 +2494,818 @@ fn cooperative_matrix_configurations_come_from_the_caller() {
         Some(&square),
         &square_multiply_add("f16", "f32"),
     )));
+}
+
+mod cooperative_matrix {
+    use super::*;
+    use ir::{
+        AddressSpace, CooperativeData, CooperativeRole, CooperativeSize, Literal, Statement, Type,
+        TypeInner,
+    };
+    use naga::{Handle, Range};
+    use valid::{
+        EntryPointError, ExpressionError as Ee, FunctionError as Fe, ValidationError as Ve,
+    };
+
+    const ALL: ValidationFlags = ValidationFlags::all();
+    const COOP: Capabilities = Capabilities::COOPERATIVE_MATRIX;
+    const L8: Literal = Literal::U32(8);
+    const S8: Expression = Expression::Literal(L8);
+
+    fn add_ty(m: &mut Module, inner: TypeInner) -> Handle<Type> {
+        m.types
+            .insert(Type { name: None, inner }, Default::default())
+    }
+
+    fn coop_mat8x8(scalar: Scalar) -> TypeInner {
+        TypeInner::CooperativeMatrix {
+            columns: CooperativeSize::Eight,
+            rows: CooperativeSize::Eight,
+            scalar,
+            role: CooperativeRole::C,
+        }
+    }
+
+    fn push_expr(f: &mut Function, expr: Expression) -> Handle<Expression> {
+        f.expressions.append(expr, Default::default())
+    }
+
+    fn emit_expr(f: &mut Function, expr: Expression) -> Handle<Expression> {
+        let h = push_expr(f, expr);
+        f.body.push(
+            Statement::Emit(Range::new_from_bounds(h, h)),
+            Default::default(),
+        );
+        h
+    }
+
+    fn coop_data(pointer: Handle<Expression>, stride: Handle<Expression>) -> CooperativeData {
+        CooperativeData {
+            pointer,
+            stride,
+            row_major: true,
+        }
+    }
+
+    fn coop_load(pointer: Handle<Expression>, stride: Handle<Expression>) -> Expression {
+        Expression::CooperativeLoad {
+            columns: CooperativeSize::Eight,
+            rows: CooperativeSize::Eight,
+            role: CooperativeRole::C,
+            data: coop_data(pointer, stride),
+        }
+    }
+
+    fn push_coop_store(f: &mut Function, target: Handle<Expression>, data: CooperativeData) {
+        f.body.push(
+            Statement::CooperativeStore { target, data },
+            Default::default(),
+        );
+    }
+
+    fn compute_entry_point(function: Function) -> ir::EntryPoint {
+        ir::EntryPoint {
+            name: "main".into(),
+            stage: ir::ShaderStage::Compute,
+            early_depth_test: None,
+            workgroup_size: [32, 1, 1],
+            workgroup_size_overrides: None,
+            function,
+            mesh_info: None,
+            task_payload: None,
+            incoming_ray_payload: None,
+        }
+    }
+
+    fn parse_coop_wgsl(src: &str) -> Module {
+        naga::front::wgsl::parse_str(&format!("enable wgpu_cooperative_matrix;\n{src}")).unwrap()
+    }
+
+    fn validate_ok(m: &Module, caps: Capabilities) -> ModuleInfo {
+        valid::Validator::new(ALL, caps).validate(m).unwrap()
+    }
+
+    fn validate_err(m: &Module, flags: ValidationFlags, caps: Capabilities) -> Ve {
+        valid::Validator::new(flags, caps)
+            .validate(m)
+            .expect_err("expected validation error")
+            .into_inner()
+    }
+
+    fn ep_fn_err(m: &Module, flags: ValidationFlags, caps: Capabilities) -> Fe {
+        match validate_err(m, flags, caps) {
+            Ve::EntryPoint {
+                source: EntryPointError::Function(err),
+                ..
+            } => err,
+            other => panic!("expected EntryPoint FunctionError, got {other:?}"),
+        }
+    }
+
+    fn ep_expr_err(m: &Module, flags: ValidationFlags, caps: Capabilities) -> Ee {
+        match ep_fn_err(m, flags, caps) {
+            Fe::Expression { source, .. } => source,
+            other => panic!("expected ExpressionError, got {other:?}"),
+        }
+    }
+
+    /// Compute module with `var<space> buf: array<element_ty, 64>` and no `CooperativeMatrix`
+    /// in `module.types`. Passes the emitted element pointer `&buf[0]` (`body[0]`) to `build`.
+    fn coop_ep(
+        element_ty: TypeInner,
+        space: AddressSpace,
+        build: impl FnOnce(&mut Module, &mut Function, Handle<Expression>),
+    ) -> Module {
+        let mut m = Module::default();
+        let stride = element_ty.size(m.to_ctx());
+        let elem = add_ty(&mut m, element_ty);
+        let arr = add_ty(
+            &mut m,
+            TypeInner::Array {
+                base: elem,
+                size: ir::ArraySize::Constant(core::num::NonZeroU32::new(64).unwrap()),
+                stride,
+            },
+        );
+        let binding =
+            matches!(space, AddressSpace::Storage { .. }).then_some(ir::ResourceBinding {
+                group: 0,
+                binding: 0,
+            });
+        let global = m.global_variables.append(
+            ir::GlobalVariable {
+                name: Some("buf".into()),
+                space,
+                binding,
+                ty: arr,
+                init: None,
+                memory_decorations: ir::MemoryDecorations::empty(),
+            },
+            Default::default(),
+        );
+        let mut f = Function::default();
+        let base = push_expr(&mut f, Expression::GlobalVariable(global));
+        let ptr = emit_expr(&mut f, Expression::AccessIndex { base, index: 0 });
+        build(&mut m, &mut f, ptr);
+        m.entry_points.push(compute_entry_point(f));
+        m
+    }
+
+    fn make_coop_ir(
+        element_ty: TypeInner,
+        space: AddressSpace,
+        load_stride: Literal,
+        store_stride: Option<Literal>,
+    ) -> Module {
+        coop_ep(element_ty, space, |_m, f, ptr| {
+            let load_s = push_expr(f, Expression::Literal(load_stride));
+            let store_s = store_stride.map(|s| push_expr(f, Expression::Literal(s)));
+            let load = emit_expr(f, coop_load(ptr, load_s));
+            if let Some(stride) = store_s {
+                push_coop_store(f, load, coop_data(ptr, stride));
+            }
+        })
+    }
+
+    #[test]
+    fn width_capabilities_and_mul() {
+        use valid::{TypeError as Te, WidthError as We};
+
+        let make_ty_mod = |scalar| {
+            let mut m = Module::default();
+            let ty = add_ty(&mut m, coop_mat8x8(scalar));
+            (m, ty)
+        };
+        let ty_err = |scalar, caps| match validate_err(&make_ty_mod(scalar).0, ALL, caps) {
+            Ve::Type { source, .. } => source,
+            other => panic!("expected TypeError, got {other:?}"),
+        };
+
+        // Scalar width/capability checks and `!HOST_SHAREABLE` on `TypeInner::CooperativeMatrix`.
+        assert!(matches!(
+            ty_err(Scalar::F16, COOP),
+            Te::WidthError(We::MissingCapability {
+                name: "f16",
+                flag: "FLOAT16",
+            })
+        ));
+        let (f16_mod, f16_ty) = make_ty_mod(Scalar::F16);
+        assert!(
+            !validate_ok(&f16_mod, COOP | Capabilities::SHADER_FLOAT16)[f16_ty]
+                .contains(valid::TypeFlags::HOST_SHAREABLE)
+        );
+        assert!(matches!(
+            ty_err(Scalar::F64, COOP),
+            Te::WidthError(We::MissingCapability {
+                name: "f64",
+                flag: "FLOAT64",
+            })
+        ));
+        assert!(matches!(
+            ty_err(Scalar::F64, COOP | Capabilities::FLOAT64),
+            Te::WidthError(We::Invalid(ir::ScalarKind::Float, 8))
+        ));
+        assert!(matches!(
+            ty_err(Scalar::I32, COOP),
+            Te::MatrixElementNotFloat
+        ));
+
+        // Inferred cooperative ops with no `CooperativeMatrix` in `module.types` enforce
+        // `COOPERATIVE_MATRIX` and scalar rules.
+        let wg_coop = |s, store: bool| {
+            make_coop_ir(
+                TypeInner::Scalar(s),
+                AddressSpace::WorkGroup,
+                L8,
+                store.then_some(L8),
+            )
+        };
+        assert!(matches!(
+            ep_expr_err(
+                &wg_coop(Scalar::F16, false),
+                ALL,
+                Capabilities::SHADER_FLOAT16
+            ),
+            Ee::MissingCapabilities(COOP)
+        ));
+        assert!(matches!(
+            ep_expr_err(
+                &wg_coop(Scalar::F64, false),
+                ALL,
+                COOP | Capabilities::FLOAT64
+            ),
+            Ee::InvalidCooperativeLoadType(Te::WidthError(We::Invalid(ir::ScalarKind::Float, 8)))
+        ));
+
+        let mut bare_fma = Module::default();
+        let mut fma_fn = Function::default();
+        let lit = push_expr(&mut fma_fn, Expression::Literal(Literal::F32(1.0)));
+        push_expr(
+            &mut fma_fn,
+            Expression::CooperativeMultiplyAdd {
+                a: lit,
+                b: lit,
+                c: lit,
+            },
+        );
+        bare_fma.entry_points.push(compute_entry_point(fma_fn));
+        assert!(matches!(
+            ep_expr_err(&bare_fma, ALL, Capabilities::empty()),
+            Ee::MissingCapabilities(COOP)
+        ));
+        assert!(matches!(
+            ep_fn_err(
+                &wg_coop(Scalar::F32, true),
+                ALL - ValidationFlags::EXPRESSIONS,
+                Capabilities::empty()
+            ),
+            Fe::MissingCapability(COOP)
+        ));
+
+        // `ResolveContext::resolve` rejects `CooperativeMatrix * CooperativeMatrix` even with `!EXPRESSIONS`.
+        let mut mul_mod = wg_coop(Scalar::F32, false);
+        let ep_fn = &mut mul_mod.entry_points[0].function;
+        let load_h = ep_fn.expressions.iter().next_back().unwrap().0;
+        push_expr(
+            ep_fn,
+            Expression::Binary {
+                op: ir::BinaryOperator::Multiply,
+                left: load_h,
+                right: load_h,
+            },
+        );
+        assert!(matches!(
+            ep_expr_err(&mul_mod, ValidationFlags::empty(), COOP),
+            Ee::Type(naga::proc::ResolveError::IncompatibleOperands(_))
+        ));
+    }
+
+    #[test]
+    fn global_address_spaces() {
+        let caps = COOP | Capabilities::IMMEDIATES | Capabilities::MESH_SHADER;
+        let rw_storage = AddressSpace::Storage {
+            access: ir::StorageAccess::LOAD | ir::StorageAccess::STORE,
+        };
+        let spaces = [
+            ("var<workgroup>", AddressSpace::WorkGroup),
+            ("@group(0) @binding(0) var<storage, read_write>", rw_storage),
+            ("@group(0) @binding(0) var<uniform>", AddressSpace::Uniform),
+            ("var<immediate>", AddressSpace::Immediate),
+            ("var<task_payload>", AddressSpace::TaskPayload),
+        ];
+        // Globals containing cooperative matrices (direct, 2-field struct, or array) are `Private`-only.
+        for (pre, ty) in [
+            ("", "coop_mat8x8<f32, C>"),
+            ("struct S { x: f32, m: coop_mat8x8<f32, C> }", "S"),
+            ("", "array<coop_mat8x8<f32, C>, 2>"),
+        ] {
+            let ok_mod = parse_coop_wgsl(&format!("{pre} var<private> g: {ty};"));
+            validate_ok(&ok_mod, caps);
+            for (decl, space) in spaces {
+                let m = parse_coop_wgsl(&format!("enable wgpu_mesh_shader; {pre} {decl} g: {ty};"));
+                assert!(
+                    matches!(
+                        validate_err(&m, ALL, caps),
+                        Ve::GlobalVariable {
+                            source: valid::GlobalVariableError::InvalidType(s),
+                            ..
+                        } if s == space
+                    ),
+                    "expected InvalidType for {decl} ({ty})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn data_pointer_provenance_and_scope() {
+        let wgsl_main = |decl: &str, body: &str| {
+            parse_coop_wgsl(&format!(
+                "{decl} @compute @workgroup_size(32) fn main() {{ {body} }}"
+            ))
+        };
+
+        // Valid `Storage`/`WorkGroup` scalar, vector, struct-member, dynamic 2D array pointers,
+        // zero/signed strides, and runtime `coopStore` operands in WGSL.
+        validate_ok(
+            &parse_coop_wgsl(
+                "struct Wrap { data: array<f32> }
+                 @group(0) @binding(0) var<storage, read_write> w: Wrap;
+                 @group(0) @binding(1) var<storage, read_write> vbuf: array<vec4<f32>>;
+                 var<workgroup> grid: array<array<f32, 64>, 2>;
+                 var<workgroup> wg_vec: array<vec4<f32>, 16>;
+                 @compute @workgroup_size(32)
+                 fn main(@builtin(local_invocation_index) idx: u32) {
+                     let a = coopLoad<coop_mat8x8<f32, A>>(&w.data[0], 0u);
+                     let b = coopLoad<coop_mat8x8<f32, B>>(&vbuf[0], 0i);
+                     let c = coopLoad<coop_mat8x8<f32, C>>(&grid[idx][0], 8u);
+                     let v = coopLoad<coop_mat8x8<f32, C>>(&wg_vec[0], 8u);
+                     let acc = coopMultiplyAdd(a, b, c + v);
+                     coopStore(acc, &w.data[idx], idx + 8u);
+                     coopStore(acc, &wg_vec[0], 8i);
+                 }",
+            ),
+            COOP,
+        );
+
+        // Invalid load pointers expressible in WGSL (address spaces, non-arrays, `ValuePointer`).
+        for (decl, pre, ptr) in [
+            ("var<private> d: array<f32, 64>;", "", "&d[0]"),
+            (
+                "@group(0) @binding(0) var<uniform> d: array<vec4<f32>, 16>;",
+                "",
+                "&d[0]",
+            ),
+            ("", "var d: array<f32, 64>;", "&d[0]"),
+            ("var<workgroup> d: f32;", "", "&d"),
+            (
+                "struct S { x: f32 } @group(0) @binding(0) var<storage, read_write> s: S;",
+                "",
+                "&s.x",
+            ),
+            ("var<workgroup> d: mat4x4<f32>;", "", "&d[0]"),
+        ] {
+            let m = wgsl_main(
+                decl,
+                &format!("{pre} let _m = coopLoad<coop_mat8x8<f32, C>>({ptr});"),
+            );
+            assert!(
+                matches!(ep_expr_err(&m, ALL, COOP), Ee::InvalidPointerType(_)),
+                "{decl} {ptr}"
+            );
+        }
+
+        // Store into read-only storage -> `InvalidStorePointer`.
+        let ro_store = wgsl_main(
+            "@group(0) @binding(0) var<storage, read> d: array<f32>;",
+            "let m = coopLoad<coop_mat8x8<f32, C>>(&d[0], 8u); coopStore(m, &d[0], 8u);",
+        );
+        assert!(matches!(
+            ep_fn_err(&ro_store, ALL, COOP),
+            Fe::InvalidStorePointer(_)
+        ));
+
+        // Invalid store pointers -> `InvalidCooperativeDataPointer` (scalar mismatch, matrix, private).
+        for decl in [
+            "var<workgroup> d: array<u32, 64>;",
+            "var<workgroup> d: array<mat4x4<f32>, 64>;",
+            "var<private> d: array<f32, 64>;",
+        ] {
+            let m = wgsl_main(decl, "coopStore(coop_mat8x8<f32, C>(), &d[0], 8u);");
+            assert!(
+                matches!(
+                    ep_fn_err(&m, ALL, COOP),
+                    Fe::InvalidCooperativeDataPointer(_)
+                ),
+                "{decl}"
+            );
+        }
+
+        // `CooperativeStore` rejects un-emitted `data.pointer` and `data.stride` (`NotInScope`).
+        let mut expected_handles = None;
+        let scope_base = coop_ep(
+            TypeInner::Scalar(Scalar::F32),
+            AddressSpace::WorkGroup,
+            |m, f, ptr| {
+                let mat_ty = add_ty(m, coop_mat8x8(Scalar::F32));
+                let lit = push_expr(f, S8);
+                let zero = push_expr(f, Expression::ZeroValue(mat_ty));
+                let stride = emit_expr(
+                    f,
+                    Expression::Binary {
+                        op: ir::BinaryOperator::Add,
+                        left: lit,
+                        right: lit,
+                    },
+                );
+                push_coop_store(f, zero, coop_data(ptr, stride));
+                expected_handles = Some([ptr, stride]);
+            },
+        );
+        let [ptr_h, stride_h] = expected_handles.unwrap();
+        for (cull, expected) in [(0..1, ptr_h), (1..2, stride_h)] {
+            let mut m = scope_base.clone();
+            m.entry_points[0].function.body.cull(cull);
+            assert!(matches!(
+                ep_fn_err(&m, ALL, COOP),
+                Fe::Expression { handle, source: Ee::NotInScope } if handle == expected
+            ));
+        }
+
+        // Raw-IR-only invalid load pointers: empty storage access, matrix pointee, non-global root.
+        let load_ir = |ty, space| make_coop_ir(ty, space, L8, None);
+        assert!(matches!(
+            ep_expr_err(
+                &load_ir(
+                    TypeInner::Scalar(Scalar::F32),
+                    AddressSpace::Storage {
+                        access: ir::StorageAccess::empty(),
+                    },
+                ),
+                ALL,
+                COOP,
+            ),
+            Ee::InvalidPointerType(_)
+        ));
+        assert!(matches!(
+            ep_expr_err(
+                &load_ir(
+                    TypeInner::Matrix {
+                        columns: ir::VectorSize::Quad,
+                        rows: ir::VectorSize::Quad,
+                        scalar: Scalar::F32,
+                    },
+                    AddressSpace::WorkGroup,
+                ),
+                ALL,
+                COOP,
+            ),
+            Ee::Type(naga::proc::ResolveError::InvalidPointer(_))
+        ));
+
+        // Non-global-rooted `ptr<workgroup, array<f32, 64>>` (`assignable_global() == None`) rejected.
+        let mut ng = load_ir(TypeInner::Scalar(Scalar::F32), AddressSpace::WorkGroup);
+        let arr_ty = ng.global_variables.iter().next().unwrap().1.ty;
+        let ptr_ty = add_ty(
+            &mut ng,
+            TypeInner::Pointer {
+                base: arr_ty,
+                space: AddressSpace::WorkGroup,
+            },
+        );
+        for (_, e) in ng.entry_points[0].function.expressions.iter_mut() {
+            if matches!(*e, Expression::GlobalVariable(_)) {
+                *e = Expression::SubgroupOperationResult { ty: ptr_ty };
+            }
+        }
+        assert!(matches!(
+            ep_expr_err(&ng, ALL, COOP | Capabilities::SUBGROUP),
+            Ee::InvalidPointerType(_)
+        ));
+    }
+
+    #[test]
+    fn stride_validation() {
+        let caps = COOP | Capabilities::SHADER_INT16 | Capabilities::SHADER_INT64;
+        let ir = |load, store| {
+            make_coop_ir(
+                TypeInner::Scalar(Scalar::F32),
+                AddressSpace::WorkGroup,
+                load,
+                store,
+            )
+        };
+        let bad_load = |m: &Module| {
+            assert!(matches!(
+                ep_expr_err(m, ALL, caps),
+                Ee::InvalidCooperativeStride(_)
+            ))
+        };
+        let bad_store = |m: &Module| {
+            assert!(matches!(
+                ep_fn_err(m, ALL, caps),
+                Fe::InvalidCooperativeStride(_)
+            ))
+        };
+
+        // Load allows `>= 0` integer; store requires `> 0` integer across all 6 integer widths.
+        for s in [
+            Scalar::I16,
+            Scalar::U16,
+            Scalar::I32,
+            Scalar::U32,
+            Scalar::I64,
+            Scalar::U64,
+        ] {
+            let zero = Literal::zero(s).unwrap();
+            let eight = Literal::new(8, s).unwrap();
+            validate_ok(&ir(zero, Some(eight)), caps);
+            bad_store(&ir(L8, Some(zero)));
+            if let Some(neg) = Literal::minus_one(s) {
+                bad_load(&ir(neg, None));
+                bad_store(&ir(L8, Some(neg)));
+            }
+        }
+
+        // Non-scalar (`ZeroValue(vec2<u32>)`) and dynamic `f32` scalar strides hit the integer-scalar check.
+        bad_load(&coop_ep(
+            TypeInner::Scalar(Scalar::F32),
+            AddressSpace::WorkGroup,
+            |m, f, ptr| {
+                let v2 = add_ty(
+                    m,
+                    TypeInner::Vector {
+                        size: ir::VectorSize::Bi,
+                        scalar: Scalar::U32,
+                    },
+                );
+                let bad_s = push_expr(f, Expression::ZeroValue(v2));
+                emit_expr(f, coop_load(ptr, bad_s));
+            },
+        ));
+        bad_load(&coop_ep(
+            TypeInner::Scalar(Scalar::F32),
+            AddressSpace::WorkGroup,
+            |_m, f, ptr| {
+                let dyn_f32 = emit_expr(f, Expression::Load { pointer: ptr });
+                emit_expr(f, coop_load(ptr, dyn_f32));
+            },
+        ));
+
+        // `ZeroValue(u32)` store stride and chained `Constant` load/store strides.
+        // `GlobalCtx::get_const_val_from` only unwraps one `Constant`, so `cooperative_stride_is_valid`
+        // walks chains with a `while let` loop; 5 hops exercise multiple iterations and ensure a
+        // mutant dropping `expr_arena = gctx.global_expressions` cannot alias `store_s`.
+        let mut m = ir(L8, Some(L8));
+        let u32_ty = add_ty(&mut m, TypeInner::Scalar(Scalar::U32));
+        let i32_ty = add_ty(&mut m, TypeInner::Scalar(Scalar::I32));
+        let (load_s, store_s) = {
+            let f = &m.entry_points[0].function;
+            let ls = f
+                .expressions
+                .iter()
+                .find_map(|(_, e)| match *e {
+                    Expression::CooperativeLoad { ref data, .. } => Some(data.stride),
+                    _ => None,
+                })
+                .unwrap();
+            let ss = match *f.body.last().unwrap() {
+                Statement::CooperativeStore { ref data, .. } => data.stride,
+                _ => unreachable!(),
+            };
+            (ls, ss)
+        };
+        m.entry_points[0].function.expressions[store_s] = Expression::ZeroValue(u32_ty);
+        bad_store(&m);
+
+        let mut init = m
+            .global_expressions
+            .append(Expression::Literal(Literal::I32(-1)), Default::default());
+        let mut c = None;
+        for step in 0..5 {
+            let h = m.constants.append(
+                ir::Constant {
+                    name: None,
+                    ty: i32_ty,
+                    init,
+                },
+                Default::default(),
+            );
+            if step < 4 {
+                init = m
+                    .global_expressions
+                    .append(Expression::Constant(h), Default::default());
+            }
+            c = Some(h);
+        }
+        let chain = Expression::Constant(c.unwrap());
+        m.entry_points[0].function.expressions[store_s] = chain.clone();
+        bad_store(&m);
+        m.entry_points[0].function.expressions[load_s] = chain;
+        bad_load(&m);
+    }
+
+    #[test]
+    fn compute_stage_restriction() {
+        let coop = COOP | Capabilities::SUBGROUP;
+
+        // Non-compute entry points calling cooperative helpers must be rejected.
+        for helper in [
+            "fn helper() { var m: coop_mat8x8<f32, C>; _ = m; }",
+            "var<private> g: coop_mat8x8<f32, C>; fn helper() { _ = &g; }",
+        ] {
+            let m = parse_coop_wgsl(&format!(
+                "{helper} @vertex fn vs() -> @builtin(position) vec4<f32> {{ helper(); return vec4<f32>(0.0); }}"
+            ));
+            assert!(matches!(
+                validate_err(&m, ALL, coop),
+                Ve::EntryPoint {
+                    source: EntryPointError::ForbiddenStageOperations,
+                    ..
+                }
+            ));
+        }
+
+        // Isolated raw-IR helpers with only a cooperative value/pointer arg (empty `expressions`,
+        // avoiding `wgsl-in`'s synthetic `FunctionArgument` expressions), `Constant`, `ZeroValue`,
+        // `SubgroupOperationResult`, or return type must each restrict `available_stages` to `COMPUTE`.
+        let mut ir_mod = Module::default();
+        let mat_ty = add_ty(&mut ir_mod, coop_mat8x8(Scalar::F32));
+        let ptr_mat_ty = add_ty(
+            &mut ir_mod,
+            TypeInner::Pointer {
+                base: mat_ty,
+                space: AddressSpace::Private,
+            },
+        );
+        let struct_mat_ty = add_ty(
+            &mut ir_mod,
+            TypeInner::Struct {
+                members: vec![ir::StructMember {
+                    name: Some("m".into()),
+                    ty: mat_ty,
+                    binding: None,
+                    offset: 0,
+                }],
+                span: 256,
+            },
+        );
+        let binding_array_ty = add_ty(
+            &mut ir_mod,
+            TypeInner::BindingArray {
+                base: struct_mat_ty,
+                size: ir::ArraySize::Dynamic,
+            },
+        );
+        let g_zero = ir_mod
+            .global_expressions
+            .append(Expression::ZeroValue(mat_ty), Default::default());
+        let const_h = ir_mod.constants.append(
+            ir::Constant {
+                name: None,
+                ty: mat_ty,
+                init: g_zero,
+            },
+            Default::default(),
+        );
+        let expr_fn = |expr| {
+            let mut f = Function::default();
+            push_expr(&mut f, expr);
+            f
+        };
+        let [_, _, subgroup_ptr_h, _] = [
+            Expression::ZeroValue(mat_ty),
+            Expression::Constant(const_h),
+            Expression::SubgroupOperationResult { ty: ptr_mat_ty },
+            Expression::SubgroupOperationResult {
+                ty: binding_array_ty,
+            },
+        ]
+        .map(|e| ir_mod.functions.append(expr_fn(e), Default::default()));
+
+        let mut ret_fn = Function {
+            result: Some(ir::FunctionResult {
+                ty: mat_ty,
+                binding: None,
+            }),
+            ..Function::default()
+        };
+        ret_fn.body.push(
+            Statement::Loop {
+                body: ir::Block::new(),
+                continuing: ir::Block::new(),
+                break_if: None,
+            },
+            Default::default(),
+        );
+        ir_mod.functions.append(ret_fn, Default::default());
+
+        for ty in [mat_ty, ptr_mat_ty] {
+            ir_mod.functions.append(
+                Function {
+                    arguments: vec![ir::FunctionArgument {
+                        name: None,
+                        ty,
+                        binding: None,
+                    }],
+                    ..Function::default()
+                },
+                Default::default(),
+            );
+        }
+
+        let ir_info = validate_ok(&ir_mod, coop);
+        for (h, _) in ir_mod.functions.iter() {
+            assert_eq!(ir_info[h].available_stages, valid::ShaderStages::COMPUTE);
+        }
+        // Cooperative stage restriction intersects (`&=`) rather than widening `available_stages`.
+        assert!(validate_ok(&ir_mod, COOP)[subgroup_ptr_h]
+            .available_stages
+            .is_empty());
+
+        // `WorkGroupUniformLoadResult` with a cooperative matrix type is rejected in every stage.
+        ir_mod.entry_points.push(compute_entry_point(expr_fn(
+            Expression::WorkGroupUniformLoadResult { ty: mat_ty },
+        )));
+        assert!(matches!(
+            ep_expr_err(&ir_mod, ALL, coop),
+            Ee::InvalidWorkGroupUniformLoadResultType(_)
+        ));
+
+        // Ordinary `@vertex` entry point in a mixed module with an unused private cooperative
+        // global and a `@compute` entry point must remain valid.
+        validate_ok(
+            &parse_coop_wgsl(
+                "var<private> g: coop_mat8x8<f32, C>;
+                 @vertex fn vs() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }
+                 @compute @workgroup_size(32) fn cs() { _ = g; }",
+            ),
+            coop,
+        );
+    }
+
+    #[test]
+    fn wgsl_out_enables() {
+        let caps = COOP | Capabilities::SHADER_FLOAT16;
+
+        // `wgsl-out` emits `enable f16;` and `enable wgpu_cooperative_matrix;` for `f16`-only
+        // cooperative matrices, and `enable wgpu_cooperative_matrix;` for inferred loads in both
+        // entry points and regular functions (even when `CooperativeLoad` is inlined inside an
+        // emitted expression without being emitted itself).
+        let mut f16_only = Module::default();
+        let mat_f16 = add_ty(&mut f16_only, coop_mat8x8(Scalar::F16));
+        let mut ep_fn = Function::default();
+        ep_fn.local_variables.append(
+            ir::LocalVariable {
+                name: Some("m".into()),
+                ty: mat_f16,
+                init: None,
+            },
+            Default::default(),
+        );
+        f16_only.entry_points.push(compute_entry_point(ep_fn));
+
+        let ep = coop_ep(
+            TypeInner::Scalar(Scalar::F32),
+            AddressSpace::WorkGroup,
+            |_m, f, ptr| {
+                let stride = push_expr(f, S8);
+                // Leave `load` un-emitted so `wgsl-out` inlines `coopLoadT` without setting `COOP_OPS`.
+                let load = push_expr(f, coop_load(ptr, stride));
+                let sum = emit_expr(
+                    f,
+                    Expression::Binary {
+                        op: ir::BinaryOperator::Add,
+                        left: load,
+                        right: load,
+                    },
+                );
+                f.named_expressions.insert(sum, "sum".into());
+            },
+        );
+        let mut reg_fn = ep.clone();
+        let moved = reg_fn.entry_points.pop().unwrap().function;
+        reg_fn.functions.append(moved, Default::default());
+
+        for (m, expect_f16) in [(f16_only, true), (ep, false), (reg_fn, false)] {
+            let info = validate_ok(&m, caps);
+            if expect_f16 {
+                assert_eq!(
+                    info.get_entry_point(0).available_stages,
+                    valid::ShaderStages::COMPUTE
+                );
+            }
+            let wgsl =
+                naga::back::wgsl::write_string(&m, &info, naga::back::wgsl::WriterFlags::empty())
+                    .unwrap();
+            assert!(wgsl.contains("enable wgpu_cooperative_matrix;"));
+            assert_eq!(wgsl.contains("enable f16;"), expect_f16);
+            if !expect_f16 {
+                assert!(wgsl.contains("coopLoadT"));
+            }
+            // Must use raw `parse_str` (not `parse_coop_wgsl`) so missing `enable` fails round-trip.
+            let reparsed = naga::front::wgsl::parse_str(&wgsl).unwrap();
+            validate_ok(&reparsed, caps);
+        }
+    }
 }

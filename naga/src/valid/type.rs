@@ -250,6 +250,7 @@ const fn ptr_space_argument_flag(space: crate::AddressSpace) -> TypeFlags {
 #[derive(Clone, Debug)]
 pub(super) struct TypeInfo {
     pub flags: TypeFlags,
+    pub contains_cooperative_matrix: bool,
     pub uniform_layout: LayoutCompatibility,
     pub storage_layout: LayoutCompatibility,
     pub immediates_compatibility: ImmediateCompatibility,
@@ -259,6 +260,7 @@ impl TypeInfo {
     const fn dummy() -> Self {
         TypeInfo {
             flags: TypeFlags::empty(),
+            contains_cooperative_matrix: false,
             uniform_layout: Ok(Alignment::ONE),
             storage_layout: Ok(Alignment::ONE),
             immediates_compatibility: Ok(()),
@@ -268,6 +270,7 @@ impl TypeInfo {
     const fn new(flags: TypeFlags, alignment: Alignment) -> Self {
         TypeInfo {
             flags,
+            contains_cooperative_matrix: false,
             uniform_layout: Ok(alignment),
             storage_layout: Ok(alignment),
             immediates_compatibility: Ok(()),
@@ -396,9 +399,16 @@ impl super::Validator {
         scalar: crate::Scalar,
         role: crate::CooperativeRole,
     ) -> Result<(), TypeError> {
-        // Allow f16 (width 2) and f32 (width 4) for cooperative matrices
-        if scalar.kind != crate::ScalarKind::Float || (scalar.width != 2 && scalar.width != 4) {
+        if scalar.kind != crate::ScalarKind::Float {
             return Err(TypeError::MatrixElementNotFloat);
+        }
+        // Enforce scalar width capabilities (e.g. `SHADER_FLOAT16`, `FLOAT64`).
+        let _ = self.check_width(scalar)?;
+        if !matches!(scalar, crate::Scalar::F16 | crate::Scalar::F32) {
+            return Err(TypeError::WidthError(WidthError::Invalid(
+                scalar.kind,
+                scalar.width,
+            )));
         }
         let Some(ref configurations) = self.cooperative_matrix_configurations else {
             return Ok(());
@@ -429,7 +439,7 @@ impl super::Validator {
         gctx: crate::proc::GlobalCtx,
     ) -> Result<TypeInfo, TypeError> {
         use crate::TypeInner as Ti;
-        Ok(match gctx.types[handle].inner {
+        let mut type_info = match gctx.types[handle].inner {
             Ti::Scalar(scalar) => {
                 let immediates_compatibility = self.check_width(scalar)?;
                 let shareable = if scalar.kind.is_numeric() {
@@ -504,7 +514,6 @@ impl super::Validator {
                     TypeFlags::DATA
                         | TypeFlags::SIZED
                         | TypeFlags::COPY
-                        | TypeFlags::HOST_SHAREABLE
                         | TypeFlags::ARGUMENT
                         | TypeFlags::CONSTRUCTIBLE
                         | TypeFlags::CREATION_RESOLVED,
@@ -700,6 +709,7 @@ impl super::Validator {
 
                 TypeInfo {
                     flags: base_info.flags & type_info_mask,
+                    contains_cooperative_matrix: false,
                     uniform_layout,
                     storage_layout,
                     immediates_compatibility: Err(ImmediateError::InvalidArray),
@@ -1033,6 +1043,17 @@ impl super::Validator {
 
                 TypeInfo::new(base_info.flags & type_info_mask, Alignment::ONE)
             }
-        })
+        };
+        type_info.contains_cooperative_matrix = match gctx.types[handle].inner {
+            Ti::CooperativeMatrix { .. } => true,
+            Ti::Array { base, .. } | Ti::Pointer { base, .. } | Ti::BindingArray { base, .. } => {
+                self.types[base.index()].contains_cooperative_matrix
+            }
+            Ti::Struct { ref members, .. } => members
+                .iter()
+                .any(|m| self.types[m.ty.index()].contains_cooperative_matrix),
+            _ => false,
+        };
+        Ok(type_info)
     }
 }

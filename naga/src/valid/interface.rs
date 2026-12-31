@@ -1025,6 +1025,12 @@ impl super::Validator {
             return Err(GlobalVariableError::InvalidType(var.space));
         }
 
+        // `SPV_KHR_cooperative_matrix` (§2.16.1) restricts cooperative matrix
+        // allocations (and aggregates containing them) to `Function` and `Private`.
+        if var.space != crate::AddressSpace::Private && type_info.contains_cooperative_matrix {
+            return Err(GlobalVariableError::InvalidType(var.space));
+        }
+
         let (required_type_flags, is_resource) = match var.space {
             crate::AddressSpace::Function => {
                 return Err(GlobalVariableError::InvalidUsage(var.space))

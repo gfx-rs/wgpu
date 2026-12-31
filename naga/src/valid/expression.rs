@@ -158,6 +158,8 @@ pub enum ExpressionError {
     UnsupportedWidth(crate::MathFunction, crate::ScalarKind, crate::Bytes),
     #[error("Invalid operand for cooperative op")]
     InvalidCooperativeOperand(Handle<crate::Expression>),
+    #[error("Cooperative load stride {0:?} must be a non-negative integer scalar")]
+    InvalidCooperativeStride(Handle<crate::Expression>),
     #[error(
         "cooperative multiply-add operands must be shaped KxM, NxK and NxM (columns x rows), but A is {a_columns}x{a_rows}, B is {b_columns}x{b_rows} and C is {c_columns}x{c_rows}"
     )]
@@ -423,7 +425,7 @@ impl super::Validator {
             info,
         };
 
-        let stages = match *expression {
+        let mut stages = match *expression {
             E::Access { base, index } => {
                 let base_type = &resolver[base];
                 match *base_type {
@@ -1360,9 +1362,9 @@ impl super::Validator {
             E::WorkGroupUniformLoadResult { ty } => {
                 if self.types[ty.index()]
                     .flags
-                    // Sized | Constructible is exactly the types currently supported by
-                    // WorkGroupUniformLoad
+                    // Sized | Constructible (excluding cooperative matrices, which cannot live in `WorkGroup`)
                     .contains(TypeFlags::SIZED | TypeFlags::CONSTRUCTIBLE)
+                    && !self.types[ty.index()].contains_cooperative_matrix
                 {
                     ShaderStages::COMPUTE_LIKE
                 } else {
@@ -1459,10 +1461,33 @@ impl super::Validator {
                 role,
                 ref data,
             } => {
-                let scalar = resolver[data.pointer]
-                    .pointer_base_type()
-                    .and_then(|tr| tr.inner_with(&module.types).scalar())
-                    .ok_or(ExpressionError::InvalidPointerType(data.pointer))?;
+                if !self
+                    .capabilities
+                    .contains(super::Capabilities::COOPERATIVE_MATRIX)
+                {
+                    return Err(ExpressionError::MissingCapabilities(
+                        super::Capabilities::COOPERATIVE_MATRIX,
+                    ));
+                }
+                if !super::cooperative::cooperative_stride_is_valid(
+                    module.to_ctx(),
+                    &function.expressions,
+                    info,
+                    data.stride,
+                    false,
+                ) {
+                    return Err(ExpressionError::InvalidCooperativeStride(data.stride));
+                }
+                let scalar = super::cooperative::validate_cooperative_data_pointer(
+                    &function.expressions,
+                    info,
+                    &module.types,
+                    data.pointer,
+                    &resolver[data.pointer],
+                    None,
+                    crate::StorageAccess::LOAD,
+                )
+                .map_err(|_| ExpressionError::InvalidPointerType(data.pointer))?;
                 // The component type comes from the pointer, so the result can be
                 // a type that is not in the type arena.
                 self.validate_cooperative_matrix_type(columns, rows, scalar, role)
@@ -1470,6 +1495,14 @@ impl super::Validator {
                 ShaderStages::COMPUTE
             }
             E::CooperativeMultiplyAdd { a, b, c } => {
+                if !self
+                    .capabilities
+                    .contains(super::Capabilities::COOPERATIVE_MATRIX)
+                {
+                    return Err(ExpressionError::MissingCapabilities(
+                        super::Capabilities::COOPERATIVE_MATRIX,
+                    ));
+                }
                 let operand = |operand, expected_role| match resolver[operand] {
                     Ti::CooperativeMatrix {
                         columns,
@@ -1520,6 +1553,20 @@ impl super::Validator {
                 ShaderStages::COMPUTE
             }
         };
+        // Any expression producing a cooperative matrix (or pointer/aggregate
+        // containing one) is restricted to `ShaderStages::COMPUTE`.
+        let result_contains_coop = match info[root].ty {
+            crate::proc::TypeResolution::Handle(ty)
+            | crate::proc::TypeResolution::Value(Ti::Pointer { base: ty, .. }) => self
+                .types
+                .get(ty.index())
+                .is_some_and(|t| t.contains_cooperative_matrix),
+            crate::proc::TypeResolution::Value(Ti::CooperativeMatrix { .. }) => true,
+            crate::proc::TypeResolution::Value(_) => false,
+        };
+        if result_contains_coop {
+            stages &= ShaderStages::COMPUTE;
+        }
         Ok(stages)
     }
 

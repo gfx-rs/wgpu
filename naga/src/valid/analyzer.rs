@@ -198,6 +198,10 @@ impl ExpressionInfo {
             })),
         }
     }
+
+    pub(super) const fn assignable_global(&self) -> Option<Handle<crate::GlobalVariable>> {
+        self.assignable_global
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
