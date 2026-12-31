@@ -598,6 +598,34 @@ fn constants() {
 }
 
 #[test]
+fn unnamed_final_parameter() {
+    parse_and_validate(
+        r#"
+        #version 450
+        void foo(uint, bool);
+        void main(void) { foo(1u, true); }
+        void foo(uint x, bool y) {}
+        "#,
+        ShaderStage::Compute,
+    );
+
+    let errors = Frontend::default()
+        .parse(
+            &Options::from(ShaderStage::Compute),
+            r#"
+            #version 450
+            void foo(uint);
+            void main(void) { foo(); }
+            "#,
+        )
+        .unwrap_err();
+    assert!(matches!(
+        &errors.errors[0].kind,
+        ErrorKind::SemanticError(message) if message == "Unknown function 'foo'"
+    ));
+}
+
+#[test]
 fn function_overloading() {
     let mut frontend = Frontend::default();
 
