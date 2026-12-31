@@ -1178,7 +1178,8 @@ impl super::Validator {
                         _ => {}
                     }
 
-                    let pointer_ty = context.resolve_pointer_type(pointer);
+                    let pointer_ty =
+                        context.resolve_type_inner(pointer, &self.valid_expression_set)?;
                     let pointer_base_tr = pointer_ty.pointer_base_type();
                     let pointer_base_ty = pointer_base_tr
                         .as_ref()
