@@ -17,7 +17,8 @@ SUFFIXES |= {suffix: suffix for suffix in (".cpp", ".rs", ".toml", ".webidl")}
 @dataclass
 class Doc:
     """A spec or a set of docs, from one source: a branch of a GitHub repository (`repo` and `ref`),
-    files (`urls`), headers of the macOS SDK (`sdk`) or pages of Apple's docs (`apple`)."""
+    files (`urls`), headers of the macOS SDK (`sdk`), headers of the Metal compiler of macOS
+    (`compiler`) or pages of Apple's docs (`apple`)."""
 
     name: str
     description: str
@@ -34,6 +35,8 @@ class Doc:
     file has the URL `https://github.com/<owner>/<name>/raw/<ref>/<path>`."""
     sdk: list[str] = field(default_factory=list)
     """Globs of headers in the frameworks directory of the macOS SDK."""
+    compiler: list[str] = field(default_factory=list)
+    """Globs of headers in the `include` directory of the Metal compiler of macOS."""
     apple: list[str] = field(default_factory=list)
     """Globs of pages below `developer.apple.com/documentation/`, in lower case. Each starts with a
     framework."""
@@ -62,9 +65,13 @@ class Doc:
         """The first sentence of the description."""
         return self.description.partition(". ")[0].removesuffix(".")
 
+    @property
+    def needs_mac(self) -> bool:
+        return bool(self.sdk or self.compiler)
+
     def available(self) -> bool:
-        """False for headers of the macOS SDK on another OS. macOS always has `xcrun`."""
-        return not self.sdk or shutil.which("xcrun") is not None
+        """False for headers of macOS on another OS. macOS always has `xcrun`."""
+        return not self.needs_mac or shutil.which("xcrun") is not None
 
 
 def load(text: str | None = None) -> list[Doc]:
@@ -80,14 +87,15 @@ def load(text: str | None = None) -> list[Doc]:
 
 
 def _check(doc: Doc) -> None:
-    one = sum(map(bool, (doc.repo, doc.urls, doc.sdk, doc.apple))) == 1
+    one = sum(map(bool, (doc.repo, doc.urls, doc.sdk, doc.compiler, doc.apple))) == 1
     if not one or bool(doc.repo) != bool(doc.ref) or (doc.paths and not doc.repo):
         raise ValueError(
-            f"doc {doc.name}: give one of repo (with ref), urls, sdk or apple; paths needs repo"
+            f"doc {doc.name}: give one of repo (with ref), urls, sdk, compiler or apple; paths"
+            " needs repo"
         )
-    # `sdk` globs read files of this computer.
-    if any(".." in g.split("/") or g.startswith("/") for g in doc.sdk):
-        raise ValueError(f"doc {doc.name}: an sdk glob must stay in the SDK")
+    # These globs read files of this computer.
+    if any(".." in g.split("/") or g.startswith("/") for g in doc.sdk + doc.compiler):
+        raise ValueError(f"doc {doc.name}: a glob of headers must stay in their directory")
     if any(not re.fullmatch(r"[a-z-]+/[^A-Z]+", g) for g in doc.apple):
         raise ValueError(f"doc {doc.name}: an apple glob must be framework/..., in lower case")
     if doc.repo and not re.fullmatch(r"[\w.-]+/[\w.-]+", doc.repo):

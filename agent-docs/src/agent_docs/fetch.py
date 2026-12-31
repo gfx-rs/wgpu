@@ -13,6 +13,7 @@ import json
 import logging
 import multiprocessing
 import os
+import platform
 import re
 import shutil
 import signal
@@ -47,6 +48,10 @@ WRAP = 480
 TARBALL = "https://codeload.github.com/{repo}/tar.gz/refs/heads/{ref}"
 BLOB = "https://github.com/{repo}/blob/{commit}/{path}"
 APPLE = "https://developer.apple.com"
+# The directory with a directory for the version of the Metal compiler.
+COMPILERS = Path(
+    "/System/Library/PrivateFrameworks/GPUCompiler.framework/Versions/Current/Libraries/lib/clang"
+)
 # The tree of all pages of one framework.
 APPLE_INDEX = APPLE + "/tutorials/data/index/{}"
 APPLE_CONNECTIONS = 8
@@ -115,6 +120,27 @@ def sdk_files(patterns: list[str]) -> tuple[str, dict[str, str]]:
     `patterns`, by path in the frameworks directory of the SDK."""
 
     root = Path(_xcrun("--show-sdk-path")) / "System/Library/Frameworks"
+    return f"macOS SDK {_xcrun('--show-sdk-version')}", _headers(root, patterns)
+
+
+def compiler_files(patterns: list[str]) -> tuple[str, dict[str, str]]:
+    """Return the version of the Metal compiler of macOS and the text of its headers that match the
+    globs `patterns`, by path in its `include` directory."""
+    return _compiler_version(), _headers(_compiler() / "include", patterns)
+
+
+def _compiler() -> Path:
+    found = list(COMPILERS.glob("*/include/metal"))
+    if len(found) != 1:
+        raise ValueError(f"{len(found)} Metal compilers in {COMPILERS}")
+    return found[0].parents[1]
+
+
+def _compiler_version() -> str:
+    return f"macOS {platform.mac_ver()[0]}, Metal compiler {_compiler().name}"
+
+
+def _headers(root: Path, patterns: list[str]) -> dict[str, str]:
     files = {}
     for pattern in patterns:
         found = sorted(root.glob(pattern))
@@ -122,7 +148,7 @@ def sdk_files(patterns: list[str]) -> tuple[str, dict[str, str]]:
             raise ValueError(f"no file matches {[pattern]}")
         for path in found:
             files[path.relative_to(root).as_posix()] = path.read_text(errors="replace")
-    return f"macOS SDK {_xcrun('--show-sdk-version')}", files
+    return files
 
 
 def _apple_indexes(patterns: list[str]) -> list[str]:
@@ -226,7 +252,7 @@ def _lines(text: str) -> str:
 
 def fetch(doc: Doc) -> tuple[str, dict[str, str]]:
     """Return the version and the text of each file of `doc`, by name. The version is a commit, the
-    start of the SHA-256 of each file or index, or the version of the SDK."""
+    start of the SHA-256 of each file or index, or the version of the SDK or of the compiler."""
     if doc.repo:
         progress.step("downloading")
         data = download(TARBALL.format(repo=doc.repo, ref=doc.ref))
@@ -236,8 +262,8 @@ def fetch(doc: Doc) -> tuple[str, dict[str, str]]:
             name.removeprefix(doc.root): _repo_file(doc, commit, name, text)
             for name, text in files.items()
         }
-    if doc.sdk:
-        version, files = sdk_files(doc.sdk)
+    if doc.needs_mac:
+        version, files = sdk_files(doc.sdk) if doc.sdk else compiler_files(doc.compiler)
         return version, {name: _lines(text) for name, text in files.items()}
     if doc.apple:
         version, files = apple_files(doc.apple)
@@ -266,6 +292,8 @@ def _state(doc: Doc) -> str:
     conversion. This downloads only the headers of each URL."""
     if doc.sdk:
         marks = [_xcrun("--show-sdk-build-version")]
+    elif doc.compiler:
+        marks = [_compiler_version()]
     else:
         # An index does not show that the text of a page changed, so the state changes each week.
         marks = [date.today().isocalendar()[:2]] if doc.apple else []
@@ -283,7 +311,8 @@ def _state(doc: Doc) -> str:
         Path(file).read_text("utf-8")
         for file in (__file__, katex.__file__, markup.__file__, pdf.__file__)
     ]
-    source = [doc.repo, doc.ref, doc.paths, doc.sdk, doc.urls, doc.apple, doc.site, doc.root]
+    source = [doc.repo, doc.ref, doc.paths, doc.sdk, doc.compiler, doc.urls, doc.apple]
+    source += [doc.site, doc.root]
     return hashlib.sha256(json.dumps([marks, source, code]).encode()).hexdigest()
 
 

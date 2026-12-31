@@ -26,6 +26,8 @@ def test_the_list_of_the_docs_is_valid():
         'sdk = ["A.h"]\npaths = ["a/**"]',
         'sdk = ["../A.h"]',
         'sdk = ["/etc/*"]',
+        'compiler = ["../x"]',
+        'compiler = ["metal/x"]\nsdk = ["A.h"]',
         'apple = ["metal/**"]\nsdk = ["A.h"]',
         'apple = ["metal"]',
         'apple = ["**/mtldevice"]',

@@ -65,4 +65,5 @@ So `createBuffer(descriptor)  {#dom-gpudevice-createbuffer}` in `webgpu-spec` be
   section or symbol.
 - If the tips for a doc say how to cite it, do that.
 - `firefox-webgpu` links go to `main`, where lines move, so name the function too.
-- `metal-api` has no URL. Name the header, or cite the page in `metal-docs`.
+- `metal-api` and `metal-stdlib` have no URL. Name the header. For `metal-api`, you can also cite the
+  page in `metal-docs`.

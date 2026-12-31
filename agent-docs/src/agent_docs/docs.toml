@@ -321,6 +321,15 @@ description = """\
 The Metal, MetalFX and CAMetalLayer headers from the macOS SDK. \
 They have Apple's comments, plus the OS version and deprecation of each API."""
 
+[[doc]]
+name = "metal-stdlib"
+compiler = ["metal/metal_*", "metal/__bits/*", "metal/simd/*.h"]
+description = """\
+The headers of the Metal standard library, from the Metal compiler of macOS. \
+They show the overloads and templates of each built-in function, such as min in metal/metal_integer, \
+which the spec only gives as T min(T x, T y). __HAVE_* macros in metal/metal_config give the language \
+version of a function."""
+
 # Source code, last: `INDEX.md` lists the docs in this order.
 [[doc]]
 name = "webgpu-cts"

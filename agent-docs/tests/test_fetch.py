@@ -293,10 +293,10 @@ def test_a_worker_that_dies_does_not_hang_the_build(tmp_path, monkeypatch):
 
 
 def test_an_sdk_doc_needs_a_mac(tmp_path, monkeypatch, pool):
-    docs = [Doc("a", "A"), Doc("m", "M", sdk=["A.h"])]
+    docs = [Doc("a", "A"), Doc("m", "M", sdk=["A.h"]), Doc("n", "N", compiler=["x"])]
     monkeypatch.setattr(fetch, "_state", lambda doc: "1")
     monkeypatch.setattr(fetch, "fetch", lambda doc: ("v", {"f.txt": "x"}))
-    for xcrun, names in ((None, ["a"]), ("/usr/bin/xcrun", ["a", "m"])):
+    for xcrun, names in ((None, ["a"]), ("/usr/bin/xcrun", ["a", "m", "n"])):
         monkeypatch.setattr(config.shutil, "which", lambda name, xcrun=xcrun: xcrun)
         assert fetch.build(tmp_path, docs) == [] and list(fetch.stored(tmp_path)) == names
 
@@ -418,6 +418,23 @@ def test_sdk_files(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: failed)
     with pytest.raises(ValueError, match="no tools"):
         fetch.sdk_files([pattern])
+
+
+def test_compiler_files(tmp_path, monkeypatch):
+    headers = tmp_path / "32023/include/metal"
+    headers.mkdir(parents=True)
+    (headers / "metal_integer").write_text("a")
+    monkeypatch.setattr(fetch, "COMPILERS", tmp_path)
+    monkeypatch.setattr(fetch.platform, "mac_ver", lambda: ("27.0", (), ""))
+    doc = Doc("m", "M", compiler=["metal/metal_*"])
+    version = "macOS 27.0, Metal compiler 32023"
+    assert fetch.fetch(doc) == (version, {"metal/metal_integer": "a\n"})
+    first = fetch._state(doc)
+    (tmp_path / "32023").rename(tmp_path / "32024")
+    assert fetch._state(doc) != first
+    (tmp_path / "32025/include/metal").mkdir(parents=True)
+    with pytest.raises(ValueError, match="2 Metal compilers"):
+        fetch.fetch(doc)
 
 
 APPLE_PAGE = """<!--
