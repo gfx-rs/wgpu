@@ -1,0 +1,102 @@
+; SPIR-V 1.4 `OpCopyLogical`, copying values out of a buffer into function
+; variables. The buffer and local types differ only in their layout
+; decorations (`Offset` and `ArrayStride`).
+;
+; - `S`: the layouts differ, so the two are distinct Naga types and the value
+;   is rebuilt member by member (an array member, and a struct member that
+;   itself holds an array).
+; - `arr`: the same for an array value.
+; - `Pair`: the layouts coincide, so both are the same Naga type.
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main" %buf
+               OpExecutionMode %main LocalSize 1 1 1
+               OpName %Inner "Inner"
+               OpName %S "S"
+               OpName %Pair "Pair"
+               OpName %Inner_buf "Inner"
+               OpName %S_buf "S"
+               OpName %Pair_buf "Pair"
+               OpName %Buf "Buf"
+               OpName %buf "buf"
+               OpName %main "main"
+               OpName %local_s "local_s"
+               OpName %local_a "local_a"
+               OpName %local_p "local_p"
+               OpDecorate %arr_buf ArrayStride 16
+               OpMemberDecorate %Inner_buf 0 Offset 0
+               OpMemberDecorate %Inner_buf 1 Offset 16
+               OpMemberDecorate %S_buf 0 Offset 0
+               OpMemberDecorate %S_buf 1 Offset 16
+               OpMemberDecorate %S_buf 2 Offset 48
+               OpMemberDecorate %Pair_buf 0 Offset 0
+               OpMemberDecorate %Pair_buf 1 Offset 4
+               OpDecorate %Buf Block
+               OpMemberDecorate %Buf 0 Offset 0
+               OpMemberDecorate %Buf 1 Offset 96
+               OpMemberDecorate %Buf 2 Offset 128
+               OpMemberDecorate %Buf 3 Offset 144
+               OpDecorate %buf DescriptorSet 0
+               OpDecorate %buf Binding 0
+       %void = OpTypeVoid
+    %fn_void = OpTypeFunction %void
+      %float = OpTypeFloat 32
+       %uint = OpTypeInt 32 0
+     %uint_0 = OpConstant %uint 0
+     %uint_1 = OpConstant %uint 1
+     %uint_2 = OpConstant %uint 2
+     %uint_3 = OpConstant %uint 3
+        %arr = OpTypeArray %float %uint_2
+      %Inner = OpTypeStruct %float %arr
+          %S = OpTypeStruct %float %arr %Inner
+       %Pair = OpTypeStruct %float %float
+    %arr_buf = OpTypeArray %float %uint_2
+  %Inner_buf = OpTypeStruct %float %arr_buf
+      %S_buf = OpTypeStruct %float %arr_buf %Inner_buf
+   %Pair_buf = OpTypeStruct %float %float
+        %Buf = OpTypeStruct %S_buf %arr_buf %Pair_buf %float
+ %ptr_sb_Buf = OpTypePointer StorageBuffer %Buf
+%ptr_sb_S_buf = OpTypePointer StorageBuffer %S_buf
+%ptr_sb_arr_buf = OpTypePointer StorageBuffer %arr_buf
+%ptr_sb_Pair_buf = OpTypePointer StorageBuffer %Pair_buf
+%ptr_sb_float = OpTypePointer StorageBuffer %float
+   %ptr_fn_S = OpTypePointer Function %S
+ %ptr_fn_arr = OpTypePointer Function %arr
+%ptr_fn_Pair = OpTypePointer Function %Pair
+%ptr_fn_float = OpTypePointer Function %float
+        %buf = OpVariable %ptr_sb_Buf StorageBuffer
+       %main = OpFunction %void None %fn_void
+      %entry = OpLabel
+    %local_s = OpVariable %ptr_fn_S Function
+    %local_a = OpVariable %ptr_fn_arr Function
+    %local_p = OpVariable %ptr_fn_Pair Function
+      %s_ptr = OpAccessChain %ptr_sb_S_buf %buf %uint_0
+      %s_buf = OpLoad %S_buf %s_ptr
+     %s_copy = OpCopyLogical %S %s_buf
+               OpStore %local_s %s_copy
+      %a_ptr = OpAccessChain %ptr_sb_arr_buf %buf %uint_1
+      %a_buf = OpLoad %arr_buf %a_ptr
+     %a_copy = OpCopyLogical %arr %a_buf
+               OpStore %local_a %a_copy
+      %p_ptr = OpAccessChain %ptr_sb_Pair_buf %buf %uint_2
+      %p_buf = OpLoad %Pair_buf %p_ptr
+     %p_copy = OpCopyLogical %Pair %p_buf
+               OpStore %local_p %p_copy
+     %s0_ptr = OpAccessChain %ptr_fn_float %local_s %uint_0
+         %s0 = OpLoad %float %s0_ptr
+     %s1_ptr = OpAccessChain %ptr_fn_float %local_s %uint_1 %uint_1
+         %s1 = OpLoad %float %s1_ptr
+     %s2_ptr = OpAccessChain %ptr_fn_float %local_s %uint_2 %uint_1 %uint_1
+         %s2 = OpLoad %float %s2_ptr
+      %a_elt = OpAccessChain %ptr_fn_float %local_a %uint_1
+         %a1 = OpLoad %float %a_elt
+     %p1_ptr = OpAccessChain %ptr_fn_float %local_p %uint_1
+         %p1 = OpLoad %float %p1_ptr
+       %sum1 = OpFAdd %float %s0 %s1
+       %sum2 = OpFAdd %float %sum1 %s2
+       %sum3 = OpFAdd %float %sum2 %a1
+       %sum4 = OpFAdd %float %sum3 %p1
+    %out_ptr = OpAccessChain %ptr_sb_float %buf %uint_3
+               OpStore %out_ptr %sum4
+               OpReturn
+               OpFunctionEnd
