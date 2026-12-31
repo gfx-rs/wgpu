@@ -40,7 +40,7 @@ void main() {
     vec4 _e46 = textureGrad(_group_0_binding_1_fs, vec2(_e1), _e1, _e1);
     a = (_e43 + _e46);
     vec4 _e48 = a;
-    vec4 _e51 = textureLod(_group_0_binding_1_fs, vec2(_e1), 0.0);
+    vec4 _e51 = textureLod(_group_0_binding_1_fs, vec2(clamp(_e1, vec2(0.5) / vec2(textureSize(_group_0_binding_1_fs, 0)), vec2(1.0) - vec2(0.5) / vec2(textureSize(_group_0_binding_1_fs, 0)))), 0.0);
     a = (_e48 + _e51);
     vec4 _e53 = a;
     vec4 _e57 = texture(_group_0_binding_4_fs, vec3(_e1, 0u));
