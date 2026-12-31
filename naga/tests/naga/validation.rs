@@ -2483,3 +2483,42 @@ fn cooperative_matrix_configurations_come_from_the_caller() {
         &square_multiply_add("f16", "f32"),
     )));
 }
+
+#[test]
+fn load_non_copy_atomic_composite() {
+    let wgsl = "struct A { a: array<atomic<i32>, 2> } struct B { inner: A } @group(0) @binding(0) var<storage, read_write> b: B; fn f() {}";
+    let validate_load = |depth: usize| {
+        let mut module = naga::front::wgsl::parse_str(wgsl).unwrap();
+        let (_, fun) = module.functions.iter_mut().next().unwrap();
+        let var = module.global_variables.iter().next().unwrap().0;
+        let s = naga::Span::UNDEFINED;
+        let mut ptr = fun.expressions.append(Expression::GlobalVariable(var), s);
+        for _ in 0..depth {
+            ptr = fun.expressions.append(
+                Expression::AccessIndex {
+                    base: ptr,
+                    index: 0,
+                },
+                s,
+            );
+        }
+        fun.expressions.append(Expression::Load { pointer: ptr }, s);
+        fun.body
+            .push(ir::Statement::Emit(fun.expressions.range_from(1)), s);
+        valid::Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module)
+    };
+    for depth in 0..3 {
+        let err = validate_load(depth).expect_err("non-copy load should fail");
+        assert!(matches!(
+            err.into_inner(),
+            valid::ValidationError::Function {
+                source: valid::FunctionError::Expression {
+                    source: valid::ExpressionError::InvalidPointerType(_),
+                    ..
+                },
+                ..
+            }
+        ));
+    }
+    validate_load(3).expect("direct atomic load should validate");
+}
