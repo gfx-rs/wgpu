@@ -87,6 +87,8 @@ const CLAMPED_LOD_SUFFIX: &str = "_clamped_lod";
 
 pub(crate) const MODF_FUNCTION: &str = "naga_modf";
 pub(crate) const FREXP_FUNCTION: &str = "naga_frexp";
+pub(crate) const DIV_FUNCTION: &str = "naga_div";
+pub(crate) const MOD_FUNCTION: &str = "naga_mod";
 
 #[cfg(feature = "deserialize")]
 #[derive(serde::Deserialize)]
@@ -457,10 +459,9 @@ enum BinaryOperation {
     VectorComponentWise,
     /// GLSL `%` is SPIR-V `OpUMod/OpSMod` and `mod()` is `OpFMod`, but [`BinaryOperator::Modulo`](crate::BinaryOperator::Modulo) is `OpFRem`.
     Modulo,
-    /// Integer modulo. GLSL's `%` operator is undefined when either operand is
-    /// negative, so it is reconstructed as `a - b * (a / b)` (integer division
-    /// truncates toward zero, which is well defined), matching WGSL's truncated `%`.
-    ModuloInt,
+    /// Integer division or modulo. GLSL leaves division by zero, signed overflow
+    /// and `%` on negative operands undefined, so these call a helper function.
+    IntDivMod(&'static str),
     /// Any plain operation. No additional logic required.
     Other,
 }
