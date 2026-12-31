@@ -10,7 +10,6 @@ use wgpu::{
 /// Must be synchronized with the definition on wgpu-info/src/report.rs.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct GpuReport {
-    #[cfg_attr(target_arch = "wasm32", allow(unused))]
     pub devices: Vec<AdapterReport>,
 }
 
@@ -29,7 +28,10 @@ impl GpuReport {
         }
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(unused))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = ".gpuconfig files are only read on native")
+    )]
     pub(crate) fn from_json(file: &str) -> serde_json::Result<Self> {
         profiling::scope!("Parsing .gpuconfig");
         serde_json::from_str(file)

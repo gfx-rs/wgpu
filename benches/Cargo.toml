@@ -17,6 +17,10 @@ harness = false
 [features]
 tracy = ["dep:tracy-client"]
 
+[lints.clippy]
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(feature, values("tracy"))',

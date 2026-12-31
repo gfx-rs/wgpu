@@ -27,7 +27,7 @@ static CANVAS_GET_CONTEXT_RETURNED_NULL: GpuTestConfiguration = GpuTestConfigura
             // Using a context id that is not "webgl2" or "webgpu" will render the canvas unusable by wgpu.
             canvas.get_context("2d").unwrap();
 
-            #[allow(
+            #[expect(
                 clippy::redundant_clone,
                 reason = "false positive — can't and shouldn't move out."
             )]
