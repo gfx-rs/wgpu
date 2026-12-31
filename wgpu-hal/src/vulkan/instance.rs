@@ -223,9 +223,6 @@ fn cts_error_is_waived(message_id_number: i32) -> bool {
         // VUID-vkCmdCopyImage-srcImage-01728
         // e.g. webgpu:api,validation,encoding,cmds,copyTextureToTexture:*
         0x6b654496_u32 as i32,
-        // VUID-StandaloneSpirv-OpImageQuerySizeLod-04659
-        // e.g. webgpu:shader,execution,expression,call,builtin,textureNumLayers:*
-        0x82396078_u32 as i32,
         // VUID-RuntimeSpirv-Location-06272
         // e.g. webgpu:api,validation,render_pipeline,inter_stage:max_variables_count,*
         0xa3614f8b_u32 as i32,
