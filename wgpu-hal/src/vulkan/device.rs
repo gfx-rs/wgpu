@@ -616,6 +616,16 @@ impl super::Device {
             usage |= vk::ImageUsageFlags::SAMPLED;
         }
 
+        if desc.format.has_stencil_aspect()
+            && desc.usage.contains(wgt::TextureUses::RESOURCE)
+            && self
+                .shared
+                .workarounds
+                .contains(super::Workarounds::SAMPLED_STENCIL_TRANSFER_SRC)
+        {
+            usage |= vk::ImageUsageFlags::TRANSFER_SRC;
+        }
+
         VkImageParams {
             flags: raw_flags,
             format: original_format,
