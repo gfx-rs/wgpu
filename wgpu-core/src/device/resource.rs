@@ -729,7 +729,7 @@ impl Device {
                 snatchable_lock: unsafe { SnatchLock::new(rank::DEVICE_SNATCHABLE_LOCK) },
                 valid: AtomicBool::new(true),
                 device_lost_closure: Mutex::new(rank::DEVICE_LOST_CLOSURE, None),
-                error_sink: ErrorSink::new(),
+                error_sink: ErrorSink::with_instance_flags(instance_flags),
                 trackers: Mutex::new(
                     rank::DEVICE_TRACKERS,
                     DeviceTracker::new(ordered_buffer_usages, ordered_texture_usages),

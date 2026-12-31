@@ -705,8 +705,11 @@ impl Device {
     /// Each error will be reported to the inner-most scope that matches
     /// its filter.
     ///
-    /// With the `std` feature enabled, this stack is **thread-local**.
-    /// Without, this is **global** to all threads.
+    /// With the `std` feature enabled, this stack is **thread-local**,
+    /// unless the instance was created with [`InstanceFlags::PER_DEVICE_ERROR_SCOPES`].
+    /// Without `std`, or with that flag, it is **global** to all threads.
+    ///
+    /// [`InstanceFlags::PER_DEVICE_ERROR_SCOPES`]: crate::InstanceFlags::PER_DEVICE_ERROR_SCOPES
     ///
     /// ```rust
     /// # async move {
