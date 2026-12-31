@@ -254,11 +254,17 @@ impl BakedCommands {
             } else {
                 buffer_use.range.end + wgt::COPY_BUFFER_ALIGNMENT - end_remainder
             };
-            let uninitialized_ranges = initialization_status.drain(buffer_use.range.start..end);
+            let mut uninitialized_ranges = initialization_status.drain(buffer_use.range.start..end);
 
             match buffer_use.kind {
                 MemoryInitKind::ImplicitlyInitialized => {}
                 MemoryInitKind::NeedsInitializedMemory => {
+                    // An earlier command buffer or write can initialize this range
+                    // before submission. Do not transition it to COPY_DST just to clear nothing.
+                    let Some(first) = uninitialized_ranges.next() else {
+                        continue;
+                    };
+                    let uninitialized_ranges = core::iter::once(first).chain(uninitialized_ranges);
                     match uninitialized_ranges_per_buffer.entry(buffer_use.buffer.tracker_index()) {
                         Entry::Vacant(e) => {
                             e.insert((
