@@ -100,6 +100,15 @@ macro_rules! gen_component_wise_extractor {
             }
 
             let new_expr: Result<Expression, ConstantEvaluatorError> = match sanitize!(exprs.next().unwrap())? {
+                // Constant evaluation of `f64` math functions is not
+                // implemented. Say so, rather than reporting an invalid
+                // argument, so that front ends with `f64`, like GLSL, can
+                // emit the call as a run-time expression instead.
+                &Expression::Literal(Literal::F64(_)) => {
+                    return Err(ConstantEvaluatorError::NotImplemented(
+                        "math function with `f64` arguments".into(),
+                    ))
+                }
                 $(
                     &Expression::Literal(Literal::$literal(x)) => {
                         let mut arr = ArrayVec::<_, N>::new();
@@ -630,6 +639,15 @@ where
         let result = e.iter().map(|&ei| ei * ei).sum::<F>().sqrt();
         result.is_finite().then_some(result)
     }
+}
+
+/// `smoothstep(low, high, x)`. Return `None` if the result is not finite.
+fn float_smoothstep<F: num_traits::Float>(low: F, high: F, x: F) -> Option<F> {
+    let t = ((x - low) / (high - low)).max(F::zero()).min(F::one());
+    let two = F::one() + F::one();
+    let three = two + F::one();
+    let result = t * t * (three - two * t);
+    result.is_finite().then_some(result)
 }
 
 /// The dot product of `a` and `b`.  Return `None` if it is not finite.
@@ -1768,6 +1786,26 @@ impl<'a> ConstantEvaluator<'a> {
                     |e1, e2, e3| { Ok([e1.mul_add(e2, e3)]) }
                 )
             }
+            crate::MathFunction::SmoothStep => {
+                // https://www.w3.org/TR/WGSL/#smoothstep-builtin
+                component_wise_float!(
+                    self,
+                    span,
+                    [arg, arg1.unwrap(), arg2.unwrap()],
+                    |low, high, x| {
+                        // The result is undefined if `low == high`, which is a
+                        // shader-creation error in constant evaluation.
+                        if low == high {
+                            return Err(ConstantEvaluatorError::InvalidMathArgValue(
+                                "smoothstep".into(),
+                            ));
+                        }
+                        float_smoothstep(low, high, x)
+                            .map(|result| [result])
+                            .ok_or_else(|| ConstantEvaluatorError::Overflow("smoothstep".into()))
+                    }
+                )
+            }
             crate::MathFunction::Step => {
                 component_wise_float(self, span, [arg, arg1.unwrap()], |x| match x {
                     Float::Abstract([edge, x]) => {
@@ -2059,7 +2097,6 @@ impl<'a> ConstantEvaluator<'a> {
             | crate::MathFunction::Ldexp
             | crate::MathFunction::Outer
             | crate::MathFunction::Mix
-            | crate::MathFunction::SmoothStep
             | crate::MathFunction::Inverse
             | crate::MathFunction::Transpose
             | crate::MathFunction::Determinant
