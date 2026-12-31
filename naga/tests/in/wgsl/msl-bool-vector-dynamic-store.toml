@@ -1,0 +1,7 @@
+targets = "METAL"
+
+[msl]
+polyfill_bool_vector_dynamic_store = true
+
+[bounds_check_policies]
+index = "Restrict"
