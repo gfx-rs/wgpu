@@ -5,7 +5,6 @@ use glam::{Affine3A, Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::utils;
-use wgpu::StoreOp;
 
 // from cube
 #[repr(C)]
@@ -102,8 +101,7 @@ struct Example {
     tlas: wgpu::Tlas,
     compute_pipeline: wgpu::ComputePipeline,
     compute_bind_group: wgpu::BindGroup,
-    blit_pipeline: wgpu::RenderPipeline,
-    blit_bind_group: wgpu::BindGroup,
+    blitter: wgpu::util::TextureBlitter,
     animation_timer: utils::AnimationTimer,
 }
 
@@ -131,6 +129,8 @@ impl crate::framework::Example for Example {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> Self {
+        let blitter = wgpu::util::TextureBlitter::new(device, config.format);
+
         let side_count = 8;
 
         let rt_target = device.create_texture(&wgpu::TextureDescriptor {
@@ -160,17 +160,6 @@ impl crate::framework::Example for Example {
             base_array_layer: 0,
             array_layer_count: None,
             swizzle: wgpu::TextureComponentSwizzle::default(),
-        });
-
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("rt_sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
-            ..Default::default()
         });
 
         let uniforms = {
@@ -242,11 +231,6 @@ impl crate::framework::Example for Example {
             source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!("shader.wgsl"))),
         });
 
-        let blit_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("blit"),
-            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!("blit.wgsl"))),
-        });
-
         let compute_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("rt"),
             layout: None,
@@ -273,48 +257,6 @@ impl crate::framework::Example for Example {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::AccelerationStructure(&tlas),
-                },
-            ],
-        });
-
-        let blit_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("blit"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &blit_shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &blit_shader,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(config.format.into())],
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-
-        let blit_bind_group_layout = blit_pipeline.get_bind_group_layout(0);
-
-        let blit_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &blit_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&rt_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
                 },
             ],
         });
@@ -367,8 +309,7 @@ impl crate::framework::Example for Example {
             tlas,
             compute_pipeline,
             compute_bind_group,
-            blit_pipeline,
-            blit_bind_group,
+            blitter,
             animation_timer: utils::AnimationTimer::default(),
         }
     }
@@ -418,29 +359,12 @@ impl crate::framework::Example for Example {
             cpass.dispatch_workgroups(self.rt_target.width() / 8, self.rt_target.height() / 8, 1);
         }
 
-        {
-            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::GREEN),
-                        store: StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-
-            rpass.set_pipeline(&self.blit_pipeline);
-            rpass.set_bind_group(0, Some(&self.blit_bind_group), &[]);
-            rpass.draw(0..3, 0..1);
-        }
-
+        self.blitter.copy(
+            device,
+            &mut encoder,
+            &self.rt_target.create_view(&Default::default()),
+            view,
+        );
         queue.submit(Some(encoder.finish()));
     }
 }
