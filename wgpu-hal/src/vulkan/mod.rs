@@ -308,6 +308,26 @@ impl Surface {
         )
     }
 
+    /// Get the DXGI swapchain associated with this surface.
+    ///
+    /// Returns [`None`] if the surface is not configured or if the swapchain
+    /// is a native Vulkan swapchain.
+    ///
+    /// Drop the returned reference before the surface is configured again or dropped.
+    /// While it is held, configuring fails with [`wgt::VulkanSwapchainKind::DxgiFromHwnd`].
+    /// Once the surface is dropped, the DXGI and D3D12 libraries may be unloaded.
+    #[cfg(windows)]
+    pub fn raw_dxgi_swapchain(&self) -> Option<windows::Win32::Graphics::Dxgi::IDXGISwapChain3> {
+        let read = self.swapchain.read();
+        Some(
+            read.as_ref()?
+                .as_any()
+                .downcast_ref::<swapchain::DxgiSwapchain>()?
+                .as_raw()
+                .clone(),
+        )
+    }
+
     /// Set the present timing information which will be used for the next [presentation](crate::Queue::present()) of this surface,
     /// using [VK_GOOGLE_display_timing].
     ///
