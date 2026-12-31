@@ -3272,4 +3272,83 @@ mod test {
         ];
         let _ = super::parse_u8_slice(&bin, &Default::default()).unwrap();
     }
+
+    #[test]
+    fn parse_invalid_phi_operands_return_error() {
+        use super::Error;
+        use alloc::vec::Vec;
+
+        const fn op(opcode: spirv::Op, wc: u32) -> u32 {
+            (wc << 16) | (opcode as u32)
+        }
+
+        // Valid minimal compute shader with an OpPhi in %9 merging %6 (from %8) and %5 (from %7).
+        #[rustfmt::skip]
+        let base_words: &[u32] = &[
+            0x0723_0203, 0x0001_0000, 0, 12, 0,
+            op(spirv::Op::Capability, 2), spirv::Capability::Shader as u32,
+            op(spirv::Op::MemoryModel, 3),
+                spirv::AddressingModel::Logical as u32,
+                spirv::MemoryModel::GLSL450 as u32,
+            op(spirv::Op::EntryPoint, 5),
+                spirv::ExecutionModel::GLCompute as u32, 1,
+                u32::from_le_bytes(*b"main"), 0,
+            op(spirv::Op::ExecutionMode, 6), 1,
+                spirv::ExecutionMode::LocalSize as u32, 1, 1, 1,
+            op(spirv::Op::TypeVoid, 2), 2,
+            op(spirv::Op::TypeFunction, 3), 3, 2,
+            op(spirv::Op::TypeBool, 2), 4,
+            op(spirv::Op::ConstantTrue, 3), 4, 5,
+            op(spirv::Op::ConstantFalse, 3), 4, 6,
+            op(spirv::Op::Function, 5), 2, 1, 0, 3,
+            op(spirv::Op::Label, 2), 7,
+            op(spirv::Op::SelectionMerge, 3), 9, 0,
+            op(spirv::Op::BranchConditional, 4), 5, 8, 9,
+            op(spirv::Op::Label, 2), 8,
+            op(spirv::Op::Branch, 2), 9,
+            op(spirv::Op::Label, 2), 9,
+            op(spirv::Op::Phi, 7), 4, 10, 6, 8, 5, 7,
+            op(spirv::Op::Return, 1),
+            op(spirv::Op::FunctionEnd, 1),
+        ];
+
+        let parse_words = |words: &[u32]| {
+            let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            super::parse_u8_slice(&bytes, &Default::default())
+        };
+
+        // Baseline valid module parses cleanly.
+        parse_words(base_words).unwrap();
+
+        let phi_idx = base_words.len() - 9;
+        assert_eq!(base_words[phi_idx], op(spirv::Op::Phi, 7));
+        let branch_true_idx = base_words.len() - 17;
+        assert_eq!(base_words[branch_true_idx], 8);
+
+        // Parent id is not a block (0, type id, constant id, unused id).
+        for bad_parent in [0, 4, 6, 11, u32::MAX] {
+            let mut words = base_words.to_vec();
+            words[phi_idx + 4] = bad_parent;
+            assert!(
+                matches!(parse_words(&words), Err(Error::InvalidId(id)) if id == bad_parent),
+                "expected InvalidId({bad_parent})"
+            );
+        }
+
+        // Value id is not an expression (0, label id %7).
+        for bad_value in [0, 7] {
+            let mut words = base_words.to_vec();
+            words[phi_idx + 3] = bad_value;
+            assert!(
+                matches!(parse_words(&words), Err(Error::InvalidId(id)) if id == bad_value),
+                "expected InvalidId({bad_value})"
+            );
+        }
+
+        // Parent id is a branch target (%11) that is never defined as a block.
+        let mut words = base_words.to_vec();
+        words[branch_true_idx] = 11;
+        words[phi_idx + 4] = 11;
+        assert!(matches!(parse_words(&words), Err(Error::InvalidId(11))));
+    }
 }
