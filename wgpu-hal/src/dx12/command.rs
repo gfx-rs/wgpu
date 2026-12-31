@@ -280,6 +280,15 @@ impl super::CommandEncoder {
         self.update_root_elements();
     }
 
+    /// Updates the cache after an `ExecuteIndirect`, which sets the root constants it writes to 0. See
+    /// <https://microsoft.github.io/DirectX-Specs/d3d/IndirectDrawing.html#state-leakage>.
+    fn reset_special_constants(&mut self) {
+        if let Some(special_constants) = self.pass.layout.special_constants.as_ref() {
+            self.pass.root_elements[special_constants.root_index as usize] =
+                super::RootElement::SpecialConstants(super::SpecialConstants::default());
+        }
+    }
+
     // Note: we have to call this lazily before draw calls. Otherwise, D3D complains
     // about the root parameters being incompatible with root signature.
     fn update_root_elements(&mut self) {
@@ -320,6 +329,7 @@ impl super::CommandEncoder {
                             list.SetGraphicsRoot32BitConstant(index, first_vertex_or_x as u32, 0)
                         };
                         unsafe { list.SetGraphicsRoot32BitConstant(index, first_instance_or_y, 1) };
+                        unsafe { list.SetGraphicsRoot32BitConstant(index, unused_or_z, 2) };
                     }
                     Pk::Compute => {
                         unsafe {
@@ -1592,7 +1602,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 None,
                 0,
             )
-        }
+        };
+        self.reset_special_constants();
     }
     unsafe fn draw_indexed_indirect(
         &mut self,
@@ -1631,7 +1642,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 None,
                 0,
             )
-        }
+        };
+        self.reset_special_constants();
     }
     unsafe fn draw_mesh_tasks_indirect(
         &mut self,
@@ -1791,7 +1803,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 None,
                 0,
             )
-        }
+        };
+        self.reset_special_constants();
     }
 
     unsafe fn build_acceleration_structures<'a, T>(
