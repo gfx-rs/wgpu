@@ -1941,6 +1941,44 @@ fn array_in_immediate() {
 }
 
 #[test]
+fn immediate_pointer_store_type() {
+    check_validation! {
+        "alias P = ptr<immediate, bool>;",
+        "alias P = ptr<immediate, vec2<bool>>;",
+        "alias P = ptr<immediate, atomic<u32>>;",
+        "alias P = ptr<immediate, array<u32, 4>>;",
+        "struct S { a: array<u32, 4> }; alias P = ptr<immediate, S>;",
+        "enable wgpu_int16; alias P = ptr<immediate, i16>;":
+        Err(naga::valid::ValidationError::Type {
+            source: naga::valid::TypeError::InvalidPointerBase(_),
+            ..
+        }),
+        naga::valid::Capabilities::SHADER_INT16
+    }
+
+    check_validation! {
+        "alias P = ptr<immediate, u32>;",
+        "alias P = ptr<immediate, mat3x3<f32>>;",
+        "enable f16; struct S { a: vec3<f32>, b: f16 }; alias P = ptr<immediate, S>;":
+        Ok(_),
+        naga::valid::Capabilities::SHADER_FLOAT16
+    }
+}
+
+/// A pointer to an immediate that is never read is a valid use of the immediate.
+#[test]
+fn unread_immediate_pointer() {
+    check_validation! {
+        "var<immediate> x: i32;
+        @compute @workgroup_size(1) fn main() { let p: ptr<immediate, i32> = &x; }",
+        "var<immediate> x: i32;
+        @compute @workgroup_size(1) fn main() { _ = &x; }":
+        Ok(_),
+        naga::valid::Capabilities::IMMEDIATES
+    }
+}
+
+#[test]
 fn float16_in_atomic() {
     check_validation! {
         "enable f16; var<storage> a: atomic<f16>;":

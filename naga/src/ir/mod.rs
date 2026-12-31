@@ -352,18 +352,16 @@ pub enum AddressSpace {
 
     /// Immediate data.
     ///
-    /// A [`Module`] may contain at most one [`GlobalVariable`] in
+    /// An [`EntryPoint`] may use at most one [`GlobalVariable`] in
     /// this address space. Its contents are provided not by a buffer
     /// but by `SetImmediates` pass commands, allowing the CPU to
     /// establish different values for each draw/dispatch.
     ///
-    /// `Immediate` variables may not contain `f16` values, even if
-    /// the [`SHADER_FLOAT16`] capability is enabled.
+    /// `Immediate` variables may not contain arrays, or `i16` or `u16`
+    /// values. `f16` values are allowed.
     ///
     /// Backends generally place tight limits on the size of
     /// `Immediate` variables.
-    ///
-    /// [`SHADER_FLOAT16`]: crate::valid::Capabilities::SHADER_FLOAT16
     Immediate,
     /// Task shader to mesh shader payload
     TaskPayload,

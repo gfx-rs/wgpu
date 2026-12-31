@@ -527,7 +527,7 @@ impl FunctionInfo {
             }
         }
 
-        // Inherit global use and immediate slot tracking from our callees.
+        // Inherit global use from our callees.
         for (mine, other) in self.global_uses.iter_mut().zip(callee.global_uses.iter()) {
             *mine |= *other;
         }
