@@ -1026,6 +1026,14 @@ impl fmt::Display for MapRangeError {
     }
 }
 
+impl MapRangeError {
+    /// Construct an error from a custom backend message. This is mainly useful for custom backends.
+    #[cfg(custom)]
+    pub fn from_message(message: String) -> Self {
+        MapRangeError(message)
+    }
+}
+
 impl error::Error for MapRangeError {}
 
 /// A read-only view of a mapped buffer's bytes.
@@ -1218,6 +1226,15 @@ pub(crate) fn range_to_offset_size<S: RangeBounds<BufferAddress>>(
 #[cfg(test)]
 mod tests {
     use super::{check_buffer_bounds, range_overlaps, range_to_offset_size};
+
+    #[cfg(custom)]
+    #[test]
+    fn map_range_error_from_message() {
+        use alloc::string::ToString;
+        let err = super::MapRangeError::from_message("custom backend message".to_string());
+        assert_eq!(err.to_string(), "Buffer view error: custom backend message");
+        assert!(<super::MapRangeError as core::error::Error>::source(&err).is_none());
+    }
 
     #[test]
     fn range_to_offset_size_works() {
