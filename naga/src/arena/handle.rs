@@ -101,11 +101,41 @@ impl<T> Handle<T> {
     }
 
     /// Convert a `usize` index into a `Handle<T>`.
-    pub(super) fn from_usize(index: usize) -> Self {
+    ///
+    /// # Warning
+    ///
+    /// **Strongly avoid using this function unless you have no other option.**
+    ///
+    /// [`Handle<T>`] exists to keep arena indices strongly typed and prevent
+    /// mixing up unrelated indices. Constructing a handle from a raw `usize`
+    /// bypasses that guarantee completely: this function only checks that
+    /// `index` is representable as an `Index`, not that it refers to a real
+    /// or intended entry.
+    ///
+    /// Misusing this function can cause:
+    ///
+    /// - **Silent logic bugs**: an index from the wrong arena (for example,
+    ///   another [`Module`](crate::Module) or [`Function`](crate::Function)),
+    ///   or from an unrelated `usize`, can silently refer to a completely
+    ///   different item of type `T`.
+    /// - **Validation failures or panics**: an out-of-range or not-yet-valid
+    ///   index will trigger a `BadHandle` error or panic when indexing an
+    ///   [`Arena`](super::Arena) or [`UniqueArena`](super::UniqueArena).
+    /// - **Hard-to-debug breakage**: even if you only round-trip a handle from
+    ///   [`Handle::index`], losing the `Handle<T>` type makes it much harder to
+    ///   verify that the handle stays paired with its originating arena and is
+    ///   not invalidated by compaction or rewriting.
+    ///
+    /// Always prefer passing and storing [`Handle<T>`] values directly.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `index` does not fit in `u32` or equals [`u32::MAX`].
+    pub fn from_usize(index: usize) -> Self {
         let handle_index = u32::try_from(index)
             .ok()
             .and_then(Index::new)
-            .expect("Failed to insert into arena. Handle overflows");
+            .expect("Handle index overflows");
         Handle::new(handle_index)
     }
 
@@ -117,5 +147,35 @@ impl<T> Handle<T> {
     ) -> fmt::Result {
         formatter.write_str(prefix)?;
         <usize as fmt::Display>::fmt(&self.index(), formatter)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn from_usize_roundtrip() {
+        let handle = Handle::<()>::from_usize(0);
+        assert_eq!(handle.index(), 0);
+
+        let handle = Handle::<()>::from_usize(42);
+        assert_eq!(handle.index(), 42);
+
+        let max_valid = (u32::MAX - 1) as usize;
+        let handle = Handle::<()>::from_usize(max_valid);
+        assert_eq!(handle.index(), max_valid);
+    }
+
+    #[test]
+    #[should_panic(expected = "Handle index overflows")]
+    fn from_usize_overflow_u32_max() {
+        let _ = Handle::<()>::from_usize(u32::MAX as usize);
+    }
+
+    #[test]
+    #[should_panic(expected = "Handle index overflows")]
+    fn from_usize_overflow_usize_max() {
+        let _ = Handle::<()>::from_usize(usize::MAX);
     }
 }
