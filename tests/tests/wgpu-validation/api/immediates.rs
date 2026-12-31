@@ -553,3 +553,155 @@ fn render_multi_immediates_auto_layout_with_all_immediates_set_succeeds() {
 
     wgpu_test::valid(&device, || encoder.finish());
 }
+
+/// `execute_bundles` clears the immediates and the pipeline, even with no bundles.
+/// <https://gpuweb.github.io/gpuweb/#dom-gpurenderpassencoder-executebundles>
+#[test]
+fn execute_no_bundles_clears_state() {
+    let (device, _queue, view) = setup_render();
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(
+            "var<immediate> im: vec2u;
+            @vertex fn vertex() -> @builtin(position) vec4f {
+                return vec4f(vec2f(im), 0.0, 1.0);
+            }
+            @fragment fn fragment() -> @location(0) vec4f { return vec4f(); }"
+                .into(),
+        ),
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: None,
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: None,
+            targets: &[Some(view.texture().format().into())],
+            compilation_options: Default::default(),
+        }),
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    for (set_pipeline, set_immediates, expected) in [
+        (false, true, Some("pipeline must be set")),
+        (true, false, Some("missing byte ranges: 0..8")),
+        (true, true, None),
+    ] {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        begin_render_pass(&view, &mut encoder, |pass| {
+            pass.set_pipeline(&pipeline);
+            pass.set_immediates(0, &[0; 8]);
+            pass.execute_bundles([]);
+            if set_pipeline {
+                pass.set_pipeline(&pipeline);
+            }
+            if set_immediates {
+                pass.set_immediates(0, &[0; 8]);
+            }
+            pass.draw(0..3, 0..1);
+        });
+        wgpu_test::fail_if(&device, expected.is_some(), || encoder.finish(), expected);
+    }
+}
+
+/// A range of size 0 must also have an aligned offset within `max_immediate_size`.
+#[test]
+fn set_no_immediates_range() {
+    let (device, _queue, view) = setup_render();
+
+    for (offset, expected) in [
+        (64, None),
+        (68, Some("overruns `max_immediate_size` 64")),
+        (1, Some("start offset 1 does not respect")),
+    ] {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder
+            .begin_compute_pass(&Default::default())
+            .set_immediates(offset, &[]);
+        wgpu_test::fail_if(&device, expected.is_some(), || encoder.finish(), expected);
+
+        let mut encoder = device.create_command_encoder(&Default::default());
+        begin_render_pass(&view, &mut encoder, |pass| pass.set_immediates(offset, &[]));
+        wgpu_test::fail_if(&device, expected.is_some(), || encoder.finish(), expected);
+
+        let mut encoder =
+            device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+                color_formats: &[Some(view.texture().format())],
+                sample_count: 1,
+                ..Default::default()
+            });
+        encoder.set_immediates(offset, &[]);
+        wgpu_test::fail_if(
+            &device,
+            expected.is_some(),
+            || encoder.finish(&Default::default()),
+            expected,
+        );
+    }
+}
+
+/// The default layout is an error if the shader has more immediates than the slot mask can track.
+#[test]
+fn auto_layout_over_limit() {
+    let (device, _queue, _view) = setup_render();
+    for size in ["260", "2147483632"] {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(
+                format!(
+                    "struct S {{ @size({size}) a: u32 }}
+                    var<immediate> im: S;
+                    @compute @workgroup_size(1) fn main() {{ _ = im.a; }}"
+                )
+                .into(),
+            ),
+        });
+        fail(
+            &device,
+            || {
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: None,
+                    layout: None,
+                    module: &module,
+                    entry_point: None,
+                    compilation_options: Default::default(),
+                    cache: None,
+                })
+            },
+            Some("exceeds device immediate data size limit"),
+        );
+    }
+}
+
+/// The limit alone does not permit immediates.
+#[test]
+fn immediate_size_without_feature_fails() {
+    let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+        required_limits: wgpu::Limits {
+            max_immediate_size: 64,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    fail(
+        &device,
+        || {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[],
+                immediate_size: 4,
+            })
+        },
+        Some("are required but not enabled"),
+    );
+}
