@@ -1490,7 +1490,12 @@ impl Parser {
                         lexer.expect(Token::Paren(')'))?;
                     }
 
-                    let (block, span) = this.block(lexer, ctx, brace_nesting_level)?;
+                    // The scope of a declaration in the initializer extends to the end of
+                    // the loop body, so the body must not redeclare it: parse the body in
+                    // the same scope.
+                    // <https://www.w3.org/TR/WGSL/#for-statement>
+                    let (block, span) =
+                        this.block_in_scope(lexer, ctx, brace_nesting_level, false)?;
                     body.stmts.push(ast::Statement {
                         kind: ast::StatementKind::Block(block),
                         span,
@@ -1647,9 +1652,25 @@ impl Parser {
         ctx: &mut ExpressionContext<'a, '_, '_>,
         brace_nesting_level: u8,
     ) -> Result<'a, (ast::Block<'a>, Span)> {
+        self.block_in_scope(lexer, ctx, brace_nesting_level, true)
+    }
+
+    /// Parse a compound statement.
+    ///
+    /// If `new_scope` is false, declarations in the block go in the current scope
+    /// instead of a new one.
+    fn block_in_scope<'a>(
+        &mut self,
+        lexer: &mut Lexer<'a>,
+        ctx: &mut ExpressionContext<'a, '_, '_>,
+        brace_nesting_level: u8,
+        new_scope: bool,
+    ) -> Result<'a, (ast::Block<'a>, Span)> {
         self.push_rule_span(Rule::Block, lexer);
 
-        ctx.local_table.push_scope();
+        if new_scope {
+            ctx.local_table.push_scope();
+        }
 
         let mut diagnostic_filters = DiagnosticFilterMap::new();
 
@@ -1687,7 +1708,9 @@ impl Parser {
             self.statement(lexer, ctx, &mut block, brace_nesting_level)?;
         }
 
-        ctx.local_table.pop_scope();
+        if new_scope {
+            ctx.local_table.pop_scope();
+        }
 
         let span = self.pop_rule_span(lexer);
         Ok((block, span))
