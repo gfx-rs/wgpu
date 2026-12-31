@@ -178,7 +178,7 @@ wgpu-core-deps-emscripten = { workspace = true, optional = true }
 [target.'cfg(all(target_family = "wasm", not(target_os = "emscripten")))'.dependencies]
 wgpu-core-deps-wasm = { workspace = true, optional = true }
 
-[target.'cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "netbsd"))'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
 wgpu-core-deps-linux-android-bsd = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
