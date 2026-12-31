@@ -730,7 +730,13 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     copy.texture_base.array_layer as usize,
                     copy.texture_base.mip_level as usize,
                     dst_origin,
-                    conv::get_blit_option(dst.format, copy.texture_base.aspect),
+                    conv::get_blit_option(
+                        dst.format,
+                        copy.texture_base.aspect,
+                        self.shared
+                            .private_texture_format_caps
+                            .has_hidden_depth(dst.format),
+                    ),
                 )
             };
         }
@@ -769,7 +775,13 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     copy.buffer_layout.offset as usize,
                     bytes_per_row as usize,
                     bytes_per_image as usize,
-                    conv::get_blit_option(src.format, copy.texture_base.aspect),
+                    conv::get_blit_option(
+                        src.format,
+                        copy.texture_base.aspect,
+                        self.shared
+                            .private_texture_format_caps
+                            .has_hidden_depth(src.format),
+                    ),
                 )
             };
         }
@@ -1028,6 +1040,21 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     };
                     at_descriptor.setLoadAction(load_action);
                     at_descriptor.setStoreAction(store_action);
+
+                    if !at.target.view.aspects.contains(crate::FormatAspects::DEPTH)
+                        && self
+                            .shared
+                            .private_texture_format_caps
+                            .format_stencil8_as_depth32_stencil8
+                    {
+                        // The texture has a depth aspect that nothing uses.
+                        let at_descriptor = descriptor.depthAttachment();
+                        at_descriptor.setTexture(Some(&at.target.view.attachment.texture));
+                        at_descriptor.setLevel(at.target.view.attachment.base_mip_level as _);
+                        at_descriptor.setSlice(at.target.view.attachment.base_array_layer as _);
+                        at_descriptor.setLoadAction(MTLLoadAction::DontCare);
+                        at_descriptor.setStoreAction(MTLStoreAction::DontCare);
+                    }
                 }
             }
 

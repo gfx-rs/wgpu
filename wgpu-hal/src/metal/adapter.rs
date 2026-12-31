@@ -1109,6 +1109,7 @@ impl super::CapabilitiesQuery {
                     && device.supports32BitFloatFiltering()),
             format_depth24_stencil8: os_type == super::OsType::Macos
                 && device.isDepth24Stencil8PixelFormatSupported(),
+            format_stencil8_as_depth32_stencil8: device.name().to_string().starts_with("Intel"),
             format_depth32_stencil8_filter: os_type == super::OsType::Macos,
             format_depth32_stencil8_none: os_type != super::OsType::Macos,
             format_min_srgb_channels: if os_type == super::OsType::Macos {
@@ -1986,6 +1987,7 @@ impl super::CapabilitiesQuery {
             format_depth16unorm_filter: self.format_depth16unorm_filter,
             format_depth32float_filter: self.format_depth32float_filter,
             format_depth24_stencil8: self.format_depth24_stencil8,
+            format_stencil8_as_depth32_stencil8: self.format_stencil8_as_depth32_stencil8,
             format_bc: self.format_bc,
             format_eac_etc: self.format_eac_etc,
             format_astc: self.format_astc,
@@ -2005,6 +2007,12 @@ impl super::PrivateCapabilities {
 }
 
 impl super::PrivateTextureFormatCapabilities {
+    /// Whether textures of `format` hold a depth aspect that wgpu does not
+    /// know about; see [`Self::format_stencil8_as_depth32_stencil8`].
+    pub fn has_hidden_depth(&self, format: wgt::TextureFormat) -> bool {
+        self.format_stencil8_as_depth32_stencil8 && format == wgt::TextureFormat::Stencil8
+    }
+
     pub fn map_format(&self, format: wgt::TextureFormat) -> MTLPixelFormat {
         use wgt::TextureFormat as Tf;
         use MTLPixelFormat as MTL;
@@ -2053,7 +2061,13 @@ impl super::PrivateTextureFormatCapabilities {
             Tf::Rgba32Uint => MTL::RGBA32Uint,
             Tf::Rgba32Sint => MTL::RGBA32Sint,
             Tf::Rgba32Float => MTL::RGBA32Float,
-            Tf::Stencil8 => MTL::Stencil8,
+            Tf::Stencil8 => {
+                if self.format_stencil8_as_depth32_stencil8 {
+                    MTL::Depth32Float_Stencil8
+                } else {
+                    MTL::Stencil8
+                }
+            }
             Tf::Depth16Unorm => MTL::Depth16Unorm,
             Tf::Depth32Float => MTL::Depth32Float,
             Tf::Depth32FloatStencil8 => MTL::Depth32Float_Stencil8,
@@ -2170,6 +2184,7 @@ impl super::PrivateTextureFormatCapabilities {
                 }
             }
             (Tf::Depth32FloatStencil8, Fa::STENCIL) => MTL::X32_Stencil8,
+            (Tf::Stencil8, _) if self.format_stencil8_as_depth32_stencil8 => MTL::X32_Stencil8,
 
             _ => self.map_format(format),
         }
