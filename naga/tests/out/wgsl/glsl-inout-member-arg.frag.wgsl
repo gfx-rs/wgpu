@@ -1,5 +1,5 @@
 struct S {
-    a: f32,
+    @size(16) a: f32,
     b: array<f32, 4>,
 }
 

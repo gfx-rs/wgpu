@@ -16,7 +16,8 @@ use crate::{
         wgsl::{address_space_str, ToWgsl, TryToWgsl},
     },
     proc::{self, NameKey},
-    valid, Handle, Module, ShaderStage, TypeInner,
+    valid::{self, TypeFlags},
+    Handle, Module, ShaderStage, TypeInner,
 };
 
 /// Shorthand result used internally by the backend
@@ -37,6 +38,7 @@ enum Attribute {
     TaskPayload(String),
     PerPrimitive,
     IncomingRayPayload(String),
+    Size(u32),
 }
 
 /// The WGSL form that `write_expr_with_indirection` should use to render a Naga
@@ -86,6 +88,8 @@ pub struct Writer<W> {
     namer: proc::Namer,
     named_expressions: crate::NamedExpressions,
     required_polyfills: crate::FastIndexSet<InversePolyfill>,
+    /// The layouts of all types in the module.
+    layouter: proc::Layouter,
 }
 
 impl<W: Write> Writer<W> {
@@ -97,6 +101,7 @@ impl<W: Write> Writer<W> {
             namer: proc::Namer::default(),
             named_expressions: crate::NamedExpressions::default(),
             required_polyfills: crate::FastIndexSet::default(),
+            layouter: proc::Layouter::default(),
         }
     }
 
@@ -113,6 +118,8 @@ impl<W: Write> Writer<W> {
         );
         self.named_expressions.clear();
         self.required_polyfills.clear();
+        self.layouter.clear();
+        self.layouter.update(module.to_ctx()).unwrap();
     }
 
     /// Determine if `ty` is the Naga IR presentation of a WGSL builtin type.
@@ -148,10 +155,10 @@ impl<W: Write> Writer<W> {
 
         // Write all structs
         for (handle, ty) in module.types.iter() {
-            if let TypeInner::Struct { ref members, .. } = ty.inner {
+            if let TypeInner::Struct { ref members, span } = ty.inner {
                 {
                     if !self.is_builtin_wgsl_struct(module, handle) {
-                        self.write_struct(module, handle, members)?;
+                        self.write_struct(module, info, handle, members, span)?;
                         writeln!(self.out)?;
                     }
                 }
@@ -665,6 +672,7 @@ impl<W: Write> Writer<W> {
                 Attribute::IncomingRayPayload(ref payload_name) => {
                     write!(out, "@incoming_payload({payload_name}) ")?;
                 }
+                Attribute::Size(size) => write!(out, "@size({size}) ")?,
             };
         }
         Ok(())
@@ -696,20 +704,54 @@ impl<W: Write> Writer<W> {
     /// Use `members` as the list of `handle`'s members. (This
     /// function is usually called after matching a `TypeInner`, so
     /// the callers already have the members at hand.)
+    ///
+    /// If the first member is not at offset 0, write a padding member before it.
+    /// If the struct is host-shareable, write a `@size` attribute on each member
+    /// that is followed by more padding than WGSL adds by default. Array strides
+    /// other than the default are not supported: members after such an array have
+    /// the wrong offset.
     fn write_struct(
         &mut self,
         module: &Module,
+        info: &valid::ModuleInfo,
         handle: Handle<crate::Type>,
         members: &[crate::StructMember],
+        span: u32,
     ) -> BackendResult {
         write!(self.out, "struct {}", self.names[&NameKey::Type(handle)])?;
         write!(self.out, " {{")?;
         writeln!(self.out)?;
+        if members[0].offset != 0 {
+            let offset = members[0].offset;
+            // The padding is a `u32`, so it must not increase the alignment of the struct, and
+            // its size must be a multiple of 4.
+            if self.layouter[handle].alignment < proc::Alignment::FOUR || !offset.is_multiple_of(4)
+            {
+                return Err(Error::Custom(format!(
+                    "Cannot pad the first member of a struct to offset {offset}"
+                )));
+            }
+            write!(self.out, "{}", back::INDENT)?;
+            self.write_attributes(&[Attribute::Size(offset)])?;
+            writeln!(self.out, "_naga_pad: u32,")?;
+        }
         for (index, member) in members.iter().enumerate() {
             // The indentation is only for readability
             write!(self.out, "{}", back::INDENT)?;
             if let Some(ref binding) = member.binding {
                 self.write_attributes(&map_binding_to_attribute(binding))?;
+            }
+            // An unsized array cannot have a `@size` attribute.
+            if info[handle].contains(TypeFlags::HOST_SHAREABLE)
+                && info[member.ty].contains(TypeFlags::SIZED)
+            {
+                let (alignment, end) = match members.get(index + 1) {
+                    Some(next) => (self.layouter[next.ty].alignment, next.offset),
+                    None => (self.layouter[handle].alignment, span),
+                };
+                if alignment.round_up(member.offset + self.layouter[member.ty].size) < end {
+                    self.write_attributes(&[Attribute::Size(end - member.offset)])?;
+                }
             }
             // Write struct member name and type
             let member_name = &self.names[&NameKey::StructMember(handle, index as u32)];
@@ -1626,6 +1668,11 @@ impl<W: Write> Writer<W> {
             Expression::Compose { ty, ref components } => {
                 self.write_type(module, ty)?;
                 write!(self.out, "(")?;
+                if let TypeInner::Struct { ref members, .. } = module.types[ty].inner {
+                    if members[0].offset != 0 {
+                        write!(self.out, "0u, ")?;
+                    }
+                }
                 for (index, component) in components.iter().enumerate() {
                     if index != 0 {
                         write!(self.out, ", ")?;
@@ -2365,6 +2412,8 @@ fn map_binding_to_attribute(binding: &crate::Binding) -> Vec<Attribute> {
 
 #[cfg(all(test, feature = "wgsl-in"))]
 mod tests {
+    use alloc::{string::String, vec::Vec};
+
     use crate::{
         back::wgsl::{write_string, WriterFlags},
         front::wgsl::parse_str,
@@ -2437,5 +2486,67 @@ fn miss_main() {}
                 AddressSpace::IncomingRayPayload,
             );
         }
+    }
+
+    /// Return the member offsets and the span of each named struct, sorted by name.
+    fn struct_layouts(module: &crate::Module) -> Vec<(String, Vec<u32>, u32)> {
+        let mut layouts: Vec<_> = module
+            .types
+            .iter()
+            .filter_map(|(_, ty)| match ty.inner {
+                crate::TypeInner::Struct { ref members, span } => {
+                    let offsets = members.iter().map(|member| member.offset).collect();
+                    Some((ty.name.clone().unwrap(), offsets, span))
+                }
+                _ => None,
+            })
+            .collect();
+        layouts.sort();
+        layouts
+    }
+
+    #[test]
+    fn struct_layouts_round_trip() {
+        let module = parse_str(
+            r#"
+enable f16;
+
+struct Natural { a: vec3<f32>, b: f32, c: mat3x3<f32>, d: vec2<f16>, e: f16 }
+struct Inner { a: u32, @size(12) b: u32 }
+struct Aligned { @align(32) a: f32 }
+struct Padded {
+    @size(20) a: u32,
+    inner: Inner,
+    @align(64) b: vec3<f32>,
+    c: f32,
+    @size(24) d: mat2x2<f32>,
+    aligned: Aligned,
+    @size(100) e: f16,
+}
+struct RuntimeSized {
+    count: atomic<u32>,
+    @align(16) elements: array<Inner>,
+}
+
+var<immediate> immediates: Padded;
+@group(0) @binding(0) var<storage> natural: Natural;
+@group(0) @binding(1) var<storage, read_write> runtime_sized: RuntimeSized;
+"#,
+        )
+        .unwrap();
+        let mut validator = Validator::new(ValidationFlags::all(), Capabilities::all());
+        let info = validator.validate(&module).unwrap();
+        let source = write_string(&module, &info, WriterFlags::empty()).unwrap();
+
+        let reparsed = parse_str(&source).unwrap();
+        validator.validate(&reparsed).unwrap();
+        assert_eq!(
+            struct_layouts(&module),
+            struct_layouts(&reparsed),
+            "{source}"
+        );
+
+        let natural = source.split("struct Inner").next().unwrap();
+        assert!(!natural.contains("@size"), "{natural}");
     }
 }
