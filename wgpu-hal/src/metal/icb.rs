@@ -200,7 +200,10 @@ impl IcbCommandPipelines {
         super::device::compile_msl_library(
             &shared.device,
             shared.private_caps.msl_version,
-            false,
+            super::device::MslLibraryOptions {
+                enable_logging: false,
+                preserve_non_finite_floats: true,
+            },
             source,
         )
         .map_err(|err| {

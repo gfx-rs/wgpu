@@ -56,6 +56,28 @@ pub struct ShaderRuntimeChecks {
     /// (`INT_MIN / -1`). The caller **MUST** ensure that all divisors are non-zero
     /// and that no signed overflow occurs.
     pub int_div_checks: bool,
+
+    /// If false, backend shader compilers may assume that floating-point values are never
+    /// infinite or NaN. The caller **MUST** ensure that no floating-point operation in any
+    /// passed shader produces or consumes an infinity or NaN.
+    ///
+    /// Currently, only the Metal backend reads this flag.
+    ///
+    /// On Metal, when true, shaders are compiled in a math mode that keeps infinities and NaNs:
+    ///
+    /// - On macOS 15, iOS 18, tvOS 18, and visionOS 2 and later,
+    ///   [`MTLMathMode::Relaxed`][relaxed] is used.
+    /// - Otherwise, `MTLCompileOptions.fastMathEnabled` is set to `false`. Apple documents this
+    ///   as equivalent to [`MTLMathMode::Safe`][safe] with precise floating-point functions,
+    ///   which can be significantly slower than `Relaxed`.
+    ///
+    /// When false, Metal's default (fast math) is used.
+    ///
+    /// NOTE: Keep this in sync with `compile_msl_library` in `wgpu-hal/src/metal/device.rs`.
+    ///
+    /// [relaxed]: https://developer.apple.com/documentation/metal/mtlmathmode/relaxed
+    /// [safe]: https://developer.apple.com/documentation/metal/mtlmathmode/safe
+    pub preserve_non_finite_floats: bool,
 }
 
 impl ShaderRuntimeChecks {
@@ -82,6 +104,7 @@ impl ShaderRuntimeChecks {
             task_shader_dispatch_tracking: all_checks,
             mesh_shader_primitive_indices_clamp: all_checks,
             int_div_checks: all_checks,
+            preserve_non_finite_floats: all_checks,
         }
     }
 }
