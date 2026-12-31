@@ -362,3 +362,15 @@ fn draw_errors_reported_at_finish() {
         Some("Incompatible color attachments"),
     );
 }
+
+/// The size of immediate data must be aligned. This error is reported at the call.
+#[test]
+fn set_immediates_unaligned_size() {
+    let (device, _queue) = Device::noop(&DeviceDescriptor::default());
+    let mut encoder = encode(&device, "");
+    fail(
+        &device,
+        || encoder.set_immediates(0, &[0; 3]),
+        Some("byte size 3 does not respect"),
+    );
+}

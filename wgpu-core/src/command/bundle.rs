@@ -727,9 +727,6 @@ impl RenderBundleEncoder {
     fn set_immediates_inner(&mut self, offset: u32, data: &[u8]) -> Result<(), PassStateError> {
         pass_base!(self, PassErrorScope::SetImmediate);
 
-        // This should have been validated in content timeline
-        assert!(data.len().is_multiple_of(4));
-
         self.base.commands.push(RenderCommand::SetImmediate {
             offset,
             data: data
@@ -741,6 +738,17 @@ impl RenderBundleEncoder {
     }
 
     pub fn set_immediates(&mut self, offset: u32, data: &[u8]) {
+        if !data
+            .len()
+            .is_multiple_of(wgt::IMMEDIATE_DATA_ALIGNMENT as usize)
+        {
+            self.device.handle_error(
+                ImmediateUploadError::SizeUnaligned(data.len()),
+                self.label(),
+                "RenderBundleEncoder::set_immediates",
+            );
+            return;
+        }
         if let Err(err) = self.set_immediates_inner(offset, data) {
             self.device
                 .handle_error(err, self.label(), "RenderBundleEncoder::set_immediates");
