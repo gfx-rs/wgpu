@@ -6,7 +6,7 @@
     compute:[
         (
             entry_point:"main",
-            target_profile:"cs_6_0",
+            target_profile:"cs_6_2",
         ),
     ],
     task:[

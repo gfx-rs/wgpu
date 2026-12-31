@@ -1,5 +1,5 @@
-static const half MIN_F16_ = -65504.0h;
-static const half MAX_F16_ = 65504.0h;
+static const float16_t MIN_F16_ = -65504.0h;
+static const float16_t MAX_F16_ = 65504.0h;
 static const float MIN_F32_ = -3.4028235e38;
 static const float MAX_F32_ = 3.4028235e38;
 static const double MIN_F64_ = -1.7976931348623157e308L;
@@ -39,38 +39,38 @@ void test_const_eval()
     return;
 }
 
-int naga_f2i32(half value) {
+int naga_f2i32(float16_t value) {
     return int(clamp(value, -65504.0h, 65504.0h));
 }
 
-int test_f16_to_i32_(half f)
+int test_f16_to_i32_(float16_t f)
 {
     return naga_f2i32(f);
 }
 
-uint naga_f2u32(half value) {
+uint naga_f2u32(float16_t value) {
     return uint(clamp(value, 0.0h, 65504.0h));
 }
 
-uint test_f16_to_u32_(half f_1)
+uint test_f16_to_u32_(float16_t f_1)
 {
     return naga_f2u32(f_1);
 }
 
-int64_t naga_f2i64(half value) {
+int64_t naga_f2i64(float16_t value) {
     return int64_t(clamp(value, -65504.0h, 65504.0h));
 }
 
-int64_t test_f16_to_i64_(half f_2)
+int64_t test_f16_to_i64_(float16_t f_2)
 {
     return naga_f2i64(f_2);
 }
 
-uint64_t naga_f2u64(half value) {
+uint64_t naga_f2u64(float16_t value) {
     return uint64_t(clamp(value, 0.0h, 65504.0h));
 }
 
-uint64_t test_f16_to_u64_(half f_3)
+uint64_t test_f16_to_u64_(float16_t f_3)
 {
     return naga_f2u64(f_3);
 }
@@ -147,38 +147,38 @@ uint64_t test_f64_to_u64_(double f_11)
     return naga_f2u64(f_11);
 }
 
-int2 naga_f2i32(half2 value) {
+int2 naga_f2i32(float16_t2 value) {
     return int2(clamp(value, -65504.0h, 65504.0h));
 }
 
-int2 test_f16_to_i32_vec(half2 f_12)
+int2 test_f16_to_i32_vec(float16_t2 f_12)
 {
     return naga_f2i32(f_12);
 }
 
-uint2 naga_f2u32(half2 value) {
+uint2 naga_f2u32(float16_t2 value) {
     return uint2(clamp(value, 0.0h, 65504.0h));
 }
 
-uint2 test_f16_to_u32_vec(half2 f_13)
+uint2 test_f16_to_u32_vec(float16_t2 f_13)
 {
     return naga_f2u32(f_13);
 }
 
-int64_t2 naga_f2i64(half2 value) {
+int64_t2 naga_f2i64(float16_t2 value) {
     return int64_t2(clamp(value, -65504.0h, 65504.0h));
 }
 
-int64_t2 test_f16_to_i64_vec(half2 f_14)
+int64_t2 test_f16_to_i64_vec(float16_t2 f_14)
 {
     return naga_f2i64(f_14);
 }
 
-uint64_t2 naga_f2u64(half2 value) {
+uint64_t2 naga_f2u64(float16_t2 value) {
     return uint64_t2(clamp(value, 0.0h, 65504.0h));
 }
 
-uint64_t2 test_f16_to_u64_vec(half2 f_15)
+uint64_t2 test_f16_to_u64_vec(float16_t2 f_15)
 {
     return naga_f2u64(f_15);
 }
@@ -271,10 +271,10 @@ void main()
     const uint _e19 = test_f64_to_u32_(1.0L);
     const int64_t _e21 = test_f64_to_i64_(1.0L);
     const uint64_t _e23 = test_f64_to_u64_(1.0L);
-    const int2 _e27 = test_f16_to_i32_vec(half2(1.0h, 2.0h));
-    const uint2 _e31 = test_f16_to_u32_vec(half2(1.0h, 2.0h));
-    const int64_t2 _e35 = test_f16_to_i64_vec(half2(1.0h, 2.0h));
-    const uint64_t2 _e39 = test_f16_to_u64_vec(half2(1.0h, 2.0h));
+    const int2 _e27 = test_f16_to_i32_vec(float16_t2(1.0h, 2.0h));
+    const uint2 _e31 = test_f16_to_u32_vec(float16_t2(1.0h, 2.0h));
+    const int64_t2 _e35 = test_f16_to_i64_vec(float16_t2(1.0h, 2.0h));
+    const uint64_t2 _e39 = test_f16_to_u64_vec(float16_t2(1.0h, 2.0h));
     const int2 _e43 = test_f32_to_i32_vec(float2(1.0, 2.0));
     const uint2 _e47 = test_f32_to_u32_vec(float2(1.0, 2.0));
     const int64_t2 _e51 = test_f32_to_i64_vec(float2(1.0, 2.0));
