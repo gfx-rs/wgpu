@@ -175,6 +175,152 @@ fn map_pass_channel<V: Copy>(ops: Option<&Operations<V>>) -> wgc::command::PassC
     }
 }
 
+/// Maps a render pipeline descriptor to its wgpu-core form and passes it to `f`.
+///
+/// The wgpu-core descriptor borrows the vertex buffer layouts collected here, so it can't be
+/// returned.
+fn with_render_pipeline_descriptor<R>(
+    desc: &crate::RenderPipelineDescriptor<'_>,
+    f: impl FnOnce(wgc::pipeline::ResolvedGeneralRenderPipelineDescriptor<'_>) -> R,
+) -> R {
+    use wgc::pipeline as pipe;
+
+    let vertex_buffers: ArrayVec<_, { wgc::MAX_VERTEX_BUFFERS }> = desc
+        .vertex
+        .buffers
+        .iter()
+        .map(|vbuf| {
+            vbuf.as_ref().map(|vbuf| pipe::VertexBufferLayout {
+                array_stride: vbuf.array_stride,
+                step_mode: vbuf.step_mode,
+                attributes: Borrowed(vbuf.attributes),
+            })
+        })
+        .collect();
+
+    let vert_constants = desc
+        .vertex
+        .compilation_options
+        .constants
+        .iter()
+        .map(|&(key, value)| (String::from(key), value))
+        .collect();
+
+    let descriptor = pipe::ResolvedGeneralRenderPipelineDescriptor {
+        label: desc.label.map(Borrowed),
+        layout: desc
+            .layout
+            .map(|layout| layout.inner.as_core().wgpu_pipeline_layout.clone()),
+        vertex: wgc::pipeline::RenderPipelineVertexProcessor::Vertex(pipe::VertexState {
+            stage: pipe::ProgrammableStageDescriptor {
+                module: desc
+                    .vertex
+                    .module
+                    .inner
+                    .as_core()
+                    .wgpu_shader_module
+                    .clone(),
+                entry_point: desc.vertex.entry_point.map(Borrowed),
+                constants: vert_constants,
+                zero_initialize_workgroup_memory: desc
+                    .vertex
+                    .compilation_options
+                    .zero_initialize_workgroup_memory,
+            },
+            buffers: Borrowed(&vertex_buffers),
+        }),
+        primitive: desc.primitive,
+        depth_stencil: desc.depth_stencil.clone(),
+        multisample: desc.multisample,
+        fragment: desc.fragment.as_ref().map(|frag| {
+            let frag_constants = frag
+                .compilation_options
+                .constants
+                .iter()
+                .map(|&(key, value)| (String::from(key), value))
+                .collect();
+            pipe::FragmentState {
+                stage: pipe::ProgrammableStageDescriptor {
+                    module: frag.module.inner.as_core().wgpu_shader_module.clone(),
+                    entry_point: frag.entry_point.map(Borrowed),
+                    constants: frag_constants,
+                    zero_initialize_workgroup_memory: frag
+                        .compilation_options
+                        .zero_initialize_workgroup_memory,
+                },
+                targets: Borrowed(frag.targets),
+            }
+        }),
+        multiview_mask: desc.multiview_mask,
+        cache: desc
+            .cache
+            .map(|cache| cache.inner.as_core().wgpu_pipeline_cache.clone()),
+    };
+
+    f(descriptor)
+}
+
+/// Maps a compute pipeline descriptor to its wgpu-core form.
+fn map_compute_pipeline_descriptor<'a>(
+    desc: &crate::ComputePipelineDescriptor<'a>,
+) -> wgc::pipeline::ComputePipelineDescriptor<'a> {
+    use wgc::pipeline as pipe;
+
+    let constants = desc
+        .compilation_options
+        .constants
+        .iter()
+        .map(|&(key, value)| (String::from(key), value))
+        .collect();
+
+    pipe::ComputePipelineDescriptor {
+        label: desc.label.map(Borrowed),
+        layout: desc
+            .layout
+            .map(|pll| pll.inner.as_core().wgpu_pipeline_layout.clone()),
+        stage: pipe::ProgrammableStageDescriptor {
+            module: desc.module.inner.as_core().wgpu_shader_module.clone(),
+            entry_point: desc.entry_point.map(Borrowed),
+            constants,
+            zero_initialize_workgroup_memory: desc
+                .compilation_options
+                .zero_initialize_workgroup_memory,
+        },
+        cache: desc
+            .cache
+            .map(|cache| cache.inner.as_core().wgpu_pipeline_cache.clone()),
+    }
+}
+
+/// Converts a pipeline creation error into the [`crate::Error`] that an asynchronous pipeline
+/// creation resolves to, in the same form that the error scopes would have received it.
+fn pipeline_error(
+    err: impl WebGpuError + WasmNotSendSync + 'static,
+    label: Option<&str>,
+    fn_ident: &'static str,
+) -> crate::Error {
+    let error_type = err.webgpu_error_type();
+    let source: wgt::error::ErrorSource = Box::new(wgc::error::ContextError {
+        fn_ident,
+        source: Box::new(err),
+        label: label.unwrap_or_default().to_owned(),
+    });
+    // `GPUPipelineError` only has the "validation" and "internal" reasons, so everything
+    // that isn't a validation error is reported as internal, as `wgpu-core-remote` does.
+    let description = format_error(&*source);
+    if error_type == wgt::error::ErrorType::Validation {
+        crate::Error::Validation {
+            source,
+            description,
+        }
+    } else {
+        crate::Error::Internal {
+            source,
+            description,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct CoreSurface {
     pub(crate) wgpu_surface: Arc<wgc::instance::Surface>,
@@ -1011,6 +1157,24 @@ impl Drop for CoreAdapter {
     fn drop(&mut self) {}
 }
 
+impl CoreDevice {
+    /// Checks that the vertex buffers of `desc` fit the `ArrayVec` that
+    /// [`with_render_pipeline_descriptor`] collects them into. wgpu-core checks the device limit.
+    fn check_vertex_buffer_count(
+        &self,
+        desc: &crate::RenderPipelineDescriptor<'_>,
+    ) -> Result<(), wgc::pipeline::CreatePipelineError> {
+        if desc.vertex.buffers.len() > wgc::MAX_VERTEX_BUFFERS {
+            return Err(wgc::pipeline::RenderError::TooManyVertexBuffers {
+                given: desc.vertex.buffers.len() as u32,
+                limit: self.wgpu_device.limits().max_vertex_buffers,
+            }
+            .into());
+        }
+        Ok(())
+    }
+}
+
 impl dispatch::DeviceInterface for CoreDevice {
     fn features(&self) -> crate::Features {
         *self.wgpu_device.features()
@@ -1308,20 +1472,11 @@ impl dispatch::DeviceInterface for CoreDevice {
         &self,
         desc: &crate::RenderPipelineDescriptor<'_>,
     ) -> dispatch::DispatchRenderPipeline {
-        use wgc::pipeline as pipe;
-
-        // Guards the following ArrayVec; wgpu-core checks the device limit.
-        if desc.vertex.buffers.len() > wgc::MAX_VERTEX_BUFFERS {
-            self.wgpu_device.handle_error(
-                pipe::CreatePipelineError::from(pipe::RenderError::TooManyVertexBuffers {
-                    given: desc.vertex.buffers.len() as u32,
-                    limit: self.wgpu_device.limits().max_vertex_buffers,
-                }),
-                desc.label,
-                "Device::create_render_pipeline",
-            );
+        if let Err(err) = self.check_vertex_buffer_count(desc) {
+            self.wgpu_device
+                .handle_error(err, desc.label, "Device::create_render_pipeline");
             return CoreRenderPipeline {
-                wgpu_render_pipeline: pipe::RenderPipeline::invalid(
+                wgpu_render_pipeline: wgc::pipeline::RenderPipeline::invalid(
                     self.wgpu_device.clone(),
                     String::from(desc.label.unwrap_or_default()),
                 ),
@@ -1329,83 +1484,36 @@ impl dispatch::DeviceInterface for CoreDevice {
             .into();
         }
 
-        let vertex_buffers: ArrayVec<_, { wgc::MAX_VERTEX_BUFFERS }> = desc
-            .vertex
-            .buffers
-            .iter()
-            .map(|vbuf| {
-                vbuf.as_ref().map(|vbuf| pipe::VertexBufferLayout {
-                    array_stride: vbuf.array_stride,
-                    step_mode: vbuf.step_mode,
-                    attributes: Borrowed(vbuf.attributes),
-                })
-            })
-            .collect();
+        with_render_pipeline_descriptor(desc, |descriptor| {
+            let wgpu_render_pipeline = self.wgpu_device.create_render_pipeline(descriptor);
+            CoreRenderPipeline {
+                wgpu_render_pipeline,
+            }
+            .into()
+        })
+    }
 
-        let vert_constants = desc
-            .vertex
-            .compilation_options
-            .constants
-            .iter()
-            .map(|&(key, value)| (String::from(key), value))
-            .collect();
+    fn create_render_pipeline_async(
+        &self,
+        desc: &crate::RenderPipelineDescriptor<'_>,
+    ) -> Pin<Box<dyn dispatch::CreateRenderPipelineFuture>> {
+        const FN_IDENT: &str = "Device::create_render_pipeline_async";
 
-        let descriptor = pipe::ResolvedGeneralRenderPipelineDescriptor {
-            label: desc.label.map(Borrowed),
-            layout: desc
-                .layout
-                .map(|layout| layout.inner.as_core().wgpu_pipeline_layout.clone()),
-            vertex: wgc::pipeline::RenderPipelineVertexProcessor::Vertex(pipe::VertexState {
-                stage: pipe::ProgrammableStageDescriptor {
-                    module: desc
-                        .vertex
-                        .module
-                        .inner
-                        .as_core()
-                        .wgpu_shader_module
-                        .clone(),
-                    entry_point: desc.vertex.entry_point.map(Borrowed),
-                    constants: vert_constants,
-                    zero_initialize_workgroup_memory: desc
-                        .vertex
-                        .compilation_options
-                        .zero_initialize_workgroup_memory,
-                },
-                buffers: Borrowed(&vertex_buffers),
-            }),
-            primitive: desc.primitive,
-            depth_stencil: desc.depth_stencil.clone(),
-            multisample: desc.multisample,
-            fragment: desc.fragment.as_ref().map(|frag| {
-                let frag_constants = frag
-                    .compilation_options
-                    .constants
-                    .iter()
-                    .map(|&(key, value)| (String::from(key), value))
-                    .collect();
-                pipe::FragmentState {
-                    stage: pipe::ProgrammableStageDescriptor {
-                        module: frag.module.inner.as_core().wgpu_shader_module.clone(),
-                        entry_point: frag.entry_point.map(Borrowed),
-                        constants: frag_constants,
-                        zero_initialize_workgroup_memory: frag
-                            .compilation_options
-                            .zero_initialize_workgroup_memory,
-                    },
-                    targets: Borrowed(frag.targets),
-                }
-            }),
-            multiview_mask: desc.multiview_mask,
-            cache: desc
-                .cache
-                .map(|cache| cache.inner.as_core().wgpu_pipeline_cache.clone()),
-        };
-
-        let wgpu_render_pipeline = self.wgpu_device.create_render_pipeline(descriptor);
-        CoreRenderPipeline {
-            wgpu_render_pipeline,
+        if let Err(err) = self.check_vertex_buffer_count(desc) {
+            return Box::pin(ready(Err(pipeline_error(err, desc.label, FN_IDENT))));
         }
-        .into()
+
+        let result = with_render_pipeline_descriptor(desc, |descriptor| {
+            self.wgpu_device.create_render_pipeline_or_error(descriptor)
+        })
+        .map(|wgpu_render_pipeline| {
+            CoreRenderPipeline {
+                wgpu_render_pipeline,
+            }
+            .into()
+        })
+        .map_err(|err| pipeline_error(err, desc.label, FN_IDENT));
+        Box::pin(ready(result))
     }
 
     fn create_mesh_pipeline(
@@ -1495,38 +1603,32 @@ impl dispatch::DeviceInterface for CoreDevice {
         &self,
         desc: &crate::ComputePipelineDescriptor<'_>,
     ) -> dispatch::DispatchComputePipeline {
-        use wgc::pipeline as pipe;
-
-        let constants = desc
-            .compilation_options
-            .constants
-            .iter()
-            .map(|&(key, value)| (String::from(key), value))
-            .collect();
-
-        let descriptor = pipe::ComputePipelineDescriptor {
-            label: desc.label.map(Borrowed),
-            layout: desc
-                .layout
-                .map(|pll| pll.inner.as_core().wgpu_pipeline_layout.clone()),
-            stage: pipe::ProgrammableStageDescriptor {
-                module: desc.module.inner.as_core().wgpu_shader_module.clone(),
-                entry_point: desc.entry_point.map(Borrowed),
-                constants,
-                zero_initialize_workgroup_memory: desc
-                    .compilation_options
-                    .zero_initialize_workgroup_memory,
-            },
-            cache: desc
-                .cache
-                .map(|cache| cache.inner.as_core().wgpu_pipeline_cache.clone()),
-        };
-
+        let descriptor = map_compute_pipeline_descriptor(desc);
         let wgpu_compute_pipeline = self.wgpu_device.create_compute_pipeline(descriptor);
         CoreComputePipeline {
             wgpu_compute_pipeline,
         }
         .into()
+    }
+
+    fn create_compute_pipeline_async(
+        &self,
+        desc: &crate::ComputePipelineDescriptor<'_>,
+    ) -> Pin<Box<dyn dispatch::CreateComputePipelineFuture>> {
+        let descriptor = map_compute_pipeline_descriptor(desc);
+        let result = self
+            .wgpu_device
+            .create_compute_pipeline_or_error(descriptor)
+            .map(|wgpu_compute_pipeline| {
+                CoreComputePipeline {
+                    wgpu_compute_pipeline,
+                }
+                .into()
+            })
+            .map_err(|err| {
+                pipeline_error(err, desc.label, "Device::create_compute_pipeline_async")
+            });
+        Box::pin(ready(result))
     }
 
     fn create_ray_tracing_pipeline(
