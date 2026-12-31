@@ -341,9 +341,6 @@ deno_error = "0.7.0"
 tokio = "1.47"
 termcolor = "1.4.1"
 
-# android dependencies
-ndk-sys = "0.6"
-
 # These overrides allow our examples to explicitly depend on release crates
 [patch.crates-io]
 wgpu = { path = "./wgpu" }
