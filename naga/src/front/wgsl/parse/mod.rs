@@ -1300,6 +1300,9 @@ impl Parser {
 
                     let accept = this.block(lexer, ctx, brace_nesting_level)?.0;
 
+                    // Each `else if` becomes an `if` nested in the previous `reject` block,
+                    // so it counts towards the nesting limit.
+                    let mut brace_nesting_level = brace_nesting_level;
                     let mut elsif_stack = Vec::new();
                     let mut elseif_span_start = lexer.start_byte_offset();
                     let mut reject = loop {
@@ -1313,6 +1316,7 @@ impl Parser {
                         }
 
                         // ... else if (...) { ... }
+                        brace_nesting_level += 1;
                         let other_condition = this.expression(lexer, ctx)?;
                         let other_block = this.block(lexer, ctx, brace_nesting_level)?;
                         elsif_stack.push((elseif_span_start, other_condition, other_block));
