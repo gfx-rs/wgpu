@@ -2,6 +2,8 @@ use wgpu_test::{apply, gpu_test, GpuTestConfiguration, GpuTestInitializer, TestP
 
 pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
     vec.push(INITIALIZE);
+    #[cfg(not(wasm_test))]
+    vec.push(VULKAN_MINIMUM_VERSION);
     #[cfg(target_vendor = "apple")]
     vec.push(METAL_MSL_VERSION_OPTIONS);
 }
@@ -10,6 +12,65 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
 static INITIALIZE: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(TestParameters::default().enable_noop())
     .run_sync(|_ctx| {});
+
+#[cfg(not(wasm_test))]
+#[apply(gpu_test!)]
+static VULKAN_MINIMUM_VERSION: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default().skip(wgpu_test::FailureCase::backend(!wgpu::Backends::VULKAN)),
+    )
+    .run_async(|ctx| async move {
+        const VULKAN_1_0: u32 = 1 << 22;
+        const VULKAN_1_1: u32 = (1 << 22) | (1 << 12);
+        const VULKAN_127_0: u32 = 127 << 22;
+
+        let (device_version, instance_version) = {
+            let hal_adapter = unsafe { ctx.adapter.as_hal::<wgpu::hal::api::Vulkan>() }.unwrap();
+            (
+                hal_adapter
+                    .physical_device_capabilities()
+                    .properties()
+                    .api_version,
+                hal_adapter.shared_instance().instance_api_version(),
+            )
+        };
+
+        let info = ctx.adapter.get_info();
+        for minimum_version in [
+            None,
+            Some(VULKAN_1_0),
+            Some(VULKAN_1_1),
+            Some(device_version),
+            Some(device_version + 1),
+            Some(VULKAN_127_0),
+        ] {
+            // A pre-1.1 instance cannot use a device at 1.1 or above.
+            let expect_found = minimum_version.is_none_or(|minimum| {
+                device_version >= minimum
+                    && (minimum < VULKAN_1_1 || instance_version >= VULKAN_1_1)
+            });
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::VULKAN,
+                backend_options: wgpu::BackendOptions {
+                    vulkan: wgpu::VulkanBackendOptions {
+                        minimum_version,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                ..wgpu::InstanceDescriptor::new_without_display_handle()
+            });
+            let found = instance
+                .enumerate_adapters(wgpu::Backends::VULKAN)
+                .await
+                .iter()
+                .any(|adapter| {
+                    let other = adapter.get_info();
+                    other.name == info.name && other.driver == info.driver
+                });
+            assert_eq!(found, expect_found, "minimum_version: {minimum_version:?}");
+        }
+    });
 
 #[cfg(target_vendor = "apple")]
 #[apply(gpu_test!)]
