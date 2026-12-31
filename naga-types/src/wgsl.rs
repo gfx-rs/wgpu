@@ -20,6 +20,7 @@ pub mod language_extension {
         const POINTER_COMPOSITE_ACCESS: &'static str = "pointer_composite_access";
         const IMMEDIATE_ADDRESS_SPACE: &'static str = "immediate_address_space";
         const TEXTURE_AND_SAMPLER_LET: &'static str = "texture_and_sampler_let";
+        const SWIZZLE_ASSIGNMENT: &'static str = "swizzle_assignment";
 
         /// Convert from a sentinel word in WGSL into its associated [`LanguageExtension`], if possible.
         pub fn from_ident(s: &str) -> Option<Self> {
@@ -41,6 +42,9 @@ pub mod language_extension {
                 }
                 Self::TEXTURE_AND_SAMPLER_LET => {
                     Self::Implemented(ImplementedLanguageExtension::TextureAndSamplerLet)
+                }
+                Self::SWIZZLE_ASSIGNMENT => {
+                    Self::Implemented(ImplementedLanguageExtension::SwizzleAssignment)
                 }
                 _ => return None,
             })
@@ -68,6 +72,7 @@ pub mod language_extension {
         PointerCompositeAccess,
         ImmediateAddressSpace,
         TextureAndSamplerLet,
+        SwizzleAssignment,
     }
 
     impl ImplementedLanguageExtension {
@@ -78,6 +83,7 @@ pub mod language_extension {
             Self::PointerCompositeAccess,
             Self::ImmediateAddressSpace,
             Self::TextureAndSamplerLet,
+            Self::SwizzleAssignment,
         ];
 
         /// Returns slice of all variants of [`ImplementedLanguageExtension`].
@@ -102,6 +108,9 @@ pub mod language_extension {
                 }
                 ImplementedLanguageExtension::TextureAndSamplerLet => {
                     LanguageExtension::TEXTURE_AND_SAMPLER_LET
+                }
+                ImplementedLanguageExtension::SwizzleAssignment => {
+                    LanguageExtension::SWIZZLE_ASSIGNMENT
                 }
             }
         }
