@@ -321,10 +321,33 @@ struct EntryPoint {
     variable_ids: Vec<spirv::Word>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
+enum LookupTypeData {
+    None,
+    Base(spirv::Word),
+    Struct { start: u32, len: u16 },
+}
+
+impl LookupTypeData {
+    const fn base_id(self) -> Option<spirv::Word> {
+        match self {
+            Self::Base(id) => Some(id),
+            Self::None | Self::Struct { .. } => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 struct LookupType {
     handle: Handle<crate::Type>,
-    base_id: Option<spirv::Word>,
+    data: LookupTypeData,
+}
+
+const _: () = assert!(size_of::<LookupType>() <= 12);
+
+const fn is_buffer_block_storage_class(storage_class: spirv::Word) -> bool {
+    storage_class == spirv::StorageClass::Uniform as u32
+        || storage_class == spirv::StorageClass::StorageBuffer as u32
 }
 
 #[derive(Debug)]
@@ -383,14 +406,14 @@ struct LookupExpression {
     block_id: spirv::Word,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 struct LookupMember {
     type_id: spirv::Word,
     // This is true for either matrices, or arrays of matrices (yikes).
     row_major: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 enum LookupLoadOverride {
     /// For arrays of matrices, we track them but not loading yet.
     Pending,
@@ -620,7 +643,10 @@ pub struct Frontend<I> {
     ext_debug_printf_id: Option<spirv::Word>,
     future_decor: FastHashMap<spirv::Word, Decoration>,
     future_member_decor: FastHashMap<(spirv::Word, MemberIndex), Decoration>,
-    lookup_member: FastHashMap<(Handle<crate::Type>, MemberIndex), LookupMember>,
+    /// Per-SPIR-V-struct member metadata slices (indexed via [`LookupTypeData::Struct`]
+    /// rather than `Handle<Type>`, because `UniqueArena` deduplicates structs with
+    /// identical Naga fields even when member SPIR-V type IDs or `RowMajor` flags differ).
+    struct_members: Vec<LookupMember>,
     handle_sampling: FastHashMap<Handle<crate::GlobalVariable>, image::SamplingFlags>,
 
     /// A record of what is accessed by [`Atomic`] statements we've
@@ -632,7 +658,12 @@ pub struct Frontend<I> {
     lookup_string: FastHashMap<spirv::Word, String>,
     lookup_type: FastHashMap<spirv::Word, LookupType>,
     lookup_void_type: Option<spirv::Word>,
-    lookup_storage_buffer_types: FastHashMap<Handle<crate::Type>, crate::StorageAccess>,
+    /// Legacy `BufferBlock`-decorated SPIR-V struct IDs, keyed by SPIR-V `Word` rather
+    /// than `Handle<Type>` and consulted only for `StorageClass::Uniform` and
+    /// `StorageClass::StorageBuffer` (e.g. SPIR-V 1.0 `SPV_KHR_storage_buffer_storage_class`
+    /// modules such as `shadow.spvasm`) so deduplicated `Block` UBOs or
+    /// `Workgroup`/`Private`/`Function` structs are not misclassified or given stale access flags.
+    lookup_storage_buffer_types: FastHashMap<spirv::Word, crate::StorageAccess>,
     lookup_constant: FastHashMap<spirv::Word, LookupConstant>,
     lookup_variable: FastHashMap<spirv::Word, LookupVariable>,
     lookup_expression: FastHashMap<spirv::Word, LookupExpression>,
@@ -691,7 +722,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             future_decor: FastHashMap::default(),
             future_member_decor: FastHashMap::default(),
             handle_sampling: FastHashMap::default(),
-            lookup_member: FastHashMap::default(),
+            struct_members: Vec::new(),
             upgrade_atomics: Default::default(),
             lookup_string: FastHashMap::default(),
             lookup_type: FastHashMap::default(),
@@ -721,6 +752,17 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
 
     fn span_from_with_op(&self, from: usize) -> crate::Span {
         crate::Span::from((from - 4)..self.data_offset)
+    }
+
+    fn lookup_member(&self, ty: LookupType, index: MemberIndex) -> Option<LookupMember> {
+        let LookupTypeData::Struct { start, len } = ty.data else {
+            return None;
+        };
+        self.struct_members
+            .get(start as usize..)?
+            .get(..usize::from(len))?
+            .get(index as usize)
+            .copied()
     }
 
     fn next(&mut self) -> Result<u32, Error> {
@@ -1346,13 +1388,12 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             None => return Ok(object_expr),
         };
         let root_span = expressions.get_span(root_expr);
-        let root_lookup = self.lookup_type.lookup(root_type_id)?;
+        let root_lookup = *self.lookup_type.lookup(root_type_id)?;
 
         let (count, child_type_id) = match type_arena[root_lookup.handle].inner {
             crate::TypeInner::Struct { ref members, .. } => {
                 let child_member = self
-                    .lookup_member
-                    .get(&(root_lookup.handle, selection))
+                    .lookup_member(root_lookup, selection)
                     .ok_or(Error::InvalidAccessType(root_type_id))?;
                 (members.len(), child_member.type_id)
             }
@@ -1369,7 +1410,8 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                 };
 
                 let child_type_id = root_lookup
-                    .base_id
+                    .data
+                    .base_id()
                     .ok_or(Error::InvalidAccessType(root_type_id))?;
 
                 (size as usize, child_type_id)
@@ -1377,7 +1419,8 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             crate::TypeInner::Vector { size, .. }
             | crate::TypeInner::Matrix { columns: size, .. } => {
                 let child_type_id = root_lookup
-                    .base_id
+                    .data
+                    .base_id()
                     .ok_or(Error::InvalidAccessType(root_type_id))?;
                 (size as usize, child_type_id)
             }
@@ -1446,7 +1489,10 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
 
         log::trace!("\t\t\tlooking up pointer type {pointer_id:?}");
         let p_ty = self.lookup_type.lookup(p_lexp_ty_id)?;
-        let p_ty_base_id = p_ty.base_id.ok_or(Error::InvalidAccessType(p_lexp_ty_id))?;
+        let p_ty_base_id = p_ty
+            .data
+            .base_id()
+            .ok_or(Error::InvalidAccessType(p_lexp_ty_id))?;
 
         log::trace!("\t\t\tlooking up pointer base type {p_ty_base_id:?} of {p_ty:?}");
         let p_base_ty = self.lookup_type.lookup(p_ty_base_id)?;
@@ -2143,7 +2189,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     },
                     self.span_from_with_op(start),
                 ),
-                base_id: None,
+                data: LookupTypeData::None,
             },
         );
         Ok(())
@@ -2178,7 +2224,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     },
                     self.span_from_with_op(start),
                 ),
-                base_id: None,
+                data: LookupTypeData::None,
             },
         );
         Ok(())
@@ -2205,7 +2251,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     },
                     self.span_from_with_op(start),
                 ),
-                base_id: None,
+                data: LookupTypeData::None,
             },
         );
         Ok(())
@@ -2241,7 +2287,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     },
                     self.span_from_with_op(start),
                 ),
-                base_id: Some(type_id),
+                data: LookupTypeData::Base(type_id),
             },
         );
         Ok(())
@@ -2280,7 +2326,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     },
                     self.span_from_with_op(start),
                 ),
-                base_id: Some(vector_type_id),
+                data: LookupTypeData::Base(vector_type_id),
             },
         );
         Ok(())
@@ -2315,14 +2361,13 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         let type_id = self.next()?;
 
         let decor = self.future_decor.remove(&id);
-        let base_lookup_ty = self.lookup_type.lookup(type_id)?;
+        let base_lookup_ty = *self.lookup_type.lookup(type_id)?;
         let base_inner = &module.types[base_lookup_ty.handle].inner;
 
         let space = if let Some(space) = base_inner.pointer_space() {
             space
-        } else if self
-            .lookup_storage_buffer_types
-            .contains_key(&base_lookup_ty.handle)
+        } else if is_buffer_block_storage_class(storage_class)
+            && self.lookup_storage_buffer_types.contains_key(&type_id)
         {
             crate::AddressSpace::Storage {
                 access: crate::StorageAccess::default(),
@@ -2352,7 +2397,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
 
         // Don't bother with pointer stuff for `Handle` types.
         let lookup_ty = if space == crate::AddressSpace::Handle {
-            base_lookup_ty.clone()
+            base_lookup_ty
         } else {
             LookupType {
                 handle: module.types.insert(
@@ -2365,7 +2410,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     },
                     self.span_from_with_op(start),
                 ),
-                base_id: Some(type_id),
+                data: LookupTypeData::Base(type_id),
             }
         };
         self.lookup_type.insert(id, lookup_ty);
@@ -2453,7 +2498,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     },
                     self.span_from_with_op(start),
                 ),
-                base_id: Some(type_id),
+                data: LookupTypeData::Base(type_id),
             },
         );
         Ok(())
@@ -2504,7 +2549,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                     },
                     self.span_from_with_op(start),
                 ),
-                base_id: Some(type_id),
+                data: LookupTypeData::Base(type_id),
             },
         );
         Ok(())
@@ -2517,7 +2562,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
     ) -> Result<(), Error> {
         let start = self.data_offset;
         self.switch(ModuleState::Type, inst.op)?;
-        inst.expect_at_least(2)?;
+        let member_len = inst.expect_at_least(2)?;
         let id = self.next()?;
         let parent_decor = self.future_decor.remove(&id);
         let is_storage_buffer = parent_decor
@@ -2526,12 +2571,14 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
 
         self.layouter.update(module.to_ctx()).unwrap();
 
-        let mut members = Vec::<crate::StructMember>::with_capacity(inst.wc as usize - 2);
-        let mut member_lookups = Vec::with_capacity(members.capacity());
+        let members_start =
+            u32::try_from(self.struct_members.len()).map_err(|_| Error::InvalidOperand)?;
+        let mut members = Vec::<crate::StructMember>::with_capacity(usize::from(member_len));
+        self.struct_members.reserve(members.capacity());
         let mut storage_access = crate::StorageAccess::empty();
         let mut span = 0;
         let mut alignment = Alignment::ONE;
-        for i in 0..u32::from(inst.wc) - 2 {
+        for i in 0..u32::from(member_len) {
             let type_id = self.next()?;
             let ty = self.lookup_type.lookup(type_id)?.handle;
             let decor = self
@@ -2541,7 +2588,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
 
             storage_access |= decor.flags.to_storage_access();
 
-            member_lookups.push(LookupMember {
+            self.struct_members.push(LookupMember {
                 type_id,
                 row_major: decor.matrix_major == Some(Majority::Row),
             });
@@ -2598,21 +2645,19 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             self.span_from_with_op(start),
         );
 
-        if is_storage_buffer {
-            self.lookup_storage_buffer_types
-                .insert(ty_handle, storage_access);
-        }
-        for (i, member_lookup) in member_lookups.into_iter().enumerate() {
-            self.lookup_member
-                .insert((ty_handle, i as u32), member_lookup);
-        }
         self.lookup_type.insert(
             id,
             LookupType {
                 handle: ty_handle,
-                base_id: None,
+                data: LookupTypeData::Struct {
+                    start: members_start,
+                    len: member_len,
+                },
             },
         );
+        if is_storage_buffer {
+            self.lookup_storage_buffer_types.insert(id, storage_access);
+        }
         Ok(())
     }
 
@@ -2706,7 +2751,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             id,
             LookupType {
                 handle,
-                base_id: Some(sample_type_id),
+                data: LookupTypeData::Base(sample_type_id),
             },
         );
         Ok(())
@@ -2721,7 +2766,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             id,
             LookupType {
                 handle: self.lookup_type.lookup(image_id)?.handle,
-                base_id: Some(image_id),
+                data: LookupTypeData::Base(image_id),
             },
         );
         Ok(())
@@ -2748,7 +2793,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             id,
             LookupType {
                 handle,
-                base_id: None,
+                data: LookupTypeData::None,
             },
         );
         Ok(())
@@ -2971,11 +3016,14 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
         let span = self.span_from_with_op(start);
         let dec = self.future_decor.remove(&id).unwrap_or_default();
 
-        let original_ty = self.lookup_type.lookup(type_id)?.handle;
+        let original_lty = *self.lookup_type.lookup(type_id)?;
+        let original_ty = original_lty.handle;
         let mut ty = original_ty;
+        let mut pointee_id = None;
 
         if let crate::TypeInner::Pointer { base, space: _ } = module.types[original_ty].inner {
             ty = base;
+            pointee_id = original_lty.data.base_id();
         }
 
         if let crate::TypeInner::BindingArray { .. } = module.types[original_ty].inner {
@@ -3010,9 +3058,13 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             );
         }
 
-        let ext_class = match self.lookup_storage_buffer_types.get(&ty) {
-            Some(&access) => ExtendedClass::Global(crate::AddressSpace::Storage { access }),
-            None => map_storage_class(storage_class)?,
+        let ext_class = if let Some(&access) = pointee_id
+            .filter(|_| is_buffer_block_storage_class(storage_class))
+            .and_then(|id| self.lookup_storage_buffer_types.get(&id))
+        {
+            ExtendedClass::Global(crate::AddressSpace::Storage { access })
+        } else {
+            map_storage_class(storage_class)?
         };
 
         let (inner, var) = match ext_class {
