@@ -1384,6 +1384,10 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             _ => return Err(Error::InvalidAccessType(root_type_id)),
         };
 
+        if selection as usize >= count {
+            return Err(Error::InvalidAccessIndex(selection));
+        }
+
         let mut components = Vec::with_capacity(count);
         for index in 0..count as u32 {
             let expr = expressions.append(
@@ -1954,7 +1958,11 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
 
         let ep_id = self.next()?;
         let mode_id = self.next()?;
-        let args: Vec<spirv::Word> = self.data.by_ref().take(inst.wc as usize - 3).collect();
+        let expected_args = inst.wc as usize - 3;
+        let args: Vec<spirv::Word> = self.data.by_ref().take(expected_args).collect();
+        if args.len() != expected_args {
+            return Err(Error::IncompleteData);
+        }
 
         let ep = self
             .lookup_entry_point
@@ -2016,6 +2024,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
                 // Ignored because the other option (OriginLowerLeft) is not valid in Vulkan mode.
             }
             ExecutionMode::LocalSize => {
+                inst.expect(6)?;
                 ep.workgroup_size = [args[0], args[1], args[2]];
             }
             _ => {
@@ -3258,6 +3267,7 @@ fn is_parent(mut child: usize, parent: usize, block_ctx: &BlockContext) -> bool 
 #[cfg(test)]
 mod test {
     use alloc::vec;
+    use alloc::vec::Vec;
 
     #[test]
     fn parse() {
@@ -3271,5 +3281,157 @@ mod test {
             0x01, 0x00, 0x00, 0x00,
         ];
         let _ = super::parse_u8_slice(&bin, &Default::default()).unwrap();
+    }
+
+    fn inst(op: spirv::Op, wc: u16) -> u32 {
+        (wc as u32) << 16 | op as u32
+    }
+
+    fn words_to_bytes(words: &[u32]) -> Vec<u8> {
+        words.iter().copied().flat_map(u32::to_le_bytes).collect()
+    }
+
+    #[test]
+    fn truncated_local_size_execution_mode() {
+        let words = [
+            0x0723_0203,
+            0x0001_0000,
+            0,
+            5,
+            0,
+            inst(spirv::Op::Capability, 2),
+            1,
+            inst(spirv::Op::MemoryModel, 3),
+            0,
+            1,
+            inst(spirv::Op::EntryPoint, 5),
+            5,
+            1,
+            0x6e69_616d,
+            0,
+            inst(spirv::Op::ExecutionMode, 5),
+            1,
+            17,
+            1,
+            1,
+            inst(spirv::Op::TypeVoid, 2),
+            2,
+            inst(spirv::Op::TypeFunction, 3),
+            3,
+            2,
+            inst(spirv::Op::Function, 5),
+            2,
+            1,
+            0,
+            3,
+            inst(spirv::Op::Label, 2),
+            4,
+            inst(spirv::Op::Return, 1),
+            inst(spirv::Op::FunctionEnd, 1),
+        ];
+        assert!(matches!(
+            super::parse_u8_slice(&words_to_bytes(&words), &Default::default()),
+            Err(super::Error::InvalidOperandCount(
+                spirv::Op::ExecutionMode,
+                5
+            ))
+        ));
+    }
+
+    #[test]
+    fn eof_local_size_execution_mode() {
+        let words = [
+            0x0723_0203,
+            0x0001_0000,
+            0,
+            2,
+            0,
+            inst(spirv::Op::Capability, 2),
+            1,
+            inst(spirv::Op::MemoryModel, 3),
+            0,
+            1,
+            inst(spirv::Op::EntryPoint, 5),
+            5,
+            1,
+            0x6e69_616d,
+            0,
+            inst(spirv::Op::ExecutionMode, 6),
+            1,
+            17,
+            1,
+            1,
+        ];
+        assert!(matches!(
+            super::parse_u8_slice(&words_to_bytes(&words), &Default::default()),
+            Err(super::Error::IncompleteData)
+        ));
+    }
+
+    #[test]
+    fn composite_insert_index_out_of_bounds() {
+        let words = [
+            0x0723_0203,
+            0x0001_0000,
+            0,
+            10,
+            0,
+            inst(spirv::Op::Capability, 2),
+            1,
+            inst(spirv::Op::MemoryModel, 3),
+            0,
+            1,
+            inst(spirv::Op::EntryPoint, 5),
+            5,
+            1,
+            0x6e69_616d,
+            0,
+            inst(spirv::Op::ExecutionMode, 6),
+            1,
+            17,
+            1,
+            1,
+            1,
+            inst(spirv::Op::TypeVoid, 2),
+            2,
+            inst(spirv::Op::TypeFunction, 3),
+            3,
+            2,
+            inst(spirv::Op::TypeFloat, 3),
+            4,
+            32,
+            inst(spirv::Op::TypeVector, 4),
+            5,
+            4,
+            2,
+            inst(spirv::Op::Constant, 4),
+            4,
+            6,
+            0,
+            inst(spirv::Op::ConstantComposite, 5),
+            5,
+            7,
+            6,
+            6,
+            inst(spirv::Op::Function, 5),
+            2,
+            1,
+            0,
+            3,
+            inst(spirv::Op::Label, 2),
+            8,
+            inst(spirv::Op::CompositeInsert, 6),
+            5,
+            9,
+            6,
+            7,
+            2,
+            inst(spirv::Op::Return, 1),
+            inst(spirv::Op::FunctionEnd, 1),
+        ];
+        assert!(matches!(
+            super::parse_u8_slice(&words_to_bytes(&words), &Default::default()),
+            Err(super::Error::InvalidAccessIndex(2))
+        ));
     }
 }
