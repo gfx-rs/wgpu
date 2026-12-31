@@ -220,6 +220,7 @@ impl crate::Adapter for super::Adapter {
                     features,
                     counters,
                     limits: limits.clone(),
+                    library_cache: Default::default(),
                     icb,
                 },
                 queue,
