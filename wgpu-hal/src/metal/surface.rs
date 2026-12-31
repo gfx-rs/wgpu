@@ -378,12 +378,17 @@ impl crate::Surface for super::Surface {
             // returns right away, and applications rely on that to render a first frame
             // before the window is shown, or right after, while AppKit hasn't updated the
             // occlusion state yet.
+            //
+            // `NSView` and `NSWindow` are main-thread-only, so this is skipped on other
+            // threads, where nextDrawable() can still block.
             use objc2::rc::Retained;
             use wgpu_sync::atomic;
 
             // The CAMetalLayer is typically a sublayer; find the hosting window
             // and skip acquisition while it is occluded.
-            if let Some(window) = hosting_window(Retained::into_super(render_layer.clone())) {
+            let window = objc2::MainThreadMarker::new()
+                .and_then(|_| hosting_window(Retained::into_super(render_layer.clone())));
+            if let Some(window) = window {
                 const NS_WINDOW_OCCLUSION_STATE_VISIBLE: usize = 1 << 1;
                 let occlusion_state: usize = unsafe { objc2::msg_send![&*window, occlusionState] };
                 if occlusion_state & NS_WINDOW_OCCLUSION_STATE_VISIBLE != 0 {
