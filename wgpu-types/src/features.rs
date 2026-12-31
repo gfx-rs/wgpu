@@ -1531,6 +1531,7 @@ features! {
         ///
         /// Supported platforms:
         /// - Vulkan (mainly on Desktop GPUs)
+        /// - DX12
         /// - Metal
         /// - GL (Desktop or `GL_EXT_clip_cull_distance`)
         /// - WebGL2 (with `WEBGL_clip_cull_distance`)
