@@ -31,6 +31,7 @@ mod convert;
 mod error;
 mod function;
 mod image;
+mod logical_copy;
 mod next_block;
 mod null;
 
@@ -675,6 +676,7 @@ pub struct Frontend<I> {
     /// glslang declares those by default even though they are never written to
     /// (see <https://github.com/KhronosGroup/glslang/issues/1868>)
     gl_per_vertex_builtin_access: FastHashSet<crate::BuiltIn>,
+    logical_copy: logical_copy::LogicalCopyState,
 }
 
 impl<I: Iterator<Item = u32>> Frontend<I> {
@@ -712,6 +714,7 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
             options: options.clone(),
             switch_cases: FastIndexMap::default(),
             gl_per_vertex_builtin_access: FastHashSet::default(),
+            logical_copy: logical_copy::LogicalCopyState::new(),
         }
     }
 
