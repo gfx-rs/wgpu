@@ -754,6 +754,17 @@ impl Writer {
                 crate::Expression::Access { base, .. } => {
                     if let crate::TypeInner::Pointer {
                         base: base_type,
+                        space: crate::AddressSpace::Immediate,
+                    } = *info[base].ty.inner_with(&ir_module.types)
+                    {
+                        // Dynamic accesses of a matrix's columns require a
+                        // wrapper function.
+                        if let crate::TypeInner::Matrix { .. } = ir_module.types[base_type].inner {
+                            self.write_wrapped_matrix_get_column(ir_module, base_type)?;
+                        }
+                    }
+                    if let crate::TypeInner::Pointer {
+                        base: base_type,
                         space: crate::AddressSpace::Uniform,
                     } = *info[base].ty.inner_with(&ir_module.types)
                     {
@@ -764,7 +775,7 @@ impl Writer {
                             ..
                         } = ir_module.types[base_type].inner
                         {
-                            self.write_wrapped_matcx2_get_column(ir_module, base_type)?;
+                            self.write_wrapped_matrix_get_column(ir_module, base_type)?;
                             // If the matrix is *not* directly a member of a struct, then
                             // we additionally require a wrapper function to convert from
                             // the std140 compat type to the regular type.
@@ -1227,21 +1238,25 @@ impl Writer {
     /// struct members, so instead we load the matrix then call this function to
     /// access a column from the loaded value.
     ///
+    /// This is also used for [`Immediate`] address space pointers. See
+    /// `BlockContext::maybe_write_immediate_load`.
+    ///
     /// [`TypeInner::Matrix`]: crate::TypeInner::Matrix
     /// [`Uniform`]: crate::AddressSpace::Uniform
-    fn write_wrapped_matcx2_get_column(
+    /// [`Immediate`]: crate::AddressSpace::Immediate
+    fn write_wrapped_matrix_get_column(
         &mut self,
         ir_module: &crate::Module,
         r#type: Handle<crate::Type>,
     ) -> Result<(), Error> {
-        let wrapped = WrappedFunction::MatCx2GetColumn { r#type };
+        let wrapped = WrappedFunction::MatrixGetColumn { r#type };
         if self.wrapped_functions.contains_key(&wrapped) {
             return Ok(());
         }
 
         let crate::TypeInner::Matrix {
             columns,
-            rows: rows @ crate::VectorSize::Bi,
+            rows,
             scalar,
         } = ir_module.types[r#type].inner
         else {
@@ -1382,7 +1397,7 @@ impl Writer {
                     .push(Instruction::load(var_type_id, id, gv.var_id, None));
                 gv.access_id = gv.var_id;
                 gv.handle_id = id;
-            } else if global_needs_wrapper(ir_module, var, what) {
+            } else if gv.load_function_id.is_none() && global_needs_wrapper(ir_module, var, what) {
                 let class = map_storage_class(space);
                 let ty = match ty {
                     LookupType::Handle(handle) => handle,
@@ -4262,6 +4277,7 @@ impl Writer {
         }
 
         // write all global variables
+        let f16_types = super::immediates::types_with_f16(&ir_module.types);
         for (handle, var) in ir_module.global_variables.iter() {
             // If a single entry point was specified, only write `OpVariable` instructions
             // for the globals it actually uses. Emit dummies for the others,
@@ -4299,6 +4315,11 @@ impl Writer {
                             )?),
                         };
                         self.external_textures.insert(handle, info);
+                    } else if var.space == crate::AddressSpace::Immediate
+                        && f16_types.contains(var.ty)
+                    {
+                        let gv = self.write_immediate_words_variable(ir_module, var)?;
+                        self.global_variables.insert(handle, gv);
                     } else {
                         let id =
                             self.write_global_variable(ir_module, var, ResolveGlobal::Variable)?;

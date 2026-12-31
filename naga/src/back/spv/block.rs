@@ -429,89 +429,108 @@ impl BlockContext<'_> {
         block
     }
 
-    /// If `pointer` refers to a scalar reached by a dynamic (non-constant)
-    /// index into a vector in the [`Immediate`] (push-constant) address
-    /// space, write code to access the value, returning the ID of the
-    /// result. Else return `None`.
+    /// If `pointer` refers to a value in the [`Immediate`] (push-constant)
+    /// address space that must not be loaded through an `OpAccessChain`, write
+    /// code to load the value, returning the ID of the result. Else return `None`.
     ///
-    /// `VUID-RuntimeSpirv-None-04745` requires:
+    /// This applies to globals that are declared as `u32` words (see
+    /// [`immediates`]), and to values reached by a dynamic (non-constant) index.
     ///
-    /// > All block members in a variable with a Storage Class of PushConstant
-    /// > declared as an array must only be accessed by dynamically uniform
-    /// > indices
+    /// For dynamic indices, [`VUID-RuntimeSpirv-None-04745`] requires:
+    ///
+    /// > If the maintenance12 feature is not enabled, any index used to access
+    /// > a value within a variable with a Storage Class of PushConstant must be
+    /// > dynamically uniform
     ///
     /// According to [upstream discussion], this requirement was intended to
     /// allow drivers to always compile loads from push constants as scalar
-    /// loads; the omission of vectors seems to be an oversight.
+    /// loads.
     ///
-    /// Naga IR, however, has no such restriction on indexing vectors in the
-    /// `Immediate` address space. So Naga must not emit `OpAccessChain` with
-    /// such an index directly into a `PushConstant` vector.
+    /// Naga IR has no such restriction. So this loads the value that the
+    /// constant part of the access chain refers to, and applies the remaining
+    /// indices to the loaded value.
     ///
-    /// Instead, this loads the whole vector -- a plain `OpLoad`, which isn't
-    /// subject to the restriction above -- and then extracts the desired
-    /// component from that loaded value with `OpVectorExtractDynamic`, exactly
-    /// as [`Self::write_vector_access()`] already does for by-value vectors.
+    /// Immediates cannot contain arrays, so only vectors and matrices can have
+    /// a dynamic index.
     ///
     /// [`Immediate`]: crate::AddressSpace::Immediate
+    /// [`immediates`]: super::immediates
     /// [upstream discussion]: https://gitlab.freedesktop.org/mesa/mesa/-/work_items/15891#note_3573369
-    fn maybe_write_immediate_vector_dynamic_access(
+    /// [`VUID-RuntimeSpirv-None-04745`]: https://docs.vulkan.org/spec/latest/appendices/spirvenv.html#VUID-RuntimeSpirv-None-04745
+    fn maybe_write_immediate_load(
         &mut self,
         pointer: Handle<crate::Expression>,
         block: &mut Block,
     ) -> Result<Option<Word>, Error> {
-        // We're only interested in a scalar reached by indexing into a
-        // vector with a computed (not compile-time-constant) index.
-        let crate::Expression::Access {
-            base: vector_pointer,
-            index,
-        } = self.ir_function.expressions[pointer]
-        else {
-            return Ok(None);
+        let (base, index) = match self.ir_function.expressions[pointer] {
+            crate::Expression::Access { base, index } => (
+                base,
+                GuardedIndex::from_expression(index, &self.ir_function.expressions, self.ir_module),
+            ),
+            crate::Expression::AccessIndex { base, index } => (base, GuardedIndex::Known(index)),
+            crate::Expression::GlobalVariable(handle) => {
+                let Some(function_id) = self.writer.global_variables[handle].load_function_id
+                else {
+                    return Ok(None);
+                };
+                let type_id = self.get_handle_type_id(self.ir_module.global_variables[handle].ty);
+                let id = self.gen_id();
+                block
+                    .body
+                    .push(Instruction::function_call(type_id, id, function_id, &[]));
+                return Ok(Some(id));
+            }
+            _ => return Ok(None),
         };
 
-        // If the index is actually a compile-time constant, the plain
-        // access-chain path is fine: constants are as uniform as can be.
-        if let GuardedIndex::Known(_) =
-            GuardedIndex::from_expression(index, &self.ir_function.expressions, self.ir_module)
-        {
+        let base_pointer_ty = self.fun_info[base].ty.inner_with(&self.ir_module.types);
+        if base_pointer_ty.pointer_space() != Some(crate::AddressSpace::Immediate) {
             return Ok(None);
         }
-
-        // Ensure `vector_pointer` is a pointer to a vector in the Immediate
-        // (push-constant) address space.
-        let vector_pointer_ty = self.fun_info[vector_pointer]
-            .ty
-            .inner_with(&self.ir_module.types);
-        if vector_pointer_ty.pointer_space() != Some(crate::AddressSpace::Immediate) {
-            return Ok(None);
-        }
-        let Some(vector_base_ty) = vector_pointer_ty.pointer_base_type() else {
-            return Ok(None);
-        };
-        let crate::TypeInner::Vector { size, scalar } =
-            *vector_base_ty.inner_with(&self.ir_module.types)
-        else {
+        let Some(base_ty) = base_pointer_ty.pointer_base_type() else {
             return Ok(None);
         };
 
-        let vector_type_id = self.get_numeric_type_id(NumericType::Vector { size, scalar });
-        let component_type_id = self.get_numeric_type_id(NumericType::Scalar(scalar));
+        let base_id = match index {
+            GuardedIndex::Known(_) => match self.maybe_write_immediate_load(base, block)? {
+                Some(base_id) => base_id,
+                None => return Ok(None),
+            },
+            GuardedIndex::Expression(_) => {
+                let base_type_id = self.get_expression_type_id(&base_ty);
+                self.write_checked_load(base, block, AccessTypeAdjustment::None, base_type_id)?
+            }
+        };
 
-        let vector_load_id = self.write_checked_load(
-            vector_pointer,
-            block,
-            AccessTypeAdjustment::None,
-            vector_type_id,
-        )?;
-
-        let result_id = self.write_vector_access(
-            component_type_id,
-            vector_pointer,
-            Some(vector_load_id),
-            GuardedIndex::Expression(index),
-            block,
-        )?;
+        let result_id = match (base_ty.inner_with(&self.ir_module.types), index) {
+            (&crate::TypeInner::Vector { scalar, .. }, index) => {
+                let component_type_id = self.get_numeric_type_id(NumericType::Scalar(scalar));
+                self.write_vector_access(component_type_id, base, Some(base_id), index, block)?
+            }
+            (&crate::TypeInner::Matrix { .. }, GuardedIndex::Expression(index)) => {
+                let matrix_type = base_ty.handle().unwrap();
+                self.write_matrix_column_access(matrix_type, base_id, index, block)?
+            }
+            (base_ty, GuardedIndex::Known(index)) => {
+                let Some(component_ty) = base_ty.component_type(index as usize) else {
+                    return Err(Error::Validation("Immediates cannot contain this type"));
+                };
+                let component_type_id = self.get_expression_type_id(&component_ty);
+                let id = self.gen_id();
+                block.body.push(Instruction::composite_extract(
+                    component_type_id,
+                    id,
+                    base_id,
+                    &[index],
+                ));
+                id
+            }
+            _ => {
+                return Err(Error::Validation(
+                    "Only vectors and matrices in immediates can have a dynamic index",
+                ))
+            }
+        };
 
         Ok(Some(result_id))
     }
@@ -531,7 +550,7 @@ impl BlockContext<'_> {
     /// from the vector too.
     ///
     /// [`Uniform`]: crate::AddressSpace::Uniform
-    /// [`wrapper function`]: super::Writer::write_wrapped_matcx2_get_column
+    /// [`wrapper function`]: super::Writer::write_wrapped_matrix_get_column
     fn maybe_write_uniform_matcx2_dynamic_access(
         &mut self,
         pointer: Handle<crate::Expression>,
@@ -599,12 +618,7 @@ impl BlockContext<'_> {
             rows,
             scalar,
         });
-        let column_type_id = self.get_numeric_type_id(NumericType::Vector { size: rows, scalar });
         let component_type_id = self.get_numeric_type_id(NumericType::Scalar(scalar));
-        let get_column_function_id = self.writer.wrapped_functions
-            [&WrappedFunction::MatCx2GetColumn {
-                r#type: matrix_pointer_base_type,
-            }];
 
         let matrix_load_id = self.write_checked_load(
             matrix_pointer,
@@ -613,39 +627,12 @@ impl BlockContext<'_> {
             matrix_type_id,
         )?;
 
-        // Naga IR allows the index to be either an I32 or U32 but our wrapper
-        // function expects a U32 argument, so convert it if required.
-        let column_index_id = match *self.fun_info[column_index]
-            .ty
-            .inner_with(&self.ir_module.types)
-        {
-            crate::TypeInner::Scalar(crate::Scalar {
-                kind: crate::ScalarKind::Uint,
-                ..
-            }) => self.cached[column_index],
-            crate::TypeInner::Scalar(crate::Scalar {
-                kind: crate::ScalarKind::Sint,
-                ..
-            }) => {
-                let cast_id = self.gen_id();
-                let u32_type_id = self.writer.get_u32_type_id();
-                block.body.push(Instruction::unary(
-                    spirv::Op::Bitcast,
-                    u32_type_id,
-                    cast_id,
-                    self.cached[column_index],
-                ));
-                cast_id
-            }
-            _ => return Err(Error::Validation("Matrix access index must be u32 or i32")),
-        };
-        let column_id = self.gen_id();
-        block.body.push(Instruction::function_call(
-            column_type_id,
-            column_id,
-            get_column_function_id,
-            &[matrix_load_id, column_index_id],
-        ));
+        let column_id = self.write_matrix_column_access(
+            matrix_pointer_base_type,
+            matrix_load_id,
+            column_index,
+            block,
+        )?;
         let result_id = match component_index {
             Some(index) => self.write_vector_access(
                 component_type_id,
@@ -658,6 +645,60 @@ impl BlockContext<'_> {
         };
 
         Ok(Some(result_id))
+    }
+
+    /// Write code to get the column at the dynamic index `column_index` from
+    /// `matrix_id`, a loaded value of the matrix type `matrix_type`.
+    ///
+    /// The caller must emit the [`wrapper function`] for `matrix_type` first.
+    ///
+    /// [`wrapper function`]: super::Writer::write_wrapped_matrix_get_column
+    fn write_matrix_column_access(
+        &mut self,
+        matrix_type: Handle<crate::Type>,
+        matrix_id: Word,
+        column_index: Handle<crate::Expression>,
+        block: &mut Block,
+    ) -> Result<Word, Error> {
+        let crate::TypeInner::Matrix { rows, scalar, .. } = self.ir_module.types[matrix_type].inner
+        else {
+            return Err(Error::Validation("Column access base must be a matrix"));
+        };
+        let column_type_id = self.get_numeric_type_id(NumericType::Vector { size: rows, scalar });
+        let get_column_function_id = self.writer.wrapped_functions
+            [&WrappedFunction::MatrixGetColumn {
+                r#type: matrix_type,
+            }];
+
+        // The index can be any integer type, but our wrapper function expects a U32 argument.
+        let index_type = self.fun_info[column_index]
+            .ty
+            .inner_with(&self.ir_module.types);
+        let cast = match index_type.scalar() {
+            Some(crate::Scalar::U32) => None,
+            Some(crate::Scalar::I32) => Some(spirv::Op::Bitcast),
+            _ => Some(spirv::Op::UConvert),
+        };
+        let mut column_index_id = self.cached[column_index];
+        if let Some(op) = cast {
+            let cast_id = self.gen_id();
+            let u32_type_id = self.writer.get_u32_type_id();
+            block.body.push(Instruction::unary(
+                op,
+                u32_type_id,
+                cast_id,
+                column_index_id,
+            ));
+            column_index_id = cast_id;
+        }
+        let column_id = self.gen_id();
+        block.body.push(Instruction::function_call(
+            column_type_id,
+            column_id,
+            get_column_function_id,
+            &[matrix_id, column_index_id],
+        ));
+        Ok(column_id)
     }
 
     /// If `pointer` refers to two-row matrix that is a member of a struct in
@@ -2907,7 +2948,7 @@ impl BlockContext<'_> {
         access_type_adjustment: AccessTypeAdjustment,
         result_type_id: Word,
     ) -> Result<Word, Error> {
-        if let Some(result_id) = self.maybe_write_immediate_vector_dynamic_access(pointer, block)? {
+        if let Some(result_id) = self.maybe_write_immediate_load(pointer, block)? {
             Ok(result_id)
         } else if let Some(result_id) =
             self.maybe_write_uniform_matcx2_dynamic_access(pointer, block)?

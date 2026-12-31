@@ -72,7 +72,7 @@ to access from the containing struct instead, in `BlockContext::write_access_cha
 Whenever a column of a uniform buffer two-row matrix is [`dynamically accessed`]
 we must first load the matrix type, converting it from its std140 compatible
 type as described above, then access the column using the wrapper function
-defined by `Writer::write_wrapped_matcx2_get_column`. This is handled by
+defined by `Writer::write_wrapped_matrix_get_column`. This is handled by
 `BlockContext::maybe_write_uniform_matcx2_dynamic_access`.
 
 Note that this approach differs somewhat from the equivalent code in the HLSL
@@ -100,6 +100,7 @@ mod block;
 mod f16_polyfill;
 mod helpers;
 mod image;
+mod immediates;
 mod index;
 mod instructions;
 mod layout;
@@ -686,7 +687,7 @@ enum WrappedFunction {
     ConvertFromStd140CompatType {
         r#type: Handle<crate::Type>,
     },
-    MatCx2GetColumn {
+    MatrixGetColumn {
         r#type: Handle<crate::Type>,
     },
 }
@@ -816,6 +817,11 @@ struct GlobalVariable {
     ///
     /// [`var_id`]: GlobalVariable::var_id
     access_id: Word,
+
+    /// The SPIR-V id of the function that returns the value of this global, if
+    /// this is an immediate that is declared as `u32` words. See [`immediates`].
+    /// `access_id` then points to the words, not to the Naga IR value.
+    load_function_id: Option<Word>,
 }
 
 impl GlobalVariable {
@@ -824,6 +830,7 @@ impl GlobalVariable {
             var_id: 0,
             handle_id: 0,
             access_id: 0,
+            load_function_id: None,
         }
     }
 
@@ -832,6 +839,7 @@ impl GlobalVariable {
             var_id: id,
             handle_id: 0,
             access_id: 0,
+            load_function_id: None,
         }
     }
 
