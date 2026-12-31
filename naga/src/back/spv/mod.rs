@@ -97,11 +97,11 @@ are read-only.
 */
 
 mod block;
-mod f16_polyfill;
 mod helpers;
 mod image;
 mod index;
 mod instructions;
+mod io16_polyfill;
 mod layout;
 mod mesh_shader;
 mod ray;
@@ -1113,9 +1113,9 @@ pub struct Writer {
     /// triangle barycentrics from a hit object, created lazily.
     hit_object_attribute_var: Option<Word>,
 
-    /// F16 I/O polyfill manager for handling `f16` input/output variables
-    /// when `StorageInputOutput16` capability is not available.
-    io_f16_polyfills: f16_polyfill::F16IoPolyfill,
+    /// 16-bit I/O polyfill manager for handling `f16`, `i16` and `u16` input/output
+    /// variables when `StorageInputOutput16` capability is not available.
+    io_16bit_polyfills: io16_polyfill::Io16Polyfill,
 
     /// Non semantic debug printf extension `OpExtInstImport`
     debug_printf: Option<Word>,
