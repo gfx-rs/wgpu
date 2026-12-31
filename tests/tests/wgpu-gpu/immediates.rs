@@ -287,10 +287,7 @@ static RENDER_PASS_TEST: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(
         TestParameters::default()
             .features(Features::IMMEDIATES | Features::VERTEX_WRITABLE_STORAGE)
-            .limits(wgpu::Limits {
-                max_immediate_size: 64,
-                ..Default::default()
-            }),
+            .limits(Limits::default().using_minimum_supported_immediate_values()),
     )
     .run_async(move |ctx| async move {
         for use_render_bundle in [false, true] {

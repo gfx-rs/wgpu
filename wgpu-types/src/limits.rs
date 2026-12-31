@@ -279,14 +279,15 @@ pub struct Limits {
     pub max_compute_workgroups_per_dimension: u32,
 
     /// Amount of storage available for immediates in bytes. Defaults to 0. Higher is "better".
-    /// Requesting more than 0 during device creation requires [`Features::IMMEDIATES`] to be enabled.
+    /// Immediates also require [`Features::IMMEDIATES`].
+    ///
+    /// WebGPU guarantees 64 bytes. Use [`Limits::using_minimum_supported_immediate_values`] to request them.
     ///
     /// Expect the size to be:
     /// - Vulkan: 128-256 bytes
     /// - DX12: 128 bytes
-    /// - Metal: 4096 bytes
-    /// - OpenGL doesn't natively support immediates, and are emulated with uniforms,
-    ///   so this number is less useful but likely 256.
+    /// - Metal: 256 bytes
+    /// - OpenGL: 256 bytes. Immediates are emulated with uniforms.
     pub max_immediate_size: u32,
     /// Maximum number of live non-sampler bindings.
     ///
@@ -821,6 +822,15 @@ impl Limits {
         Self {
             min_uniform_buffer_offset_alignment: other.min_uniform_buffer_offset_alignment,
             min_storage_buffer_offset_alignment: other.min_storage_buffer_offset_alignment,
+            ..self
+        }
+    }
+
+    /// The minimum guaranteed limits for immediates if you enable [`Features::IMMEDIATES`]
+    #[must_use]
+    pub const fn using_minimum_supported_immediate_values(self) -> Self {
+        Self {
+            max_immediate_size: 64, // WebGPU's default
             ..self
         }
     }
