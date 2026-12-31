@@ -628,23 +628,63 @@ impl BlockContext<'_> {
 
     /// Consumes the `BlockContext` producing a Ir [`Block`](crate::Block)
     fn lower(mut self) -> crate::Block {
-        fn lower_impl(
-            blocks: &mut crate::FastHashMap<spirv::Word, crate::Block>,
-            bodies: &[super::Body],
-            body_idx: BodyIndex,
-        ) -> crate::Block {
-            let mut block = crate::Block::new();
+        struct LoopBreakState {
+            flag_ptr: Option<Handle<crate::Expression>>,
+            switch_depth: usize,
+        }
 
+        fn body_contains_loop_break(bodies: &[super::Body], body_idx: BodyIndex) -> bool {
             for item in bodies[body_idx].data.iter() {
                 match *item {
-                    super::BodyFragment::BlockId(id) => block.append(blocks.get_mut(&id).unwrap()),
+                    super::BodyFragment::LoopBreak => return true,
+                    super::BodyFragment::If { accept, reject, .. } => {
+                        if body_contains_loop_break(bodies, accept)
+                            || body_contains_loop_break(bodies, reject)
+                        {
+                            return true;
+                        }
+                    }
+                    super::BodyFragment::Switch {
+                        ref cases, default, ..
+                    } => {
+                        if cases
+                            .iter()
+                            .any(|&(_, case_idx)| body_contains_loop_break(bodies, case_idx))
+                            || body_contains_loop_break(bodies, default)
+                        {
+                            return true;
+                        }
+                    }
+                    // A `LoopBreak` inside a nested loop targets that inner loop, not an outer one.
+                    super::BodyFragment::Loop { .. }
+                    | super::BodyFragment::BlockId(_)
+                    | super::BodyFragment::Break
+                    | super::BodyFragment::Continue => {}
+                }
+            }
+            false
+        }
+
+        fn lower_impl(
+            ctx: &mut BlockContext<'_>,
+            body_idx: BodyIndex,
+            mut loop_state: Option<&mut LoopBreakState>,
+        ) -> crate::Block {
+            let mut block = crate::Block::new();
+            let len = ctx.bodies[body_idx].data.len();
+
+            for i in 0..len {
+                match ctx.bodies[body_idx].data[i] {
+                    super::BodyFragment::BlockId(id) => {
+                        block.append(ctx.blocks.get_mut(&id).unwrap())
+                    }
                     super::BodyFragment::If {
                         condition,
                         accept,
                         reject,
                     } => {
-                        let accept = lower_impl(blocks, bodies, accept);
-                        let reject = lower_impl(blocks, bodies, reject);
+                        let accept = lower_impl(ctx, accept, loop_state.as_deref_mut());
+                        let reject = lower_impl(ctx, reject, loop_state.as_deref_mut());
 
                         block.push(
                             crate::Statement::If {
@@ -660,8 +700,12 @@ impl BlockContext<'_> {
                         continuing,
                         break_if,
                     } => {
-                        let body = lower_impl(blocks, bodies, body);
-                        let continuing = lower_impl(blocks, bodies, continuing);
+                        let mut inner_loop_state = LoopBreakState {
+                            flag_ptr: None,
+                            switch_depth: 0,
+                        };
+                        let body = lower_impl(ctx, body, Some(&mut inner_loop_state));
+                        let continuing = lower_impl(ctx, continuing, None);
 
                         block.push(
                             crate::Statement::Loop {
@@ -677,10 +721,59 @@ impl BlockContext<'_> {
                         ref cases,
                         default,
                     } => {
+                        let cases = cases.clone();
+                        let propagates_loop_break = loop_state.is_some()
+                            && (cases.iter().any(|&(_, case_idx)| {
+                                body_contains_loop_break(&ctx.bodies, case_idx)
+                            }) || body_contains_loop_break(&ctx.bodies, default));
+
+                        let flag_ptr = if propagates_loop_break {
+                            let state = loop_state.as_deref_mut().unwrap();
+                            let ptr = *state.flag_ptr.get_or_insert_with(|| {
+                                let bool_ty = ctx.module.types.insert(
+                                    crate::Type {
+                                        name: None,
+                                        inner: crate::TypeInner::Scalar(crate::Scalar::BOOL),
+                                    },
+                                    crate::Span::default(),
+                                );
+                                let local = ctx.local_arena.append(
+                                    crate::LocalVariable {
+                                        name: None,
+                                        ty: bool_ty,
+                                        init: None,
+                                    },
+                                    crate::Span::default(),
+                                );
+                                ctx.expressions.append(
+                                    crate::Expression::LocalVariable(local),
+                                    crate::Span::default(),
+                                )
+                            });
+                            if state.switch_depth == 0 {
+                                let false_expr = ctx.expressions.append(
+                                    crate::Expression::Literal(crate::Literal::Bool(false)),
+                                    crate::Span::default(),
+                                );
+                                block.push(
+                                    crate::Statement::Store {
+                                        pointer: ptr,
+                                        value: false_expr,
+                                    },
+                                    crate::Span::default(),
+                                );
+                            }
+                            state.switch_depth += 1;
+                            Some(ptr)
+                        } else {
+                            None
+                        };
+
                         let mut ir_cases: Vec<_> = cases
                             .iter()
-                            .map(|&(value, body_idx)| {
-                                let body = lower_impl(blocks, bodies, body_idx);
+                            .map(|&(value, case_body_idx)| {
+                                let body =
+                                    lower_impl(ctx, case_body_idx, loop_state.as_deref_mut());
 
                                 // Handle simple cases that would make a fallthrough statement unreachable code
                                 let fall_through = body.last().is_none_or(|s| !s.is_terminator());
@@ -694,7 +787,7 @@ impl BlockContext<'_> {
                             .collect();
                         ir_cases.push(crate::SwitchCase {
                             value: crate::SwitchValue::Default,
-                            body: lower_impl(blocks, bodies, default),
+                            body: lower_impl(ctx, default, loop_state.as_deref_mut()),
                             fall_through: false,
                         });
 
@@ -704,9 +797,51 @@ impl BlockContext<'_> {
                                 cases: ir_cases,
                             },
                             crate::Span::default(),
-                        )
+                        );
+
+                        if let Some(ptr) = flag_ptr {
+                            loop_state.as_deref_mut().unwrap().switch_depth -= 1;
+                            let start = ctx.expressions.len();
+                            let cond = ctx.expressions.append(
+                                crate::Expression::Load { pointer: ptr },
+                                crate::Span::default(),
+                            );
+                            let range = ctx.expressions.range_from(start);
+                            block.push(crate::Statement::Emit(range), crate::Span::default());
+                            let mut accept = crate::Block::new();
+                            accept.push(crate::Statement::Break, crate::Span::default());
+                            block.push(
+                                crate::Statement::If {
+                                    condition: cond,
+                                    accept,
+                                    reject: crate::Block::new(),
+                                },
+                                crate::Span::default(),
+                            );
+                        }
                     }
                     super::BodyFragment::Break => {
+                        block.push(crate::Statement::Break, crate::Span::default())
+                    }
+                    super::BodyFragment::LoopBreak => {
+                        if let Some(state) = loop_state.as_deref() {
+                            if state.switch_depth > 0 {
+                                let ptr = state
+                                    .flag_ptr
+                                    .expect("enclosing switch must allocate loop break flag");
+                                let true_expr = ctx.expressions.append(
+                                    crate::Expression::Literal(crate::Literal::Bool(true)),
+                                    crate::Span::default(),
+                                );
+                                block.push(
+                                    crate::Statement::Store {
+                                        pointer: ptr,
+                                        value: true_expr,
+                                    },
+                                    crate::Span::default(),
+                                );
+                            }
+                        }
                         block.push(crate::Statement::Break, crate::Span::default())
                     }
                     super::BodyFragment::Continue => {
@@ -718,6 +853,6 @@ impl BlockContext<'_> {
             block
         }
 
-        lower_impl(&mut self.blocks, &self.bodies, 0)
+        lower_impl(&mut self, 0, None)
     }
 }
