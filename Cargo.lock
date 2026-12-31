@@ -4671,6 +4671,7 @@ dependencies = [
  "js-sys",
  "log",
  "naga",
+ "naga-types",
  "profiling",
  "raw-window-handle",
  "smallvec",
@@ -4679,6 +4680,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu-core",
+ "wgpu-deps",
  "wgpu-hal",
  "wgpu-sync",
  "wgpu-types",
@@ -4821,6 +4823,15 @@ dependencies = [
  "naga-types",
  "serde",
  "wgpu-types",
+]
+
+[[package]]
+name = "wgpu-deps"
+version = "31.0.0"
+dependencies = [
+ "naga",
+ "wgpu-core",
+ "wgpu-hal",
 ]
 
 [[package]]

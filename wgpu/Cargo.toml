@@ -47,21 +47,38 @@ default = [
 # --------------------------------------------------------------------
 
 ## Enables the DX12 backend on Windows.
-dx12 = ["wgpu-core?/dx12"]
+dx12 = [
+    "wgpu-core?/dx12",
+    "dep:wgpu-deps",
+    "wgpu-deps/dx12",
+]
 
 ## Enables the Metal backend on macOS & iOS.
-metal = ["wgpu-core?/metal"]
+metal = [
+    "wgpu-core?/metal",
+    "dep:wgpu-deps",
+    "wgpu-deps/metal",
+]
 
 ## Enables the Vulkan backend on Windows, Linux, and Android.
-vulkan = ["wgpu-core?/vulkan"]
+vulkan = [
+    "wgpu-core?/vulkan",
+    "dep:wgpu-deps",
+    "wgpu-deps/vulkan",
+]
 
 ## Enables the OpenGL/GLES backend on Windows, Linux, Android, and Emscripten.
-gles = ["wgpu-core?/gles"]
+gles = [
+    "wgpu-core?/gles",
+    "dep:wgpu-deps",
+    "wgpu-deps/gles",
+]
 
 ## Enables the WebGPU backend on WebAssembly.
 webgpu = [
     "web",
     "naga?/wgsl-out",
+    "wgpu-deps?/webgpu",
     "dep:wasm-bindgen-futures",
     "web-sys/Document",
     "web-sys/Event",
@@ -76,18 +93,37 @@ webgpu = [
 #! ### Conditional Backends
 
 ## Enables the GLES backend on macOS only for use with [ANGLE](https://github.com/google/angle).
-angle = ["wgpu-core?/angle"]
+angle = [
+    "wgpu-core?/angle",
+    "dep:wgpu-deps",
+    "wgpu-deps/angle",
+]
 
 ## Enables the Vulkan backend on macOS & iOS only for use with [MoltenVK](https://github.com/KhronosGroup/MoltenVK).
-vulkan-portability = ["wgpu-core?/vulkan-portability"]
+vulkan-portability = [
+    "wgpu-core?/vulkan-portability",
+    "dep:wgpu-deps",
+    "wgpu-deps/vulkan-portability",
+]
 
 ## Enables the GLES backend on WebAssembly only.
-webgl = ["web", "wgpu-core/webgl", "dep:wgpu-hal", "dep:smallvec"]
+webgl = [
+    "web",
+    "wgpu-core/webgl",
+    "dep:wgpu-hal",
+    "dep:smallvec",
+    "dep:wgpu-deps",
+    "wgpu-deps/webgl",
+]
 
 #! ### Backend features
 
 ## Support creating textures from DRM display/window handles.
-drm = ["wgpu-core?/drm"]
+drm = [
+    "wgpu-core?/drm",
+    "dep:wgpu-deps",
+    "wgpu-deps/drm",
+]
 
 ## Enables the noop backend for testing.
 ##
@@ -95,12 +131,21 @@ drm = ["wgpu-core?/drm"]
 ## but performs no computation.
 ## Because it lacks basic functionality, it is only actually used if explicitly enabled
 ## through `NoopBackendOptions`.
-noop = ["wgpu-core/noop", "dep:wgpu-hal", "dep:smallvec"]
+noop = [
+    "wgpu-core/noop",
+    "dep:wgpu-hal",
+    "dep:smallvec",
+    "dep:wgpu-deps",
+    "wgpu-deps/noop",
+]
 
 #! **Note:** In the documentation, if you see that an item depends on a backend,
 #! it means that the item is only available when that backend is enabled _and_ the backend
 #! is supported on the current platform.
 
+## Allows using custom backends through `Instance::from_custom`.
+##
+## Without any other backend feature, `wgpu-core`, `wgpu-hal` and `naga` are not compiled on native platforms.
 custom = []
 
 #! ### Shading language support
@@ -109,13 +154,28 @@ custom = []
 #! We will translate the input language to whatever the backend requires.
 
 ## Enable accepting SPIR-V shaders as input.
-spirv = ["naga/spv-in", "wgpu-core?/spirv"]
+##
+## Native builds without a backend don't pull in `naga` for this.
+spirv = [
+    "naga?/spv-in",
+    "wgpu-core?/spirv",
+    "dep:wgpu-deps",
+    "wgpu-deps/spirv",
+]
 
 ## Enable accepting GLSL shaders as input.
-glsl = ["naga/glsl-in", "wgpu-core?/glsl"]
+##
+## Native builds without a backend don't pull in `naga` for this.
+glsl = [
+    "naga?/glsl-in",
+    "wgpu-core?/glsl",
+    "dep:naga-types",
+    "dep:wgpu-deps",
+    "wgpu-deps/glsl",
+]
 
 ## Enable accepting WGSL shaders as input.
-wgsl = ["wgpu-core?/wgsl"]
+wgsl = ["wgpu-core?/wgsl", "wgpu-deps?/wgsl"]
 
 ## Enable accepting naga IR shaders as input.
 naga-ir = ["dep:naga"]
@@ -124,13 +184,13 @@ naga-ir = ["dep:naga"]
 # --------------------------------------------------------------------
 ## Apply run-time checks, even in release builds. These are in addition
 ## to the validation carried out at public APIs in all builds.
-strict_asserts = ["wgpu-core?/strict_asserts", "wgpu-types/strict_asserts"]
+strict_asserts = ["wgpu-core?/strict_asserts", "wgpu-deps?/strict_asserts", "wgpu-types/strict_asserts"]
 
 ## Enables serialization via `serde` on common wgpu types.
-serde = ["wgpu-core?/serde", "wgpu-types/serde"]
+serde = ["wgpu-core?/serde", "wgpu-deps?/serde", "wgpu-types/serde"]
 
 ## Allow writing of trace capture files. See [`Adapter::request_device`].
-trace = ["serde", "wgpu-core?/trace", "wgpu-types/trace"]
+trace = ["serde", "wgpu-core?/trace", "wgpu-deps?/trace", "wgpu-types/trace"]
 
 #! ### External libraries
 # --------------------------------------------------------------------
@@ -144,7 +204,7 @@ trace = ["serde", "wgpu-core?/trace", "wgpu-types/trace"]
 ## to compile DX12 shaders.
 ##
 ## [dxc]: https://github.com/Microsoft/DirectXShaderCompiler
-static-dxc = ["wgpu-core?/static-dxc"]
+static-dxc = ["wgpu-core?/static-dxc", "wgpu-deps?/static-dxc"]
 
 #! ### Other
 # --------------------------------------------------------------------
@@ -152,7 +212,7 @@ static-dxc = ["wgpu-core?/static-dxc"]
 ## Internally count resources and events for debugging purposes. If the counters
 ## feature is disabled, the counting infrastructure is removed from the build and
 ## the exposed counters always return 0.
-counters = ["wgpu-core?/counters"]
+counters = ["wgpu-core?/counters", "wgpu-deps?/counters"]
 
 ## Implement `Send` and `Sync` on Wasm, but only if atomics are not enabled.
 ##
@@ -199,6 +259,9 @@ exhaust = ["wgpu-types/exhaust"]
 
 [dependencies]
 naga = { workspace = true, optional = true, features = ["termcolor"] }
+naga-types = { workspace = true, optional = true }
+# Features can't be target specific, so some dependencies are behind a helper crate.
+wgpu-deps = { workspace = true, optional = true }
 wgpu-sync = { workspace = true, default-features = false, features = ["portable-atomic"] }
 wgpu-types.workspace = true
 
@@ -223,13 +286,8 @@ static_assertions.workspace = true
 # Not Webassembly #
 ###################
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-# Needed for only wgpu-core backend. Not optional as only wgpu-core backend exists on native platforms.
-wgpu-core = { workspace = true, default-features = true, features = [
-    "renderdoc",
-    "wgsl", # needed for indirect draw/dispatch validation
-    "portable-atomic",
-] }
-wgpu-hal = { workspace = true, default-features = true, features = ["portable-atomic"] }
+# Native types are always `Send + Sync`, which needs a real mutex even without `std`.
+wgpu-sync = { workspace = true, default-features = false, features = ["std"] }
 
 smallvec.workspace = true
 

@@ -1,3 +1,5 @@
+#[cfg(wgpu_core)]
+use crate::{hal, wgc};
 use alloc::borrow::ToOwned;
 use alloc::{
     borrow::Cow::{self, Borrowed},
@@ -1060,7 +1062,7 @@ impl dispatch::DeviceInterface for CoreDevice {
             #[cfg(feature = "spirv")]
             ShaderSource::SpirV(ref spv) => {
                 // Parse the given shader code and store its representation.
-                let options = naga::front::spv::Options {
+                let options = wgc::naga::front::spv::Options {
                     adjust_coordinate_space: false, // we require NDC_Y_UP feature
                     strict_capabilities: true,
                     block_ctx_dump_prefix: None,
@@ -1073,7 +1075,7 @@ impl dispatch::DeviceInterface for CoreDevice {
                 stage,
                 defines,
             } => {
-                let options = naga::front::glsl::Options {
+                let options = wgc::naga::front::glsl::Options {
                     stage,
                     defines: defines
                         .iter()

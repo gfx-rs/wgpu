@@ -37,8 +37,19 @@ fn main() {
 
         wgpu_core: {
             any(
-                // On native, wgpu_core is currently always enabled, even if there's no backend enabled at all.
-                native,
+                // On native, any backend feature pulls in wgpu_core, even one unsupported by the platform.
+                // Keep in sync with `dep:wgpu-deps` in `Cargo.toml`.
+                all(native, any(
+                    feature = "dx12",
+                    feature = "metal",
+                    feature = "vulkan",
+                    feature = "vulkan-portability",
+                    feature = "gles",
+                    feature = "angle",
+                    feature = "drm",
+                    feature = "webgl",
+                    feature = "noop"
+                )),
                 // `wgpu_core` is implied if any backend other than WebGPU is enabled.
                 // (this is redundant except for `gles` and `noop`)
                 webgl, dx12, metal, vulkan, gles, noop
@@ -47,7 +58,11 @@ fn main() {
 
         // This alias is _only_ if _we_ need naga in the wrapper. wgpu-core provides
         // its own re-export of naga, which can be used in other situations
-        naga: { any(feature = "naga-ir", feature = "spirv", feature = "glsl") },
+        naga: { any(
+            feature = "naga-ir",
+            // The WebGPU backend translates these to WGSL.
+            all(not(native), not(Emscripten), any(feature = "spirv", feature = "glsl"))
+        ) },
         // ⚠️ Keep in sync with target.cfg() definition in wgpu-hal/Cargo.toml and cfg_alias in `wgpu-hal` crate ⚠️
         static_dxc: { all(target_os = "windows", feature = "static-dxc", not(target_arch = "aarch64"), target_env = "msvc") },
         custom: {any(feature = "custom")},

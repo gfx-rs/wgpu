@@ -1,3 +1,5 @@
+#[cfg(wgpu_core)]
+use crate::{hal, wgc};
 use alloc::{boxed::Box, string::String, sync::Arc, vec};
 #[cfg(wgpu_core)]
 use core::ops::Deref;
@@ -816,9 +818,9 @@ impl Device {
         self.inner.generate_allocator_report()
     }
 
-    /// Get the [`wgpu_hal`] device from this `Device`.
+    /// Get the [`wgpu_hal`](crate::hal) device from this `Device`.
     ///
-    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`],
+    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`](crate::hal::api),
     /// and pass that struct to the to the `A` type parameter.
     ///
     /// Returns a guard that dereferences to the type of the hal backend
@@ -1053,7 +1055,7 @@ impl RequestDeviceError {
 
 #[derive(Clone, Debug)]
 pub(crate) enum RequestDeviceErrorKind {
-    /// Error from [`wgpu_core`].
+    /// Error from [`wgpu_core`](crate::wgc).
     // must match dependency cfg
     #[cfg(wgpu_core)]
     Core(wgc::instance::RequestDeviceError),

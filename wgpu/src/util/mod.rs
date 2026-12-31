@@ -12,6 +12,8 @@ mod panicking;
 mod spirv;
 mod texture_blitter;
 
+#[cfg(wgpu_core)]
+use crate::wgc;
 use alloc::{format, string::String};
 
 pub use belt::StagingBelt;

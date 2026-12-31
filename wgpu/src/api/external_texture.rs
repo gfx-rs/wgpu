@@ -1,3 +1,5 @@
+#[cfg(wgpu_core)]
+use crate::wgc;
 use crate::*;
 
 /// Handle to an external texture on the GPU.

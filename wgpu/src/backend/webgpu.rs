@@ -1986,7 +1986,7 @@ impl WebDevice {
 
 #[cfg(feature = "glsl")]
 pub(crate) fn glsl_to_compilation_info(
-    value: naga::error::ShaderError<naga::front::glsl::ParseErrors>,
+    value: crate::naga::error::ShaderError<crate::naga::front::glsl::ParseErrors>,
 ) -> wgt::CompilationInfo {
     use alloc::string::ToString;
     let messages = value
@@ -2004,7 +2004,7 @@ pub(crate) fn glsl_to_compilation_info(
 
 #[cfg(feature = "spirv")]
 pub(crate) fn spirv_to_compilation_info(
-    value: naga::error::ShaderError<naga::front::spv::Error>,
+    value: crate::naga::error::ShaderError<crate::naga::front::spv::Error>,
 ) -> wgt::CompilationInfo {
     use alloc::{string::ToString, vec};
     wgt::CompilationInfo {
@@ -2084,9 +2084,9 @@ impl dispatch::DeviceInterface for WebDevice {
         let shader_module_result = match desc.source {
             #[cfg(feature = "spirv")]
             crate::ShaderSource::SpirV(ref spv) => {
-                use naga::front;
+                use crate::naga::front;
 
-                let options = naga::front::spv::Options {
+                let options = crate::naga::front::spv::Options {
                     adjust_coordinate_space: false,
                     strict_capabilities: true,
                     block_ctx_dump_prefix: None,
@@ -2095,7 +2095,7 @@ impl dispatch::DeviceInterface for WebDevice {
                 spv_parser
                     .parse()
                     .map_err(|inner| {
-                        spirv_to_compilation_info(naga::error::ShaderError {
+                        spirv_to_compilation_info(crate::naga::error::ShaderError {
                             source: String::new(),
                             label: desc.label.map(|s| s.to_string()),
                             inner: Box::new(inner),
@@ -2118,7 +2118,7 @@ impl dispatch::DeviceInterface for WebDevice {
                 stage,
                 defines,
             } => {
-                use naga::front;
+                use crate::naga::front;
 
                 // Parse the given shader code and store its representation.
                 let options = front::glsl::Options {
@@ -2132,7 +2132,7 @@ impl dispatch::DeviceInterface for WebDevice {
                 parser
                     .parse(&options, shader)
                     .map_err(|inner| {
-                        glsl_to_compilation_info(naga::error::ShaderError {
+                        glsl_to_compilation_info(crate::naga::error::ShaderError {
                             source: shader.to_string(),
                             label: desc.label.map(|s| s.to_string()),
                             inner: Box::new(inner),
@@ -2177,22 +2177,22 @@ impl dispatch::DeviceInterface for WebDevice {
 
         #[cfg(naga)]
         fn validate_transformed_shader_module(
-            module: &naga::Module,
+            module: &crate::naga::Module,
             source: &str,
             desc: &crate::ShaderModuleDescriptor<'_>,
         ) -> Result<webgpu_sys::GpuShaderModuleDescriptor, crate::CompilationInfo> {
-            use naga::{back, valid};
+            use crate::naga::{back, valid};
             let mut validator =
                 valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all());
             let module_info = validator.validate(module).map_err(|err| {
-                naga_to_compilation_info(naga::error::ShaderError {
+                naga_to_compilation_info(crate::naga::error::ShaderError {
                     source: source.to_string(),
                     label: desc.label.map(|s| s.to_string()),
                     inner: err,
                 })
             })?;
 
-            let writer_flags = naga::back::wgsl::WriterFlags::empty();
+            let writer_flags = crate::naga::back::wgsl::WriterFlags::empty();
             let wgsl_text = back::wgsl::write_string(module, &module_info, writer_flags).unwrap();
             Ok(webgpu_sys::GpuShaderModuleDescriptor::new(
                 wgsl_text.as_str(),

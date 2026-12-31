@@ -64,10 +64,12 @@
 extern crate alloc;
 #[cfg(any(std, test))]
 extern crate std;
-#[cfg(wgpu_core)]
+#[cfg(all(wgpu_core, not(native)))]
 pub extern crate wgpu_core as wgc;
-#[cfg(wgpu_core)]
+#[cfg(all(wgpu_core, not(native)))]
 pub extern crate wgpu_hal as hal;
+#[cfg(all(wgpu_core, native))]
+pub use wgpu_deps::{wgpu_core as wgc, wgpu_hal as hal};
 pub extern crate wgpu_types as wgt;
 
 //
@@ -141,13 +143,23 @@ pub use wgt::{CopyExternalImageSourceInfo, ExternalImageSource};
 #[cfg(wgpu_core)]
 #[cfg_attr(docsrs, doc(cfg(any(wgpu_core, naga))))]
 // We re-export wgpu-core's re-export of naga, as we may not have direct access to it.
-pub use ::wgc::naga;
+pub use crate::wgc::naga;
+// Without `wgpu_core`, we re-export our own: the direct dependency with `naga-ir`,
+// otherwise the one the helper crate brings in on the web.
 /// Re-export of our `naga` dependency.
 ///
-#[cfg(all(not(wgpu_core), naga))]
+#[cfg(all(not(wgpu_core), feature = "naga-ir"))]
 #[cfg_attr(docsrs, doc(cfg(any(wgpu_core, naga))))]
-// If that's not available, we re-export our own.
 pub use naga;
+/// Re-export of our `naga` dependency.
+///
+#[cfg(all(not(wgpu_core), naga, not(feature = "naga-ir")))]
+#[cfg_attr(docsrs, doc(cfg(any(wgpu_core, naga))))]
+pub use wgpu_deps::naga;
+
+/// Stage of the programmable pipeline, as used by [`ShaderSource::Glsl`].
+#[cfg(feature = "glsl")]
+pub use naga_types::ShaderStage;
 
 /// Re-export of our `raw-window-handle` dependency.
 ///

@@ -1,3 +1,5 @@
+#[cfg(wgpu_core)]
+use crate::wgc;
 use core::num::NonZeroU32;
 
 use crate::*;

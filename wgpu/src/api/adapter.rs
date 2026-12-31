@@ -1,3 +1,5 @@
+#[cfg(wgpu_core)]
+use crate::{hal, wgc};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::future::Future;
@@ -102,9 +104,9 @@ impl Adapter {
         ))
     }
 
-    /// Get the [`wgpu_hal`] adapter from this `Adapter`.
+    /// Get the [`wgpu_hal`](crate::hal) adapter from this `Adapter`.
     ///
-    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`],
+    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`](crate::hal::api),
     /// and pass that struct to the to the `A` type parameter.
     ///
     /// Returns a guard that dereferences to the type of the hal backend
@@ -253,7 +255,7 @@ impl Adapter {
         }
     }
 
-    /// Get the [`wgpu_core`] adapter from this `Adapter`.
+    /// Get the [`wgpu_core`](crate::wgc) adapter from this `Adapter`.
     ///
     /// Returns `None` if the adapter is not from the `wgpu_core` backend
     pub fn as_core(&self) -> Option<alloc::sync::Arc<wgc::instance::Adapter>> {

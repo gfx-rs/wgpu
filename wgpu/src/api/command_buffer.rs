@@ -1,3 +1,5 @@
+#[cfg(wgpu_core)]
+use crate::wgc;
 use crate::{
     api::{impl_deferred_command_buffer_actions, SharedDeferredCommandBufferActions},
     *,

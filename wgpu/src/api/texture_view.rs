@@ -1,4 +1,6 @@
 #[cfg(wgpu_core)]
+use crate::{hal, wgc};
+#[cfg(wgpu_core)]
 use core::ops::Deref;
 
 use crate::*;
@@ -31,9 +33,9 @@ impl TextureView {
         &self.texture
     }
 
-    /// Get the [`wgpu_hal`] texture view from this `TextureView`.
+    /// Get the [`wgpu_hal`](crate::hal) texture view from this `TextureView`.
     ///
-    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`],
+    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`](crate::hal::api),
     /// and pass that struct to the to the `A` type parameter.
     ///
     /// Returns a guard that dereferences to the type of the hal backend

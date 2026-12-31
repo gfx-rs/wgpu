@@ -1,3 +1,5 @@
+#[cfg(wgpu_core)]
+use crate::{hal, wgc};
 use alloc::sync::Arc;
 use core::ops::Range;
 
@@ -274,7 +276,7 @@ impl CommandEncoder {
 
     impl_deferred_command_buffer_actions!();
 
-    /// Get the [`wgpu_hal`] command encoder from this `CommandEncoder`.
+    /// Get the [`wgpu_hal`](crate::hal) command encoder from this `CommandEncoder`.
     ///
     /// The returned command encoder will be ready to record onto.
     ///

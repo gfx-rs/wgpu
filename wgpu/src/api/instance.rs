@@ -1,4 +1,6 @@
 #[cfg(wgpu_core)]
+use crate::{hal, wgc};
+#[cfg(wgpu_core)]
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::future::Future;
@@ -186,7 +188,7 @@ impl Instance {
     /// ignore `backend_options`.
     ///
     /// The available options structs can be found by looking for implementors of
-    /// [`BackendMapValue<dyn BackendAdapterOptions>`](wgt::BackendMapValue) in [`wgpu_hal`].
+    /// [`BackendMapValue<dyn BackendAdapterOptions>`](wgt::BackendMapValue) in `wgpu_hal`.
     ///
     /// Note that while this function is safe, backend extensions passed in
     /// `backend_options` may be unsafe. Passing extensions requires calling
@@ -387,9 +389,9 @@ impl Instance {
         }
     }
 
-    /// Get the [`wgpu_hal`] instance from this `Instance`.
+    /// Get the [`wgpu_hal`](crate::hal) instance from this `Instance`.
     ///
-    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`],
+    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`](crate::hal::api),
     /// and pass that struct to the to the `A` type parameter.
     ///
     /// Returns a guard that dereferences to the type of the hal backend
@@ -462,7 +464,7 @@ impl Instance {
         }
     }
 
-    /// Get the [`wgpu_core`] instance from this `Instance`.
+    /// Get the [`wgpu_core`](crate::wgc) instance from this `Instance`.
     ///
     /// Returns `None` if the instance is not from the `wgpu_core` backend
     pub fn as_core(&self) -> Option<Arc<wgc::instance::Instance>> {

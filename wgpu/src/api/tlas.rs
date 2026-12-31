@@ -1,3 +1,5 @@
+#[cfg(wgpu_core)]
+use crate::hal;
 use crate::{api::blas::TlasInstance, dispatch};
 use crate::{BindingResource, Label};
 use alloc::vec::Vec;
@@ -30,9 +32,9 @@ static_assertions::assert_impl_all!(Tlas: WasmNotSendSync);
 crate::cmp::impl_eq_ord_hash_proxy!(Tlas => .inner);
 
 impl Tlas {
-    /// Get the [`wgpu_hal`] acceleration structure from this `Tlas`.
+    /// Get the [`wgpu_hal`](crate::hal) acceleration structure from this `Tlas`.
     ///
-    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`],
+    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`](crate::hal::api),
     /// and pass that struct to the to the `A` type parameter.
     ///
     /// Returns a guard that dereferences to the type of the hal backend

@@ -1,3 +1,5 @@
+#[cfg(wgpu_core)]
+use crate::wgc;
 use core::{future::Future, marker::PhantomData};
 pub use wgt::{CompilationInfo, CompilationMessage, CompilationMessageType, SourceLocation};
 
@@ -78,8 +80,8 @@ pub enum ShaderSource<'a> {
     Glsl {
         /// The source code of the shader.
         shader: alloc::borrow::Cow<'a, str>,
-        /// The shader stage that the shader targets. For example, `naga::ShaderStage::Vertex`
-        stage: naga::ShaderStage,
+        /// The shader stage that the shader targets. For example, `ShaderStage::Vertex`
+        stage: naga_types::ShaderStage,
         /// Key-value pairs to represent defines sent to the glsl preprocessor.
         ///
         /// If the same name is defined multiple times, the last value is used.
