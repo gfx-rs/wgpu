@@ -693,6 +693,32 @@ const fn separate(need_separator: bool) -> &'static str {
     }
 }
 
+/// Returns the scalar type if `ty_inner` is a vector that struct members can declare as packed.
+const fn packable_vec3_scalar(ty_inner: &crate::TypeInner) -> Option<crate::Scalar> {
+    match *ty_inner {
+        crate::TypeInner::Vector {
+            size: crate::VectorSize::Tri,
+            scalar: scalar @ crate::Scalar {
+                width: 8 | 4 | 2, ..
+            },
+        } => Some(scalar),
+        _ => None,
+    }
+}
+
+/// Returns the scalar type if `ty` is a pointer to a vector that struct members can declare as packed.
+///
+/// The vector type of such a function argument is a template parameter.
+fn packable_vec3_pointer_scalar(
+    ty: Handle<crate::Type>,
+    module: &crate::Module,
+) -> Option<crate::Scalar> {
+    match module.types[ty].inner {
+        crate::TypeInner::Pointer { base, .. } => packable_vec3_scalar(&module.types[base].inner),
+        _ => None,
+    }
+}
+
 fn should_pack_struct_member(
     members: &[crate::StructMember],
     span: u32,
@@ -709,12 +735,10 @@ fn should_pack_struct_member(
     };
     let is_tight = next_offset == last_offset;
 
-    match *ty_inner {
-        crate::TypeInner::Vector {
-            size: crate::VectorSize::Tri,
-            scalar: scalar @ crate::Scalar { width: 4 | 2, .. },
-        } if is_tight => Some(scalar),
-        _ => None,
+    if is_tight {
+        packable_vec3_scalar(ty_inner)
+    } else {
+        None
     }
 }
 
@@ -999,6 +1023,7 @@ impl<'a> ExpressionContext<'a> {
         index::oob_local_types(self.module, self.function, self.info, self.policies)
     }
 
+    /// Returns the scalar type if `expr_handle` is, or can point to, a packed vector.
     fn get_packed_vec_kind(&self, expr_handle: Handle<crate::Expression>) -> Option<crate::Scalar> {
         match self.function.expressions[expr_handle] {
             crate::Expression::AccessIndex { base, index } => {
@@ -1012,6 +1037,10 @@ impl<'a> ExpressionContext<'a> {
                     } => should_pack_struct_member(members, span, index as usize, self.module),
                     _ => None,
                 }
+            }
+            crate::Expression::FunctionArgument(index) => {
+                let ty = self.function.arguments[index as usize].ty;
+                packable_vec3_pointer_scalar(ty, self.module)
             }
             _ => None,
         }
@@ -7372,6 +7401,18 @@ template <typename A>
                 }
             }
 
+            let mut has_template = false;
+            for (index, arg) in fun.arguments.iter().enumerate() {
+                if packable_vec3_pointer_scalar(arg.ty, module).is_some() {
+                    let start = if has_template { ", " } else { "template<" };
+                    write!(self.out, "{start}typename T{index}")?;
+                    has_template = true;
+                }
+            }
+            if has_template {
+                writeln!(self.out, ">")?;
+            }
+
             let fun_name = &self.names[&NameKey::Function(fun_handle)];
             match fun.result {
                 Some(ref result) => {
@@ -7410,14 +7451,13 @@ template <typename A>
                         || index + 1 != fun.arguments.len()
                         || needs_buffer_sizes,
                 );
-                writeln!(
-                    self.out,
-                    "{}{} {}{}",
-                    back::INDENT,
-                    param_type_name,
-                    name,
-                    separator
-                )?;
+                write!(self.out, "{}", back::INDENT)?;
+                if packable_vec3_pointer_scalar(arg.ty, module).is_some() {
+                    write!(self.out, "thread T{index}&")?;
+                } else {
+                    write!(self.out, "{param_type_name}")?;
+                }
+                writeln!(self.out, " {name}{separator}")?;
             }
             for (index, &handle) in pass_through_globals.iter().enumerate() {
                 let tyvar = TypedGlobalVariable {

@@ -17,6 +17,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         STORAGE_INPUT_F16,
         UNIFORM_INPUT_I16,
         STORAGE_INPUT_I16,
+        VEC3_MEMBER_POINTERS,
     ]);
 }
 
@@ -768,6 +769,46 @@ fn create_64bit_struct_layout_tests(no_array_types: bool) -> Vec<ShaderTest> {
         ));
     }
 
+    // Vec3 alignment tests: the scalar is directly after the 24 bytes of the vector.
+    for ty in ["u64", "i64"] {
+        tests.push(ShaderTest::new(
+            format!("vec3<{ty}>, u32 alignment - read"),
+            format!("vector: vec3<{ty}>, scalar: u32,"),
+            String::from(
+                "\
+                let loaded = input.vector;
+                for (var i = 0u; i < 3u; i += 1u) {
+                    output[i * 2] = u32(input.vector[i]);
+                    output[i * 2 + 1] = u32(loaded[i] >> 32);
+                }
+                output[6] = input.scalar;
+            ",
+            ),
+            &input_values,
+            &[0, 1, 2, 3, 4, 5, 6],
+        ));
+
+        tests.push(
+            ShaderTest::new(
+                format!("vec3<{ty}>, u32 alignment - write"),
+                String::from("value: u32,"),
+                format!(
+                    "\
+                    output.vector = vec3<{ty}>(1, 2, 3) + {ty}(input.value);
+                    output.vector.y = 7;
+                    output.scalar = 9;
+                "
+                ),
+                &input_values,
+                &[1, 0, 7, 0, 3, 0, 9],
+            )
+            .header(format!(
+                "struct Output {{ vector: vec3<{ty}>, scalar: u32 }}"
+            ))
+            .output_type(String::from("Output")),
+        );
+    }
+
     // Nested struct and array test.
     //
     // This tries to exploit all the weird edge cases of the struct layout algorithm.
@@ -1144,3 +1185,71 @@ fn create_int16_struct_layout_test() -> Vec<ShaderTest> {
         .map(|test| test.header("enable wgpu_int16;".into()))
         .collect()
 }
+
+/// Passes pointers to `vec3` struct members to functions. The scalar is directly after the vector.
+#[apply(gpu_test!)]
+static VEC3_MEMBER_POINTERS: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .downlevel_flags(
+                DownlevelFlags::COMPUTE_SHADERS | DownlevelFlags::UNRESTRICTED_POINTER_PARAMETERS,
+            )
+            .limits(Limits::downlevel_defaults()),
+    )
+    .run_async(|ctx| {
+        let header = "\
+            struct Inner { vector: vec3<u32>, scalar: u32 }
+
+            var<private> global: Inner;
+
+            fn update(p: ptr<function, vec3<u32>>, i: u32) {
+                *p = (*p).zyx;
+                (*p).y = 10;
+                (*p)[i] += 20;
+            }
+
+            fn forward(p: ptr<function, vec3<u32>>, i: u32) {
+                update(p, i);
+            }
+
+            fn copy(dst: ptr<private, vec3<u32>>, src: ptr<function, vec3<u32>>) {
+                *dst = *src;
+            }
+        ";
+        let body = "\
+            let i = input.index;
+
+            var member = Inner(vec3(1, 2, 3), 4);
+            forward(&member.vector, i);
+
+            var unpacked = vec3<u32>(5, 6, 7);
+            forward(&unpacked, i);
+
+            var elements: array<Inner, 2>;
+            elements[i] = Inner(vec3(7, 8, 9), 11);
+            let p = &elements[i].vector;
+            forward(p, i);
+
+            global.scalar = 12;
+            copy(&global.vector, &member.vector);
+
+            for (var j = 0u; j < 3; j += 1) {
+                output[j] = member.vector[j];
+                output[j + 4] = unpacked[j];
+                output[j + 7] = elements[i].vector[j];
+                output[j + 11] = global.vector[j];
+            }
+            output[3] = member.scalar;
+            output[10] = elements[i].scalar;
+            output[14] = global.scalar;
+        ";
+        let test = ShaderTest::new(
+            String::from("pointers to vec3 members"),
+            String::from("index: u32,"),
+            String::from(body),
+            &[1u32],
+            &[3u32, 30, 1, 4, 7, 30, 5, 9, 30, 7, 11, 3, 30, 1, 12],
+        )
+        .header(String::from(header));
+        shader_input_output_test(ctx, InputStorageType::Storage, vec![test])
+    });
