@@ -44,6 +44,11 @@ unexpected_cfgs = { level = "warn", check-cfg = [
 # compatibility with prior behavior only, and should be removed once we know how
 # wgpu-core’s dependents want to handle no_std.
 default = ["std"]
+experimental-ray-queries = [
+    "wgpu-hal/experimental-ray-queries",
+    "wgpu-naga-bridge/experimental-ray-queries",
+    "wgpu-types/experimental-ray-queries",
+]
 
 #! ### Logging Configuration
 # --------------------------------------------------------------------

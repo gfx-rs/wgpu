@@ -11,6 +11,9 @@ license.workspace = true
 # Match the MSRV of naga and wgpu-types so this crate is usable everywhere they are.
 rust-version = "1.87"
 
+[features]
+experimental-ray-queries = ["wgpu-types/experimental-ray-queries"]
+
 [dependencies]
 naga = { workspace = true }
 wgpu-types = { workspace = true }

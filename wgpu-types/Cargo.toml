@@ -39,6 +39,7 @@ allow_attributes_without_reason = "warn"
 
 [features]
 default = ["std"]
+experimental-ray-queries = []
 std = ["js-sys?/std", "web-sys?/std", "naga-types/std"]
 strict_asserts = []
 fragile-send-sync-non-atomic-wasm = []

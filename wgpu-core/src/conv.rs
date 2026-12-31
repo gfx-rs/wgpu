@@ -68,14 +68,17 @@ pub fn map_buffer_usage(usage: wgt::BufferUsages) -> wgt::BufferUses {
         wgt::BufferUses::QUERY_RESOLVE,
         usage.contains(wgt::BufferUsages::QUERY_RESOLVE),
     );
-    u.set(
-        wgt::BufferUses::BOTTOM_LEVEL_ACCELERATION_STRUCTURE_INPUT,
-        usage.contains(wgt::BufferUsages::BLAS_INPUT),
-    );
-    u.set(
-        wgt::BufferUses::TOP_LEVEL_ACCELERATION_STRUCTURE_INPUT,
-        usage.contains(wgt::BufferUsages::TLAS_INPUT),
-    );
+    #[cfg(feature = "experimental-ray-queries")]
+    {
+        u.set(
+            wgt::BufferUses::BOTTOM_LEVEL_ACCELERATION_STRUCTURE_INPUT,
+            usage.contains(wgt::BufferUsages::BLAS_INPUT),
+        );
+        u.set(
+            wgt::BufferUses::TOP_LEVEL_ACCELERATION_STRUCTURE_INPUT,
+            usage.contains(wgt::BufferUsages::TLAS_INPUT),
+        );
+    }
     u
 }
 

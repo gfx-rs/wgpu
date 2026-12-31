@@ -1,3 +1,5 @@
+#![doc = wgt::link_to_ray_query_feature!("crate")]
+
 /*!
 # 🧪Experimental🧪 Ray Tracing
 

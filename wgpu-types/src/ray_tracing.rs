@@ -13,6 +13,8 @@ pub struct BlasTriangleGeometrySizeDescriptor {
     /// Format of a vertex position, must be [`VertexFormat::Float32x3`]
     /// with just [`Features::EXPERIMENTAL_RAY_QUERY`]
     /// but [`Features::EXTENDED_ACCELERATION_STRUCTURE_VERTEX_FORMATS`] adds more.
+    ///
+    #[doc = crate::link_to_ray_query_feature!("crate")]
     pub vertex_format: crate::VertexFormat,
     /// Number of vertices.
     pub vertex_count: u32,

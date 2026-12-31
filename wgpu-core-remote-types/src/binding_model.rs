@@ -33,6 +33,8 @@ pub enum BindingResource {
     Sampler(SamplerId),
     TextureView(TextureViewId),
     ExternalTexture(ExternalTextureId),
+    #[cfg(feature = "experimental-ray-queries")]
+    AccelerationStructure(crate::id::TlasId),
 }
 
 assert_ffi_safe!(BindingResource);
@@ -216,6 +218,8 @@ pub struct BindGroupLayoutEntry {
     pub texture: FfiOption<TextureBindingLayout>,
     pub storage_texture: FfiOption<StorageTextureBindingLayout>,
     pub external_texture: bool,
+    #[cfg(feature = "experimental-ray-queries")]
+    pub acceleration_structure: bool,
 }
 
 assert_ffi_safe!(BindGroupLayoutEntry);

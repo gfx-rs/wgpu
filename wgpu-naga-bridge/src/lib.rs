@@ -127,6 +127,7 @@ pub fn features_to_naga_capabilities(
         Caps::SUBGROUP_BARRIER,
         features.intersects(wgt::Features::SUBGROUP_BARRIER),
     );
+    #[cfg(feature = "experimental-ray-queries")]
     caps.set(
         Caps::RAY_QUERY,
         features.intersects(wgt::Features::EXPERIMENTAL_RAY_QUERY),

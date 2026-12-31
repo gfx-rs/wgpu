@@ -6,7 +6,9 @@ use core::{
     ops::{Deref, Range},
 };
 
-use wgt::{math::align_to, BufferUsages, BufferUses, Features};
+#[cfg(feature = "experimental-ray-queries")]
+use wgt::BufferUsages;
+use wgt::{math::align_to, BufferUses, Features};
 
 use crate::{
     command::encoder::EncodingState,
@@ -833,6 +835,7 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
                     let vertex_buffer = {
                         let vertex_raw = mesh.vertex_buffer.as_ref().try_raw(state.snatch_guard)?;
                         let vertex_buffer = &mesh.vertex_buffer;
+                        #[cfg(feature = "experimental-ray-queries")]
                         vertex_buffer.check_usage(BufferUsages::BLAS_INPUT)?;
 
                         if let Some(barrier) = vertex_pending.map(|pending| {
@@ -880,6 +883,7 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
                             BufferUses::BOTTOM_LEVEL_ACCELERATION_STRUCTURE_INPUT,
                         );
                         let index_raw = index_buffer.try_raw(state.snatch_guard)?;
+                        #[cfg(feature = "experimental-ray-queries")]
                         index_buffer.check_usage(BufferUsages::BLAS_INPUT)?;
 
                         if let Some(barrier) = index_pending.map(|pending| {
@@ -967,6 +971,7 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
                             ));
                         }
                         let transform_raw = transform_buffer.try_raw(state.snatch_guard)?;
+                        #[cfg(feature = "experimental-ray-queries")]
                         transform_buffer.check_usage(BufferUsages::BLAS_INPUT)?;
 
                         if let Some(barrier) = transform_pending.map(|pending| {
@@ -1123,6 +1128,7 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
                     let aabb_raw = {
                         let aabb_raw = aabb.aabb_buffer.as_ref().try_raw(state.snatch_guard)?;
                         let aabb_buffer = &aabb.aabb_buffer;
+                        #[cfg(feature = "experimental-ray-queries")]
                         aabb_buffer.check_usage(BufferUsages::BLAS_INPUT)?;
 
                         if let Some(barrier) = aabb_pending.map(|pending| {

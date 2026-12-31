@@ -36,6 +36,7 @@ workspace = true
 default-features = true
 features = [
     "replay",
+    "experimental-ray-queries",
     "strict_asserts",
     "wgsl",
     "metal",

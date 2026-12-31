@@ -41,6 +41,13 @@ default = [
     "vulkan",
     "wgsl",
     "webgpu",
+    "experimental-ray-queries",
+]
+
+## Enable experimental acceleration-structure buffer usages.
+experimental-ray-queries = [
+    "wgpu-types/experimental-ray-queries",
+    "wgpu-core?/experimental-ray-queries",
 ]
 
 #! ### Backends

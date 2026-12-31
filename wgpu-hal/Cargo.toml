@@ -43,6 +43,10 @@ unexpected_cfgs = { level = "warn", check-cfg = [
 [lib]
 
 [features]
+experimental-ray-queries = [
+    "wgpu-naga-bridge/experimental-ray-queries",
+    "wgpu-types/experimental-ray-queries",
+]
 ########################
 ### Backend Features ###
 ########################

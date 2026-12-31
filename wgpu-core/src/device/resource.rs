@@ -616,13 +616,15 @@ impl Device {
 
         let command_allocator = command::CommandAllocator::new();
 
+        let rt_uses = wgt::BufferUses::empty();
+        #[cfg(feature = "experimental-ray-queries")]
         let rt_uses = if desc
             .required_features
             .intersects(wgt::Features::EXPERIMENTAL_RAY_QUERY)
         {
             wgt::BufferUses::TOP_LEVEL_ACCELERATION_STRUCTURE_INPUT
         } else {
-            wgt::BufferUses::empty()
+            rt_uses
         };
 
         // Create zeroed buffer used for texture clears (and raytracing if required).
@@ -1272,6 +1274,7 @@ impl Device {
             });
         }
 
+        #[cfg(feature = "experimental-ray-queries")]
         if desc
             .usage
             .intersects(wgt::BufferUsages::BLAS_INPUT | wgt::BufferUsages::TLAS_INPUT)
@@ -3666,6 +3669,7 @@ impl Device {
     ) -> Result<&'a dyn hal::DynAccelerationStructure, CreateBindGroupError> {
         use crate::binding_model::CreateBindGroupError as Error;
 
+        self.require_acceleration_structures()?;
         used.acceleration_structures.insert_single(tlas.clone());
 
         tlas.check_is_valid()?;

@@ -1,6 +1,4 @@
-use alloc::borrow::Cow;
-
-use alloc::sync::Arc;
+use alloc::{borrow::Cow, sync::Arc};
 
 use wgpu_core_remote_types::DeviceDescriptor;
 use wgpu_core_remote_types::Label;
@@ -135,14 +133,29 @@ pub fn map_device_descriptor<'a>(
     desc: &'a DeviceDescriptor<'a>,
     trace: wgt::Trace,
     additional_features: wgt::Features,
-) -> wgt::DeviceDescriptor<Label<'a>> {
-    wgt::DeviceDescriptor {
+    instance_flags: wgt::InstanceFlags,
+) -> Result<wgt::DeviceDescriptor<Label<'a>>, RequestDeviceError> {
+    #[cfg(not(feature = "experimental-ray-queries"))]
+    let _ = instance_flags;
+    #[cfg(feature = "experimental-ray-queries")]
+    let additional_features = additional_features - wgt::Features::EXPERIMENTAL_RAY_QUERY;
+    let required_features = wgt::Features::from(desc.required_features) | additional_features;
+    let experimental_features = wgt::ExperimentalFeatures::disabled();
+    #[cfg(feature = "experimental-ray-queries")]
+    let experimental_features = if instance_flags
+        .contains(wgt::InstanceFlags::ALLOW_EXPERIMENTAL_RAY_QUERY)
+        && desc
+            .required_features
+            .contains(wgt::FeaturesWebGPU::EXPERIMENTAL_RAY_QUERY)
+    {
+        // The trusted instance authorizes experimental ray queries for this request.
+        unsafe { wgt::ExperimentalFeatures::enabled() }
+    } else {
+        experimental_features
+    };
+    Ok(wgt::DeviceDescriptor {
         label: desc.label.as_ref().map(|l| Cow::Borrowed(l.as_ref())),
-        required_features: wgt::Features::from_internal_flags(
-            wgt::FeaturesWGPU::empty(),
-            desc.required_features,
-        )
-        .union(additional_features),
+        required_features,
         required_limits: desc.required_limits.clone(),
         default_queue: wgt::QueueDescriptor {
             label: desc
@@ -151,10 +164,10 @@ pub fn map_device_descriptor<'a>(
                 .as_ref()
                 .map(|l| Cow::Borrowed(l.as_ref())),
         },
-        experimental_features: wgt::ExperimentalFeatures::disabled(),
+        experimental_features,
         memory_hints: wgt::MemoryHints::MemoryUsage,
         trace,
-    }
+    })
 }
 
 impl Global {
@@ -176,7 +189,7 @@ impl Global {
         } = &mut *hub;
 
         let adapter = adapters.get(adapter_id);
-        let desc = map_device_descriptor(desc, trace, additional_features);
+        let desc = map_device_descriptor(desc, trace, additional_features, self.instance.flags)?;
         let (device, queue) = adapter
             .request_device(&desc)
             .map_err(map_request_device_error)?;
