@@ -12,9 +12,9 @@ fn main() {
     var u4 = vec4<u32>(0u);
     var f2 = vec2<f32>(0.0);
     var f4 = vec4<f32>(0.0);
+    u = pack4x8snorm(f4);
+    u = pack4x8unorm(f4);
     // No polyfill for these yet
-    // u = pack4x8snorm(f4);
-    // u = pack4x8unorm(f4);
     // u = pack2x16snorm(f2);
     // u = pack2x16unorm(f2);
     // u = pack2x16float(f2);
