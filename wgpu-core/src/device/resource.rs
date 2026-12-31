@@ -242,6 +242,10 @@ pub struct Device {
 
     pub(crate) command_allocator: command::CommandAllocator,
 
+    /// Encoders for the queue's `PendingWrites`. Raw encoders keep the memory of
+    /// their largest recording, so these are not shared with other uses.
+    pub(crate) pending_writes_allocator: command::CommandAllocator,
+
     /// Holding this lock for writing also serializes the operations on the
     /// device's [`hal::Queue`] that must be externally synchronized:
     /// submission, presentation, waiting for idle, and surface configuration.
@@ -318,7 +322,8 @@ pub struct Device {
     //
     //  - Any member whose drop might destroy hal resources needs to be dropped
     //    before the device. Most hal resources are handled manually in
-    //    `Device::drop`, but this applies to `command_allocator`.
+    //    `Device::drop`, but this applies to `command_allocator` and
+    //    `pending_writes_allocator`.
     //  - The device must be dropped before the adapter.
     //  - Any member whose drop might write into the trace must be dropped
     //    before the trace.
@@ -343,6 +348,7 @@ const _: () = {
             empty_bgl,
             label,
             command_allocator,
+            pending_writes_allocator,
             command_indices,
             last_successful_submission_index,
             fence,
@@ -376,6 +382,7 @@ const _: () = {
         _check_bound(empty_bgl);
         _check_bound(label);
         _check_bound(command_allocator);
+        _check_bound(pending_writes_allocator);
         _check_bound(command_indices);
         _check_bound(last_successful_submission_index);
         _check_bound(fence);
@@ -716,6 +723,7 @@ impl Device {
                 ),
                 label: desc.label.to_string(),
                 command_allocator,
+                pending_writes_allocator: command::CommandAllocator::new(),
                 command_indices: RwLock::new(
                     rank::DEVICE_COMMAND_INDICES,
                     CommandIndices {

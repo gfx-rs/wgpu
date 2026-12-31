@@ -50,3 +50,46 @@ impl CommandAllocator {
         free_encoders.push(encoder);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use alloc::sync::Arc;
+
+    use crate::{instance::InstanceBuilder, resource::BufferDescriptor};
+
+    /// Pending writes can grow an encoder's memory far beyond what other uses need.
+    #[test]
+    fn pending_writes_encoders_are_not_shared() {
+        let mut builder = InstanceBuilder::new(
+            "test",
+            wgt::InstanceDescriptor {
+                backends: wgt::Backends::NOOP,
+                flags: wgt::InstanceFlags::empty(),
+                backend_options: wgt::BackendOptions {
+                    noop: wgt::NoopBackendOptions::enabled(),
+                    ..Default::default()
+                },
+                ..wgt::InstanceDescriptor::new_without_display_handle()
+            },
+            None,
+        );
+        builder.try_add_hal(hal::api::Noop);
+        let adapter = builder
+            .build()
+            .request_adapter(&Default::default(), wgt::Backends::NOOP)
+            .unwrap();
+        let (device, queue) = adapter.request_device(&Default::default()).unwrap();
+
+        let buffer = device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: 4,
+            usage: wgt::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(Arc::clone(&buffer), 0, &[0; 4]);
+        queue.submit(&[]);
+        device.poll(wgt::PollType::wait_indefinitely()).unwrap();
+
+        assert!(device.command_allocator.free_encoders.lock().is_empty());
+    }
+}

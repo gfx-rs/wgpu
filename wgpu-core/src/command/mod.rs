@@ -819,7 +819,11 @@ impl Drop for InnerCommandEncoder {
         }
         // SAFETY: We are in the Drop impl and we don't use self.raw anymore after this point.
         let raw = unsafe { ManuallyDrop::take(&mut self.raw) };
-        self.device.command_allocator.release_encoder(raw);
+        let allocator = match self.api {
+            EncodingApi::InternalUse => &self.device.pending_writes_allocator,
+            _ => &self.device.command_allocator,
+        };
+        allocator.release_encoder(raw);
     }
 }
 
