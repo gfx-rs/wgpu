@@ -86,13 +86,10 @@ pub enum TransferError {
         side: CopySide,
     },
     #[error(
-        "Copying{} layers {}..{} to{} layers {}..{} of the same texture is not allowed",
-        if *src_aspects == wgt::TextureAspect::All { String::new() } else { format!(" {src_aspects:?}") },
-        src_origin_z,
-        src_origin_z + array_layer_count,
-        if *dst_aspects == wgt::TextureAspect::All { String::new() } else { format!(" {dst_aspects:?}") },
-        dst_origin_z,
-        dst_origin_z + array_layer_count,
+        "Copy source and destination share a subresource of the same texture \
+         (same mip level, source aspect {src_aspects:?} at z={src_origin_z}, \
+         destination aspect {dst_aspects:?} at z={dst_origin_z}, \
+         array layer count {array_layer_count})"
     )]
     InvalidCopyWithinSameTexture {
         src_aspects: wgt::TextureAspect,
@@ -653,8 +650,8 @@ pub(crate) fn validate_texture_copy_range<T>(
 /// Validate a copy within the same texture.
 ///
 /// This implements the WebGPU requirement that the [sets of subresources for
-/// texture copy][srtc] of the source and destination be disjoint, i.e. that the
-/// source and destination do not overlap.
+/// texture copy][srtc] of the source and destination be disjoint. Each 3D mip
+/// level has one subresource per aspect across all depth slices.
 ///
 /// This function assumes that the copy ranges have already been validated with
 /// `validate_texture_copy_range`.
@@ -664,6 +661,7 @@ pub(crate) fn validate_copy_within_same_texture<T>(
     src: &wgt::TexelCopyTextureInfo<T>,
     dst: &wgt::TexelCopyTextureInfo<T>,
     format: wgt::TextureFormat,
+    dimension: wgt::TextureDimension,
     array_layer_count: u32,
 ) -> Result<(), TransferError> {
     let src_aspects = hal::FormatAspects::new(format, src.aspect);
@@ -673,8 +671,9 @@ pub(crate) fn validate_copy_within_same_texture<T>(
         return Ok(());
     }
 
-    if src.origin.z >= dst.origin.z + array_layer_count
-        || dst.origin.z >= src.origin.z + array_layer_count
+    if dimension == wgt::TextureDimension::D2
+        && (src.origin.z >= dst.origin.z + array_layer_count
+            || dst.origin.z >= src.origin.z + array_layer_count)
     {
         // Copying between non-overlapping layer ranges is okay.
         return Ok(());
@@ -1592,6 +1591,7 @@ pub(super) fn copy_texture_to_texture(
             source,
             destination,
             src_texture.desc.format,
+            src_texture.desc.dimension,
             array_layer_count,
         )?;
     }
@@ -1732,4 +1732,67 @@ pub(super) fn copy_texture_to_texture(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use wgt::{Origin3d, TexelCopyTextureInfo, TextureAspect, TextureDimension, TextureFormat};
+
+    use super::{validate_copy_within_same_texture, TransferError};
+
+    fn validate_copy(
+        dimension: TextureDimension,
+        dst_mip_level: u32,
+        dst_z: u32,
+        array_layer_count: u32,
+    ) -> Result<(), TransferError> {
+        let src = TexelCopyTextureInfo {
+            texture: (),
+            mip_level: 0,
+            origin: Origin3d::ZERO,
+            aspect: TextureAspect::All,
+        };
+        let dst = TexelCopyTextureInfo {
+            mip_level: dst_mip_level,
+            origin: Origin3d {
+                z: dst_z,
+                ..Origin3d::ZERO
+            },
+            ..src
+        };
+
+        validate_copy_within_same_texture(
+            &src,
+            &dst,
+            TextureFormat::Rgba8Unorm,
+            dimension,
+            array_layer_count,
+        )
+    }
+
+    #[test]
+    fn copy_within_same_3d_texture() {
+        assert!(matches!(
+            validate_copy(TextureDimension::D3, 0, 1, 1),
+            Err(TransferError::InvalidCopyWithinSameTexture { .. })
+        ));
+        validate_copy(TextureDimension::D3, 1, 0, 1).unwrap();
+    }
+
+    #[test]
+    fn copy_within_same_2d_texture() {
+        validate_copy(TextureDimension::D2, 0, 2, 2).unwrap();
+        assert!(matches!(
+            validate_copy(TextureDimension::D2, 0, 1, 2),
+            Err(TransferError::InvalidCopyWithinSameTexture { .. })
+        ));
+    }
+
+    #[test]
+    fn copy_within_same_1d_texture_with_zero_depth() {
+        assert!(matches!(
+            validate_copy(TextureDimension::D1, 0, 1, 1),
+            Err(TransferError::InvalidCopyWithinSameTexture { .. })
+        ));
+    }
 }
