@@ -715,6 +715,8 @@ pub enum StageError {
     InvalidDualSourceBlending,
     #[error("Fragment shader writes depth, but pipeline does not have a depth attachment")]
     MissingFragDepthAttachment,
+    #[error("Fragment shader writes sample mask, which cannot be used with alpha to coverage")]
+    SampleMaskWithAlphaToCoverage,
     #[error("Per vertex fragment inputs can only be used in triangle primitive pipelines")]
     PerVertexNotTriangles,
     #[error("Mesh shader pipelines must have primitive topology of TriangleList, LineList or PointList, and this must match with what the mesh shader declares.")]
@@ -762,6 +764,7 @@ impl WebGpuError for StageError {
             | Self::DrawIdError
             | Self::InvalidDualSourceBlending
             | Self::MissingFragDepthAttachment
+            | Self::SampleMaskWithAlphaToCoverage
             | Self::PerVertexNotTriangles
             | Self::MeshTopologyMismatch
             | Self::LayoutImmediateSize { .. }
@@ -2056,6 +2059,7 @@ impl Interface {
             ShaderStageForValidation::Fragment {
                 dual_source_blending,
                 has_depth_attachment,
+                alpha_to_coverage_enabled,
             } => {
                 let mut max_fragment_shader_input_variables =
                     self.limits.max_inter_stage_shader_variables;
@@ -2138,6 +2142,14 @@ impl Interface {
                     && !has_depth_attachment
                 {
                     return Err(StageError::MissingFragDepthAttachment);
+                }
+
+                if entry_point
+                    .outputs
+                    .contains(&Varying::BuiltIn(BuiltIn::SampleMask))
+                    && alpha_to_coverage_enabled
+                {
+                    return Err(StageError::SampleMaskWithAlphaToCoverage);
                 }
             }
             ShaderStageForValidation::Mesh => {
@@ -2389,6 +2401,7 @@ pub enum ShaderStageForValidation {
     Fragment {
         dual_source_blending: bool,
         has_depth_attachment: bool,
+        alpha_to_coverage_enabled: bool,
     },
     Compute,
     Task,
