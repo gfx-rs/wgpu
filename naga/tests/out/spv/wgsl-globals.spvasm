@@ -172,14 +172,14 @@ OpFunctionEnd
 %66 = OpAccessChain  %64  %35 %65
 OpBranch %75
 %75 = OpLabel
-%77 = OpAccessChain  %76  %66 %65
+%77 = OpAccessChain  %76  %35 %65 %65
 OpStore %77 %68
-%79 = OpAccessChain  %78  %66 %65 %65
+%79 = OpAccessChain  %78  %35 %65 %65 %65
 OpStore %79 %67
-%80 = OpAccessChain  %78  %66 %65 %65
+%80 = OpAccessChain  %78  %35 %65 %65 %65
 OpStore %80 %70
 %81 = OpLoad  %23  %73
-%82 = OpAccessChain  %78  %66 %65 %81
+%82 = OpAccessChain  %78  %35 %65 %65 %81
 OpStore %82 %71
 %83 = OpLoad  %9  %66
 %84 = OpCompositeExtract  %8  %83 0
@@ -244,10 +244,10 @@ OpControlBarrier %18 %18 %147
 OpBranch %148
 %148 = OpLabel
 %149 = OpFunctionCall  %2  %62
-%154 = OpAccessChain  %153  %130 %65 %65
+%154 = OpAccessChain  %153  %53 %65 %65 %65
 %155 = OpLoad  %27  %154
 %156 = OpFunctionCall  %20  %99 %155
-%160 = OpAccessChain  %159  %128 %65 %65 %65
+%160 = OpAccessChain  %159  %50 %65 %65 %65 %65
 %161 = OpLoad  %12  %160
 %162 = OpMatrixTimesVector  %10  %156 %161
 %163 = OpCompositeExtract  %4  %162 0
@@ -260,23 +260,23 @@ OpStore %165 %163
 %170 = OpCompositeExtract  %4  %169 0
 %172 = OpAccessChain  %150  %31 %171
 OpStore %172 %170
-%175 = OpAccessChain  %78  %120 %174 %174
+%175 = OpAccessChain  %78  %38 %65 %174 %174
 %176 = OpLoad  %4  %175
 %178 = OpAccessChain  %150  %31 %177
 OpStore %178 %176
-%181 = OpAccessChain  %179  %122 %65 %180
+%181 = OpAccessChain  %179  %41 %65 %65 %180
 %182 = OpLoad  %4  %181
 %184 = OpAccessChain  %150  %31 %183
 OpStore %184 %182
-%185 = OpAccessChain  %78  %118 %174
+%185 = OpAccessChain  %78  %35 %65 %174
 %186 = OpLoad  %4  %185
 %187 = OpAccessChain  %150  %31 %180
 OpStore %187 %186
-%188 = OpAccessChain  %78  %118 %65 %65
+%188 = OpAccessChain  %78  %35 %65 %65 %65
 %189 = OpLoad  %4  %188
 %190 = OpAccessChain  %150  %31 %18
 OpStore %190 %189
-%191 = OpAccessChain  %78  %118 %174
+%191 = OpAccessChain  %78  %35 %65 %174
 OpStore %191 %133
 %192 = OpArrayLength  %7  %38 0
 %193 = OpConvertUToF  %4  %192
