@@ -38,9 +38,18 @@ impl<'a, W: Write> Writer<'a, W> {
     /// Might panic if the module is invalid
     pub fn write(
         &mut self,
-        module: &crate::Module,
+        module: Cow<'_, crate::Module>,
         info: &valid::ModuleInfo,
     ) -> Result<ReflectionInfo, Error> {
+        let (module, info) = back::passes::run(
+            module,
+            info,
+            &back::passes::Passes {
+                workgroup_zero_init: self.options.zero_initialize_workgroup_memory,
+                ..self.options.passes.into()
+            },
+        )?;
+        let (module, info) = (&*module, &*info);
         ModuleWriter::new(
             &mut self.out,
             module,
@@ -1395,12 +1404,6 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
         // Close the parentheses and open braces to start the function body
         writeln!(self.out, ") {{")?;
 
-        if self.options.zero_initialize_workgroup_memory
-            && ctx.ty.is_compute_like_entry_point(self.module)
-        {
-            self.write_workgroup_variables_initialization(&ctx)?;
-        }
-
         // Compose the function arguments from globals, in case of an entry point.
         if let back::FunctionType::EntryPoint(ep_index) = ctx.ty {
             let stage = self.module.entry_points[ep_index as usize].stage;
@@ -1483,38 +1486,6 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
 
         // Close braces and add a newline
         writeln!(self.out, "}}")?;
-
-        Ok(())
-    }
-
-    fn write_workgroup_variables_initialization(
-        &mut self,
-        ctx: &back::FunctionCtx,
-    ) -> BackendResult {
-        let mut vars = self
-            .module
-            .global_variables
-            .iter()
-            .filter(|&(handle, var)| {
-                !ctx.info[handle].is_empty() && var.space == crate::AddressSpace::WorkGroup
-            })
-            .peekable();
-
-        if vars.peek().is_some() {
-            let level = back::Level(1);
-
-            writeln!(self.out, "{level}if (gl_LocalInvocationID == uvec3(0u)) {{")?;
-
-            for (handle, var) in vars {
-                let name = &self.names[&NameKey::GlobalVariable(handle)];
-                write!(self.out, "{}{} = ", level.next(), name)?;
-                self.write_zero_init_value(var.ty)?;
-                writeln!(self.out, ";")?;
-            }
-
-            writeln!(self.out, "{level}}}")?;
-            self.write_control_barrier(crate::Barrier::WORK_GROUP, level)?;
-        }
 
         Ok(())
     }
@@ -2063,12 +2034,13 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                 self.write_memory_barrier(flags, level)?;
             }
             // Stores in glsl are just variable assignments written as `pointer = value;`
-            Statement::Store { pointer, value } => {
+            Statement::Store { pointer, value } | Statement::NonAtomicStore { pointer, value } => {
                 write!(self.out, "{level}")?;
-                let is_atomic_pointer = ctx
-                    .resolve_type(pointer, &self.module.types)
-                    .is_atomic_pointer(&self.module.types);
-                if is_atomic_pointer {
+                let is_atomic_store = matches!(*sta, Statement::Store { .. })
+                    && ctx
+                        .resolve_type(pointer, &self.module.types)
+                        .is_atomic_pointer(&self.module.types);
+                if is_atomic_store {
                     write!(self.out, "atomicExchange(")?;
                     self.write_expr(pointer, ctx)?;
                     write!(self.out, ", ")?;
@@ -4593,24 +4565,29 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
         Ok(())
     }
 
+    fn global_resource(&self, handle: Handle<crate::GlobalVariable>) -> GlobalResource {
+        let var = &self.module.global_variables[handle];
+        GlobalResource {
+            binding: var.binding,
+            name: var.name.clone(),
+        }
+    }
+
     /// Helper method used to produce the reflection info that's returned to the user
     fn collect_reflection_info(&mut self) -> Result<ReflectionInfo, Error> {
         let info = self.info.get_entry_point(self.entry_point_idx as usize);
-        let mut texture_mapping = crate::FastHashMap::default();
-        let mut uniforms = crate::FastHashMap::default();
+        let mut texture_handles = crate::FastHashMap::default();
+        let mut uniforms = Vec::new();
 
         for sampling in info.sampling_set.iter() {
             let tex_name = self.reflection_names_globals[&sampling.image].clone();
 
-            match texture_mapping.entry(tex_name) {
+            match texture_handles.entry(tex_name) {
                 hash_map::Entry::Vacant(v) => {
-                    v.insert(TextureMapping {
-                        texture: sampling.image,
-                        sampler: Some(sampling.sampler),
-                    });
+                    v.insert((sampling.image, Some(sampling.sampler)));
                 }
                 hash_map::Entry::Occupied(e) => {
-                    if e.get().sampler != Some(sampling.sampler) {
+                    if e.get().1 != Some(sampling.sampler) {
                         log::error!("Conflicting samplers for {}", e.key());
                         return Err(Error::ImageMultipleSamplers);
                     }
@@ -4626,31 +4603,50 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
             match self.module.types[var.ty].inner {
                 TypeInner::Image { .. } => {
                     let tex_name = self.reflection_names_globals[&handle].clone();
-                    match texture_mapping.entry(tex_name) {
-                        hash_map::Entry::Vacant(v) => {
-                            v.insert(TextureMapping {
-                                texture: handle,
-                                sampler: None,
-                            });
-                        }
-                        hash_map::Entry::Occupied(_) => {
-                            // already used with a sampler, do nothing
-                        }
-                    }
+                    // If the texture was already used with a sampler, keep that entry.
+                    texture_handles.entry(tex_name).or_insert((handle, None));
                 }
-                _ => match var.space {
-                    crate::AddressSpace::Uniform | crate::AddressSpace::Storage { .. } => {
-                        let name = self.reflection_names_globals[&handle].clone();
-                        uniforms.insert(handle, name);
-                    }
-                    crate::AddressSpace::Immediate => {
-                        let name = self.reflection_names_globals[&handle].clone();
-                        immediates_info = Some((name, var.ty));
-                    }
-                    _ => (),
-                },
+                _ => {
+                    let kind = match var.space {
+                        crate::AddressSpace::Uniform => BufferKind::Uniform,
+                        crate::AddressSpace::Storage { .. } => BufferKind::Storage,
+                        crate::AddressSpace::Immediate => {
+                            let name = self.reflection_names_globals[&handle].clone();
+                            immediates_info = Some((name, var.ty));
+                            continue;
+                        }
+                        _ => continue,
+                    };
+                    uniforms.push(BufferMapping {
+                        name: self.reflection_names_globals[&handle].clone(),
+                        global: self.global_resource(handle),
+                        kind,
+                    });
+                }
             }
         }
+
+        let texture_mapping = texture_handles
+            .into_iter()
+            .map(|(name, (texture, sampler))| {
+                let TypeInner::Image {
+                    dim,
+                    arrayed,
+                    class,
+                } = self.module.types[self.module.global_variables[texture].ty].inner
+                else {
+                    unreachable!("texture mapping for a non-image global");
+                };
+                let mapping = TextureMapping {
+                    texture: self.global_resource(texture),
+                    dim,
+                    arrayed,
+                    class,
+                    sampler: sampler.map(|sampler| self.global_resource(sampler)),
+                };
+                (name, mapping)
+            })
+            .collect();
 
         let mut immediates_segments = Vec::new();
         let mut immediates_items = vec![];

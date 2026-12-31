@@ -1,0 +1,2 @@
+targets = "HLSL | WGSL"
+capabilities = "UNRESTRICTED_POINTER_PARAMETERS"
