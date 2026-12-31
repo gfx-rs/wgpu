@@ -481,6 +481,7 @@ webgpu:shader,validation,expression,call,builtin,max:*
 webgpu:shader,validation,expression,call,builtin,min:*
 webgpu:shader,validation,expression,call,builtin,normalize:*
 webgpu:shader,validation,expression,call,builtin,pow:*
+webgpu:shader,validation,expression,call,builtin,quantizeToF16:*
 webgpu:shader,validation,expression,call,builtin,radians:*
 webgpu:shader,validation,expression,call,builtin,reflect:args:*
 webgpu:shader,validation,expression,call,builtin,reflect:must_use:*

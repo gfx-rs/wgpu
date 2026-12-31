@@ -1630,6 +1630,22 @@ impl<'a> ConstantEvaluator<'a> {
             crate::MathFunction::Radians => {
                 component_wise_float!(self, span, [arg], |e1| { Ok([e1.to_radians()]) })
             }
+            crate::MathFunction::QuantizeToF16 => {
+                // https://www.w3.org/TR/WGSL/#quantizeToF16-builtin
+                component_wise_float(self, span, [arg], |e| match e {
+                    Float::F32([e]) => {
+                        let quantized = f16::from_f32(e);
+                        if quantized.is_finite() {
+                            Ok(Float::F32([f32::from(quantized)]))
+                        } else {
+                            Err(ConstantEvaluatorError::Overflow("quantizeToF16".into()))
+                        }
+                    }
+                    Float::Abstract(_) | Float::F16(_) => {
+                        Err(ConstantEvaluatorError::InvalidMathArg)
+                    }
+                })
+            }
             crate::MathFunction::Degrees => {
                 component_wise_float!(self, span, [arg], |e| {
                     let result = e.to_degrees();
@@ -2063,7 +2079,6 @@ impl<'a> ConstantEvaluator<'a> {
             | crate::MathFunction::Inverse
             | crate::MathFunction::Transpose
             | crate::MathFunction::Determinant
-            | crate::MathFunction::QuantizeToF16
             | crate::MathFunction::Pack4x8snorm
             | crate::MathFunction::Pack4x8unorm
             | crate::MathFunction::Pack2x16snorm
