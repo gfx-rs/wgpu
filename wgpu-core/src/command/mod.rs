@@ -32,7 +32,10 @@ mod transition_resources;
 use alloc::{borrow::ToOwned as _, boxed::Box, string::String, sync::Arc, vec::Vec};
 use core::convert::Infallible;
 use core::mem::{self, ManuallyDrop};
-use core::{ops, panic};
+use core::{
+    ops, panic,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 #[cfg(feature = "serde")]
 pub(crate) use self::encoder_command::serde_object_reference_struct;
@@ -375,7 +378,7 @@ impl CommandEncoderStatus {
             }
             Self::Recording(_) => {
                 *self = make_error_state(EncoderStateError::Unlocked);
-                Err(EncoderStateError::Unlocked)
+                Ok(())
             }
             st @ Self::Consumed => {
                 *self = st;
@@ -387,6 +390,24 @@ impl CommandEncoderStatus {
                 *self = st;
                 Ok(())
             }
+            Self::Transitioning => unreachable!(),
+        }
+    }
+
+    /// Reject the use of a pass that has ended, or whose parent (this encoder)
+    /// has finished.
+    ///
+    /// If this encoder has finished, returns `err`, which should be raised
+    /// immediately. Otherwise, stores `err` in the encoder for later reporting
+    /// when `finish()` is called, and returns `Ok(())`.
+    fn reject_pass_use<E: Clone + Into<CommandEncoderError>>(&mut self, err: E) -> Result<(), E> {
+        match self {
+            Self::Recording(_) | Self::Locked(_) => {
+                self.invalidate(err);
+                Ok(())
+            }
+            Self::Finished(_) | Self::Consumed => Err(err),
+            Self::Error(_) => Ok(()),
             Self::Transitioning => unreachable!(),
         }
     }
@@ -525,6 +546,12 @@ pub struct CommandEncoder {
 
     /// The mutable state of this command encoder.
     pub(crate) data: Mutex<CommandEncoderStatus>,
+
+    /// Whether `finish()` has been called.
+    ///
+    /// Only written while `data` is locked. This lets passes check for a
+    /// finished parent on every command without locking `data`.
+    finished: AtomicBool,
 }
 
 crate::impl_resource_type!(CommandEncoder);
@@ -953,6 +980,7 @@ impl CommandEncoder {
                     },
                 }),
             ),
+            finished: AtomicBool::new(false),
         }
     }
 
@@ -965,6 +993,7 @@ impl CommandEncoder {
             device: device.clone(),
             label: label.to_string(),
             data: Mutex::new(rank::COMMAND_BUFFER_DATA, make_error_state(err)),
+            finished: AtomicBool::new(false),
         })
     }
 
@@ -1338,6 +1367,24 @@ impl CommandEncoder {
         Ok(())
     }
 
+    /// Checks whether a pass that was opened on this encoder can still be used.
+    ///
+    /// Returns `None` if the pass is open and this encoder is not finished.
+    /// Otherwise, returns the result for the command that was attempted, see
+    /// [`CommandEncoderStatus::reject_pass_use`].
+    fn reject_if_pass_ended(
+        &self,
+        pass_ended: bool,
+        scope: PassErrorScope,
+    ) -> Option<Result<(), EncoderStateError>> {
+        if !pass_ended && !self.finished.load(Ordering::Relaxed) {
+            return None;
+        }
+        let err: PassStateError = EncoderStateError::Ended.map_pass_err(scope);
+        let result = self.data.lock().reject_pass_use(err);
+        Some(result.map_err(|err| err.inner))
+    }
+
     /// Finishes a command encoder, creating a command buffer and returning errors that were
     /// deferred until now.
     fn finish_inner(
@@ -1346,7 +1393,11 @@ impl CommandEncoder {
     ) -> (Arc<CommandBuffer>, Option<CommandEncoderError>) {
         profiling::scope!("CommandEncoder::finish");
 
-        let status = self.data.lock().finish();
+        let status = {
+            let mut data = self.data.lock();
+            self.finished.store(true, Ordering::Relaxed);
+            data.finish()
+        };
 
         let res = match status {
             CommandEncoderStatus::Finished(mut cmd_buf_data) => {
@@ -1550,9 +1601,12 @@ impl<C: Clone, E: Clone> BasePass<C, E> {
 /// If the pass is ended or not valid, **returns from the invoking function**,
 /// like the `?` operator.
 ///
-/// If the pass is ended (i.e. the application is attempting to record a command
-/// on a finished pass), returns `Err(EncoderStateError::Ended)` from the
-/// invoking function, for immediate propagation as a validation error.
+/// If the parent encoder is finished, returns `Err(EncoderStateError::Ended)`
+/// from the invoking function, for immediate propagation as a validation error.
+///
+/// If the pass is ended but the parent encoder is not finished, invalidates the
+/// parent encoder and returns `Ok(())` from the invoking function. The error is
+/// raised when `finish()` is called for the parent.
 ///
 /// If the pass is open but invalid (i.e. a previous command encountered an
 /// error), returns `Ok(())` from the invoking function. The pass should already
@@ -1567,13 +1621,14 @@ impl<C: Clone, E: Clone> BasePass<C, E> {
 /// needed simultaneously with the base pass reference.
 macro_rules! pass_base {
     ($pass:expr, $scope:expr $(,)?) => {
-        match (&$pass.parent, &$pass.base.error) {
-            // Pass is ended
-            (&None, _) => return Err(EncoderStateError::Ended).map_pass_err($scope),
+        if let Some(result) = $pass.reject_if_ended($scope) {
+            return result.map_pass_err($scope);
+        } else if $pass.base.error.is_some() {
             // Pass is invalid
-            (&Some(_), &Some(_)) => return Ok(()),
+            return Ok(());
+        } else {
             // Pass is open and valid
-            (&Some(_), &None) => &mut $pass.base,
+            &mut $pass.base
         }
     };
 }
@@ -1617,8 +1672,11 @@ pub enum EncoderStateError {
     #[error("Encoder is invalid")]
     Invalid,
 
-    /// Returned immediately when an attempt is made to encode a command using
-    /// an encoder that has already finished.
+    /// Returned when an attempt is made to encode a command using an encoder
+    /// that has already finished, or a pass that has already ended.
+    ///
+    /// Returned immediately if the command encoder has finished. Otherwise,
+    /// returned by a subsequent call to `encoder.finish()`.
     #[error("Encoding must not have ended")]
     Ended,
 
@@ -1662,6 +1720,8 @@ impl WebGpuError for EncoderStateError {
 pub enum CommandEncoderError {
     #[error(transparent)]
     State(#[from] EncoderStateError),
+    #[error(transparent)]
+    PassState(#[from] PassStateError),
     #[error(transparent)]
     Device(#[from] DeviceError),
     #[error(transparent)]
@@ -1735,6 +1795,7 @@ impl WebGpuError for CommandEncoderError {
             Self::DebugGroupError(e) => e.webgpu_error_type(),
             Self::MissingFeatures(e) => e.webgpu_error_type(),
             Self::State(e) => e.webgpu_error_type(),
+            Self::PassState(e) => e.webgpu_error_type(),
             Self::DestroyedResource(e) => e.webgpu_error_type(),
             Self::Transfer(e) => e.webgpu_error_type(),
             Self::Clear(e) => e.webgpu_error_type(),

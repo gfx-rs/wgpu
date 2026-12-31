@@ -1,4 +1,4 @@
-use core::{convert::Infallible, fmt};
+use core::{convert::Infallible, fmt, mem};
 
 use alloc::{borrow::Cow, boxed::Box, sync::Arc, vec::Vec};
 
@@ -44,7 +44,10 @@ pub struct RayTracingPass {
     /// Parent command encoder that this pass records commands into.
     ///
     /// Implications are the same as [`super::compute::ComputePass::parent`]
-    parent: Option<Arc<CommandEncoder>>,
+    parent: Arc<CommandEncoder>,
+
+    /// Same as [`super::compute::ComputePass::ended`]
+    ended: bool,
 
     device: Arc<Device>,
 
@@ -60,12 +63,12 @@ impl crate::storage::StorageItem for RayTracingPass {
 
 impl fmt::Debug for RayTracingPass {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.parent {
-            Some(ref cmd_enc) => {
-                write!(f, "RayTracingPass {{ parent: {} }}", cmd_enc.error_ident())
-            }
-            None => write!(f, "RayTracingPass {{ parent: None }}"),
-        }
+        write!(
+            f,
+            "RayTracingPass {{ parent: {}, ended: {} }}",
+            self.parent.error_ident(),
+            self.ended
+        )
     }
 }
 
@@ -84,7 +87,8 @@ impl RayTracingPass {
         Ok(Self {
             base: BasePass::new(&label),
             device: parent.device.clone(),
-            parent: Some(parent),
+            parent,
+            ended: false,
 
             current_bind_groups: BindGroupStateChange::new(),
             current_pipeline: StateChange::new(),
@@ -95,10 +99,15 @@ impl RayTracingPass {
         Self {
             base: BasePass::new_invalid(label, err),
             device: parent.device.clone(),
-            parent: Some(parent),
+            parent,
+            ended: false,
             current_bind_groups: BindGroupStateChange::new(),
             current_pipeline: StateChange::new(),
         }
+    }
+
+    fn reject_if_ended(&self, scope: PassErrorScope) -> Option<Result<(), EncoderStateError>> {
+        self.parent.reject_if_pass_ended(self.ended, scope)
     }
 
     #[inline]
@@ -478,27 +487,15 @@ impl RayTracingPass {
             self.base.label.as_deref().unwrap_or("")
         );
 
-        let cmd_enc = self.parent.take().ok_or(EncoderStateError::Ended)?;
-        let mut cmd_buf_data = cmd_enc.data.lock();
+        let mut cmd_buf_data = self.parent.data.lock();
+
+        if mem::replace(&mut self.ended, true) {
+            return cmd_buf_data.reject_pass_use(EncoderStateError::Ended);
+        }
 
         cmd_buf_data.unlock_encoder()?;
 
         let base = self.base.take();
-
-        if let Err(RayTracingPassError { inner, scope: _ }) = &base {
-            if let RayTracingPassErrorInner::EncoderState(
-                err @ (EncoderStateError::Locked | EncoderStateError::Ended),
-            ) = inner.as_ref()
-            {
-                // Most encoding errors are detected and raised within `finish()`.
-                //
-                // However, we raise a validation error here if the pass was opened
-                // within another pass, or on a finished encoder. The latter is
-                // particularly important, because in that case reporting errors via
-                // `CommandEncoder::finish` is not possible.
-                return Err(err.clone());
-            }
-        }
 
         cmd_buf_data.push_with(|| -> Result<_, RayTracingPassError> {
             Ok(ArcCommand::RunRayTracingPass { pass: base? })
