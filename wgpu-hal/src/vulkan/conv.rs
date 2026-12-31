@@ -739,6 +739,10 @@ fn shader_stages(queue_flags: vk::QueueFlags, features: wgt::Features) -> vk::Pi
 
     if queue_flags.contains(vk::QueueFlags::GRAPHICS) {
         stages |= vk::PipelineStageFlags::VERTEX_SHADER | vk::PipelineStageFlags::FRAGMENT_SHADER;
+        if features.contains(wgt::Features::EXPERIMENTAL_MESH_SHADER) {
+            stages |=
+                vk::PipelineStageFlags::TASK_SHADER_EXT | vk::PipelineStageFlags::MESH_SHADER_EXT;
+        }
     }
     if queue_flags.contains(vk::QueueFlags::COMPUTE) {
         stages |= vk::PipelineStageFlags::COMPUTE_SHADER;
@@ -1213,6 +1217,35 @@ pub fn map_acceleration_structure_instance_flags(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Barriers have to cover every stage that can access a resource, but must not
+    /// name mesh shading stages when the extension is not enabled.
+    #[test]
+    fn shader_barriers_cover_mesh_shading_stages() {
+        let mesh_stages =
+            vk::PipelineStageFlags::TASK_SHADER_EXT | vk::PipelineStageFlags::MESH_SHADER_EXT;
+        let all_queue = vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE;
+        let mesh_feature = wgt::Features::EXPERIMENTAL_MESH_SHADER;
+        let stages = |queue_flags, features| {
+            let (buffer, _) = map_buffer_usage_to_barrier(
+                wgt::BufferUses::STORAGE_READ_ONLY,
+                queue_flags,
+                features,
+            );
+            let (texture, _) = map_texture_usage_to_barrier(
+                wgt::TextureUses::RESOURCE,
+                queue_flags,
+                false,
+                features,
+            );
+            assert_eq!(buffer, texture);
+            buffer
+        };
+
+        assert!(stages(all_queue, mesh_feature).contains(mesh_stages));
+        assert!(!stages(all_queue, wgt::Features::empty()).intersects(mesh_stages));
+        assert!(!stages(vk::QueueFlags::COMPUTE, mesh_feature).intersects(mesh_stages));
+    }
 
     /// `map_vk_color_space` and `map_surface_color_space` must stay mutually
     /// inverse so that a color space reported in the surface capabilities is
