@@ -1713,6 +1713,11 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                         }
                     }
 
+                    if let Some((function, arg)) = self.lowp_int_builtin(&ctx.expressions[handle]) {
+                        write!(self.out, "{level}")?;
+                        self.write_lowp_int_builtin_local(ctx, handle, function, arg)?;
+                    }
+
                     if let Some(name) = expr_name {
                         write!(self.out, "{level}")?;
                         self.write_named_expr(handle, name, handle, ctx)?;
@@ -3420,24 +3425,24 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                             TypeInner::Vector { size, scalar, .. } => {
                                 let s = common::vector_size_str(size);
                                 if let crate::ScalarKind::Uint = scalar.kind {
-                                    write!(self.out, "min(uvec{s}(findLSB(")?;
-                                    self.write_expr(arg, ctx)?;
-                                    write!(self.out, ")), uvec{s}(32u))")?;
+                                    write!(self.out, "min(uvec{s}(")?;
+                                    self.write_bit_builtin("findLSB", expr, arg, ctx)?;
+                                    write!(self.out, "), uvec{s}(32u))")?;
                                 } else {
-                                    write!(self.out, "ivec{s}(min(uvec{s}(findLSB(")?;
-                                    self.write_expr(arg, ctx)?;
-                                    write!(self.out, ")), uvec{s}(32u)))")?;
+                                    write!(self.out, "ivec{s}(min(uvec{s}(")?;
+                                    self.write_bit_builtin("findLSB", expr, arg, ctx)?;
+                                    write!(self.out, "), uvec{s}(32u)))")?;
                                 }
                             }
                             TypeInner::Scalar(scalar) => {
                                 if let crate::ScalarKind::Uint = scalar.kind {
-                                    write!(self.out, "min(uint(findLSB(")?;
-                                    self.write_expr(arg, ctx)?;
-                                    write!(self.out, ")), 32u)")?;
+                                    write!(self.out, "min(uint(")?;
+                                    self.write_bit_builtin("findLSB", expr, arg, ctx)?;
+                                    write!(self.out, "), 32u)")?;
                                 } else {
-                                    write!(self.out, "int(min(uint(findLSB(")?;
-                                    self.write_expr(arg, ctx)?;
-                                    write!(self.out, ")), 32u))")?;
+                                    write!(self.out, "int(min(uint(")?;
+                                    self.write_bit_builtin("findLSB", expr, arg, ctx)?;
+                                    write!(self.out, "), 32u))")?;
                                 }
                             }
                             _ => unreachable!(),
@@ -3451,28 +3456,28 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                                     let s = common::vector_size_str(size);
 
                                     if let crate::ScalarKind::Uint = scalar.kind {
-                                        write!(self.out, "uvec{s}(ivec{s}(31) - findMSB(")?;
-                                        self.write_expr(arg, ctx)?;
-                                        write!(self.out, "))")?;
+                                        write!(self.out, "uvec{s}(ivec{s}(31) - ")?;
+                                        self.write_bit_builtin("findMSB", expr, arg, ctx)?;
+                                        write!(self.out, ")")?;
                                     } else {
-                                        write!(self.out, "mix(ivec{s}(31) - findMSB(")?;
-                                        self.write_expr(arg, ctx)?;
-                                        write!(self.out, "), ivec{s}(0), lessThan(")?;
+                                        write!(self.out, "mix(ivec{s}(31) - ")?;
+                                        self.write_bit_builtin("findMSB", expr, arg, ctx)?;
+                                        write!(self.out, ", ivec{s}(0), lessThan(")?;
                                         self.write_expr(arg, ctx)?;
                                         write!(self.out, ", ivec{s}(0)))")?;
                                     }
                                 }
                                 TypeInner::Scalar(scalar) => {
                                     if let crate::ScalarKind::Uint = scalar.kind {
-                                        write!(self.out, "uint(31 - findMSB(")?;
+                                        write!(self.out, "uint(31 - ")?;
                                     } else {
                                         write!(self.out, "(")?;
                                         self.write_expr(arg, ctx)?;
-                                        write!(self.out, " < 0 ? 0 : 31 - findMSB(")?;
+                                        write!(self.out, " < 0 ? 0 : 31 - ")?;
                                     }
 
-                                    self.write_expr(arg, ctx)?;
-                                    write!(self.out, "))")?;
+                                    self.write_bit_builtin("findMSB", expr, arg, ctx)?;
+                                    write!(self.out, ")")?;
                                 }
                                 _ => unreachable!(),
                             };
@@ -3794,6 +3799,17 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
                     }
                 }
 
+                if matches!(
+                    fun,
+                    Mf::CountOneBits | Mf::FirstTrailingBit | Mf::FirstLeadingBit
+                ) {
+                    self.write_bit_builtin(fun_name, expr, arg, ctx)?;
+                    if maybe_uint_size.is_some() {
+                        write!(self.out, ")")?;
+                    }
+                    return Ok(());
+                }
+
                 write!(self.out, "{fun_name}(")?;
 
                 // Cast to int if the function needs it
@@ -3992,6 +4008,80 @@ impl<'a, W: Write> ModuleWriter<'a, W> {
         // the lod argument is 0 based, close the `clamp` call and end the
         // local declaration statement.
         writeln!(self.out, ") - 1);")?;
+
+        Ok(())
+    }
+
+    /// Returns the GLSL ES built-in that `expr` is written with, and its argument,
+    /// if that built-in returns `lowp int`: `bitCount`, `findLSB` or `findMSB`.
+    ///
+    /// An operation takes the highest precision of its operands, so converting such
+    /// a result to `uint`, or doing arithmetic on it, may be evaluated at low
+    /// precision, which some drivers implement with 16-bit integers. The raw result
+    /// always fits, so it is first stored in a local of the default `highp`
+    /// precision (see [`Self::write_lowp_int_builtin_local`]) and the expression
+    /// uses that local instead (see [`Self::write_bit_builtin`]).
+    fn lowp_int_builtin(
+        &self,
+        expr: &crate::Expression,
+    ) -> Option<(&'static str, Handle<crate::Expression>)> {
+        use crate::MathFunction as Mf;
+
+        if !self.options.version.is_es() {
+            return None;
+        }
+        let crate::Expression::Math { fun, arg, .. } = *expr else {
+            return None;
+        };
+        let function = match fun {
+            Mf::CountOneBits => "bitCount",
+            Mf::FirstTrailingBit | Mf::CountTrailingZeros => "findLSB",
+            Mf::FirstLeadingBit => "findMSB",
+            // Without integer functions `CountLeadingZeros` is written using floats.
+            Mf::CountLeadingZeros if self.options.version.supports_integer_functions() => "findMSB",
+            _ => return None,
+        };
+        Some((function, arg))
+    }
+
+    /// Writes the local holding the result of the `lowp int` built-in `function`
+    /// called on `arg`, for the `Math` expression `expr`. See [`Self::lowp_int_builtin`].
+    fn write_lowp_int_builtin_local(
+        &mut self,
+        ctx: &back::FunctionCtx,
+        expr: Handle<crate::Expression>,
+        function: &str,
+        arg: Handle<crate::Expression>,
+    ) -> BackendResult {
+        match *ctx.resolve_type(arg, &self.module.types) {
+            TypeInner::Vector { size, .. } => write!(self.out, "ivec{}", size as u8)?,
+            _ => write!(self.out, "int")?,
+        }
+        write!(self.out, " {}{HIGHP_SUFFIX} = {function}(", Baked(expr))?;
+        self.write_expr(arg, ctx)?;
+        writeln!(self.out, ");")?;
+
+        Ok(())
+    }
+
+    /// Writes the result of the bit built-in `function` called on `arg`, for the
+    /// `Math` expression `expr`.
+    ///
+    /// In GLSL ES this is the local written by [`Self::write_lowp_int_builtin_local`].
+    fn write_bit_builtin(
+        &mut self,
+        function: &str,
+        expr: Handle<crate::Expression>,
+        arg: Handle<crate::Expression>,
+        ctx: &back::FunctionCtx,
+    ) -> BackendResult {
+        if self.options.version.is_es() {
+            write!(self.out, "{}{HIGHP_SUFFIX}", Baked(expr))?;
+        } else {
+            write!(self.out, "{function}(")?;
+            self.write_expr(arg, ctx)?;
+            write!(self.out, ")")?;
+        }
 
         Ok(())
     }

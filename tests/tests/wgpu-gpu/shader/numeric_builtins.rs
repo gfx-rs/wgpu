@@ -46,6 +46,52 @@ fn create_numeric_builtin_test() -> Vec<ShaderTest> {
         tests.push(test);
     }
 
+    // GLSL ES declares `bitCount`, `findLSB` and `findMSB` as returning `lowp int`.
+    // Their results must still be converted and used at 32 bits.
+    tests.push(ShaderTest::new(
+        String::from("bit builtins keep 32-bit results"),
+        String::from("zero: u32, two: u32, bit30: u32"),
+        String::from(
+            "
+            output[0] = firstTrailingBit(input.zero);
+            output[1] = firstLeadingBit(input.zero);
+            output[2] = bitcast<u32>(firstTrailingBit(i32(input.zero)));
+            output[3] = bitcast<u32>(firstLeadingBit(i32(input.zero)));
+            output[4] = countOneBits(input.two) << 16u;
+            output[5] = countTrailingZeros(input.two) << 16u;
+            output[6] = countLeadingZeros(input.bit30) << 16u;
+            output[7] = bitcast<u32>(countOneBits(i32(input.two)) << 16u);
+            output[8] = bitcast<u32>(countTrailingZeros(i32(input.two)) << 16u);
+            output[9] = bitcast<u32>(countLeadingZeros(i32(input.bit30)) << 16u);
+            output[10] = firstTrailingBit(vec2(input.zero)).y;
+            output[11] = firstLeadingBit(vec3(input.zero)).z;
+            output[12] = bitcast<u32>(firstTrailingBit(vec4(i32(input.zero))).w);
+            output[13] = (countOneBits(vec2(input.two)) << vec2(16u)).y;
+            output[14] = (countTrailingZeros(vec3(input.two)) << vec3(16u)).z;
+            output[15] = (countLeadingZeros(vec4(input.bit30)) << vec4(16u)).w;
+            ",
+        ),
+        &[0u32, 2, 1 << 30],
+        &[
+            u32::MAX,
+            u32::MAX,
+            u32::MAX,
+            u32::MAX,
+            1 << 16,
+            1 << 16,
+            1 << 16,
+            1 << 16,
+            1 << 16,
+            1 << 16,
+            u32::MAX,
+            u32::MAX,
+            u32::MAX,
+            1 << 16,
+            1 << 16,
+            1 << 16,
+        ],
+    ));
+
     tests
 }
 
