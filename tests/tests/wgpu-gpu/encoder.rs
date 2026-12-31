@@ -11,6 +11,7 @@ pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
         DROP_QUEUE_BEFORE_CREATING_COMMAND_ENCODER,
         DROP_ENCODER_AFTER_ERROR,
         ENCODER_OPERATIONS_FAIL_WHILE_PASS_ALIVE,
+        HOLD_MANY_UNSUBMITTED_COMMAND_BUFFERS,
     ]);
 }
 
@@ -346,3 +347,45 @@ fn encoder_operations_fail_while_pass_alive(ctx: TestingContext) {
         }
     }
 }
+
+/// Holds thousands of finished command buffers without submitting them, then
+/// checks that the queue still works. Adreno 5xx drivers use two memory mappings
+/// for every allocated Vulkan command buffer, and Android limits a process to
+/// 65530 mappings.
+#[apply(gpu_test!)]
+static HOLD_MANY_UNSUBMITTED_COMMAND_BUFFERS: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(TestParameters::default())
+    .run_async(|ctx| async move {
+        let src = ctx
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: &[1, 2, 3, 4],
+                usage: wgpu::BufferUsages::COPY_SRC,
+            });
+        let dst = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 4,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let encode = || {
+            let mut encoder = ctx
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            encoder.copy_buffer_to_buffer(&src, 0, &dst, 0, 4);
+            encoder.finish()
+        };
+
+        let scope = ctx.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let held: Vec<_> = (0..4000).map(|_| encode()).collect();
+        ctx.queue.submit([encode()]);
+        assert!(scope.pop().await.is_none());
+        drop(held);
+
+        dst.slice(..).map_async(wgpu::MapMode::Read, Result::unwrap);
+        ctx.async_poll(wgpu::PollType::wait_indefinitely())
+            .await
+            .unwrap();
+        assert_eq!(*dst.slice(..).get_mapped_range().unwrap(), [1, 2, 3, 4]);
+    });
