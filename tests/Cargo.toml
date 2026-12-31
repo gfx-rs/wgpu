@@ -37,6 +37,7 @@ harness = false
 [features]
 webgl = ["wgpu/webgl"]
 exhaust = ["wgpu/exhaust"]
+metal-rust = ["wgpu/metal-rust"]
 # This feature is not actually used by this package, but it being present somewhere in the workspace
 # allows us to force the build to have profiling code enabled so we can test that configuration.
 test-build-with-profiling = ["profiling/type-check"]
