@@ -425,14 +425,31 @@ impl crate::CommandEncoder for super::CommandEncoder {
     {
         let (src_raw, src_target) = src.inner.as_native();
         let (dst_raw, dst_target) = dst.inner.as_native();
+        // `glCopyImageSubData` takes any format and isn't slow on NVIDIA, unlike
+        // `glCopyTexSubImage*`, but refuses incomplete textures, which imported ones may be.
+        let copy_image = self
+            .private_caps
+            .contains(super::PrivateCapabilities::COPY_IMAGE_SUB_DATA)
+            && src.immutable
+            && dst.immutable;
         for mut copy in regions {
             copy.clamp_size_to_virtual(&src.copy_size, &dst.copy_size);
-            self.cmd_buffer.commands.push(C::CopyTextureToTexture {
-                src: src_raw,
-                src_target,
-                dst: dst_raw,
-                dst_target,
-                copy,
+            self.cmd_buffer.commands.push(if copy_image {
+                C::CopyImageSubData {
+                    src: src_raw,
+                    src_target,
+                    dst: dst_raw,
+                    dst_target,
+                    copy,
+                }
+            } else {
+                C::CopyTextureToTexture {
+                    src: src_raw,
+                    src_target,
+                    dst: dst_raw,
+                    dst_target,
+                    copy,
+                }
             })
         }
     }

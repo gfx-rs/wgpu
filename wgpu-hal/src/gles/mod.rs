@@ -263,6 +263,8 @@ bitflags::bitflags! {
         /// Supports explicit DRM format modifiers via `EGL_EXT_image_dma_buf_import_modifiers`.
         #[cfg(all(unix, native))]
         const EGL_IMAGE_DMA_BUF_IMPORT_MODIFIERS = 1 << 22;
+        /// Supports `glCopyImageSubData`.
+        const COPY_IMAGE_SUB_DATA = 1 << 23;
     }
 }
 
@@ -487,6 +489,8 @@ pub struct Texture {
     pub format: wgt::TextureFormat,
     pub format_desc: TextureFormatDesc,
     pub copy_size: CopyExtent,
+    /// Allocated with `glTexStorage*`, so always complete.
+    pub immutable: bool,
 
     /// `Some` marks the underlying GL object as externally owned: wgpu-hal
     /// never deletes it (the guard's callback, if any, fires instead).
@@ -527,6 +531,7 @@ impl Texture {
                 height: 0,
                 depth: 0,
             },
+            immutable: false,
         }
     }
 
@@ -932,6 +937,13 @@ enum Command {
         dst_target: BindTarget,
         dst_format: wgt::TextureFormat,
         dst_premultiplication: bool,
+        copy: crate::TextureCopy,
+    },
+    CopyImageSubData {
+        src: glow::Texture,
+        src_target: BindTarget,
+        dst: glow::Texture,
+        dst_target: BindTarget,
         copy: crate::TextureCopy,
     },
     CopyTextureToTexture {

@@ -497,6 +497,7 @@ impl crate::Surface for Surface {
                 height: sc.extent.height,
                 depth: 1,
             },
+            immutable: false,
         };
         Ok(crate::AcquiredSurfaceTexture {
             texture,

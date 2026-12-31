@@ -44,7 +44,10 @@ fn get_2d_target(target: u32, array_layer: u32) -> u32 {
 
 fn get_z_offset(target: u32, base: &crate::TextureCopyBase) -> u32 {
     match target {
-        glow::TEXTURE_2D_ARRAY | glow::TEXTURE_CUBE_MAP_ARRAY => base.array_layer,
+        glow::TEXTURE_2D
+        | glow::TEXTURE_CUBE_MAP
+        | glow::TEXTURE_2D_ARRAY
+        | glow::TEXTURE_CUBE_MAP_ARRAY => base.array_layer,
         glow::TEXTURE_3D => base.origin.z,
         _ => unreachable!(),
     }
@@ -715,6 +718,33 @@ impl super::Queue {
                         gl.pixel_store_bool(UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
                     }
                 }
+            }
+            C::CopyImageSubData {
+                src,
+                src_target,
+                dst,
+                dst_target,
+                ref copy,
+            } => {
+                unsafe {
+                    gl.copy_image_sub_data(
+                        src,
+                        src_target,
+                        copy.src_base.mip_level as i32,
+                        copy.src_base.origin.x as i32,
+                        copy.src_base.origin.y as i32,
+                        get_z_offset(src_target, &copy.src_base) as i32,
+                        dst,
+                        dst_target,
+                        copy.dst_base.mip_level as i32,
+                        copy.dst_base.origin.x as i32,
+                        copy.dst_base.origin.y as i32,
+                        get_z_offset(dst_target, &copy.dst_base) as i32,
+                        copy.size.width as i32,
+                        copy.size.height as i32,
+                        copy.size.depth as i32,
+                    )
+                };
             }
             C::CopyTextureToTexture {
                 src,
