@@ -547,6 +547,13 @@ pub enum ShaderError {
 
 #[derive(Clone, Debug, Eq, PartialEq, Error)]
 pub enum PipelineError {
+    /// The pipeline could not be created. Unlike [`Self::Device`], the device
+    /// is still usable.
+    ///
+    /// At the `wgpu` API layer this surfaces as `Error::Internal`, which
+    /// reaches the uncaptured-error handler (and panics by default) unless
+    /// caught. Applications that want to fall back gracefully can wrap
+    /// pipeline creation in `push_error_scope(ErrorFilter::Internal)`.
     #[error("Linkage failed for stage {0:?}: {1}")]
     Linkage(wgt::ShaderStages, String),
     #[error("Entry point for stage {0:?} is invalid")]
