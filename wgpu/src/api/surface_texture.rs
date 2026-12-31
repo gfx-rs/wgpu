@@ -1,3 +1,6 @@
+#[cfg(wgpu_core)]
+use core::ops::Deref;
+
 use crate::*;
 
 /// Surface texture that can be rendered to.
@@ -19,6 +22,50 @@ static_assertions::assert_impl_all!(SurfaceTexture: Send, Sync);
 crate::cmp::impl_eq_ord_hash_proxy!(SurfaceTexture => .texture.inner);
 
 impl SurfaceTexture {
+    /// Get the [`wgpu_hal`] surface texture from this `SurfaceTexture`.
+    ///
+    /// Find the Api struct corresponding to the active backend in [`wgpu_hal::api`],
+    /// and pass that struct to the to the `A` type parameter.
+    ///
+    /// Returns a guard that dereferences to the type of the hal backend
+    /// which implements [`A::SurfaceTexture`].
+    ///
+    /// # Types
+    ///
+    /// The returned type depends on the backend:
+    ///
+    #[doc = crate::macros::hal_type_vulkan!("SurfaceTexture")]
+    #[doc = crate::macros::hal_type_metal!("SurfaceTexture")]
+    #[doc = crate::macros::hal_type_dx12!("Texture")]
+    #[doc = crate::macros::hal_type_gles!("Texture")]
+    ///
+    /// # Deadlocks
+    ///
+    /// - The returned guard holds a read-lock on a device-local "destruction"
+    ///   lock, which will cause all calls to `destroy` to block until the
+    ///   guard is released.
+    ///
+    /// # Errors
+    ///
+    /// This method will return None if:
+    /// - The surface texture is not from the backend specified by `A`.
+    /// - The surface texture is from [`Backend::BrowserWebGpu`].
+    /// - The surface texture is from a custom backend.
+    /// - The surface texture has already been presented or discarded.
+    ///
+    /// # Safety
+    ///
+    /// - The returned resource must not be destroyed, presented or discarded
+    ///   through the hal API.
+    /// - All the safety requirements of wgpu-hal must be upheld.
+    ///
+    /// [`A::SurfaceTexture`]: hal::Api::SurfaceTexture
+    #[cfg(wgpu_core)]
+    pub unsafe fn as_hal<A: hal::Api>(&self) -> Option<impl Deref<Target = A::SurfaceTexture>> {
+        let texture = self.texture.inner.as_core_opt()?;
+        unsafe { texture.surface_texture_as_hal::<A>() }
+    }
+
     #[cfg(custom)]
     /// Returns custom implementation of SurfaceTexture (if custom backend and is internally T)
     pub fn as_custom<T: crate::custom::SurfaceOutputDetailInterface>(&self) -> Option<&T> {

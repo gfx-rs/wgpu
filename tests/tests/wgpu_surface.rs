@@ -142,6 +142,18 @@ mod native {
             multiview_mask: None,
         });
         queue.submit(Some(enc.finish()));
+
+        #[cfg(target_os = "macos")]
+        if adapter.get_info().backend == wgpu::Backend::Metal {
+            let texture: *const _ = unsafe { frame.texture.as_hal::<wgpu::hal::api::Metal>() }
+                .unwrap()
+                .raw_handle();
+            let hal = unsafe { frame.as_hal::<wgpu::hal::api::Metal>() }
+                .expect("surface texture is a Metal surface texture");
+            let surface_texture: &wgpu::hal::metal::Texture = core::borrow::Borrow::borrow(&*hal);
+            assert!(core::ptr::eq(surface_texture.raw_handle(), texture));
+        }
+
         queue.present(frame);
     }
 

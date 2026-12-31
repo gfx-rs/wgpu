@@ -68,14 +68,21 @@ where
     /// - The resource is not of the expected Hal type.
     /// - The resource has been destroyed.
     pub fn new(resource: Arc<Resource>) -> Option<Self> {
+        Self::new_with(resource, |resource, snatch_guard| {
+            resource.raw(snatch_guard)?.as_any().downcast_ref()
+        })
+    }
+
+    /// Creates a new guard from a snatchable resource, using a callback to derive the Hal type.
+    pub fn new_with<C>(resource: Arc<Resource>, callback: C) -> Option<Self>
+    where
+        C: for<'a> FnOnce(&'a Resource, &'a SnatchGuard<'a>) -> Option<&'a HalType>,
+    {
         // Grab the snatchable lock.
         let snatch_guard = resource.device().snatchable_lock.read();
 
-        // Get the raw resource and downcast it to the expected Hal type.
-        let underlying = resource
-            .raw(&snatch_guard)?
-            .as_any()
-            .downcast_ref::<HalType>()?;
+        // Get the raw resource as the expected Hal type.
+        let underlying = callback(&resource, &snatch_guard)?;
 
         // Cast the raw resource to a pointer to get rid of the lifetime
         // connecting us to the snatch guard.
@@ -163,6 +170,21 @@ impl crate::resource::Texture {
         profiling::scope!("Texture::as_hal");
 
         SnatchableResourceGuard::new(self)
+    }
+}
+
+impl crate::resource::Texture {
+    /// # Safety
+    ///
+    /// - The raw surface texture handle must not be manually destroyed or presented
+    pub unsafe fn surface_texture_as_hal<A: hal::Api>(
+        self: Arc<Self>,
+    ) -> Option<impl Deref<Target = A::SurfaceTexture>> {
+        profiling::scope!("Texture::surface_texture_as_hal");
+
+        SnatchableResourceGuard::new_with(self, |texture, snatch_guard| {
+            texture.surface_raw(snatch_guard)?.as_any().downcast_ref()
+        })
     }
 }
 

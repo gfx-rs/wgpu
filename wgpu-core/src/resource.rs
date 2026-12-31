@@ -2002,6 +2002,18 @@ impl RawResourceAccess for Texture {
 }
 
 impl Texture {
+    /// Get access to the raw surface texture if this texture was acquired from
+    /// a surface and is not destroyed.
+    pub(crate) fn surface_raw<'a>(
+        &'a self,
+        guard: &'a SnatchGuard,
+    ) -> Option<&'a dyn hal::DynSurfaceTexture> {
+        match self.state.as_ref().valid()?.inner.get(guard)? {
+            TextureInner::Surface { raw } => Some(raw.as_ref()),
+            TextureInner::Native { .. } => None,
+        }
+    }
+
     pub(crate) fn state(&self) -> Result<&TextureState, InvalidResourceError> {
         match &self.state {
             ResourceState::Valid(state) => Ok(state),
