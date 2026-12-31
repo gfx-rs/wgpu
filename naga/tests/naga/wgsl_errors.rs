@@ -7611,6 +7611,32 @@ fn f16_conversion_overflow() {
     check_success("enable f16; const x: f16 = 65504; const y: f16 = f16(65519u);");
 }
 
+#[test]
+fn const_ldexp() {
+    check_success("const x = ldexp(1.5, 3); const_assert x == 12.0;");
+    check_success("const x = ldexp(3, -1); const_assert x == 1.5;");
+    check_success("const x = ldexp(0.5f, 128i); const_assert x == 0x1p127f;");
+    check_success("const x = ldexp(1.0f, -149i); const_assert x == 0x1p-149f;");
+    check_success("const x = ldexp(1.0f, -200i); const_assert x == 0f;");
+    check_success("const x = ldexp(0x1p127f, -276); const_assert x == 0x1p-149f;");
+    check_success(
+        "const x = ldexp(vec2(1.0f, -2.0f), vec2(2, 3)); const_assert all(x == vec2(4f, -16f));",
+    );
+    check_success("enable f16; const x = ldexp(1.0h, 15); const_assert x == 32768h;");
+    check_success("enable f16; const x = ldexp(0.5h, 16); const_assert x == 32768h;");
+
+    // An exponent greater than `bias + 1` is a shader-creation error, even if
+    // the result would be representable.
+    check_error_matches("const x = ldexp(0.5, 1025);", "ldexp");
+    check_error_matches("const x = ldexp(0.0f, 129);", "ldexp");
+    check_error_matches("enable f16; const x = ldexp(0.0h, 17);", "ldexp");
+
+    // So is a result that is not finite.
+    check_error_matches("const x = ldexp(1.0f, 128);", "ldexp");
+    check_error_matches("enable f16; const x = ldexp(1.0h, 16);", "ldexp");
+    check_error_matches("const x = ldexp(1.0, 1024);", "ldexp");
+}
+
 /// Checks that `rayQueryGetCurrentTMax` accepts a ray query pointer and returns an `f32`.
 #[test]
 fn ray_query_current_t_max() {

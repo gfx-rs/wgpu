@@ -85,8 +85,7 @@ fragment void main_(
     metal::int2 ctz_h = metal::int2(0, 0);
     metal::int2 clz_c = metal::int2(0, 0);
     metal::uint2 clz_d = metal::uint2(31u, 31u);
-    float lde_a = metal::ldexp(1.0, 2);
-    metal::float2 lde_b = metal::ldexp(metal::float2(1.0, 2.0), metal::int2(3, 4));
+    metal::float2 lde_b = metal::float2(8.0, 32.0);
     _modf_result_f32_ modf_a = naga_modf(1.5);
     float modf_b = naga_modf(1.5).fract;
     float modf_c = naga_modf(1.5).whole;

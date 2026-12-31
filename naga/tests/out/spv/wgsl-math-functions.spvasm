@@ -1,7 +1,7 @@
 ; SPIR-V
 ; Version: 1.1
 ; Generator: rspirv
-; Bound: 98
+; Bound: 94
 OpCapability Shader
 %1 = OpExtInstImport "GLSL.std.450"
 OpMemoryModel Logical GLSL450
@@ -54,65 +54,61 @@ OpMemberDecorate %15 1 Offset 16
 %38 = OpConstantComposite  %7  %36 %36
 %39 = OpConstant  %9  31
 %40 = OpConstantComposite  %8  %39 %39
-%41 = OpConstant  %4  2
-%42 = OpConstant  %3  2
-%43 = OpConstantComposite  %10  %20 %42
-%44 = OpConstant  %4  3
-%45 = OpConstant  %4  4
-%46 = OpConstantComposite  %7  %44 %45
-%47 = OpConstant  %3  1.5
-%48 = OpConstantComposite  %10  %47 %47
-%49 = OpConstantComposite  %5  %47 %47 %47 %47
-%50 = OpConstantComposite  %10  %20 %20
-%51 = OpConstantComposite  %16  %20 %20 %20
-%52 = OpConstantComposite  %5  %20 %20 %20 %20
-%54 = OpTypePointer Function %3
-%56 = OpTypePointer Function %4
-%63 = OpConstantComposite  %5  %20 %20 %20 %20
+%41 = OpConstant  %3  4
+%42 = OpConstant  %3  8
+%43 = OpConstant  %3  32
+%44 = OpConstantComposite  %10  %42 %43
+%45 = OpConstant  %3  1.5
+%46 = OpConstantComposite  %10  %45 %45
+%47 = OpConstantComposite  %5  %45 %45 %45 %45
+%48 = OpConstantComposite  %10  %20 %20
+%49 = OpConstantComposite  %16  %20 %20 %20
+%50 = OpConstantComposite  %5  %20 %20 %20 %20
+%52 = OpTypePointer Function %3
+%54 = OpTypePointer Function %4
+%61 = OpConstantComposite  %5  %20 %20 %20 %20
 %18 = OpFunction  %2  None %19
 %17 = OpLabel
-%53 = OpVariable  %54  Function %20
-%55 = OpVariable  %56  Function %21
-OpBranch %57
-%57 = OpLabel
-%58 = OpExtInst  %3  %1 Degrees %20
-%59 = OpExtInst  %3  %1 Radians %20
-%60 = OpExtInst  %5  %1 Degrees %23
-%61 = OpExtInst  %5  %1 Radians %23
-%62 = OpExtInst  %5  %1 FClamp %23 %23 %63
-%64 = OpExtInst  %5  %1 Refract %23 %23 %20
-%65 = OpLoad  %3  %53
-%66 = OpExtInst  %3  %1 FSign %65
-%67 = OpLoad  %3  %53
-%68 = OpCompositeConstruct  %5  %67 %67 %67 %67
-%69 = OpExtInst  %5  %1 FSign %68
-%70 = OpLoad  %4  %55
-%71 = OpExtInst  %4  %1 SSign %70
-%72 = OpExtInst  %3  %1 Ldexp %20 %41
-%73 = OpExtInst  %10  %1 Ldexp %43 %46
-%74 = OpExtInst  %11  %1 ModfStruct %47
-%75 = OpExtInst  %11  %1 ModfStruct %47
-%76 = OpCompositeExtract  %3  %75 0
-%77 = OpExtInst  %11  %1 ModfStruct %47
-%78 = OpCompositeExtract  %3  %77 1
-%79 = OpExtInst  %12  %1 ModfStruct %48
-%80 = OpExtInst  %13  %1 ModfStruct %49
-%81 = OpCompositeExtract  %5  %80 1
-%82 = OpCompositeExtract  %3  %81 0
-%83 = OpExtInst  %12  %1 ModfStruct %48
-%84 = OpCompositeExtract  %10  %83 0
-%85 = OpCompositeExtract  %3  %84 1
-%86 = OpExtInst  %14  %1 FrexpStruct %47
-%87 = OpExtInst  %14  %1 FrexpStruct %47
-%88 = OpCompositeExtract  %3  %87 0
-%89 = OpExtInst  %14  %1 FrexpStruct %47
-%90 = OpCompositeExtract  %4  %89 1
-%91 = OpExtInst  %15  %1 FrexpStruct %49
-%92 = OpCompositeExtract  %6  %91 1
-%93 = OpCompositeExtract  %4  %92 0
-%94 = OpQuantizeToF16  %3  %20
-%95 = OpQuantizeToF16  %10  %50
-%96 = OpQuantizeToF16  %16  %51
-%97 = OpQuantizeToF16  %5  %52
+%51 = OpVariable  %52  Function %20
+%53 = OpVariable  %54  Function %21
+OpBranch %55
+%55 = OpLabel
+%56 = OpExtInst  %3  %1 Degrees %20
+%57 = OpExtInst  %3  %1 Radians %20
+%58 = OpExtInst  %5  %1 Degrees %23
+%59 = OpExtInst  %5  %1 Radians %23
+%60 = OpExtInst  %5  %1 FClamp %23 %23 %61
+%62 = OpExtInst  %5  %1 Refract %23 %23 %20
+%63 = OpLoad  %3  %51
+%64 = OpExtInst  %3  %1 FSign %63
+%65 = OpLoad  %3  %51
+%66 = OpCompositeConstruct  %5  %65 %65 %65 %65
+%67 = OpExtInst  %5  %1 FSign %66
+%68 = OpLoad  %4  %53
+%69 = OpExtInst  %4  %1 SSign %68
+%70 = OpExtInst  %11  %1 ModfStruct %45
+%71 = OpExtInst  %11  %1 ModfStruct %45
+%72 = OpCompositeExtract  %3  %71 0
+%73 = OpExtInst  %11  %1 ModfStruct %45
+%74 = OpCompositeExtract  %3  %73 1
+%75 = OpExtInst  %12  %1 ModfStruct %46
+%76 = OpExtInst  %13  %1 ModfStruct %47
+%77 = OpCompositeExtract  %5  %76 1
+%78 = OpCompositeExtract  %3  %77 0
+%79 = OpExtInst  %12  %1 ModfStruct %46
+%80 = OpCompositeExtract  %10  %79 0
+%81 = OpCompositeExtract  %3  %80 1
+%82 = OpExtInst  %14  %1 FrexpStruct %45
+%83 = OpExtInst  %14  %1 FrexpStruct %45
+%84 = OpCompositeExtract  %3  %83 0
+%85 = OpExtInst  %14  %1 FrexpStruct %45
+%86 = OpCompositeExtract  %4  %85 1
+%87 = OpExtInst  %15  %1 FrexpStruct %47
+%88 = OpCompositeExtract  %6  %87 1
+%89 = OpCompositeExtract  %4  %88 0
+%90 = OpQuantizeToF16  %3  %20
+%91 = OpQuantizeToF16  %10  %48
+%92 = OpQuantizeToF16  %16  %49
+%93 = OpQuantizeToF16  %5  %50
 OpReturn
 OpFunctionEnd

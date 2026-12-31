@@ -94,8 +94,7 @@ void main()
     int2 ctz_h = int2(int(0), int(0));
     int2 clz_c = int2(int(0), int(0));
     uint2 clz_d = uint2(31u, 31u);
-    float lde_a = ldexp(1.0, int(2));
-    float2 lde_b = ldexp(float2(1.0, 2.0), int2(int(3), int(4)));
+    float2 lde_b = float2(8.0, 32.0);
     _modf_result_f32_ modf_a = naga_modf(1.5);
     float modf_b = naga_modf(1.5).fract;
     float modf_c = naga_modf(1.5).whole;

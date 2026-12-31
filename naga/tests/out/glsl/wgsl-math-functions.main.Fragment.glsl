@@ -83,8 +83,7 @@ void main() {
     ivec2 ctz_h = ivec2(0, 0);
     ivec2 clz_c = ivec2(0, 0);
     uvec2 clz_d = uvec2(31u, 31u);
-    float lde_a = ldexp(1.0, 2);
-    vec2 lde_b = ldexp(vec2(1.0, 2.0), ivec2(3, 4));
+    vec2 lde_b = vec2(8.0, 32.0);
     _modf_result_f32_ modf_a = naga_modf(1.5);
     float modf_b = naga_modf(1.5).fract_;
     float modf_c = naga_modf(1.5).whole;
@@ -96,12 +95,12 @@ void main() {
     int frexp_c = naga_frexp(1.5).exp_;
     int frexp_d = naga_frexp(vec4(1.5, 1.5, 1.5, 1.5)).exp_.x;
     float quantizeToF16_a = unpackHalf2x16(packHalf2x16(vec2(1.0))).x;
-    vec2 _e134 = vec2(1.0, 1.0);
-    vec2 quantizeToF16_b = unpackHalf2x16(packHalf2x16(_e134));
-    vec3 _e139 = vec3(1.0, 1.0, 1.0);
-    vec3 quantizeToF16_c = vec3(unpackHalf2x16(packHalf2x16(_e139.xy)), unpackHalf2x16(packHalf2x16(_e139.zz)).x);
-    vec4 _e145 = vec4(1.0, 1.0, 1.0, 1.0);
-    vec4 quantizeToF16_d = vec4(unpackHalf2x16(packHalf2x16(_e145.xy)), unpackHalf2x16(packHalf2x16(_e145.zw)));
+    vec2 _e128 = vec2(1.0, 1.0);
+    vec2 quantizeToF16_b = unpackHalf2x16(packHalf2x16(_e128));
+    vec3 _e133 = vec3(1.0, 1.0, 1.0);
+    vec3 quantizeToF16_c = vec3(unpackHalf2x16(packHalf2x16(_e133.xy)), unpackHalf2x16(packHalf2x16(_e133.zz)).x);
+    vec4 _e139 = vec4(1.0, 1.0, 1.0, 1.0);
+    vec4 quantizeToF16_d = vec4(unpackHalf2x16(packHalf2x16(_e139.xy)), unpackHalf2x16(packHalf2x16(_e139.zw)));
     return;
 }
 
