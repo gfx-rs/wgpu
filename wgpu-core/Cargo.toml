@@ -135,6 +135,7 @@ portable-atomic = ["wgpu-sync/portable-atomic", "wgpu-hal/portable-atomic"]
 dx12 = ["wgpu-core-deps-windows/dx12"]
 ## Metal backend
 metal = ["wgpu-core-deps-apple/metal"]
+metal-rust = ["wgpu-core-deps-apple/metal-rust"]
 ## Vulkan backend, only available on Windows, Linux, Android
 vulkan = [
     "wgpu-core-deps-linux-android-bsd/vulkan",

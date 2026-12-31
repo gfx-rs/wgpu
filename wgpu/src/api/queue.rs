@@ -22,6 +22,19 @@ static_assertions::assert_impl_all!(Queue: Send, Sync);
 crate::cmp::impl_eq_ord_hash_proxy!(Queue => .inner);
 
 impl Queue {
+    /// Returns whether this object belongs to the exact wgpu-core logical device.
+    #[cfg(wgpu_core)]
+    pub fn belongs_to_device(&self, device: &Device) -> bool {
+        use wgc::resource::ParentDevice as _;
+        let Some(resource) = self.inner.as_core_opt() else {
+            return false;
+        };
+        let Some(device) = device.inner.as_core_opt() else {
+            return false;
+        };
+        alloc::sync::Arc::ptr_eq(resource.as_core().device(), &device.as_core())
+    }
+
     #[cfg(custom)]
     /// Returns custom implementation of Queue (if custom backend and is internally T)
     pub fn as_custom<T: custom::QueueInterface>(&self) -> Option<&T> {
@@ -55,6 +68,12 @@ impl Queue {
 #[derive(Debug, Clone)]
 pub struct SubmissionIndex {
     pub(crate) index: u64,
+}
+impl SubmissionIndex {
+    /// Returns the backend fence value associated with this submission.
+    pub fn hal_fence_value(&self) -> u64 {
+        self.index
+    }
 }
 #[cfg(send_sync)]
 static_assertions::assert_impl_all!(SubmissionIndex: Send, Sync);
@@ -296,6 +315,30 @@ impl Queue {
         // Execute all deferred actions after submit.
         actions.execute(&self.inner);
 
+        index.map(|index| SubmissionIndex { index })
+    }
+
+    /// Submit with backend synchronization prepared under the submission lock.
+    ///
+    /// # Safety
+    /// The callbacks must obey backend synchronization and lifetime rules and must not
+    /// submit recursively. Rollback must remove any staged state on failure.
+    #[cfg(wgpu_core)]
+    pub unsafe fn submit_with_hal_prepare<I: IntoIterator<Item = CommandBuffer>>(
+        &self,
+        command_buffers: I,
+        prepare: wgc::device::queue::HalSubmissionAction,
+        rollback: wgc::device::queue::HalSubmissionAction,
+    ) -> Option<SubmissionIndex> {
+        let queue = self.inner.as_core_opt().expect("wgpu-core queue required");
+        let mut actions = DeferredCommandBufferActions::default();
+        let mut buffers = command_buffers.into_iter().map(|buffer| {
+            actions.append(&mut buffer.actions.lock());
+            buffer.buffer
+        });
+        // SAFETY: delegated to the caller.
+        let index = unsafe { queue.submit_with_hal_prepare(&mut buffers, prepare, rollback) };
+        actions.execute(&self.inner);
         index.map(|index| SubmissionIndex { index })
     }
 

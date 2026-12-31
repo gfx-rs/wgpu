@@ -857,6 +857,17 @@ impl Device {
         unsafe { device.as_hal::<A>() }
     }
 
+    /// Exposes this device's backend submission fence for external synchronization.
+    ///
+    /// # Safety
+    /// Never mutate or destroy the fence. Wait only on an index from this device's queue.
+    #[cfg(wgpu_core)]
+    pub unsafe fn submission_fence_as_hal<A: hal::Api>(
+        &self,
+    ) -> Option<impl Deref<Target = A::Fence> + WasmNotSendSync> {
+        unsafe { self.inner.as_core_opt()?.submission_fence_as_hal::<A>() }
+    }
+
     /// Destroy this device.
     ///
     /// Panics if there is any [`BufferView`] or [`BufferViewMut`] alive.

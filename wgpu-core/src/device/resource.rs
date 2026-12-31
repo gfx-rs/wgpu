@@ -474,7 +474,38 @@ fn map_cooperative_matrix_properties(
     }
 }
 
+/// Retains a device while exposing its submission fence.
+pub struct SubmissionFenceHalGuard<A: hal::Api> {
+    device: Arc<Device>,
+    marker: core::marker::PhantomData<A>,
+}
+impl<A: hal::Api> core::ops::Deref for SubmissionFenceHalGuard<A> {
+    type Target = A::Fence;
+    fn deref(&self) -> &Self::Target {
+        self.device
+            .fence
+            .as_ref()
+            .as_any()
+            .downcast_ref()
+            .expect("validated fence backend")
+    }
+}
+
 impl Device {
+    /// Exposes the backend fence without transferring ownership.
+    ///
+    /// # Safety
+    /// The caller must not mutate or destroy the fence.
+    pub unsafe fn submission_fence_as_hal<A: hal::Api>(
+        self: Arc<Self>,
+    ) -> Option<SubmissionFenceHalGuard<A>> {
+        self.fence.as_ref().as_any().downcast_ref::<A::Fence>()?;
+        Some(SubmissionFenceHalGuard {
+            device: self,
+            marker: core::marker::PhantomData,
+        })
+    }
+
     pub fn features(&self) -> &wgt::Features {
         &self.features
     }

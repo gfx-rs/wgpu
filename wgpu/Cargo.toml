@@ -51,6 +51,8 @@ dx12 = ["wgpu-core?/dx12"]
 
 ## Enables the Metal backend on macOS & iOS.
 metal = ["wgpu-core?/metal"]
+## Use Metal-Rust for the native Metal device discovery path.
+metal-rust = ["wgpu-core?/metal-rust"]
 
 ## Enables the Vulkan backend on Windows, Linux, and Android.
 vulkan = ["wgpu-core?/vulkan"]

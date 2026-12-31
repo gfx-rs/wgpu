@@ -155,7 +155,40 @@ impl Encoder<'_> {
 }
 
 impl super::CommandEncoder {
+    #[cfg(feature = "metal-rust")]
+    fn flush_deferred_transfers(&mut self) {
+        self.compute_candidate = None;
+        self.render_candidate = None;
+        let Some(transfers) = self.deferred_transfers.take() else {
+            return;
+        };
+        if transfers.is_empty() {
+            return;
+        }
+        let encoder = self.enter_blit();
+        for transfer in &transfers {
+            transfer.encode_legacy(&encoder);
+        }
+    }
+
+    /// Returns the open native command buffer, unless deferred transfers need flushing.
+    /// With `metal-rust`, use [`Self::prepare_raw_command_buffer`] to flush first.
     pub fn raw_command_buffer(&self) -> Option<&ProtocolObject<dyn MTLCommandBuffer>> {
+        // A raw caller could otherwise insert commands before deferred transfers.
+        #[cfg(feature = "metal-rust")]
+        if self.deferred_transfers.is_some()
+            || self.compute_candidate.is_some()
+            || self.render_candidate.is_some()
+        {
+            return None;
+        }
+        self.raw_cmd_buf.as_deref()
+    }
+
+    /// Flushes pending transfers before exposing the raw Metal command buffer.
+    #[cfg(feature = "metal-rust")]
+    pub fn prepare_raw_command_buffer(&mut self) -> Option<&ProtocolObject<dyn MTLCommandBuffer>> {
+        self.flush_deferred_transfers();
         self.raw_cmd_buf.as_deref()
     }
 
@@ -484,7 +517,17 @@ impl crate::CommandEncoder for super::CommandEncoder {
     unsafe fn begin_encoding(&mut self, label: crate::Label) -> Result<(), crate::DeviceError> {
         let queue = &self.queue_shared.raw;
         let retain_references = self.shared.settings.retain_command_buffer_references;
-        let relay = self.queue_shared.relay.get();
+        let gate = if self.queue_shared.relay.get().is_some() {
+            Some(
+                queue
+                    .device()
+                    .newSharedEvent()
+                    .ok_or(crate::DeviceError::OutOfMemory)?,
+            )
+        } else {
+            None
+        };
+        let gate_for_encoding = gate.clone();
 
         // Guard against exhausting Metal's command buffer budget. Use the hard
         // limit (`MAX_COMMAND_BUFFERS`) so we fail before Metal can hang inside
@@ -495,6 +538,11 @@ impl crate::CommandEncoder for super::CommandEncoder {
             .fetch_add(1, atomic::Ordering::AcqRel);
         if previous >= adapter::MAX_COMMAND_BUFFERS {
             let current = previous + 1;
+            // This attempt never creates a command buffer, so it must not
+            // remain counted as an outstanding unsubmitted buffer.
+            self.queue_shared
+                .command_buffer_created_not_submitted
+                .fetch_sub(1, atomic::Ordering::AcqRel);
             log::warn!(
                 "metal: refusing to create new command buffer; {current} outstanding command \
                  buffers exceeds the limit of {}. Treating this as device lost. \
@@ -515,12 +563,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
             if let Some(label) = label {
                 cmd_buf_ref.setLabel(Some(&NSString::from_str(label)));
             }
-            // If strict event sync is enabled on this queue, gate the
-            // CB on the relay event at the value the next submit will
-            // signal. The CB pauses at the start until the relay fires.
-            if let Some(relay) = relay {
-                let expected = relay.next_release_value.load(atomic::Ordering::Acquire);
-                cmd_buf_ref.encodeWaitForEvent_value(relay.event.as_ref(), expected);
+            if let Some(gate) = &gate_for_encoding {
+                cmd_buf_ref.encodeWaitForEvent_value(gate.as_ref(), 1);
             }
             cmd_buf_ref.to_owned()
         });
@@ -531,11 +575,24 @@ impl crate::CommandEncoder for super::CommandEncoder {
         debug_assert!(self.state.pending_timer_queries.is_empty());
 
         self.raw_cmd_buf = Some(raw);
+        self.submission_gate = gate;
+        #[cfg(feature = "metal-rust")]
+        {
+            self.deferred_transfers = Some(Vec::new());
+            self.compute_candidate = None;
+            self.render_candidate = None;
+        }
 
         Ok(())
     }
 
     unsafe fn discard_encoding(&mut self) {
+        #[cfg(feature = "metal-rust")]
+        {
+            self.deferred_transfers = None;
+            self.compute_candidate = None;
+            self.render_candidate = None;
+        }
         self.leave_blit();
         self.leave_acceleration_structure_builder();
         // when discarding, we don't have a guarantee that
@@ -553,6 +610,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         // Clear the Option first so the underlying `metal::CommandBuffer` is
         // dropped before we update the counter.
         self.raw_cmd_buf = None;
+        self.submission_gate = None;
         if had_command_buffer {
             self.queue_shared
                 .command_buffer_created_not_submitted
@@ -563,6 +621,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
     unsafe fn end_encoding(&mut self) -> Result<super::CommandBuffer, crate::DeviceError> {
         // Handle pending timer query if any.
         if !self.state.pending_timer_queries.is_empty() {
+            #[cfg(feature = "metal-rust")]
+            self.flush_deferred_transfers();
             self.leave_blit();
             self.enter_blit();
         }
@@ -575,8 +635,18 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
         Ok(super::CommandBuffer {
             raw: self.raw_cmd_buf.take().unwrap(),
+            submission_gate: self.submission_gate.take(),
             queue_shared: Arc::clone(&self.queue_shared),
             _icb_resources: core::mem::take(&mut self.deferred_multi_draw_resources),
+            #[cfg(feature = "metal-rust")]
+            deferred_transfers: self.deferred_transfers.take().unwrap_or_default(),
+            #[cfg(feature = "metal-rust")]
+            compute_candidate: self
+                .compute_candidate
+                .take()
+                .filter(|c| !c.active && !c.dispatches.is_empty()),
+            #[cfg(feature = "metal-rust")]
+            render_candidate: self.render_candidate.take().filter(|c| !c.active),
         })
     }
 
@@ -605,6 +675,18 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn clear_buffer(&mut self, buffer: &super::Buffer, range: crate::MemoryRange) {
+        #[cfg(feature = "metal-rust")]
+        if let Some(transfers) = &mut self.deferred_transfers {
+            transfers.push(super::DeferredTransfer::Clear {
+                buffer: super::Buffer {
+                    raw: buffer.raw.clone(),
+                },
+                range,
+            });
+            return;
+        }
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.enter_blit();
         encoder.fillBuffer_range_value(&buffer.raw, conv::map_range(&range), 0);
     }
@@ -617,6 +699,21 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) where
         T: Iterator<Item = crate::BufferCopy>,
     {
+        #[cfg(feature = "metal-rust")]
+        if let Some(transfers) = &mut self.deferred_transfers {
+            transfers.extend(regions.map(|region| super::DeferredTransfer::Copy {
+                source: super::Buffer {
+                    raw: src.raw.clone(),
+                },
+                destination: super::Buffer {
+                    raw: dst.raw.clone(),
+                },
+                region,
+            }));
+            return;
+        }
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.enter_blit();
         for copy in regions {
             unsafe {
@@ -640,6 +737,26 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) where
         T: Iterator<Item = crate::TextureCopy>,
     {
+        #[cfg(feature = "metal-rust")]
+        let regions: Vec<_> = regions.collect();
+        #[cfg(feature = "metal-rust")]
+        if regions.iter().all(|copy| {
+            src.raw_plane(copy.src_base.aspect).pixelFormat()
+                == dst.raw_plane(copy.dst_base.aspect).pixelFormat()
+        }) {
+            if let Some(transfers) = &mut self.deferred_transfers {
+                transfers.extend(regions.into_iter().map(|region| {
+                    super::DeferredTransfer::CopyTexture {
+                        source: src.raw_plane(region.src_base.aspect).clone(),
+                        destination: dst.raw_plane(region.dst_base.aspect).clone(),
+                        region,
+                    }
+                }));
+                return;
+            }
+        }
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let mut reinterpreted_dst = None;
         let encoder = self.enter_blit();
         for copy in regions {
@@ -700,6 +817,29 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) where
         T: Iterator<Item = crate::BufferTextureCopy>,
     {
+        #[cfg(feature = "metal-rust")]
+        if let Some(transfers) = &mut self.deferred_transfers {
+            transfers.extend(regions.map(|region| {
+                let extent = region
+                    .texture_base
+                    .max_copy_size(&dst.copy_size)
+                    .min(&region.size);
+                let options = conv::get_blit_option(dst.format, region.texture_base.aspect);
+                super::DeferredTransfer::BufferTexture {
+                    buffer: super::Buffer {
+                        raw: src.raw.clone(),
+                    },
+                    texture: dst.raw_plane(region.texture_base.aspect).clone(),
+                    region,
+                    extent,
+                    options,
+                    upload: true,
+                }
+            }));
+            return;
+        }
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.enter_blit();
         for copy in regions {
             let dst_origin = conv::map_origin(&copy.texture_base.origin);
@@ -745,6 +885,29 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) where
         T: Iterator<Item = crate::BufferTextureCopy>,
     {
+        #[cfg(feature = "metal-rust")]
+        if let Some(transfers) = &mut self.deferred_transfers {
+            transfers.extend(regions.map(|region| {
+                let extent = region
+                    .texture_base
+                    .max_copy_size(&src.copy_size)
+                    .min(&region.size);
+                let options = conv::get_blit_option(src.format, region.texture_base.aspect);
+                super::DeferredTransfer::BufferTexture {
+                    buffer: super::Buffer {
+                        raw: dst.raw.clone(),
+                    },
+                    texture: src.raw_plane(region.texture_base.aspect).clone(),
+                    region,
+                    extent,
+                    options,
+                    upload: false,
+                }
+            }));
+            return;
+        }
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.enter_blit();
         for copy in regions {
             let src_origin = conv::map_origin(&copy.texture_base.origin);
@@ -781,6 +944,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         dst: &super::AccelerationStructure,
         copy: wgt::AccelerationStructureCopy,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let command_encoder = self.enter_acceleration_structure_builder();
         match copy {
             wgt::AccelerationStructureCopy::Clone => unsafe {
@@ -796,6 +961,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn begin_query(&mut self, set: &super::QuerySet, index: u32) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         match set.ty {
             wgt::QueryType::Occlusion => {
                 self.state
@@ -811,6 +978,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }
     }
     unsafe fn end_query(&mut self, set: &super::QuerySet, index: u32) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         match set.ty {
             wgt::QueryType::Occlusion => {
                 self.state
@@ -826,6 +995,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }
     }
     unsafe fn write_timestamp(&mut self, set: &super::QuerySet, index: u32) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let support = self.shared.private_caps.timestamp_query_support;
         debug_assert!(
             support.contains(TimestampQuerySupport::STAGE_BOUNDARIES),
@@ -882,7 +1053,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
         };
     }
 
-    unsafe fn reset_queries(&mut self, _set: &super::QuerySet, _range: Range<u32>) {}
+    unsafe fn reset_queries(&mut self, _set: &super::QuerySet, _range: Range<u32>) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
+    }
 
     unsafe fn copy_query_results(
         &mut self,
@@ -892,6 +1066,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         offset: wgt::BufferAddress,
         _: wgt::BufferSize, // Metal doesn't support queries that are bigger than a single element are not supported
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.enter_blit();
         match set.ty {
             wgt::QueryType::Occlusion => {
@@ -926,6 +1102,206 @@ impl crate::CommandEncoder for super::CommandEncoder {
         &mut self,
         desc: &crate::RenderPassDescriptor<super::QuerySet, super::TextureView>,
     ) -> Result<(), crate::DeviceError> {
+        #[cfg(feature = "metal-rust")]
+        let candidate = if self.deferred_transfers.as_ref().is_some_and(Vec::is_empty)
+            && desc.multiview_mask.is_none()
+            && desc.timestamp_writes.is_none()
+            && desc.occlusion_query_set.is_none()
+            && self.state.pending_timer_queries.is_empty()
+            && desc.extent.depth_or_array_layers == 1
+        {
+            (|| {
+                let mut surface: Option<Arc<wgpu_sync::Mutex<super::Metal4SurfaceFrame>>> = None;
+                let colors: Vec<_> = desc
+                    .color_attachments
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, at)| at.as_ref().map(|at| (index, at)))
+                    .map(|(index, at)| {
+                        let view = at.target.view;
+                        let raw = &view.attachment.texture;
+                        if at.depth_slice.is_some()
+                            || if at.resolve_target.is_some() {
+                                view.attachment.base_mip_level != 0
+                                    || view.attachment.base_array_layer != 0
+                                    || desc.sample_count <= 1
+                                    || !(at.ops.contains(crate::AttachmentOps::LOAD_CLEAR)
+                                        || at.ops.contains(crate::AttachmentOps::LOAD))
+                            } else {
+                                at.ops
+                                    != (crate::AttachmentOps::LOAD_CLEAR
+                                        | crate::AttachmentOps::STORE)
+                                    && at.ops
+                                        != (crate::AttachmentOps::LOAD
+                                            | crate::AttachmentOps::STORE)
+                            }
+                            || raw
+                                .width()
+                                .checked_shr(view.attachment.base_mip_level)
+                                .unwrap_or(0)
+                                .max(1)
+                                != desc.extent.width as usize
+                            || raw
+                                .height()
+                                .checked_shr(view.attachment.base_mip_level)
+                                .unwrap_or(0)
+                                .max(1)
+                                != desc.extent.height as usize
+                        {
+                            return None;
+                        }
+                        if view.is_surface {
+                            let frame = view.metal4_frame.as_ref()?;
+                            if surface.as_ref().is_some_and(|old| !Arc::ptr_eq(old, frame)) {
+                                return None;
+                            }
+                            surface = Some(Arc::clone(frame));
+                        }
+                        let resolve = if let Some(resolve) = &at.resolve_target {
+                            let view = resolve.view;
+                            let texture = &view.attachment.texture;
+                            if view.attachment.base_mip_level != 0
+                                || view.attachment.base_array_layer != 0
+                                || texture.width() != desc.extent.width as usize
+                                || texture.height() != desc.extent.height as usize
+                            {
+                                return None;
+                            }
+                            if view.is_surface {
+                                let frame = view.metal4_frame.as_ref()?;
+                                if surface.as_ref().is_some_and(|old| !Arc::ptr_eq(old, frame)) {
+                                    return None;
+                                }
+                                surface = Some(Arc::clone(frame));
+                            }
+                            Some((texture.clone(), view.is_surface))
+                        } else {
+                            None
+                        };
+                        Some(super::RenderColorAttachment {
+                            index,
+                            is_surface: view.is_surface,
+                            texture: raw.clone(),
+                            level: view.attachment.base_mip_level,
+                            slice: view.attachment.base_array_layer,
+                            resolve,
+                            store: at.ops.contains(crate::AttachmentOps::STORE),
+                            clear: at
+                                .ops
+                                .contains(crate::AttachmentOps::LOAD_CLEAR)
+                                .then_some(at.clear_value),
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                let (depth, stencil) = if let Some(at) = &desc.depth_stencil_attachment {
+                    let view = at.target.view;
+                    let raw = &view.attachment.texture;
+                    let has_depth = view.aspects.contains(crate::FormatAspects::DEPTH);
+                    let has_stencil = view.aspects.contains(crate::FormatAspects::STENCIL);
+                    let format = raw.pixelFormat();
+                    if view.is_surface
+                        || (!has_depth && !has_stencil)
+                        || (has_depth
+                            && format != objc2_metal::MTLPixelFormat::Depth32Float
+                            && format != objc2_metal::MTLPixelFormat::Depth32Float_Stencil8)
+                        || (has_stencil
+                            && format != objc2_metal::MTLPixelFormat::Stencil8
+                            && format != objc2_metal::MTLPixelFormat::Depth32Float_Stencil8)
+                        || raw
+                            .width()
+                            .checked_shr(view.attachment.base_mip_level)
+                            .unwrap_or(0)
+                            .max(1)
+                            != desc.extent.width as usize
+                        || raw
+                            .height()
+                            .checked_shr(view.attachment.base_mip_level)
+                            .unwrap_or(0)
+                            .max(1)
+                            != desc.extent.height as usize
+                    {
+                        return None;
+                    }
+                    let depth = if has_depth {
+                        let clear = if at.depth_ops
+                            == (crate::AttachmentOps::LOAD_CLEAR | crate::AttachmentOps::STORE)
+                        {
+                            Some(f64::from(at.clear_value.0))
+                        } else if at.depth_ops
+                            == (crate::AttachmentOps::LOAD | crate::AttachmentOps::STORE)
+                        {
+                            None
+                        } else {
+                            return None;
+                        };
+                        Some(super::RenderDepthAttachment {
+                            texture: raw.clone(),
+                            level: view.attachment.base_mip_level,
+                            slice: view.attachment.base_array_layer,
+                            clear,
+                        })
+                    } else {
+                        None
+                    };
+                    let stencil = if has_stencil {
+                        let clear = if at.stencil_ops
+                            == (crate::AttachmentOps::LOAD_CLEAR | crate::AttachmentOps::STORE)
+                        {
+                            Some(at.clear_value.1)
+                        } else if at.stencil_ops
+                            == (crate::AttachmentOps::LOAD | crate::AttachmentOps::STORE)
+                        {
+                            None
+                        } else {
+                            return None;
+                        };
+                        Some(super::RenderStencilAttachment {
+                            texture: raw.clone(),
+                            level: view.attachment.base_mip_level,
+                            slice: view.attachment.base_array_layer,
+                            clear,
+                        })
+                    } else {
+                        None
+                    };
+                    (depth, stencil)
+                } else {
+                    (None, None)
+                };
+                if colors.is_empty() && depth.is_none() && stencil.is_none() {
+                    return None;
+                }
+                Some(super::RenderCandidate {
+                    active: true,
+                    colors,
+                    surface,
+                    depth,
+                    stencil,
+                    current_pipeline: None,
+                    vertex_mappings: Vec::new(),
+                    vertex_sizes: Default::default(),
+                    fragment_sizes: Default::default(),
+                    vertex_buffers: Default::default(),
+                    index_buffer: None,
+                    groups: core::iter::repeat_with(|| None)
+                        .take(crate::MAX_BIND_GROUPS)
+                        .collect(),
+                    group_order: Vec::new(),
+                    viewport: None,
+                    scissor: None,
+                    blend_color: None,
+                    stencil_reference: 0,
+                    draws: Vec::new(),
+                })
+            })()
+        } else {
+            None
+        };
+        #[cfg(feature = "metal-rust")]
+        {
+            self.flush_deferred_transfers();
+            self.render_candidate = candidate;
+        }
         self.begin_pass();
         self.state.index = None;
 
@@ -1123,7 +1499,19 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn end_render_pass(&mut self) {
+        #[cfg(feature = "metal-rust")]
+        if !self
+            .render_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
         self.state.render.take().unwrap().endEncoding();
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.render_candidate {
+            candidate.active = false;
+        }
     }
 
     unsafe fn set_bind_group(
@@ -1133,6 +1521,72 @@ impl crate::CommandEncoder for super::CommandEncoder {
         group: &super::BindGroup,
         dynamic_offsets: &[wgt::DynamicOffset],
     ) {
+        #[cfg(feature = "metal-rust")]
+        if !self
+            .compute_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+            && !self
+                .render_candidate
+                .as_ref()
+                .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
+        #[cfg(feature = "metal-rust")]
+        if self.render_candidate.as_ref().is_some_and(|c| c.active) {
+            // SAFETY: the HAL caller supplies matching live layout, group, offsets and GPU ordering.
+            let vertex = unsafe {
+                group.capture_metal4_render_bindings(
+                    layout,
+                    group_index,
+                    dynamic_offsets,
+                    naga::ShaderStage::Vertex,
+                )
+            };
+            // SAFETY: same caller contract as the vertex capture.
+            let fragment = unsafe {
+                group.capture_metal4_render_bindings(
+                    layout,
+                    group_index,
+                    dynamic_offsets,
+                    naga::ShaderStage::Fragment,
+                )
+            };
+            if let Some(candidate) = &mut self.render_candidate {
+                if let (Some(vertex), Some(fragment), Some(slot)) = (
+                    vertex,
+                    fragment,
+                    candidate.groups.get_mut(group_index as usize),
+                ) {
+                    *slot = Some((vertex, fragment));
+                    let index = group_index as usize;
+                    candidate.group_order.retain(|&old| old != index);
+                    candidate.group_order.push(index);
+                } else {
+                    self.render_candidate = None;
+                }
+            }
+        }
+        #[cfg(feature = "metal-rust")]
+        if self.compute_candidate.as_ref().is_some_and(|c| c.active) {
+            // SAFETY: the HAL caller provides matching live group/layout and ordered resources.
+            let capture = unsafe {
+                group.capture_metal4_compute_bindings(layout, group_index, dynamic_offsets)
+            };
+            if let Some(candidate) = &mut self.compute_candidate {
+                if capture.is_none() {
+                    self.compute_candidate = None;
+                } else if let Some(slot) = candidate.groups.get_mut(group_index as usize) {
+                    *slot = capture;
+                    let index = group_index as usize;
+                    candidate.group_order.retain(|&old| old != index);
+                    candidate.group_order.push(index);
+                } else {
+                    self.compute_candidate = None;
+                }
+            }
+        }
         let bg_info = layout.bind_group_infos[group_index as usize]
             .as_ref()
             .unwrap();
@@ -1234,6 +1688,14 @@ impl crate::CommandEncoder for super::CommandEncoder {
         offset_bytes: u32,
         data: &[u32],
     ) {
+        #[cfg(feature = "metal-rust")]
+        if !self
+            .compute_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
         let state_pc = &mut self.state.immediates;
         if state_pc.len() < layout.total_immediates as usize {
             state_pc.resize(layout.total_immediates as usize, 0);
@@ -1298,11 +1760,15 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn insert_debug_marker(&mut self, label: &str) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         if let Some(encoder) = self.active_encoder() {
             encoder.insertDebugSignpost(&NSString::from_str(label));
         }
     }
     unsafe fn begin_debug_marker(&mut self, group_label: &str) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         if let Some(encoder) = self.active_encoder() {
             encoder.pushDebugGroup(&NSString::from_str(group_label));
         } else if let Some(ref buf) = self.raw_cmd_buf {
@@ -1310,6 +1776,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }
     }
     unsafe fn end_debug_marker(&mut self) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         if let Some(encoder) = self.active_encoder() {
             encoder.popDebugGroup();
         } else if let Some(ref buf) = self.raw_cmd_buf {
@@ -1318,6 +1786,53 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn set_render_pipeline(&mut self, pipeline: &super::RenderPipeline) {
+        #[cfg(feature = "metal-rust")]
+        if !self
+            .render_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.render_candidate {
+            if pipeline.raw_depth_clip_mode.is_some()
+                || pipeline.ts_info.is_some()
+                || pipeline.ms_info.is_some()
+                || pipeline
+                    .vs_info
+                    .as_ref()
+                    .is_some_and(|v| v.immediates.is_some())
+                || pipeline
+                    .fs_info
+                    .as_ref()
+                    .is_some_and(|v| v.immediates.is_some() || !v.vertex_buffer_mappings.is_empty())
+            {
+                self.render_candidate = None;
+            } else {
+                candidate.vertex_mappings = pipeline.vs_info.as_ref().map_or_else(Vec::new, |v| {
+                    v.vertex_buffer_mappings.iter().map(|m| m.id).collect()
+                });
+                let stage_sizes = |info: Option<&super::PipelineStageInfo>| {
+                    info.map_or_else(super::RenderStageSizes::default, |info| {
+                        super::RenderStageSizes {
+                            slot: info.sizes_slot.map(u32::from),
+                            bindings: info.sized_bindings.clone(),
+                        }
+                    })
+                };
+                candidate.vertex_sizes = stage_sizes(pipeline.vs_info.as_ref());
+                candidate.fragment_sizes = stage_sizes(pipeline.fs_info.as_ref());
+                candidate.current_pipeline = Some((
+                    pipeline.raw.clone(),
+                    pipeline.raw_primitive_type,
+                    pipeline.raw_cull_mode,
+                    pipeline.raw_front_winding,
+                    pipeline.raw_triangle_fill_mode,
+                    pipeline.depth_stencil.clone(),
+                ));
+            }
+        }
         self.state.raw_primitive_type = pipeline.raw_primitive_type;
         self.state.render_pipeline = Some(pipeline.raw.clone());
         self.state.render_pipeline_icb = pipeline.icb_raw.clone();
@@ -1444,6 +1959,23 @@ impl crate::CommandEncoder for super::CommandEncoder {
         binding: crate::BufferBinding<'a, super::Buffer, wgt::BufferAddress>,
         format: wgt::IndexFormat,
     ) {
+        #[cfg(feature = "metal-rust")]
+        if !self
+            .render_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.render_candidate {
+            candidate.index_buffer = Some(super::RenderIndexBuffer {
+                raw: binding.buffer.raw.clone(),
+                offset: binding.offset,
+                size: binding.size,
+                format,
+            });
+        }
         let (stride, raw_type) = conv::map_index_format(format);
         self.state.index = Some(super::IndexState {
             buffer_ptr: NonNull::from(&*binding.buffer.raw),
@@ -1458,7 +1990,26 @@ impl crate::CommandEncoder for super::CommandEncoder {
         index: u32,
         binding: crate::BufferBinding<'a, super::Buffer, wgt::BufferAddress>,
     ) {
+        #[cfg(feature = "metal-rust")]
+        if !self
+            .render_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
         let buffer_index = MAX_BUFFERS - 1 - index;
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.render_candidate {
+            candidate.vertex_buffers.insert(
+                buffer_index,
+                (
+                    binding.buffer.raw.clone(),
+                    binding.offset as usize,
+                    binding.size,
+                ),
+            );
+        }
         let encoder = self.state.render.as_ref().unwrap();
         unsafe {
             encoder.setVertexBuffer_offset_atIndex(
@@ -1487,11 +2038,30 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn set_viewport(&mut self, rect: &crate::Rect<f32>, depth_range: Range<f32>) {
+        #[cfg(feature = "metal-rust")]
+        if !self
+            .render_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
         let zfar = if self.shared.disabilities.broken_viewport_near_depth {
             depth_range.end - depth_range.start
         } else {
             depth_range.end
         };
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.render_candidate {
+            candidate.viewport = Some(MTLViewport {
+                originX: rect.x as _,
+                originY: rect.y as _,
+                width: rect.w as _,
+                height: rect.h as _,
+                znear: depth_range.start as _,
+                zfar: zfar as _,
+            });
+        }
         let encoder = self.state.render.as_ref().unwrap();
         encoder.setViewport(MTLViewport {
             originX: rect.x as _,
@@ -1503,6 +2073,14 @@ impl crate::CommandEncoder for super::CommandEncoder {
         });
     }
     unsafe fn set_scissor_rect(&mut self, rect: &crate::Rect<u32>) {
+        #[cfg(feature = "metal-rust")]
+        if !self
+            .render_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
         //TODO: support empty scissors by modifying the viewport
         let scissor = MTLScissorRect {
             x: rect.x as _,
@@ -1510,14 +2088,38 @@ impl crate::CommandEncoder for super::CommandEncoder {
             width: rect.w as _,
             height: rect.h as _,
         };
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.render_candidate {
+            candidate.scissor = Some(scissor);
+        }
         let encoder = self.state.render.as_ref().unwrap();
         encoder.setScissorRect(scissor);
     }
     unsafe fn set_stencil_reference(&mut self, value: u32) {
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.render_candidate {
+            if candidate.active {
+                candidate.stencil_reference = value;
+            } else {
+                self.flush_deferred_transfers();
+            }
+        } else {
+            self.flush_deferred_transfers();
+        }
         let encoder = self.state.render.as_ref().unwrap();
         encoder.setStencilFrontReferenceValue_backReferenceValue(value, value);
     }
     unsafe fn set_blend_constants(&mut self, color: &[f32; 4]) {
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.render_candidate {
+            if candidate.active {
+                candidate.blend_color = Some(*color);
+            } else {
+                self.flush_deferred_transfers();
+            }
+        } else {
+            self.flush_deferred_transfers();
+        }
         let encoder = self.state.render.as_ref().unwrap();
         encoder.setBlendColorRed_green_blue_alpha(color[0], color[1], color[2], color[3]);
     }
@@ -1529,6 +2131,31 @@ impl crate::CommandEncoder for super::CommandEncoder {
         first_instance: u32,
         instance_count: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        if !self
+            .render_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.render_candidate {
+            if candidate
+                .record_draw(
+                    super::RenderDrawCall::Direct {
+                        first: first_vertex,
+                        count: vertex_count,
+                    },
+                    first_instance,
+                    instance_count,
+                    false,
+                )
+                .is_none()
+            {
+                self.render_candidate = None;
+            }
+        }
         let encoder = self.state.render.as_ref().unwrap();
         if first_instance != 0 {
             unsafe {
@@ -1568,6 +2195,33 @@ impl crate::CommandEncoder for super::CommandEncoder {
         first_instance: u32,
         instance_count: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        if !self
+            .render_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.render_candidate {
+            let recorded = candidate.index_buffer.clone().and_then(|binding| {
+                candidate.record_draw(
+                    super::RenderDrawCall::Indexed {
+                        binding,
+                        first: first_index,
+                        count: index_count,
+                        base_vertex,
+                    },
+                    first_instance,
+                    instance_count,
+                    false,
+                )
+            });
+            if recorded.is_none() {
+                self.render_candidate = None;
+            }
+        }
         let encoder = self.state.render.as_ref().unwrap();
         let index = self.state.index.as_ref().unwrap();
         let offset = (index.offset + index.stride * first_index as wgt::BufferAddress) as usize;
@@ -1614,6 +2268,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         group_count_y: u32,
         group_count_z: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let encoder = self.state.render.as_ref().unwrap();
         let size = MTLSize {
             width: group_count_x as usize,
@@ -1633,6 +2289,33 @@ impl crate::CommandEncoder for super::CommandEncoder {
         mut offset: wgt::BufferAddress,
         draw_count: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        {
+            if draw_count >= super::icb::ICB_MIN_DRAW_COUNT
+                || !self.render_candidate.as_ref().is_some_and(|c| c.active)
+            {
+                self.flush_deferred_transfers();
+            }
+            if let Some(candidate) = &mut self.render_candidate {
+                let recorded = (0..draw_count).try_for_each(|draw| {
+                    let position = offset.checked_add(
+                        u64::from(draw).checked_mul(size_of::<wgt::DrawIndirectArgs>() as u64)?,
+                    )?;
+                    candidate.record_draw(
+                        super::RenderDrawCall::Indirect {
+                            arguments: buffer.raw.clone(),
+                            offset: usize::try_from(position).ok()?,
+                        },
+                        0,
+                        0,
+                        draw != 0,
+                    )
+                });
+                if recorded.is_none() {
+                    self.render_candidate = None;
+                }
+            }
+        }
         if unsafe { self.defer_multi_draw_via_icb(IcbDrawKind::Draw, buffer, offset, draw_count) } {
             return;
         }
@@ -1655,6 +2338,39 @@ impl crate::CommandEncoder for super::CommandEncoder {
         mut offset: wgt::BufferAddress,
         draw_count: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        {
+            if draw_count >= super::icb::ICB_MIN_DRAW_COUNT
+                || !self.render_candidate.as_ref().is_some_and(|c| c.active)
+            {
+                self.flush_deferred_transfers();
+            }
+            if let Some(candidate) = &mut self.render_candidate {
+                let recorded = candidate.index_buffer.clone().and_then(|binding| {
+                    (0..draw_count).try_for_each(|draw| {
+                        let position =
+                            offset.checked_add(u64::from(draw).checked_mul(size_of::<
+                                wgt::DrawIndexedIndirectArgs,
+                            >(
+                            )
+                                as u64)?)?;
+                        candidate.record_draw(
+                            super::RenderDrawCall::IndexedIndirect {
+                                binding: binding.clone(),
+                                arguments: buffer.raw.clone(),
+                                offset: usize::try_from(position).ok()?,
+                            },
+                            0,
+                            0,
+                            draw != 0,
+                        )
+                    })
+                });
+                if recorded.is_none() {
+                    self.render_candidate = None;
+                }
+            }
+        }
         let kind = {
             let index = self.state.index.as_ref().unwrap();
             IcbDrawKind::DrawIndexed {
@@ -1689,6 +2405,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         mut offset: wgt::BufferAddress,
         draw_count: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let kind = {
             let ts = self.state.stage_infos.ts.raw_wg_size;
             let ms = self.state.stage_infos.ms.raw_wg_size;
@@ -1728,6 +2446,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         _count_offset: wgt::BufferAddress,
         _max_count: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         //TODO
     }
     unsafe fn draw_indexed_indirect_count(
@@ -1738,6 +2458,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         _count_offset: wgt::BufferAddress,
         _max_count: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         //TODO
     }
 
@@ -1749,16 +2471,31 @@ impl crate::CommandEncoder for super::CommandEncoder {
         _count_offset: wgt::BufferAddress,
         _max_count: u32,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         unreachable!()
     }
 
     unsafe fn encode_deferred_multi_draws(&mut self) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         unsafe { self.encode_deferred_icb_generation() }
     }
 
     // compute
 
     unsafe fn begin_compute_pass(&mut self, desc: &crate::ComputePassDescriptor<super::QuerySet>) {
+        #[cfg(feature = "metal-rust")]
+        let eligible = self.deferred_transfers.as_ref().is_some_and(Vec::is_empty)
+            && desc.timestamp_writes.is_none()
+            && self.state.pending_timer_queries.is_empty();
+        #[cfg(feature = "metal-rust")]
+        {
+            self.flush_deferred_transfers();
+            if eligible {
+                self.compute_candidate = Some(super::ComputeCandidate::new());
+            }
+        }
         self.begin_pass();
 
         debug_assert!(self.state.blit.is_none());
@@ -1832,10 +2569,44 @@ impl crate::CommandEncoder for super::CommandEncoder {
         });
     }
     unsafe fn end_compute_pass(&mut self) {
+        #[cfg(feature = "metal-rust")]
+        if !self
+            .compute_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
         self.state.compute.take().unwrap().endEncoding();
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.compute_candidate {
+            candidate.active = false;
+        }
     }
 
     unsafe fn set_compute_pipeline(&mut self, pipeline: &super::ComputePipeline) {
+        #[cfg(feature = "metal-rust")]
+        if !self
+            .compute_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.compute_candidate {
+            candidate.pipeline = Some(pipeline.raw.clone());
+            candidate.size_slot = pipeline.cs_info.sizes_slot.map(u32::from);
+            candidate.immediate_slot = pipeline.cs_info.immediates.map(|v| v.buffer_index);
+            candidate
+                .size_bindings
+                .clone_from(&pipeline.cs_info.sized_bindings);
+            let size = pipeline.cs_info.raw_wg_size;
+            candidate.workgroup_size = [size.width, size.height, size.depth];
+            candidate
+                .threadgroup_memory
+                .clone_from(&pipeline.cs_info.work_group_memory_sizes);
+        }
         let previous_sizes =
             core::mem::take(&mut self.state.stage_infos.cs.work_group_memory_sizes);
         self.state.stage_infos.cs.assign_from(&pipeline.cs_info);
@@ -1879,6 +2650,27 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn dispatch_workgroups(&mut self, count: [u32; 3]) {
+        #[cfg(feature = "metal-rust")]
+        if !self
+            .compute_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.compute_candidate {
+            if count.contains(&0) {
+                self.compute_candidate = None;
+            } else {
+                if candidate
+                    .record(super::Metal4Dispatch::Direct(count), &self.state.immediates)
+                    .is_none()
+                {
+                    self.compute_candidate = None;
+                }
+            }
+        }
         if count[0] > 0 && count[1] > 0 && count[2] > 0 {
             let encoder = self.state.compute.as_ref().unwrap();
             let raw_count = MTLSize {
@@ -1898,6 +2690,33 @@ impl crate::CommandEncoder for super::CommandEncoder {
         buffer: &super::Buffer,
         offset: wgt::BufferAddress,
     ) {
+        #[cfg(feature = "metal-rust")]
+        if !self
+            .compute_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.active)
+        {
+            self.flush_deferred_transfers();
+        }
+        #[cfg(feature = "metal-rust")]
+        if let Some(candidate) = &mut self.compute_candidate {
+            if let Ok(offset) = usize::try_from(offset) {
+                if candidate
+                    .record(
+                        super::Metal4Dispatch::Indirect {
+                            buffer: buffer.raw.clone(),
+                            offset,
+                        },
+                        &self.state.immediates,
+                    )
+                    .is_none()
+                {
+                    self.compute_candidate = None;
+                }
+            } else {
+                self.compute_candidate = None;
+            }
+        }
         let encoder = self.state.compute.as_ref().unwrap();
         unsafe {
             encoder
@@ -1923,6 +2742,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
             >,
         >,
     {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let command_encoder = self.enter_acceleration_structure_builder();
         for descriptor in descriptors {
             let acceleration_structure_descriptor =
@@ -1954,6 +2775,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         &mut self,
         _barriers: crate::AccelerationStructureBarrier,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
     }
 
     unsafe fn read_acceleration_structure_compact_size(
@@ -1961,6 +2784,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         acceleration_structure: &super::AccelerationStructure,
         buffer: &super::Buffer,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         let command_encoder = self.enter_acceleration_structure_builder();
         command_encoder.writeCompactedAccelerationStructureSize_toBuffer_offset(
             &acceleration_structure.raw,
@@ -1993,10 +2818,14 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn begin_ray_tracing_pass(&mut self, _desc: &crate::RayTracingPassDescriptor) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         unreachable!("Ray tracing pipelines not supported")
     }
 
     unsafe fn end_ray_tracing_pass(&mut self) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         unreachable!("Ray tracing pipelines not supported")
     }
 
@@ -2004,6 +2833,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         &mut self,
         _pipeline: &<Self::A as crate::Api>::RayTracingPipeline,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         unreachable!("Ray tracing pipelines not supported")
     }
 
@@ -2014,6 +2845,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         _miss_group_data: crate::PipelineGroupData<super::Buffer>,
         _intersection_group_data: crate::PipelineGroupData<super::Buffer>,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         unreachable!("Ray tracing pipelines not supported")
     }
 
@@ -2025,6 +2858,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         _miss_group_data: crate::PipelineGroupData<super::Buffer>,
         _intersection_group_data: crate::PipelineGroupData<super::Buffer>,
     ) {
+        #[cfg(feature = "metal-rust")]
+        self.flush_deferred_transfers();
         unreachable!("Ray tracing pipelines not supported")
     }
 }

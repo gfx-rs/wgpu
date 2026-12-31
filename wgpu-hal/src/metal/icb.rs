@@ -31,7 +31,7 @@ use objc2_metal::{
 /// and from here the ICB path's CPU cost stays flat while the loop's grows
 /// with every draw. The CPU crossover sits between 256 and 1024 draws
 /// depending on the device.
-const ICB_MIN_DRAW_COUNT: u32 = 512;
+pub(super) const ICB_MIN_DRAW_COUNT: u32 = 512;
 
 /// `maxVertexBufferBindCount` for ICB descriptors that inherit the encoder's
 /// buffers.

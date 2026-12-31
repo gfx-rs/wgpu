@@ -144,6 +144,27 @@ where
 {
 }
 
+impl RawResourceAccess for crate::binding_model::BindGroup {
+    type DynResource = dyn hal::DynBindGroup;
+
+    fn raw<'a>(&'a self, guard: &'a SnatchGuard) -> Option<&'a Self::DynResource> {
+        self.try_raw(guard).ok()
+    }
+}
+
+impl crate::binding_model::BindGroup {
+    /// Returns a HAL bind group guarded against resource destruction.
+    ///
+    /// # Safety
+    /// The caller must not destroy the native handle and must honor resource
+    /// initialization, binding and synchronization requirements.
+    pub unsafe fn as_hal<A: hal::Api>(
+        self: Arc<Self>,
+    ) -> Option<impl Deref<Target = A::BindGroup>> {
+        SnatchableResourceGuard::new(self)
+    }
+}
+
 impl crate::resource::Buffer {
     /// # Safety
     ///

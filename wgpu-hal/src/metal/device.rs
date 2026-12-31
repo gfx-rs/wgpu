@@ -8,6 +8,8 @@ use objc2::{
     runtime::ProtocolObject,
 };
 use objc2_foundation::{ns_string, NSError, NSRange, NSString, NSUInteger};
+#[cfg(feature = "metal-rust")]
+use objc2_metal::MTLRenderPipelineState;
 use objc2_metal::{
     MTLAccelerationStructure, MTLBuffer, MTLCaptureManager, MTLCaptureScope, MTLCompileOptions,
     MTLComputePipelineDescriptor, MTLComputePipelineState, MTLCounterSampleBufferDescriptor,
@@ -447,6 +449,10 @@ impl super::Device {
             array_layers,
             mip_levels,
             copy_size,
+            #[cfg(feature = "metal-rust")]
+            is_surface: true,
+            #[cfg(feature = "metal-rust")]
+            metal4_frame: None,
             _drop_guard: DropGuard::from_option(drop_callback),
         }
     }
@@ -469,6 +475,10 @@ impl super::Device {
             array_layers,
             mip_levels,
             copy_size,
+            #[cfg(feature = "metal-rust")]
+            is_surface: true,
+            #[cfg(feature = "metal-rust")]
+            metal4_frame: None,
             _drop_guard: DropGuard::from_option(drop_callback),
         }
     }
@@ -496,6 +506,252 @@ impl super::Device {
 
     pub unsafe fn buffer_from_raw(raw: Retained<ProtocolObject<dyn MTLBuffer>>) -> super::Buffer {
         super::Buffer { raw }
+    }
+
+    /// Retains this device for Metal-Rust interoperation.
+    #[cfg(feature = "metal-rust")]
+    pub fn metal_rust_device(&self) -> metal_rust::Device {
+        super::import_metal_rust_device(&self.shared.device)
+    }
+
+    /// Returns whether this buffer belongs to the same native Metal device.
+    #[cfg(feature = "metal-rust")]
+    pub fn interop_owns_buffer(&self, buffer: &super::Buffer) -> bool {
+        core::ptr::eq(&*buffer.raw.device(), &*self.shared.device)
+    }
+
+    /// Returns whether this compute pipeline belongs to the same native Metal device.
+    #[cfg(feature = "metal-rust")]
+    pub fn interop_owns_compute_pipeline(&self, pipeline: &super::ComputePipeline) -> bool {
+        core::ptr::eq(&*pipeline.raw.device(), &*self.shared.device)
+    }
+
+    /// Imports a buffer owned by this device.
+    ///
+    /// # Safety
+    /// The caller must keep the wgpu owner alive and order GPU accesses through completion.
+    #[cfg(feature = "metal-rust")]
+    pub unsafe fn metal_rust_buffer(
+        &self,
+        buffer: &super::Buffer,
+    ) -> Result<metal_rust::Buffer, alloc::string::String> {
+        if !core::ptr::eq(&*buffer.raw.device(), &*self.shared.device) {
+            return Err("buffer belongs to another Metal device".into());
+        }
+        // SAFETY: the caller maintains resource lifetime and synchronization.
+        let native = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(&buffer.raw) }
+            .map_err(|e| alloc::format!("{e:?}"))?;
+        Ok(metal_rust::Buffer::from_ffi_buffer(native))
+    }
+
+    /// Retains a render stage's bind-group resources for Metal 4 interop.
+    ///
+    /// # Safety
+    /// The caller must keep the wgpu bind group and all owners alive through
+    /// native GPU completion, synchronize access and honor dynamic offsets.
+    #[cfg(feature = "metal-rust")]
+    pub unsafe fn metal_rust_render_bindings(
+        &self,
+        group: &super::BindGroup,
+        stage: naga::ShaderStage,
+    ) -> Option<Vec<super::MetalRustBindGroupResource>> {
+        use super::{BufferLikeResource, MetalRustBindGroupResource as Output, ResourceData};
+        if group.interop_unsupported {
+            return None;
+        }
+        let (start, counts) = match stage {
+            naga::ShaderStage::Vertex => (ResourceData::default(), &group.counters.vs),
+            naga::ShaderStage::Fragment => (
+                ResourceData {
+                    buffers: group.counters.vs.buffers
+                        + group.counters.ts.buffers
+                        + group.counters.ms.buffers,
+                    textures: group.counters.vs.textures
+                        + group.counters.ts.textures
+                        + group.counters.ms.textures,
+                    samplers: group.counters.vs.samplers
+                        + group.counters.ts.samplers
+                        + group.counters.ms.samplers,
+                },
+                &group.counters.fs,
+            ),
+            _ => return None,
+        };
+        let mut result = Vec::new();
+        for source in group
+            .buffers
+            .get(start.buffers as usize..(start.buffers + counts.buffers) as usize)?
+        {
+            let BufferLikeResource::Buffer {
+                ptr,
+                offset,
+                dynamic_index,
+                binding_size,
+                binding_location,
+            } = source
+            else {
+                return None;
+            };
+            // SAFETY: caller keeps the bind group and its resources alive under the HAL guard.
+            let raw = unsafe { ptr.as_ref() };
+            if !core::ptr::eq(&*raw.device(), &*self.shared.device) {
+                return None;
+            }
+            // SAFETY: the HAL guard and caller maintain the native object's lifetime and GPU ordering.
+            let buffer = unsafe { metal_rust_ffi::Buffer::from_mtl_buffer(raw) }.ok()?;
+            result.push(Output::Buffer {
+                binding: *binding_location,
+                buffer: metal_rust::Buffer::from_ffi_buffer(buffer),
+                offset: *offset,
+                dynamic_index: *dynamic_index,
+                size: binding_size.map(|size| size.get()),
+            });
+        }
+        for i in start.textures..start.textures + counts.textures {
+            // SAFETY: caller maintains the resources through this import and GPU completion.
+            let raw = unsafe { group.textures.get(i as usize)?.as_ref() };
+            if !core::ptr::eq(&*raw.device(), &*self.shared.device) {
+                return None;
+            }
+            let texture = unsafe { metal_rust_ffi::Texture::from_mtl_texture(raw) };
+            result.push(Output::Texture {
+                binding: *group.interop_texture_bindings.get(i as usize)?,
+                texture: metal_rust::Texture::from_ffi_texture(texture),
+            });
+        }
+        for i in start.samplers..start.samplers + counts.samplers {
+            // SAFETY: caller maintains the resources through this import and GPU completion.
+            let raw = unsafe { group.samplers.get(i as usize)?.as_ref() };
+            if !core::ptr::eq(&*raw.device(), &*self.shared.device) {
+                return None;
+            }
+            let sampler = unsafe {
+                metal_rust_ffi::__private::objects::metal::SamplerState::from_mtl_sampler_state(raw)
+            };
+            result.push(Output::Sampler {
+                binding: *group.interop_sampler_bindings.get(i as usize)?,
+                sampler: metal_rust::metal::SamplerState::from_ffi_sampler_state(sampler),
+            });
+        }
+        Some(result)
+    }
+
+    /// Imports a texture view owned by this device.
+    ///
+    /// # Safety
+    /// The caller must keep the wgpu owner alive and order GPU accesses through completion.
+    #[cfg(feature = "metal-rust")]
+    pub unsafe fn metal_rust_texture_view(
+        &self,
+        view: &super::TextureView,
+    ) -> Option<metal_rust::Texture> {
+        if !core::ptr::eq(&*view.raw.device(), &*self.shared.device) {
+            return None;
+        }
+        // SAFETY: the caller maintains resource lifetime and synchronization.
+        let native = unsafe { metal_rust_ffi::Texture::from_mtl_texture(&view.raw) };
+        Some(metal_rust::Texture::from_ffi_texture(native))
+    }
+
+    /// Imports a sampler owned by this device.
+    ///
+    /// # Safety
+    /// Keep the originating sampler alive through native GPU execution.
+    #[cfg(feature = "metal-rust")]
+    pub unsafe fn metal_rust_sampler(
+        &self,
+        sampler: &super::Sampler,
+    ) -> Option<metal_rust::metal::SamplerState> {
+        if !core::ptr::eq(&*sampler.raw.device(), &*self.shared.device) {
+            return None;
+        }
+        // SAFETY: the sampler is retained and belongs to this device.
+        let native = unsafe {
+            metal_rust_ffi::__private::objects::metal::SamplerState::from_mtl_sampler_state(
+                &sampler.raw,
+            )
+        };
+        Some(metal_rust::metal::SamplerState::from_ffi_sampler_state(
+            native,
+        ))
+    }
+
+    /// Imports a render pipeline owned by this device.
+    ///
+    /// # Safety
+    /// Keep the originating pipeline alive and supply matching attachments, render state,
+    /// bindings and GPU synchronization until native execution completes.
+    #[cfg(feature = "metal-rust")]
+    pub unsafe fn metal_rust_render_pipeline(
+        &self,
+        pipeline: &super::RenderPipeline,
+    ) -> Option<metal_rust::RenderPipelineState> {
+        if !core::ptr::eq(&*pipeline.raw.device(), &*self.shared.device) {
+            return None;
+        }
+        // SAFETY: the caller supplies matching state and orders all GPU accesses.
+        let state = unsafe {
+            metal_rust_ffi::RenderPipelineState::from_mtl_render_pipeline_state(&pipeline.raw)
+        };
+        Some(metal_rust::RenderPipelineState::from_ffi_render_pipeline_state(state))
+    }
+
+    /// Imports the dynamic state associated with this render pipeline.
+    ///
+    /// # Safety
+    /// The pipeline owner and resources must remain live through native GPU completion.
+    #[cfg(feature = "metal-rust")]
+    pub unsafe fn metal_rust_render_state(
+        &self,
+        pipeline: &super::RenderPipeline,
+    ) -> Option<super::MetalRustRenderState> {
+        if !core::ptr::eq(&*pipeline.raw.device(), &*self.shared.device) {
+            return None;
+        }
+        let (depth_stencil, depth_bias) = if let Some((state, bias)) = &pipeline.depth_stencil {
+            // SAFETY: this retained state belongs to the pipeline's native device.
+            let state = unsafe {
+                metal_rust_ffi::__private::objects::metal::DepthStencilState::from_mtl_depth_stencil_state(state)
+            };
+            (
+                Some(metal_rust::metal::DepthStencilState::from_ffi_depth_stencil_state(state)),
+                Some((bias.constant as f32, bias.slope_scale, bias.clamp)),
+            )
+        } else {
+            (None, None)
+        };
+        Some(super::MetalRustRenderState {
+            cull_mode: pipeline.raw_cull_mode.0.try_into().ok()?,
+            front_winding: pipeline.raw_front_winding.0.try_into().ok()?,
+            fill_mode: pipeline.raw_triangle_fill_mode.0.try_into().ok()?,
+            depth_clip: pipeline
+                .raw_depth_clip_mode
+                .map(|mode| mode.0.try_into())
+                .transpose()
+                .ok()?,
+            depth_stencil,
+            depth_bias,
+        })
+    }
+
+    /// Imports a compute pipeline owned by this device.
+    ///
+    /// # Safety
+    /// The caller must keep the wgpu pipeline alive, provide compatible bindings,
+    /// and synchronize every GPU access until native execution completes.
+    #[cfg(feature = "metal-rust")]
+    pub unsafe fn metal_rust_compute_pipeline(
+        &self,
+        pipeline: &super::ComputePipeline,
+    ) -> Option<metal_rust::ComputePipelineState> {
+        if !core::ptr::eq(&*pipeline.raw.device(), &*self.shared.device) {
+            return None;
+        }
+        // SAFETY: the caller supplies matching bindings and native GPU synchronization.
+        let state = unsafe {
+            metal_rust_ffi::ComputePipelineState::from_mtl_compute_pipeline_state(&pipeline.raw)
+        };
+        Some(metal_rust::ComputePipelineState::from_ffi_compute_pipeline_state(state))
     }
 
     pub fn raw_device(&self) -> &Retained<ProtocolObject<dyn MTLDevice>> {
@@ -685,6 +941,10 @@ impl crate::Device for super::Device {
             mip_levels: desc.mip_level_count,
             array_layers: desc.array_layer_count(),
             copy_size: desc.copy_extent(),
+            #[cfg(feature = "metal-rust")]
+            is_surface: false,
+            #[cfg(feature = "metal-rust")]
+            metal4_frame: None,
             _drop_guard: None,
         })
     }
@@ -886,6 +1146,10 @@ impl crate::Device for super::Device {
             },
             raw,
             aspects,
+            #[cfg(feature = "metal-rust")]
+            is_surface: texture.is_surface,
+            #[cfg(feature = "metal-rust")]
+            metal4_frame: texture.metal4_frame.clone(),
         })
     }
 
@@ -973,12 +1237,19 @@ impl crate::Device for super::Device {
             shared: Arc::clone(&self.shared),
             queue_shared: Arc::clone(&desc.queue.shared),
             raw_cmd_buf: None,
+            submission_gate: None,
             state: super::CommandState::default(),
             temp: super::Temp::default(),
             counters: Arc::clone(&self.counters),
             deferred_multi_draws: Vec::new(),
             deferred_multi_draw_resources: Vec::new(),
             icb: self.icb.clone(),
+            #[cfg(feature = "metal-rust")]
+            deferred_transfers: None,
+            #[cfg(feature = "metal-rust")]
+            compute_candidate: None,
+            #[cfg(feature = "metal-rust")]
+            render_candidate: None,
         })
     }
 
@@ -1196,6 +1467,34 @@ impl crate::Device for super::Device {
     ) -> DeviceResult<super::BindGroup> {
         autoreleasepool(|_| {
             let mut bg = super::BindGroup::default();
+            #[cfg(feature = "metal-rust")]
+            {
+                bg.interop_unsupported = desc.layout.entries.iter().any(|entry| {
+                    entry.count.is_some()
+                        || matches!(
+                            entry.ty,
+                            wgt::BindingType::ExternalTexture
+                                | wgt::BindingType::AccelerationStructure { .. }
+                        )
+                });
+                bg.metal4_render_writable = desc.layout.entries.iter().any(|entry| {
+                    entry
+                        .visibility
+                        .intersects(wgt::ShaderStages::VERTEX | wgt::ShaderStages::FRAGMENT)
+                        && matches!(
+                            entry.ty,
+                            wgt::BindingType::Buffer {
+                                ty: wgt::BufferBindingType::Storage { read_only: false },
+                                ..
+                            } | wgt::BindingType::StorageTexture {
+                                access: wgt::StorageTextureAccess::WriteOnly
+                                    | wgt::StorageTextureAccess::ReadWrite
+                                    | wgt::StorageTextureAccess::Atomic,
+                                ..
+                            }
+                        )
+                });
+            }
             for (&stage, counter) in super::NAGA_STAGES.iter().zip(bg.counters.iter_mut()) {
                 let stage_bit = map_naga_stage(stage);
                 let mut dynamic_offsets_count = 0u32;
@@ -1394,6 +1693,8 @@ impl crate::Device for super::Device {
                                 bg.samplers.extend(
                                     desc.samplers[start..end].iter().map(|samp| samp.as_raw()),
                                 );
+                                #[cfg(feature = "metal-rust")]
+                                bg.interop_sampler_bindings.push(layout.binding);
                                 counter.samplers += 1;
                             }
                             wgt::BindingType::Texture { .. }
@@ -1405,6 +1706,8 @@ impl crate::Device for super::Device {
                                         .iter()
                                         .map(|tex| tex.view.as_raw()),
                                 );
+                                #[cfg(feature = "metal-rust")]
+                                bg.interop_texture_bindings.push(layout.binding);
                                 counter.textures += 1;
                             }
                             wgt::BindingType::AccelerationStructure { .. } => {
@@ -2001,6 +2304,10 @@ impl crate::Device for super::Device {
                 fs_info,
                 ts_info,
                 ms_info,
+                #[cfg(feature = "metal-rust")]
+                interop_vertex_bindings: desc.layout.per_stage_map.vs.resources.clone(),
+                #[cfg(feature = "metal-rust")]
+                interop_fragment_bindings: desc.layout.per_stage_map.fs.resources.clone(),
                 raw_primitive_type,
                 raw_triangle_fill_mode,
                 raw_front_winding: conv::map_winding(desc.primitive.front_face),
@@ -2102,7 +2409,12 @@ impl crate::Device for super::Device {
 
             self.counters.compute_pipelines.add(1);
 
-            Ok(super::ComputePipeline { raw, cs_info })
+            Ok(super::ComputePipeline {
+                raw,
+                cs_info,
+                #[cfg(feature = "metal-rust")]
+                interop_bindings: desc.layout.per_stage_map.cs.resources.clone(),
+            })
         })
     }
 
@@ -2231,6 +2543,8 @@ impl crate::Device for super::Device {
         Ok(super::Fence {
             sync: Arc::new((CondvarMutex::new(0), Condvar::new())),
             shared_event,
+            #[cfg(feature = "metal-rust")]
+            failed: Arc::new(atomic::AtomicBool::new(false)),
         })
     }
 
@@ -2239,6 +2553,10 @@ impl crate::Device for super::Device {
     }
 
     unsafe fn get_fence_value(&self, fence: &super::Fence) -> DeviceResult<crate::FenceValue> {
+        #[cfg(feature = "metal-rust")]
+        if fence.failed.load(atomic::Ordering::Acquire) {
+            return Err(crate::DeviceError::Lost);
+        }
         Ok(fence.get_latest())
     }
     unsafe fn wait(
@@ -2247,6 +2565,10 @@ impl crate::Device for super::Device {
         wait_value: crate::FenceValue,
         timeout: Option<core::time::Duration>,
     ) -> DeviceResult<bool> {
+        #[cfg(feature = "metal-rust")]
+        if fence.failed.load(atomic::Ordering::Acquire) {
+            return Err(crate::DeviceError::Lost);
+        }
         let (ref mutex, ref condvar) = *fence.sync;
         let mut lock = mutex.lock();
 
@@ -2263,6 +2585,10 @@ impl crate::Device for super::Device {
             condvar.wait_while(&mut lock, |value| *value < wait_value);
         }
 
+        #[cfg(feature = "metal-rust")]
+        if fence.failed.load(atomic::Ordering::Acquire) {
+            return Err(crate::DeviceError::Lost);
+        }
         Ok(true)
     }
 
