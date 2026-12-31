@@ -317,7 +317,7 @@ glutin-winit = { version = "0.5", default-features = false }
 glutin_wgl_sys = "0.6"
 
 # DX12 and GLES dependencies
-windows = { version = "0.62", default-features = false }
+windows = { version = "0.101", default-features = false }
 
 # wasm dependencies
 console_error_panic_hook = "0.1.5"
