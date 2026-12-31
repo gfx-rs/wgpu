@@ -1,0 +1,43 @@
+; SPIR-V
+; Version: 1.1
+; Generator: rspirv
+; Bound: 28
+OpCapability Shader
+OpCapability ImageQuery
+%1 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %8 "main"
+OpExecutionMode %8 LocalSize 1 1 1
+OpDecorate %5 NonReadable
+OpDecorate %5 DescriptorSet 0
+OpDecorate %5 Binding 0
+%2 = OpTypeVoid
+%4 = OpTypeFloat 32
+%3 = OpTypeImage %4 2D 0 1 0 2 Rgba8
+%6 = OpTypePointer UniformConstant %3
+%5 = OpVariable  %6  UniformConstant
+%9 = OpTypeFunction %2
+%11 = OpTypeInt 32 1
+%12 = OpConstant  %11  0
+%13 = OpTypeVector %11 2
+%14 = OpConstantComposite  %13  %12 %12
+%15 = OpTypeInt 32 0
+%16 = OpConstant  %15  1
+%17 = OpConstant  %4  1
+%18 = OpTypeVector %4 4
+%19 = OpConstantComposite  %18  %17 %17 %17 %17
+%21 = OpTypeVector %15 3
+%26 = OpTypeVector %11 3
+%8 = OpFunction  %2  None %9
+%7 = OpLabel
+%10 = OpLoad  %3  %5
+OpBranch %20
+%20 = OpLabel
+%22 = OpImageQuerySize  %21  %10
+%23 = OpCompositeExtract  %15  %22 2
+%24 = OpISub  %15  %23 %16
+%25 = OpBitcast  %11  %24
+%27 = OpCompositeConstruct  %26  %14 %25
+OpImageWrite %10 %27 %19
+OpReturn
+OpFunctionEnd
