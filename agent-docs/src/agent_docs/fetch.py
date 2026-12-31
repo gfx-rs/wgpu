@@ -41,8 +41,9 @@ DOWNLOAD_LIMIT = 512 * 1024 * 1024
 DOC_LIMIT = 512 * 1024 * 1024
 # A larger file of a repository is not stored.
 FILE_LIMIT = 8 * 1024 * 1024
-# Agent tools can cut long lines, so lines wrap at this width.
-WRAP = 300
+# Claude Code's Grep tool leaves out lines of more than 500 bytes, and a character can be more than
+# one byte.
+WRAP = 480
 TARBALL = "https://codeload.github.com/{repo}/tar.gz/refs/heads/{ref}"
 BLOB = "https://github.com/{repo}/blob/{commit}/{path}"
 APPLE = "https://developer.apple.com"

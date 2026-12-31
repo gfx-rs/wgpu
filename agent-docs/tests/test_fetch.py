@@ -102,7 +102,7 @@ def test_download(monkeypatch, response, error):
 
 
 def test_fetch_of_a_repository_reads_its_tarball(monkeypatch):
-    urls, long = [], "x" * 400
+    urls, long = [], "x" * 580
     files = {
         "r/a b.md": "A\n",
         "c.adoc": "= C\n\nx\n\n",
@@ -125,7 +125,7 @@ def test_fetch_of_a_repository_reads_its_tarball(monkeypatch):
             # The lines have the numbers of the original.
             "c.adoc": f"= C\n\nx\n\n\nSource: {blob}/c.adoc?plain=1#L\n",
             "d.h": f"1\n2\n\nSource: {blob}/d.h#L\n",
-            "e.xml": f"{'x' * 300}\n{'x' * 100}\n\nSource: {blob}/e.xml\n",
+            "e.xml": f"{'x' * 480}\n{'x' * 100}\n\nSource: {blob}/e.xml\n",
             "f.rst": f"F\n\nSource: {blob}/f.rst?plain=1#L\n",
         },
     )

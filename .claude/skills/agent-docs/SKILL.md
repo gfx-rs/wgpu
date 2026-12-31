@@ -38,7 +38,7 @@ rg -n 'VUID-vkCmdDraw-None-08606' <path of vulkan-vuids>
 rg -in '^#.*buffer' <path of webgpu-spec>   # an outline, for docs that were HTML or Markdown
 ```
 
-Some files are huge, so search first and read around the match. Lines wrap at 300 characters, so search
+Some files are huge, so search first and read around the match. Lines wrap at 480 characters, so search
 for short phrases, and add `-A 3` to see the rest of a long rule.
 
 ## Cite it
