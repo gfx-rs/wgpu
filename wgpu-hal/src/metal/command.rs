@@ -1124,6 +1124,15 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
     unsafe fn end_render_pass(&mut self) {
         self.state.render.take().unwrap().endEncoding();
+
+        if self.shared.disabilities.broken_blit_after_render_pass {
+            // An empty compute pass is enough for a later blit to see the
+            // render pass's results.
+            let cmd_buf = self.raw_cmd_buf.as_ref().unwrap();
+            if let Some(encoder) = cmd_buf.computeCommandEncoder() {
+                encoder.endEncoding();
+            }
+        }
     }
 
     unsafe fn set_bind_group(
