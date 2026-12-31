@@ -264,12 +264,16 @@ static FLOAT32_ATOMIC: GpuTestConfiguration = GpuTestConfiguration::new()
             .features(wgpu::Features::SHADER_FLOAT32_ATOMIC)
             .downlevel_flags(DownlevelFlags::COMPUTE_SHADERS)
             .limits(Limits::downlevel_defaults())
-            // The paravirtualized device's compiler only builds pipelines with
-            // `atomic<float>` operations when fast math is enabled.
-            .expect_fail(FailureCase::backend_adapter(
-                wgpu::Backends::METAL,
-                "Apple Paravirtual device", // CI on M1
-            )),
+            // On some CI runners, the paravirtualized device's compiler only builds
+            // pipelines with `atomic<float>` operations when fast math is enabled.
+            .expect_fail(
+                FailureCase::backend_adapter(
+                    wgpu::Backends::METAL,
+                    "Apple Paravirtual device", // CI on M1
+                )
+                .panic("Compilation failed")
+                .flaky(),
+            ),
     )
     .run_async(|ctx| {
         shader_input_output_test(ctx, InputStorageType::Storage, create_float32_atomic_test())
