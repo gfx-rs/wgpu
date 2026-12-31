@@ -1174,7 +1174,7 @@ impl crate::Device for super::Device {
         Ok(super::PipelineLayout {
             bind_group_infos,
             immediates_infos,
-            total_immediates: desc.immediate_size,
+            immediate_size: desc.immediate_size,
             per_stage_map,
             binding_array_length_map,
         })

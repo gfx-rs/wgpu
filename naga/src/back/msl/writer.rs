@@ -712,7 +712,9 @@ fn should_pack_struct_member(
     match *ty_inner {
         crate::TypeInner::Vector {
             size: crate::VectorSize::Tri,
-            scalar: scalar @ crate::Scalar { width: 4 | 2, .. },
+            scalar: scalar @ crate::Scalar {
+                width: 8 | 4 | 2, ..
+            },
         } if is_tight => Some(scalar),
         _ => None,
     }

@@ -1130,7 +1130,8 @@ struct ImmediateDataInfo {
 pub struct PipelineLayout {
     bind_group_infos: [Option<BindGroupLayoutInfo>; crate::MAX_BIND_GROUPS],
     immediates_infos: MultiStageData<Option<ImmediateDataInfo>>,
-    total_immediates: u32,
+    /// In bytes.
+    immediate_size: u32,
     per_stage_map: MultiStageResources,
     binding_array_length_map: FastHashMap<naga::ResourceBinding, u32>,
 }
