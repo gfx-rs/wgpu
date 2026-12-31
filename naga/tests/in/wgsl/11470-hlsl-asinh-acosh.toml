@@ -1,0 +1,5 @@
+targets = "HLSL"
+capabilities = "SHADER_FLOAT16"
+
+[hlsl]
+shader_model = "V6_2"

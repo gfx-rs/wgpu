@@ -39,6 +39,8 @@ pub(crate) const SAMPLER_HEAP_VAR: &str = "nagaSamplerHeap";
 pub(crate) const COMPARISON_SAMPLER_HEAP_VAR: &str = "nagaComparisonSamplerHeap";
 pub(crate) const SAMPLE_EXTERNAL_TEXTURE_FUNCTION: &str = "nagaSampleExternalTexture";
 pub(crate) const ABS_FUNCTION: &str = "naga_abs";
+pub(crate) const ASINH_FUNCTION: &str = "naga_asinh";
+pub(crate) const ACOSH_FUNCTION: &str = "naga_acosh";
 pub(crate) const DIV_FUNCTION: &str = "naga_div";
 pub(crate) const MOD_FUNCTION: &str = "naga_mod";
 pub(crate) const NEG_FUNCTION: &str = "naga_neg";
@@ -268,9 +270,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
 
             if let Expression::Math { fun, arg, arg1, .. } = *expr {
                 match fun {
-                    crate::MathFunction::Asinh
-                    | crate::MathFunction::Acosh
-                    | crate::MathFunction::Atanh
+                    crate::MathFunction::Atanh
                     | crate::MathFunction::Unpack2x16float
                     | crate::MathFunction::Unpack2x16snorm
                     | crate::MathFunction::Unpack2x16unorm
@@ -3384,7 +3384,6 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
         use crate::MathFunction as Mf;
 
         enum Function {
-            Asincosh { is_sin: bool },
             Atanh,
             Pack2x16float,
             Pack2x16snorm,
@@ -3434,8 +3433,8 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
             Mf::Asin => Function::Regular("asin"),
             Mf::Atan => Function::Regular("atan"),
             Mf::Atan2 => Function::Regular("atan2"),
-            Mf::Asinh => Function::Asincosh { is_sin: true },
-            Mf::Acosh => Function::Asincosh { is_sin: false },
+            Mf::Asinh => Function::Regular(ASINH_FUNCTION),
+            Mf::Acosh => Function::Regular(ACOSH_FUNCTION),
             Mf::Atanh => Function::Atanh,
             Mf::Radians => Function::Regular("radians"),
             Mf::Degrees => Function::Regular("degrees"),
@@ -3509,18 +3508,6 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
         };
 
         match fun {
-            Function::Asincosh { is_sin } => {
-                write!(self.out, "log(")?;
-                self.write_expr(module, arg, func_ctx)?;
-                write!(self.out, " + sqrt(")?;
-                self.write_expr(module, arg, func_ctx)?;
-                write!(self.out, " * ")?;
-                self.write_expr(module, arg, func_ctx)?;
-                match is_sin {
-                    true => write!(self.out, " + 1.0))")?,
-                    false => write!(self.out, " - 1.0))")?,
-                }
-            }
             Function::Atanh => {
                 write!(self.out, "0.5 * log((1.0 + ")?;
                 self.write_expr(module, arg, func_ctx)?;

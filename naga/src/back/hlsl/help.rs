@@ -32,9 +32,10 @@ use core::fmt::Write;
 use super::{
     super::FunctionCtx,
     writer::{
-        ABS_FUNCTION, DIV_FUNCTION, EXTRACT_BITS_FUNCTION, F2I32_FUNCTION, F2I64_FUNCTION,
-        F2U32_FUNCTION, F2U64_FUNCTION, IMAGE_LOAD_EXTERNAL_FUNCTION,
-        IMAGE_SAMPLE_BASE_CLAMP_TO_EDGE_FUNCTION, INSERT_BITS_FUNCTION, MOD_FUNCTION, NEG_FUNCTION,
+        ABS_FUNCTION, ACOSH_FUNCTION, ASINH_FUNCTION, DIV_FUNCTION, EXTRACT_BITS_FUNCTION,
+        F2I32_FUNCTION, F2I64_FUNCTION, F2U32_FUNCTION, F2U64_FUNCTION,
+        IMAGE_LOAD_EXTERNAL_FUNCTION, IMAGE_SAMPLE_BASE_CLAMP_TO_EDGE_FUNCTION,
+        INSERT_BITS_FUNCTION, MOD_FUNCTION, NEG_FUNCTION,
     },
     BackendResult, WrappedType,
 };
@@ -1644,6 +1645,82 @@ impl<W: Write> super::Writer<'_, W> {
                         writeln!(
                             self.out,
                             "{level}return val >= 0 ? val : asint(-asuint(val));"
+                        )?;
+                        writeln!(self.out, "}}")?;
+                        writeln!(self.out)?;
+                    }
+                    crate::MathFunction::Asinh => {
+                        let scalar = arg_ty.scalar().unwrap();
+                        let components = arg_ty.components();
+
+                        let wrapped = WrappedMath {
+                            fun,
+                            scalar,
+                            components,
+                        };
+
+                        if !self.wrapped.insert(WrappedType::Math(wrapped)) {
+                            continue;
+                        }
+
+                        let (threshold, ln2, zero, one) = match scalar {
+                            crate::Scalar::F16 => ("64.0h", "0.693359375h", "0.0h", "1.0h"),
+                            crate::Scalar::F32 => ("4096.0", "0.69314718", "0.0", "1.0"),
+                            crate::Scalar::F64 => {
+                                ("268435456.0L", "0.6931471805599453L", "0.0L", "1.0L")
+                            }
+                            _ => unreachable!(),
+                        };
+
+                        self.write_value_type(module, arg_ty)?;
+                        write!(self.out, " {ASINH_FUNCTION}(")?;
+                        self.write_value_type(module, arg_ty)?;
+                        writeln!(self.out, " arg) {{")?;
+
+                        let level = crate::back::Level(1);
+                        write!(self.out, "{level}")?;
+                        self.write_value_type(module, arg_ty)?;
+                        writeln!(self.out, " abs_arg = abs(arg);")?;
+                        write!(self.out, "{level}")?;
+                        self.write_value_type(module, arg_ty)?;
+                        writeln!(
+                            self.out,
+                            " res = abs_arg >= {threshold} ? log(abs_arg) + {ln2} : log(abs_arg + sqrt(abs_arg * abs_arg + {one}));"
+                        )?;
+                        writeln!(self.out, "{level}return arg < {zero} ? -res : res;")?;
+                        writeln!(self.out, "}}")?;
+                        writeln!(self.out)?;
+                    }
+                    crate::MathFunction::Acosh => {
+                        let scalar = arg_ty.scalar().unwrap();
+                        let components = arg_ty.components();
+
+                        let wrapped = WrappedMath {
+                            fun,
+                            scalar,
+                            components,
+                        };
+
+                        if !self.wrapped.insert(WrappedType::Math(wrapped)) {
+                            continue;
+                        }
+
+                        let (threshold, ln2, one) = match scalar {
+                            crate::Scalar::F16 => ("64.0h", "0.693359375h", "1.0h"),
+                            crate::Scalar::F32 => ("4096.0", "0.69314718", "1.0"),
+                            crate::Scalar::F64 => ("268435456.0L", "0.6931471805599453L", "1.0L"),
+                            _ => unreachable!(),
+                        };
+
+                        self.write_value_type(module, arg_ty)?;
+                        write!(self.out, " {ACOSH_FUNCTION}(")?;
+                        self.write_value_type(module, arg_ty)?;
+                        writeln!(self.out, " arg) {{")?;
+
+                        let level = crate::back::Level(1);
+                        writeln!(
+                            self.out,
+                            "{level}return arg >= {threshold} ? log(arg) + {ln2} : log(arg + sqrt(arg - {one}) * sqrt(arg + {one}));"
                         )?;
                         writeln!(self.out, "}}")?;
                         writeln!(self.out)?;
