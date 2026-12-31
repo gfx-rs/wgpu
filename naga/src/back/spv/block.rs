@@ -9,23 +9,13 @@ use spirv::Word;
 
 use super::{
     helpers::map_storage_class, index::BoundsCheckResult, selection::Selection, Block,
-    BlockContext, Dimension, Error, IdGenerator, Instruction, LocalType, LookupType, NumericType,
+    BlockContext, Error, IdGenerator, Instruction, LocalType, LookupType, NumericType,
     ResultMember, WrappedFunction, Writer, WriterFlags,
 };
 use crate::{
     arena::Handle, back::spv::helpers::is_uniform_matcx2_struct_member_access,
     proc::index::GuardedIndex, Statement,
 };
-
-fn get_dimension(type_inner: &crate::TypeInner) -> Dimension {
-    match *type_inner {
-        crate::TypeInner::Scalar(_) => Dimension::Scalar,
-        crate::TypeInner::Vector { .. } => Dimension::Vector,
-        crate::TypeInner::Matrix { .. } => Dimension::Matrix,
-        crate::TypeInner::CooperativeMatrix { .. } => Dimension::CooperativeMatrix,
-        _ => unreachable!(),
-    }
-}
 
 /// How to derive the type of `OpAccessChain` instructions from Naga IR.
 ///
@@ -1105,250 +1095,7 @@ impl BlockContext<'_> {
                 id
             }
             crate::Expression::Binary { op, left, right } => {
-                let id = self.gen_id();
-                let left_id = self.cached[left];
-                let right_id = self.cached[right];
-                let left_type_id = self.get_expression_type_id(&self.fun_info[left].ty);
-                let right_type_id = self.get_expression_type_id(&self.fun_info[right].ty);
-
-                if let Some(function_id) =
-                    self.writer
-                        .wrapped_functions
-                        .get(&WrappedFunction::BinaryOp {
-                            op,
-                            left_type_id,
-                            right_type_id,
-                        })
-                {
-                    block.body.push(Instruction::function_call(
-                        result_type_id,
-                        id,
-                        *function_id,
-                        &[left_id, right_id],
-                    ));
-                } else {
-                    let left_ty_inner = self.fun_info[left].ty.inner_with(&self.ir_module.types);
-                    let right_ty_inner = self.fun_info[right].ty.inner_with(&self.ir_module.types);
-
-                    let left_dimension = get_dimension(left_ty_inner);
-                    let right_dimension = get_dimension(right_ty_inner);
-
-                    let mut reverse_operands = false;
-
-                    let spirv_op = match op {
-                        crate::BinaryOperator::Add => match *left_ty_inner {
-                            crate::TypeInner::Scalar(scalar)
-                            | crate::TypeInner::Vector { scalar, .. } => match scalar.kind {
-                                crate::ScalarKind::Float => spirv::Op::FAdd,
-                                _ => spirv::Op::IAdd,
-                            },
-                            crate::TypeInner::Matrix {
-                                columns,
-                                rows,
-                                scalar,
-                            } => {
-                                //TODO: why not just rely on `Fadd` for matrices?
-                                self.write_matrix_matrix_column_op(
-                                    block,
-                                    id,
-                                    result_type_id,
-                                    left_id,
-                                    right_id,
-                                    columns,
-                                    rows,
-                                    scalar.width,
-                                    spirv::Op::FAdd,
-                                );
-
-                                self.cached[expr_handle] = id;
-                                return Ok(());
-                            }
-                            crate::TypeInner::CooperativeMatrix { .. } => spirv::Op::FAdd,
-                            _ => unimplemented!(),
-                        },
-                        crate::BinaryOperator::Subtract => match *left_ty_inner {
-                            crate::TypeInner::Scalar(scalar)
-                            | crate::TypeInner::Vector { scalar, .. } => match scalar.kind {
-                                crate::ScalarKind::Float => spirv::Op::FSub,
-                                _ => spirv::Op::ISub,
-                            },
-                            crate::TypeInner::Matrix {
-                                columns,
-                                rows,
-                                scalar,
-                            } => {
-                                self.write_matrix_matrix_column_op(
-                                    block,
-                                    id,
-                                    result_type_id,
-                                    left_id,
-                                    right_id,
-                                    columns,
-                                    rows,
-                                    scalar.width,
-                                    spirv::Op::FSub,
-                                );
-
-                                self.cached[expr_handle] = id;
-                                return Ok(());
-                            }
-                            crate::TypeInner::CooperativeMatrix { .. } => spirv::Op::FSub,
-                            _ => unimplemented!(),
-                        },
-                        crate::BinaryOperator::Multiply => {
-                            match (left_dimension, right_dimension) {
-                                (Dimension::Scalar, Dimension::Vector) => {
-                                    self.write_vector_scalar_mult(
-                                        block,
-                                        id,
-                                        result_type_id,
-                                        right_id,
-                                        left_id,
-                                        right_ty_inner,
-                                    );
-
-                                    self.cached[expr_handle] = id;
-                                    return Ok(());
-                                }
-                                (Dimension::Vector, Dimension::Scalar) => {
-                                    self.write_vector_scalar_mult(
-                                        block,
-                                        id,
-                                        result_type_id,
-                                        left_id,
-                                        right_id,
-                                        left_ty_inner,
-                                    );
-
-                                    self.cached[expr_handle] = id;
-                                    return Ok(());
-                                }
-                                (Dimension::Vector, Dimension::Matrix) => {
-                                    spirv::Op::VectorTimesMatrix
-                                }
-                                (Dimension::Matrix, Dimension::Scalar)
-                                | (Dimension::CooperativeMatrix, Dimension::Scalar) => {
-                                    spirv::Op::MatrixTimesScalar
-                                }
-                                (Dimension::Scalar, Dimension::Matrix)
-                                | (Dimension::Scalar, Dimension::CooperativeMatrix) => {
-                                    reverse_operands = true;
-                                    spirv::Op::MatrixTimesScalar
-                                }
-                                (Dimension::Matrix, Dimension::Vector) => {
-                                    spirv::Op::MatrixTimesVector
-                                }
-                                (Dimension::Matrix, Dimension::Matrix) => {
-                                    spirv::Op::MatrixTimesMatrix
-                                }
-                                (Dimension::Vector, Dimension::Vector)
-                                | (Dimension::Scalar, Dimension::Scalar)
-                                    if left_ty_inner.scalar_kind()
-                                        == Some(crate::ScalarKind::Float) =>
-                                {
-                                    spirv::Op::FMul
-                                }
-                                (Dimension::Vector, Dimension::Vector)
-                                | (Dimension::Scalar, Dimension::Scalar) => spirv::Op::IMul,
-                                (Dimension::CooperativeMatrix, Dimension::CooperativeMatrix)
-                                //Note: technically can do `FMul` but IR doesn't have matrix per-component multiplication
-                                | (Dimension::CooperativeMatrix, _)
-                                | (_, Dimension::CooperativeMatrix) => {
-                                    unimplemented!()
-                                }
-                            }
-                        }
-                        crate::BinaryOperator::Divide => match left_ty_inner.scalar_kind() {
-                            Some(crate::ScalarKind::Sint) => spirv::Op::SDiv,
-                            Some(crate::ScalarKind::Uint) => spirv::Op::UDiv,
-                            Some(crate::ScalarKind::Float) => spirv::Op::FDiv,
-                            _ => unimplemented!(),
-                        },
-                        crate::BinaryOperator::Modulo => match left_ty_inner.scalar_kind() {
-                            Some(crate::ScalarKind::Float) => spirv::Op::FRem,
-                            Some(crate::ScalarKind::Sint) => {
-                                // Signed `%` is always lowered to `a - b * (a / b)`
-                                // through a wrapper function (see
-                                // `write_wrapped_functions`), because `OpSRem` with a
-                                // negative operand is poison in the Vulkan SPIR-V
-                                // environment without `VK_KHR_maintenance8`. So this raw
-                                // path is never reached for signed modulo.
-                                unreachable!("signed modulo must be lowered via the wrapped path")
-                            }
-                            Some(crate::ScalarKind::Uint) => {
-                                assert!(!self.writer.emit_int_div_checks);
-                                spirv::Op::UMod
-                            }
-                            _ => unimplemented!(),
-                        },
-                        crate::BinaryOperator::Equal => match left_ty_inner.scalar_kind() {
-                            Some(crate::ScalarKind::Sint | crate::ScalarKind::Uint) => {
-                                spirv::Op::IEqual
-                            }
-                            Some(crate::ScalarKind::Float) => spirv::Op::FOrdEqual,
-                            Some(crate::ScalarKind::Bool) => spirv::Op::LogicalEqual,
-                            _ => unimplemented!(),
-                        },
-                        crate::BinaryOperator::NotEqual => match left_ty_inner.scalar_kind() {
-                            Some(crate::ScalarKind::Sint | crate::ScalarKind::Uint) => {
-                                spirv::Op::INotEqual
-                            }
-                            Some(crate::ScalarKind::Float) => spirv::Op::FOrdNotEqual,
-                            Some(crate::ScalarKind::Bool) => spirv::Op::LogicalNotEqual,
-                            _ => unimplemented!(),
-                        },
-                        crate::BinaryOperator::Less => match left_ty_inner.scalar_kind() {
-                            Some(crate::ScalarKind::Sint) => spirv::Op::SLessThan,
-                            Some(crate::ScalarKind::Uint) => spirv::Op::ULessThan,
-                            Some(crate::ScalarKind::Float) => spirv::Op::FOrdLessThan,
-                            _ => unimplemented!(),
-                        },
-                        crate::BinaryOperator::LessEqual => match left_ty_inner.scalar_kind() {
-                            Some(crate::ScalarKind::Sint) => spirv::Op::SLessThanEqual,
-                            Some(crate::ScalarKind::Uint) => spirv::Op::ULessThanEqual,
-                            Some(crate::ScalarKind::Float) => spirv::Op::FOrdLessThanEqual,
-                            _ => unimplemented!(),
-                        },
-                        crate::BinaryOperator::Greater => match left_ty_inner.scalar_kind() {
-                            Some(crate::ScalarKind::Sint) => spirv::Op::SGreaterThan,
-                            Some(crate::ScalarKind::Uint) => spirv::Op::UGreaterThan,
-                            Some(crate::ScalarKind::Float) => spirv::Op::FOrdGreaterThan,
-                            _ => unimplemented!(),
-                        },
-                        crate::BinaryOperator::GreaterEqual => match left_ty_inner.scalar_kind() {
-                            Some(crate::ScalarKind::Sint) => spirv::Op::SGreaterThanEqual,
-                            Some(crate::ScalarKind::Uint) => spirv::Op::UGreaterThanEqual,
-                            Some(crate::ScalarKind::Float) => spirv::Op::FOrdGreaterThanEqual,
-                            _ => unimplemented!(),
-                        },
-                        crate::BinaryOperator::And => match left_ty_inner.scalar_kind() {
-                            Some(crate::ScalarKind::Bool) => spirv::Op::LogicalAnd,
-                            _ => spirv::Op::BitwiseAnd,
-                        },
-                        crate::BinaryOperator::ExclusiveOr => spirv::Op::BitwiseXor,
-                        crate::BinaryOperator::InclusiveOr => match left_ty_inner.scalar_kind() {
-                            Some(crate::ScalarKind::Bool) => spirv::Op::LogicalOr,
-                            _ => spirv::Op::BitwiseOr,
-                        },
-                        crate::BinaryOperator::LogicalAnd => spirv::Op::LogicalAnd,
-                        crate::BinaryOperator::LogicalOr => spirv::Op::LogicalOr,
-                        crate::BinaryOperator::ShiftLeft => spirv::Op::ShiftLeftLogical,
-                        crate::BinaryOperator::ShiftRight => match left_ty_inner.scalar_kind() {
-                            Some(crate::ScalarKind::Sint) => spirv::Op::ShiftRightArithmetic,
-                            Some(crate::ScalarKind::Uint) => spirv::Op::ShiftRightLogical,
-                            _ => unimplemented!(),
-                        },
-                    };
-
-                    block.body.push(Instruction::binary(
-                        spirv_op,
-                        result_type_id,
-                        id,
-                        if reverse_operands { right_id } else { left_id },
-                        if reverse_operands { left_id } else { right_id },
-                    ));
-                }
-                id
+                self.write_binary(block, result_type_id, op, left, right)
             }
             crate::Expression::Math {
                 fun,
@@ -2312,6 +2059,293 @@ impl BlockContext<'_> {
         Ok(())
     }
 
+    /// Write SPIR-V code for an [`Expression::Binary`], returning its id.
+    ///
+    /// [`Expression::Binary`]: crate::Expression::Binary
+    fn write_binary(
+        &mut self,
+        block: &mut Block,
+        result_type_id: Word,
+        op: crate::BinaryOperator,
+        left: Handle<crate::Expression>,
+        right: Handle<crate::Expression>,
+    ) -> Word {
+        let result_id = self.gen_id();
+        let left_id = self.cached[left];
+        let right_id = self.cached[right];
+        let left_type_id = self.get_expression_type_id(&self.fun_info[left].ty);
+        let right_type_id = self.get_expression_type_id(&self.fun_info[right].ty);
+
+        if let Some(function_id) = self
+            .writer
+            .wrapped_functions
+            .get(&WrappedFunction::BinaryOp {
+                op,
+                left_type_id,
+                right_type_id,
+            })
+        {
+            block.body.push(Instruction::function_call(
+                result_type_id,
+                result_id,
+                *function_id,
+                &[left_id, right_id],
+            ));
+        } else {
+            let left_ty_inner = self.fun_info[left].ty.inner_with(&self.ir_module.types);
+
+            let spirv_op = match op {
+                crate::BinaryOperator::Add => match *left_ty_inner {
+                    crate::TypeInner::Scalar(scalar) | crate::TypeInner::Vector { scalar, .. } => {
+                        match scalar.kind {
+                            crate::ScalarKind::Float => spirv::Op::FAdd,
+                            _ => spirv::Op::IAdd,
+                        }
+                    }
+                    crate::TypeInner::Matrix {
+                        columns,
+                        rows,
+                        scalar,
+                    } => {
+                        //TODO: why not just rely on `Fadd` for matrices?
+                        self.write_matrix_matrix_column_op(
+                            block,
+                            result_id,
+                            result_type_id,
+                            left_id,
+                            right_id,
+                            columns,
+                            rows,
+                            scalar.width,
+                            spirv::Op::FAdd,
+                        );
+
+                        return result_id;
+                    }
+                    crate::TypeInner::CooperativeMatrix { .. } => spirv::Op::FAdd,
+                    _ => unimplemented!(),
+                },
+                crate::BinaryOperator::Subtract => match *left_ty_inner {
+                    crate::TypeInner::Scalar(scalar) | crate::TypeInner::Vector { scalar, .. } => {
+                        match scalar.kind {
+                            crate::ScalarKind::Float => spirv::Op::FSub,
+                            _ => spirv::Op::ISub,
+                        }
+                    }
+                    crate::TypeInner::Matrix {
+                        columns,
+                        rows,
+                        scalar,
+                    } => {
+                        self.write_matrix_matrix_column_op(
+                            block,
+                            result_id,
+                            result_type_id,
+                            left_id,
+                            right_id,
+                            columns,
+                            rows,
+                            scalar.width,
+                            spirv::Op::FSub,
+                        );
+
+                        return result_id;
+                    }
+                    crate::TypeInner::CooperativeMatrix { .. } => spirv::Op::FSub,
+                    _ => unimplemented!(),
+                },
+                crate::BinaryOperator::Multiply => {
+                    self.write_multiply(block, result_id, result_type_id, left, right);
+                    return result_id;
+                }
+                crate::BinaryOperator::Divide => match left_ty_inner.scalar_kind() {
+                    Some(crate::ScalarKind::Sint) => spirv::Op::SDiv,
+                    Some(crate::ScalarKind::Uint) => spirv::Op::UDiv,
+                    Some(crate::ScalarKind::Float) => spirv::Op::FDiv,
+                    _ => unimplemented!(),
+                },
+                crate::BinaryOperator::Modulo => match left_ty_inner.scalar_kind() {
+                    Some(crate::ScalarKind::Float) => spirv::Op::FRem,
+                    Some(crate::ScalarKind::Sint) => {
+                        // Signed `%` is always lowered to `a - b * (a / b)`
+                        // through a wrapper function (see
+                        // `write_wrapped_functions`), because `OpSRem` with a
+                        // negative operand is poison in the Vulkan SPIR-V
+                        // environment without `VK_KHR_maintenance8`. So this raw
+                        // path is never reached for signed modulo.
+                        unreachable!("signed modulo must be lowered via the wrapped path")
+                    }
+                    Some(crate::ScalarKind::Uint) => {
+                        assert!(!self.writer.emit_int_div_checks);
+                        spirv::Op::UMod
+                    }
+                    _ => unimplemented!(),
+                },
+                crate::BinaryOperator::Equal => match left_ty_inner.scalar_kind() {
+                    Some(crate::ScalarKind::Sint | crate::ScalarKind::Uint) => spirv::Op::IEqual,
+                    Some(crate::ScalarKind::Float) => spirv::Op::FOrdEqual,
+                    Some(crate::ScalarKind::Bool) => spirv::Op::LogicalEqual,
+                    _ => unimplemented!(),
+                },
+                crate::BinaryOperator::NotEqual => match left_ty_inner.scalar_kind() {
+                    Some(crate::ScalarKind::Sint | crate::ScalarKind::Uint) => spirv::Op::INotEqual,
+                    Some(crate::ScalarKind::Float) => spirv::Op::FOrdNotEqual,
+                    Some(crate::ScalarKind::Bool) => spirv::Op::LogicalNotEqual,
+                    _ => unimplemented!(),
+                },
+                crate::BinaryOperator::Less => match left_ty_inner.scalar_kind() {
+                    Some(crate::ScalarKind::Sint) => spirv::Op::SLessThan,
+                    Some(crate::ScalarKind::Uint) => spirv::Op::ULessThan,
+                    Some(crate::ScalarKind::Float) => spirv::Op::FOrdLessThan,
+                    _ => unimplemented!(),
+                },
+                crate::BinaryOperator::LessEqual => match left_ty_inner.scalar_kind() {
+                    Some(crate::ScalarKind::Sint) => spirv::Op::SLessThanEqual,
+                    Some(crate::ScalarKind::Uint) => spirv::Op::ULessThanEqual,
+                    Some(crate::ScalarKind::Float) => spirv::Op::FOrdLessThanEqual,
+                    _ => unimplemented!(),
+                },
+                crate::BinaryOperator::Greater => match left_ty_inner.scalar_kind() {
+                    Some(crate::ScalarKind::Sint) => spirv::Op::SGreaterThan,
+                    Some(crate::ScalarKind::Uint) => spirv::Op::UGreaterThan,
+                    Some(crate::ScalarKind::Float) => spirv::Op::FOrdGreaterThan,
+                    _ => unimplemented!(),
+                },
+                crate::BinaryOperator::GreaterEqual => match left_ty_inner.scalar_kind() {
+                    Some(crate::ScalarKind::Sint) => spirv::Op::SGreaterThanEqual,
+                    Some(crate::ScalarKind::Uint) => spirv::Op::UGreaterThanEqual,
+                    Some(crate::ScalarKind::Float) => spirv::Op::FOrdGreaterThanEqual,
+                    _ => unimplemented!(),
+                },
+                crate::BinaryOperator::And => match left_ty_inner.scalar_kind() {
+                    Some(crate::ScalarKind::Bool) => spirv::Op::LogicalAnd,
+                    _ => spirv::Op::BitwiseAnd,
+                },
+                crate::BinaryOperator::ExclusiveOr => spirv::Op::BitwiseXor,
+                crate::BinaryOperator::InclusiveOr => match left_ty_inner.scalar_kind() {
+                    Some(crate::ScalarKind::Bool) => spirv::Op::LogicalOr,
+                    _ => spirv::Op::BitwiseOr,
+                },
+                crate::BinaryOperator::LogicalAnd => spirv::Op::LogicalAnd,
+                crate::BinaryOperator::LogicalOr => spirv::Op::LogicalOr,
+                crate::BinaryOperator::ShiftLeft => spirv::Op::ShiftLeftLogical,
+                crate::BinaryOperator::ShiftRight => match left_ty_inner.scalar_kind() {
+                    Some(crate::ScalarKind::Sint) => spirv::Op::ShiftRightArithmetic,
+                    Some(crate::ScalarKind::Uint) => spirv::Op::ShiftRightLogical,
+                    _ => unimplemented!(),
+                },
+            };
+
+            block.body.push(Instruction::binary(
+                spirv_op,
+                result_type_id,
+                result_id,
+                left_id,
+                right_id,
+            ));
+        }
+        result_id
+    }
+
+    /// Write a SPIR-V instruction for a [`Multiply`] expression, `left * right`.
+    ///
+    /// [`Multiply`]: crate::BinaryOperator::Multiply
+    fn write_multiply(
+        &mut self,
+        block: &mut Block,
+        result_id: Word,
+        result_type_id: Word,
+        left: Handle<crate::Expression>,
+        right: Handle<crate::Expression>,
+    ) {
+        let mut left_id = self.cached[left];
+        let right_id = self.cached[right];
+        let left_ty_inner = self.fun_info[left].ty.inner_with(&self.ir_module.types);
+        let right_ty_inner = self.fun_info[right].ty.inner_with(&self.ir_module.types);
+
+        use crate::TypeInner as Ti;
+
+        let mut reverse_operands = false;
+
+        let spirv_op = match (left_ty_inner, right_ty_inner) {
+            (&Ti::Scalar(_), &Ti::Vector { .. }) => {
+                self.write_vector_scalar_mult(
+                    block,
+                    result_id,
+                    result_type_id,
+                    right_id,
+                    left_id,
+                    right_ty_inner,
+                );
+                return;
+            }
+            (&Ti::Vector { .. }, &Ti::Scalar(_)) => {
+                self.write_vector_scalar_mult(
+                    block,
+                    result_id,
+                    result_type_id,
+                    left_id,
+                    right_id,
+                    left_ty_inner,
+                );
+                return;
+            }
+            (&Ti::Vector { .. }, &Ti::Matrix { .. }) => spirv::Op::VectorTimesMatrix,
+            (&Ti::Matrix { .. } | &Ti::CooperativeMatrix { .. }, &Ti::Scalar(_)) => {
+                spirv::Op::MatrixTimesScalar
+            }
+            (&Ti::Scalar(_), &Ti::Matrix { .. } | &Ti::CooperativeMatrix { .. }) => {
+                reverse_operands = true;
+                spirv::Op::MatrixTimesScalar
+            }
+            (&Ti::Matrix { .. }, &Ti::Vector { .. }) => spirv::Op::MatrixTimesVector,
+            (
+                &Ti::Matrix {
+                    columns: left_columns,
+                    rows: left_rows,
+                    scalar,
+                },
+                &Ti::Matrix {
+                    columns: right_columns,
+                    rows: right_rows,
+                    ..
+                },
+            ) => {
+                if self
+                    .writer
+                    .flags
+                    .contains(WriterFlags::REBUILD_MATRIX_PRODUCT_OPERAND)
+                    && (left_columns != left_rows || right_columns != right_rows)
+                {
+                    left_id =
+                        self.write_rebuilt_matrix(block, left_id, left_columns, left_rows, scalar);
+                }
+                spirv::Op::MatrixTimesMatrix
+            }
+            (&Ti::Vector { .. }, &Ti::Vector { .. }) | (&Ti::Scalar(_), &Ti::Scalar(_))
+                if left_ty_inner.scalar_kind() == Some(crate::ScalarKind::Float) =>
+            {
+                spirv::Op::FMul
+            }
+            (&Ti::Vector { .. }, &Ti::Vector { .. }) | (&Ti::Scalar(_), &Ti::Scalar(_)) => {
+                spirv::Op::IMul
+            }
+            //Note: technically can do `FMul` but IR doesn't have matrix per-component multiplication
+            (&Ti::CooperativeMatrix { .. }, _) | (_, &Ti::CooperativeMatrix { .. }) => {
+                unimplemented!()
+            }
+            _ => unreachable!(),
+        };
+
+        block.body.push(Instruction::binary(
+            spirv_op,
+            result_type_id,
+            result_id,
+            if reverse_operands { right_id } else { left_id },
+            if reverse_operands { left_id } else { right_id },
+        ));
+    }
+
     /// Helper which generates [`Bitcast`] expressions.
     ///
     /// [`Bitcast`]: crate::Expression::Bitcast
@@ -3181,6 +3215,44 @@ impl BlockContext<'_> {
             result_id,
             &self.temp_list,
         ));
+    }
+
+    /// Return the id of a copy of `matrix_id` assembled from its columns.
+    ///
+    /// See [`WriterFlags::REBUILD_MATRIX_PRODUCT_OPERAND`].
+    fn write_rebuilt_matrix(
+        &mut self,
+        block: &mut Block,
+        matrix_id: Word,
+        columns: crate::VectorSize,
+        rows: crate::VectorSize,
+        scalar: crate::Scalar,
+    ) -> Word {
+        let column_type_id = self.get_numeric_type_id(NumericType::Vector { size: rows, scalar });
+        let column_ids: ArrayVec<Word, 4> = (0..columns as u32)
+            .map(|index| {
+                let column_id = self.gen_id();
+                block.body.push(Instruction::composite_extract(
+                    column_type_id,
+                    column_id,
+                    matrix_id,
+                    &[index],
+                ));
+                column_id
+            })
+            .collect();
+        let matrix_type_id = self.get_numeric_type_id(NumericType::Matrix {
+            columns,
+            rows,
+            scalar,
+        });
+        let id = self.gen_id();
+        block.body.push(Instruction::composite_construct(
+            matrix_type_id,
+            id,
+            &column_ids,
+        ));
+        id
     }
 
     /// Build the instructions for vector - scalar multiplication
