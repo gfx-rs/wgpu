@@ -93,11 +93,9 @@ impl crate::framework::Example for Example {
     }
 
     fn required_limits() -> wgpu::Limits {
-        wgpu::Limits {
-            max_immediate_size: 16,
-            ..wgpu::Limits::default()
-        }
-        .using_minimum_supported_acceleration_structure_values()
+        wgpu::Limits::default()
+            .using_minimum_supported_immediate_values()
+            .using_minimum_supported_acceleration_structure_values()
     }
 
     fn init(

@@ -149,6 +149,11 @@ impl GPUAdapter {
       return Err(CreateDeviceError::RequiredFeaturesNotASubset);
     }
 
+    // Immediates are a required part of WebGPU, but `wgpu` has them behind a
+    // feature, with a default limit of 0.
+    let required_features =
+      required_features | wgpu_types::Features::IMMEDIATES;
+
     // When support for compatibility mode is added, this will need to look
     // at whether the adapter is "compatibility-defaulting" or
     // "core-defaulting", and choose the appropriate set of defaults.
@@ -158,7 +163,9 @@ impl GPUAdapter {
     let required_limits = serde_json::from_value::<wgpu_types::Limits>(
       serde_json::to_value(descriptor.required_limits)?,
     )?
-    .or_better_values_from(&wgpu_types::Limits::default());
+    .or_better_values_from(
+      &wgpu_types::Limits::default().using_minimum_supported_immediate_values(),
+    );
 
     let trace = std::env::var_os("DENO_WEBGPU_TRACE")
       .map(|path| wgpu_types::Trace::Directory(std::path::PathBuf::from(path)))
@@ -578,6 +585,8 @@ impl GPUSupportedFeatures {
   ) -> Self {
     let set = v8::Set::new(scope);
 
+    // `immediates` is not a WebGPU-defined feature.
+    let features = features - wgpu_types::Features::IMMEDIATES;
     for feature in features.iter() {
       let key = v8::String::new(scope, feature.as_str().unwrap()).unwrap();
       set.add(scope, key.into());

@@ -153,6 +153,40 @@ mod tests {
         Ok(())
     }
 
+    /// Immediates work on a default device, and are not a feature.
+    #[test]
+    fn immediates() -> Result<(), Error> {
+        exec_js(
+            r#"
+            const adapter = await navigator.gpu.requestAdapter();
+            const device = await adapter.requestDevice();
+            // Code that requests the `immediates` feature must continue to work.
+            await (await navigator.gpu.requestAdapter()).requestDevice({ requiredFeatures: ["immediates"] });
+
+            for (const { features } of [adapter, device]) {
+                if (features.has("immediates")) {
+                    throw new Error("`immediates` is not a WebGPU feature");
+                }
+            }
+            if (device.limits.maxImmediateSize !== 64) {
+                throw new Error(`maxImmediateSize is ${device.limits.maxImmediateSize}`);
+            }
+
+            device.createPipelineLayout({ bindGroupLayouts: [], immediateSize: 64 });
+
+            let error;
+            try {
+                device.createPipelineLayout({ bindGroupLayouts: [], immediateSize: 2 ** 32 });
+            } catch (e) {
+                error = e;
+            }
+            if (!(error instanceof TypeError)) {
+                throw new Error("an out-of-range `immediateSize` must be a TypeError");
+            }
+        "#,
+        )
+    }
+
     #[test]
     fn uncaptured_error() -> Result<(), Error> {
         check_js_stderr(
