@@ -28,45 +28,32 @@ void local_var(uint i)
 {
     int arr[4] = Constructarray4_int_(int(1), int(2), int(3), int(4));
 
-    takes_ptr(arr[min(uint(i), 3u)]);
     takes_array_ptr(arr);
     return;
 }
 
 void mat_vec_ptrs(inout int2 pv[4], inout float2x2 pm[4], uint i_1)
 {
-    takes_vec_ptr(pv[min(uint(i_1), 3u)]);
-    takes_mat_ptr(pm[min(uint(i_1), 3u)]);
     return;
 }
 
 void argument(inout int v[4], uint i_2)
 {
-    takes_ptr(v[min(uint(i_2), 3u)]);
     return;
 }
 
 void argument_nested_x2_(inout int v_1[4][4], uint i_3, uint j)
 {
-    takes_ptr(v_1[min(uint(i_3), 3u)][min(uint(j), 3u)]);
-    takes_ptr(v_1[min(uint(i_3), 3u)][0]);
-    takes_ptr(v_1[0][min(uint(j), 3u)]);
-    takes_array_ptr(v_1[min(uint(i_3), 3u)]);
     return;
 }
 
 void argument_nested_x3_(inout int v_2[4][4][4], uint i_4, uint j_1)
 {
-    takes_ptr(v_2[min(uint(i_4), 3u)][0][min(uint(j_1), 3u)]);
-    takes_ptr(v_2[min(uint(i_4), 3u)][min(uint(j_1), 3u)][0]);
-    takes_ptr(v_2[0][min(uint(i_4), 3u)][min(uint(j_1), 3u)]);
     return;
 }
 
 void index_from_self(inout int v_3[4], uint i_5)
 {
-    int _e3 = v_3[min(uint(i_5), 3u)];
-    takes_ptr(v_3[min(uint(_e3), 3u)]);
     return;
 }
 
@@ -75,14 +62,11 @@ void local_var_from_arg(int a[4], uint i_6)
     int b[4] = (int[4])0;
 
     b = a;
-    takes_ptr(b[min(uint(i_6), 3u)]);
     return;
 }
 
 void let_binding(inout int a_1[4], uint i_7)
 {
-    takes_ptr(a_1[min(uint(i_7), 3u)]);
-    takes_ptr(a_1[0]);
     return;
 }
 

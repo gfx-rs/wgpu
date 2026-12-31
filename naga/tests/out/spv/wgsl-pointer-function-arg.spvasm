@@ -1,0 +1,177 @@
+; SPIR-V
+; Version: 1.1
+; Generator: rspirv
+; Bound: 125
+OpCapability Shader
+%1 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %101 "main"
+OpExecutionMode %101 LocalSize 1 1 1
+OpDecorate %5 ArrayStride 4
+OpDecorate %15 ArrayStride 8
+OpDecorate %17 ArrayStride 16
+OpDecorate %19 ArrayStride 16
+OpDecorate %21 ArrayStride 64
+%2 = OpTypeVoid
+%3 = OpTypeInt 32 1
+%4 = OpTypePointer Function %3
+%7 = OpTypeInt 32 0
+%6 = OpConstant  %7  4
+%5 = OpTypeArray %3 %6
+%8 = OpTypePointer Function %5
+%9 = OpTypeVector %3 2
+%10 = OpTypePointer Function %9
+%13 = OpTypeFloat 32
+%12 = OpTypeVector %13 2
+%11 = OpTypeMatrix %12 2
+%14 = OpTypePointer Function %11
+%15 = OpTypeArray %9 %6
+%16 = OpTypePointer Function %15
+%17 = OpTypeArray %11 %6
+%18 = OpTypePointer Function %17
+%19 = OpTypeArray %5 %6
+%20 = OpTypePointer Function %19
+%21 = OpTypeArray %19 %6
+%22 = OpTypePointer Function %21
+%26 = OpTypeFunction %2 %4
+%31 = OpTypeFunction %2 %8
+%36 = OpTypeFunction %2 %10
+%41 = OpTypeFunction %2 %14
+%46 = OpTypeFunction %2 %7
+%47 = OpConstant  %3  1
+%48 = OpConstant  %3  2
+%49 = OpConstant  %3  3
+%50 = OpConstant  %3  4
+%51 = OpConstantComposite  %5  %47 %48 %49 %50
+%60 = OpTypeFunction %2 %16 %18 %7
+%66 = OpTypeFunction %2 %8 %7
+%73 = OpTypeFunction %2 %20 %7 %7
+%80 = OpTypeFunction %2 %22 %7 %7
+%91 = OpTypeFunction %2 %5 %7
+%93 = OpConstantNull  %5
+%102 = OpTypeFunction %2
+%103 = OpConstant  %7  1
+%104 = OpConstant  %7  2
+%105 = OpConstant  %7  5
+%107 = OpConstantNull  %15
+%109 = OpConstantNull  %17
+%111 = OpConstantNull  %5
+%113 = OpConstantNull  %19
+%115 = OpConstantNull  %21
+%25 = OpFunction  %2  None %26
+%24 = OpFunctionParameter  %4
+%23 = OpLabel
+OpBranch %27
+%27 = OpLabel
+OpReturn
+OpFunctionEnd
+%30 = OpFunction  %2  None %31
+%29 = OpFunctionParameter  %8
+%28 = OpLabel
+OpBranch %32
+%32 = OpLabel
+OpReturn
+OpFunctionEnd
+%35 = OpFunction  %2  None %36
+%34 = OpFunctionParameter  %10
+%33 = OpLabel
+OpBranch %37
+%37 = OpLabel
+OpReturn
+OpFunctionEnd
+%40 = OpFunction  %2  None %41
+%39 = OpFunctionParameter  %14
+%38 = OpLabel
+OpBranch %42
+%42 = OpLabel
+OpReturn
+OpFunctionEnd
+%45 = OpFunction  %2  None %46
+%44 = OpFunctionParameter  %7
+%43 = OpLabel
+%52 = OpVariable  %8  Function %51
+OpBranch %53
+%53 = OpLabel
+%54 = OpFunctionCall  %2  %30 %52
+OpReturn
+OpFunctionEnd
+%59 = OpFunction  %2  None %60
+%56 = OpFunctionParameter  %16
+%57 = OpFunctionParameter  %18
+%58 = OpFunctionParameter  %7
+%55 = OpLabel
+OpBranch %61
+%61 = OpLabel
+OpReturn
+OpFunctionEnd
+%65 = OpFunction  %2  None %66
+%63 = OpFunctionParameter  %8
+%64 = OpFunctionParameter  %7
+%62 = OpLabel
+OpBranch %67
+%67 = OpLabel
+OpReturn
+OpFunctionEnd
+%72 = OpFunction  %2  None %73
+%69 = OpFunctionParameter  %20
+%70 = OpFunctionParameter  %7
+%71 = OpFunctionParameter  %7
+%68 = OpLabel
+OpBranch %74
+%74 = OpLabel
+OpReturn
+OpFunctionEnd
+%79 = OpFunction  %2  None %80
+%76 = OpFunctionParameter  %22
+%77 = OpFunctionParameter  %7
+%78 = OpFunctionParameter  %7
+%75 = OpLabel
+OpBranch %81
+%81 = OpLabel
+OpReturn
+OpFunctionEnd
+%85 = OpFunction  %2  None %66
+%83 = OpFunctionParameter  %8
+%84 = OpFunctionParameter  %7
+%82 = OpLabel
+OpBranch %86
+%86 = OpLabel
+OpReturn
+OpFunctionEnd
+%90 = OpFunction  %2  None %91
+%88 = OpFunctionParameter  %5
+%89 = OpFunctionParameter  %7
+%87 = OpLabel
+%92 = OpVariable  %8  Function %93
+OpBranch %94
+%94 = OpLabel
+OpStore %92 %88
+OpReturn
+OpFunctionEnd
+%98 = OpFunction  %2  None %66
+%96 = OpFunctionParameter  %8
+%97 = OpFunctionParameter  %7
+%95 = OpLabel
+OpBranch %99
+%99 = OpLabel
+OpReturn
+OpFunctionEnd
+%101 = OpFunction  %2  None %102
+%100 = OpLabel
+%114 = OpVariable  %22  Function %115
+%108 = OpVariable  %18  Function %109
+%112 = OpVariable  %20  Function %113
+%106 = OpVariable  %16  Function %107
+%110 = OpVariable  %8  Function %111
+OpBranch %116
+%116 = OpLabel
+%117 = OpFunctionCall  %2  %45 %103
+%118 = OpFunctionCall  %2  %59 %106 %108 %103
+%119 = OpFunctionCall  %2  %65 %110 %103
+%120 = OpFunctionCall  %2  %72 %112 %103 %104
+%121 = OpFunctionCall  %2  %79 %114 %103 %104
+%122 = OpFunctionCall  %2  %85 %110 %103
+%123 = OpFunctionCall  %2  %90 %51 %105
+%124 = OpFunctionCall  %2  %98 %110 %103
+OpReturn
+OpFunctionEnd

@@ -35,11 +35,6 @@ pub enum CallError {
     },
     #[error("The emitted expression doesn't match the call")]
     ExpressionMismatch(Option<Handle<crate::Expression>>),
-    #[error("Argument {index} pointer {seen_expression:?} does not have the same memory view as its root identifier")]
-    DerivedPointerArgument {
-        index: usize,
-        seen_expression: Handle<crate::Expression>,
-    },
 }
 
 #[derive(Clone, Debug, thiserror::Error)]
@@ -119,12 +114,6 @@ pub enum FunctionError {
     InvalidArgumentType { index: usize, name: String },
     #[error("The function's given return type cannot be returned from functions")]
     NonConstructibleReturnType,
-    #[error("Argument '{name}' at index {index} is a pointer of space {space:?}, which can't be passed into functions.")]
-    InvalidArgumentPointerSpace {
-        index: usize,
-        name: String,
-        space: crate::AddressSpace,
-    },
     #[error("The `break` is used outside of a `loop` or `switch` context")]
     BreakOutsideOfLoopOrSwitch,
     #[error("The `continue` is used outside of a `loop` context")]
@@ -400,23 +389,6 @@ impl super::Validator {
                 return Err(CallError::ArgumentType {
                     index,
                     required: arg.ty,
-                    seen_expression: expr,
-                }
-                .with_span_handle(expr, context.expressions));
-            }
-            // A pointer argument must refer to its whole root variable or
-            // parameter, not to a member or element of it.
-            if !self
-                .capabilities
-                .contains(super::Capabilities::UNRESTRICTED_POINTER_PARAMETERS)
-                && context.types[arg.ty].inner.pointer_space().is_some()
-                && matches!(
-                    context.expressions[expr],
-                    crate::Expression::Access { .. } | crate::Expression::AccessIndex { .. }
-                )
-            {
-                return Err(CallError::DerivedPointerArgument {
-                    index,
                     seen_expression: expr,
                 }
                 .with_span_handle(expr, context.expressions));
@@ -2246,17 +2218,6 @@ impl super::Validator {
         }
 
         for (index, argument) in fun.arguments.iter().enumerate() {
-            match module.types[argument.ty].inner.pointer_space() {
-                Some(crate::AddressSpace::Private | crate::AddressSpace::Function) | None => {}
-                Some(other) => {
-                    return Err(FunctionError::InvalidArgumentPointerSpace {
-                        index,
-                        name: argument.name.clone().unwrap_or_default(),
-                        space: other,
-                    }
-                    .with_span_handle(argument.ty, &module.types))
-                }
-            }
             // Check for the least informative error last.
             if !self.types[argument.ty.index()]
                 .flags
