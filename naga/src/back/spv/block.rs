@@ -1453,30 +1453,56 @@ impl BlockContext<'_> {
                             ref other => unimplemented!("Unexpected saturate({:?})", other),
                         };
                         let scalar = crate::Scalar::float(scalar.width);
-                        let mut arg1_id = self.writer.get_constant_scalar_with(0, scalar)?;
-                        let mut arg2_id = self.writer.get_constant_scalar_with(1, scalar)?;
+                        let mut zero_id = self.writer.get_constant_scalar_with(0, scalar)?;
+                        let mut one_id = self.writer.get_constant_scalar_with(1, scalar)?;
 
                         if let Some(size) = maybe_size {
                             let ty =
                                 LocalType::Numeric(NumericType::Vector { size, scalar }).into();
 
                             self.temp_list.clear();
-                            self.temp_list.resize(size as _, arg1_id);
+                            self.temp_list.resize(size as _, zero_id);
 
-                            arg1_id = self.writer.get_constant_composite(ty, &self.temp_list);
+                            zero_id = self.writer.get_constant_composite(ty, &self.temp_list);
 
-                            self.temp_list.fill(arg2_id);
+                            self.temp_list.fill(one_id);
 
-                            arg2_id = self.writer.get_constant_composite(ty, &self.temp_list);
+                            one_id = self.writer.get_constant_composite(ty, &self.temp_list);
                         }
 
-                        MathOp::Custom(Instruction::ext_inst_gl_op(
-                            self.writer.gl450_ext_inst_id,
-                            spirv::GlslStd450Op::FClamp,
-                            result_type_id,
-                            id,
-                            &[arg0_id, arg1_id, arg2_id],
-                        ))
+                        // Is this a vector of `f16` values that needs the workaround?
+                        if maybe_size.is_some()
+                            && scalar.width == 2
+                            && self
+                                .writer
+                                .flags
+                                .contains(WriterFlags::SATURATE_F16_VECTOR_AS_MIN_MAX)
+                        {
+                            // Mesa would recognize `FMin` followed by `FMax` as a saturate.
+                            let min_id = self.gen_id();
+                            block.body.push(Instruction::ext_inst_gl_op(
+                                self.writer.gl450_ext_inst_id,
+                                spirv::GlslStd450Op::NMin,
+                                result_type_id,
+                                min_id,
+                                &[arg0_id, one_id],
+                            ));
+                            MathOp::Custom(Instruction::ext_inst_gl_op(
+                                self.writer.gl450_ext_inst_id,
+                                spirv::GlslStd450Op::NMax,
+                                result_type_id,
+                                id,
+                                &[min_id, zero_id],
+                            ))
+                        } else {
+                            MathOp::Custom(Instruction::ext_inst_gl_op(
+                                self.writer.gl450_ext_inst_id,
+                                spirv::GlslStd450Op::FClamp,
+                                result_type_id,
+                                id,
+                                &[arg0_id, zero_id, one_id],
+                            ))
+                        }
                     }
                     // trigonometry
                     Mf::Sin => MathOp::Ext(spirv::GlslStd450Op::Sin),

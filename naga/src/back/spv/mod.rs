@@ -1182,6 +1182,13 @@ bitflags::bitflags! {
         /// `OpFunctionCall` with an `OpFunctionParameter` of matrix type as an
         /// argument.
         const COPY_MATRIX_PARAMETERS = 0x100;
+
+        /// Saturate vectors of `f16` values with `NMin` and then `NMax`,
+        /// rather than with `FClamp`.
+        ///
+        /// This works around a bug in Mesa's Intel Vulkan driver. It is
+        /// modeled after Dawn's `saturate_as_min_max_f16` toggle.
+        const SATURATE_F16_VECTOR_AS_MIN_MAX = 0x400;
     }
 }
 

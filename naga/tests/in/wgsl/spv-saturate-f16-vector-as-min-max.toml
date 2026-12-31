@@ -1,0 +1,5 @@
+targets = "SPIRV"
+capabilities = "SHADER_FLOAT16"
+
+[spv]
+saturate_f16_vector_as_min_max = true
