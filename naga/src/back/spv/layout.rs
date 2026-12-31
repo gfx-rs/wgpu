@@ -62,6 +62,7 @@ impl LogicalLayout {
         sink.extend(self.debugs.iter().cloned());
         sink.extend(self.annotations.iter().cloned());
         sink.extend(self.declarations.iter().cloned());
+        sink.extend(self.debug_declarations.iter().cloned());
         sink.extend(self.function_declarations.iter().cloned());
         sink.extend(self.function_definitions.iter().cloned());
     }
@@ -77,6 +78,7 @@ impl super::reclaimable::Reclaimable for LogicalLayout {
             entry_points: self.entry_points.reclaim(),
             execution_modes: self.execution_modes.reclaim(),
             debugs: self.debugs.reclaim(),
+            debug_declarations: self.debug_declarations.reclaim(),
             annotations: self.annotations.reclaim(),
             declarations: self.declarations.reclaim(),
             function_declarations: self.function_declarations.reclaim(),
@@ -186,7 +188,7 @@ fn test_physical_layout_in_words() {
 fn test_logical_layout_in_words() {
     let mut output = vec![];
     let mut layout = LogicalLayout::default();
-    let layout_vectors = 11;
+    let layout_vectors = 12;
     let mut instructions = Vec::with_capacity(layout_vectors);
 
     let vector_names = &[
@@ -199,6 +201,7 @@ fn test_logical_layout_in_words() {
         "Debugs",
         "Annotations",
         "Declarations",
+        "Debug Declarations",
         "Function Declarations",
         "Function Definitions",
     ];
@@ -223,8 +226,9 @@ fn test_logical_layout_in_words() {
     instructions[6].to_words(&mut layout.debugs);
     instructions[7].to_words(&mut layout.annotations);
     instructions[8].to_words(&mut layout.declarations);
-    instructions[9].to_words(&mut layout.function_declarations);
-    instructions[10].to_words(&mut layout.function_definitions);
+    instructions[9].to_words(&mut layout.debug_declarations);
+    instructions[10].to_words(&mut layout.function_declarations);
+    instructions[11].to_words(&mut layout.function_definitions);
 
     layout.in_words(&mut output);
 

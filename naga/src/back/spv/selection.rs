@@ -127,8 +127,10 @@ impl<'b, M: MergeTuple> Selection<'b, M> {
 
         let merge_label = self.make_merge_label(ctx);
         let next_label = ctx.gen_id();
+        let next_block = ctx.start_block(next_label);
+
         ctx.function.consume(
-            core::mem::replace(self.block, Block::new(next_label)),
+            core::mem::replace(self.block, next_block),
             Instruction::branch_conditional(cond, next_label, merge_label),
         );
     }
@@ -168,7 +170,9 @@ impl<'b, M: MergeTuple> Selection<'b, M> {
                 );
 
                 // Now that we're in the merge block, build the phi instructions.
-                merge_types.write_phis(ctx, block, &values)
+                let result = merge_types.write_phis(ctx, block, &values);
+                ctx.push_debug_scope(block);
+                result
             }
         }
     }

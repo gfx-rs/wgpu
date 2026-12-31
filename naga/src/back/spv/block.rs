@@ -159,9 +159,34 @@ struct LoopContext {
 }
 
 #[derive(Debug)]
+pub(crate) struct NonSemanticDebugInfo {
+    pub ext_inst_id: Word,
+    pub debug_source_id: Word,
+    pub compilation_unit_id: Word,
+    pub debug_info_none_id: Word,
+    pub empty_string_id: Word,
+    pub empty_debug_expression_id: Word,
+    pub compiler_signature_id: Word,
+}
+
+/// The mode in which [`DebugInfoInner`] is working.
+///
+/// Both can be present in theory, but in practice NSight fails to
+/// correlate source if both Non-Semantic and OpSource+OpLine are
+/// used (reports "No HL source files found in the shader debug info"
+/// even though it reports "Successfully got embedded source debug info
+/// from shader bytecode") so we can only emit OpSource+OpLine if not
+/// emitting VK_KHR_shader_non_semantic_info
+#[derive(Debug)]
+pub(crate) enum DebugInfoMode {
+    Line { source_file_id: Word },
+    NonSemantic(NonSemanticDebugInfo),
+}
+
+#[derive(Debug)]
 pub(crate) struct DebugInfoInner<'a> {
     pub source_code: &'a str,
-    pub source_file_id: Word,
+    pub mode: DebugInfoMode,
 }
 
 impl Writer {
@@ -339,7 +364,7 @@ impl BlockContext<'_> {
 
         self.function
             .consume(block, Instruction::branch(break_if_block));
-        block = Block::new(break_if_block);
+        block = self.start_block(break_if_block);
 
         // Load the current loop counter value from its variable. We use a vec2<u32> to
         // simulate a 64-bit counter.
@@ -378,7 +403,7 @@ impl BlockContext<'_> {
             block,
             Instruction::branch_conditional(all_eq_id, merge_id, inc_counter_block_id),
         );
-        block = Block::new(inc_counter_block_id);
+        block = self.start_block(inc_counter_block_id);
 
         // To simulate a 64-bit counter we always decrement the low u32, and decrement
         // the high u32 when the low u32 overflows. ie
@@ -1161,6 +1186,7 @@ impl BlockContext<'_> {
                                 );
 
                                 self.cached[expr_handle] = id;
+                                self.emit_named_expression_debug(expr_handle, block);
                                 return Ok(());
                             }
                             crate::TypeInner::CooperativeMatrix { .. } => spirv::Op::FAdd,
@@ -1190,6 +1216,7 @@ impl BlockContext<'_> {
                                 );
 
                                 self.cached[expr_handle] = id;
+                                self.emit_named_expression_debug(expr_handle, block);
                                 return Ok(());
                             }
                             crate::TypeInner::CooperativeMatrix { .. } => spirv::Op::FSub,
@@ -1208,6 +1235,7 @@ impl BlockContext<'_> {
                                     );
 
                                     self.cached[expr_handle] = id;
+                                    self.emit_named_expression_debug(expr_handle, block);
                                     return Ok(());
                                 }
                                 (Dimension::Vector, Dimension::Scalar) => {
@@ -1221,6 +1249,7 @@ impl BlockContext<'_> {
                                     );
 
                                     self.cached[expr_handle] = id;
+                                    self.emit_named_expression_debug(expr_handle, block);
                                     return Ok(());
                                 }
                                 (Dimension::Vector, Dimension::Matrix) => {
@@ -1538,6 +1567,7 @@ impl BlockContext<'_> {
                                 },
                             );
                             self.cached[expr_handle] = id;
+                            self.emit_named_expression_debug(expr_handle, block);
                             return Ok(());
                         }
                         _ => unreachable!(
@@ -1633,6 +1663,7 @@ impl BlockContext<'_> {
                         }
 
                         self.cached[expr_handle] = id;
+                        self.emit_named_expression_debug(expr_handle, block);
                         return Ok(());
                     }
                     Mf::Outer => MathOp::Custom(Instruction::binary(
@@ -2309,6 +2340,14 @@ impl BlockContext<'_> {
         };
 
         self.cached[expr_handle] = id;
+
+        // some expressions (like ptr load) emit id=0, which would fail
+        // to be looked up afterwards (self.cached throws unreachable!
+        // on id=0 lookups)
+        if id != 0 {
+            self.emit_named_expression_debug(expr_handle, block);
+        }
+
         Ok(())
     }
 
@@ -3616,33 +3655,73 @@ impl BlockContext<'_> {
         exit: BlockExit,
         loop_context: LoopContext,
         debug_info: Option<&DebugInfoInner>,
+        span: crate::Span,
     ) -> Result<BlockExitDisposition, Error> {
-        let mut block = Block::new(label_id);
+        let old_scope = self.debug_scope_id;
+
+        self.emit_lexical_block_debug_info(debug_info, span);
+
+        let result =
+            self.write_block_unscoped(label_id, naga_block, exit, loop_context, debug_info, None);
+
+        self.debug_scope_id = old_scope;
+        result
+    }
+
+    /// Performs a [`Self::write_block`] for a block that does not have a lexical scope
+    fn write_block_unscoped(
+        &mut self,
+        label_id: Word,
+        naga_block: &crate::Block,
+        exit: BlockExit,
+        loop_context: LoopContext,
+        debug_info: Option<&DebugInfoInner>,
+        initial_span: Option<crate::Span>,
+    ) -> Result<BlockExitDisposition, Error> {
+        let mut block = self.start_block(label_id);
+
+        let is_non_semantic =
+            debug_info.is_some_and(|info| matches!(info.mode, DebugInfoMode::NonSemantic(_)));
+
+        if let Some(span) = initial_span.filter(|_| is_non_semantic) {
+            self.emit_debug_line(&mut block, debug_info, span);
+        }
+
         for (statement, span) in naga_block.span_iter() {
-            if let (Some(debug_info), false) = (
-                debug_info,
-                matches!(
-                    statement,
-                    &(Statement::Block(..)
-                        | Statement::Break
-                        | Statement::Continue
-                        | Statement::Kill
-                        | Statement::Return { .. }
-                        | Statement::Loop { .. })
-                ),
-            ) {
-                let loc: crate::SourceLocation = span.location(debug_info.source_code);
-                block.body.push(Instruction::line(
-                    debug_info.source_file_id,
-                    loc.line_number,
-                    loc.line_position,
-                ));
-            };
+            match *statement {
+                Statement::Block(..) | Statement::Loop { .. } | Statement::Emit(..) => {}
+                Statement::Break
+                | Statement::Continue
+                | Statement::Kill
+                | Statement::Return { .. }
+                    if !is_non_semantic => {}
+                _ => self.emit_debug_line(&mut block, debug_info, *span),
+            }
+
             match *statement {
                 Statement::Emit(ref range) => {
+                    // non_semantic emits the line for every expression's span for better
+                    // step-by-step debugging, but it doesn't really matter otherwise, so
+                    // otherwise we keep the input the same as before (by reverting the
+                    // earlier Statement::Emit skip)
+                    if !is_non_semantic {
+                        self.emit_debug_line(&mut block, debug_info, *span);
+                    }
+
                     for handle in range.clone() {
                         // omit const expressions as we've already cached those
                         if !self.expression_constness.is_const(handle) {
+                            if is_non_semantic {
+                                let expr_span = self.ir_function.expressions.get_span(handle);
+                                let emit_span = if expr_span.is_defined() {
+                                    expr_span
+                                } else {
+                                    *span
+                                };
+
+                                self.emit_debug_line(&mut block, debug_info, emit_span);
+                            }
+
                             self.cache_expression_value(handle, &mut block)?;
                         }
                     }
@@ -3658,11 +3737,12 @@ impl BlockContext<'_> {
                         BlockExit::Branch { target: merge_id },
                         loop_context,
                         debug_info,
+                        *span,
                     )?;
 
                     match merge_used {
                         BlockExitDisposition::Used => {
-                            block = Block::new(merge_id);
+                            block = self.start_block(merge_id);
                         }
                         BlockExitDisposition::Discarded => {
                             return Ok(BlockExitDisposition::Discarded);
@@ -3719,6 +3799,7 @@ impl BlockContext<'_> {
                                 BlockExit::Branch { target: merge_id },
                                 loop_context,
                                 debug_info,
+                                *span,
                             )?;
                         }
                         if let Some(block_id) = reject_id {
@@ -3732,10 +3813,11 @@ impl BlockContext<'_> {
                                 BlockExit::Branch { target: merge_id },
                                 loop_context,
                                 debug_info,
+                                *span,
                             )?;
                         }
 
-                        block = Block::new(merge_id);
+                        block = self.start_block(merge_id);
                     }
                 }
                 Statement::Switch {
@@ -3821,10 +3903,11 @@ impl BlockContext<'_> {
                             },
                             inner_context,
                             debug_info,
+                            *span,
                         )?;
                     }
 
-                    block = Block::new(merge_id);
+                    block = self.start_block(merge_id);
                 }
                 Statement::Loop {
                     ref body,
@@ -3841,17 +3924,10 @@ impl BlockContext<'_> {
 
                     // SPIR-V requires the continuing to the `OpLoopMerge`,
                     // so we have to start a new block with it.
-                    block = Block::new(preamble_id);
+                    block = self.start_block(preamble_id);
                     // HACK the loop statement is begin with branch instruction,
-                    // so we need to put `OpLine` debug info before merge instruction
-                    if let Some(debug_info) = debug_info {
-                        let loc: crate::SourceLocation = span.location(debug_info.source_code);
-                        block.body.push(Instruction::line(
-                            debug_info.source_file_id,
-                            loc.line_number,
-                            loc.line_position,
-                        ))
-                    }
+                    // so we need to put debug info before merge instruction
+                    self.emit_debug_line(&mut block, debug_info, *span);
                     block.body.push(Instruction::loop_merge(
                         merge_id,
                         continuing_id,
@@ -3877,6 +3953,7 @@ impl BlockContext<'_> {
                             break_id: Some(merge_id),
                         },
                         debug_info,
+                        *span,
                     )?;
 
                     let exit = match break_if {
@@ -3901,9 +3978,10 @@ impl BlockContext<'_> {
                             break_id: Some(merge_id),
                         },
                         debug_info,
+                        *span,
                     )?;
 
-                    block = Block::new(merge_id);
+                    block = self.start_block(merge_id);
                 }
                 Statement::Break => {
                     self.function
@@ -4051,6 +4129,11 @@ impl BlockContext<'_> {
                         self.writer.lookup_function[&local_function],
                         &self.temp_list,
                     ));
+
+                    // we need to emit result after expr is emitted (no fwd references are allowed)
+                    if let Some(result) = result {
+                        self.emit_named_expression_debug(result, &mut block);
+                    }
                 }
                 Statement::Atomic {
                     pointer,
@@ -4282,6 +4365,11 @@ impl BlockContext<'_> {
                     };
 
                     block.body.push(instruction);
+
+                    // we need to emit result after expr is emitted (no fwd references are allowed)
+                    if let Some(result) = result {
+                        self.emit_named_expression_debug(result, &mut block);
+                    }
                 }
                 Statement::ImageAtomic {
                     image,
@@ -4312,6 +4400,8 @@ impl BlockContext<'_> {
                         result_type_id,
                     )?;
                     self.cached[result] = id;
+                    self.emit_named_expression_debug(result, &mut block);
+
                     self.writer
                         .write_control_barrier(crate::Barrier::WORK_GROUP, &mut block.body);
                 }
@@ -4438,15 +4528,28 @@ impl BlockContext<'_> {
         &mut self,
         entry_id: Word,
         debug_info: Option<&DebugInfoInner>,
+        function_span: crate::Span,
     ) -> Result<(), Error> {
+        let entry_span = self
+            .ir_function
+            .body
+            .span_iter()
+            .find_map(|(_, span)| span.is_defined().then_some(*span))
+            .unwrap_or(function_span);
+
         // We can ignore the `BlockExitDisposition` returned here because
         // `BlockExit::Return` doesn't refer to a block.
-        let _ = self.write_block(
+        //
+        // We use unscoped write_block because the DebugFunction that any
+        // function will already emit is already a lexical scope + we
+        // don't have a proper span of the whole body to even use here
+        let _ = self.write_block_unscoped(
             entry_id,
             &self.ir_function.body,
             BlockExit::Return,
             LoopContext::default(),
             debug_info,
+            Some(entry_span),
         )?;
 
         Ok(())

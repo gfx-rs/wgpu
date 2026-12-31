@@ -97,6 +97,7 @@ are read-only.
 */
 
 mod block;
+mod debug;
 mod f16_polyfill;
 mod helpers;
 mod image;
@@ -143,6 +144,7 @@ struct LogicalLayout {
     entry_points: Vec<Word>,
     execution_modes: Vec<Word>,
     debugs: Vec<Word>,
+    debug_declarations: Vec<Word>,
     annotations: Vec<Word>,
     declarations: Vec<Word>,
     function_declarations: Vec<Word>,
@@ -983,6 +985,12 @@ struct BlockContext<'w> {
     /// Hash from an expression whose type is a ray query / pointer to a ray query to its tracker.
     /// Note: this is sparse, so can't be a handle vec
     ray_query_tracker_expr: crate::FastHashMap<Handle<crate::Expression>, RayQueryTrackers>,
+
+    debug_info: Option<&'w block::DebugInfoInner<'w>>,
+    debug_function_id: Option<Word>,
+    debug_scope_id: Option<Word>,
+    debug_named_expression_ids: crate::FastHashSet<Handle<crate::Expression>>,
+    debug_last_line: Option<debug::DebugSourceLocationData>,
 }
 
 #[derive(Clone, Copy)]
@@ -1029,6 +1037,12 @@ impl BlockContext<'_> {
     fn get_numeric_type_id(&mut self, numeric: NumericType) -> Word {
         self.writer.get_numeric_type_id(numeric)
     }
+
+    fn start_block(&mut self, label_id: Word) -> Block {
+        let mut block = Block::new(label_id);
+        self.push_debug_scope(&mut block);
+        block
+    }
 }
 
 /// Information about a type for which we have declared a std140 layout
@@ -1069,6 +1083,8 @@ pub struct Writer {
     debug_strings: Vec<Instruction>,
     debugs: Vec<Instruction>,
     annotations: Vec<Instruction>,
+    debug_type_ids: crate::FastHashMap<crate::TypeInner, Word>,
+    debug_type_handle_ids: crate::FastHashMap<Handle<crate::Type>, Word>,
     flags: WriterFlags,
     bounds_check_policies: BoundsCheckPolicies,
     zero_initialize_workgroup_memory: ZeroInitializeWorkgroupMemoryMode,
@@ -1182,6 +1198,15 @@ bitflags::bitflags! {
         /// `OpFunctionCall` with an `OpFunctionParameter` of matrix type as an
         /// argument.
         const COPY_MATRIX_PARAMETERS = 0x100;
+
+        /// Emit `NonSemantic.Shader.DebugInfo.100` debug info for shader
+        /// correlation when `options.debug_info` is set.
+        ///
+        /// `OpSource` and `OpLine` will not be emitted if this is used.
+        ///
+        /// Note: VK_KHR_shader_non_semantic_info must be enabled.
+        /// (core in Vulkan 1.3 / SPIR-V 1.6)
+        const DEBUG_INFO_NON_SEMANTIC = 0x200;
     }
 }
 

@@ -3,8 +3,8 @@ use spirv::Word;
 
 use crate::{
     back::spv::{
-        helpers::BindingDecorations, writer::FunctionInterface, Block, EntryPointContext, Error,
-        Instruction, WriterFlags,
+        block::DebugInfoInner, helpers::BindingDecorations, writer::FunctionInterface, Block,
+        EntryPointContext, Error, Instruction, WriterFlags,
     },
     non_max_u32::NonMaxU32,
     Handle,
@@ -765,7 +765,8 @@ impl super::Writer {
         &mut self,
         return_info: &MeshReturnInfo,
         inner_id: u32,
-    ) -> Result<u32, Error> {
+        debug_info: &Option<DebugInfoInner>,
+    ) -> Result<(Word, Option<Word>), Error> {
         let out_id = self.id_gen.next();
         let mut function = super::Function::default();
         let lookup_function_type = super::LookupFunctionType {
@@ -780,6 +781,7 @@ impl super::Writer {
             function_type,
         ));
         let u32_id = self.get_u32_type_id();
+        let debug_wrapper_id;
         {
             let mut block = Block::new(self.id_gen.next());
             // A general function variable that we guarantee to allow in the final return. It must be
@@ -805,6 +807,14 @@ impl super::Writer {
                     None,
                 ),
             );
+            let insert_at = block.body.len(); // same as push
+            debug_wrapper_id = self.emit_debug_wrapper_function(
+                debug_info.as_ref(),
+                out_id,
+                "naga_mesh_wrapper",
+                &mut block,
+                insert_at,
+            );
             let local_invocation_index_id = self.id_gen.next();
             block.body.push(Instruction::load(
                 u32_id,
@@ -829,14 +839,15 @@ impl super::Writer {
             function.consume(block, Instruction::return_void());
         }
         function.to_words(&mut self.logical_layout.function_definitions);
-        Ok(out_id)
+        Ok((out_id, debug_wrapper_id))
     }
 
     pub(super) fn write_task_shader_wrapper(
         &mut self,
         task_payload: Word,
         inner_id: u32,
-    ) -> Result<u32, Error> {
+        debug_info: &Option<DebugInfoInner>,
+    ) -> Result<(Word, Option<Word>), Error> {
         let out_id = self.id_gen.next();
         let mut function = super::Function::default();
         let lookup_function_type = super::LookupFunctionType {
@@ -850,9 +861,17 @@ impl super::Writer {
             spirv::FunctionControl::empty(),
             function_type,
         ));
-
+        let debug_wrapper_id;
         {
             let mut block = Block::new(self.id_gen.next());
+            // same as push (new block)
+            debug_wrapper_id = self.emit_debug_wrapper_function(
+                debug_info.as_ref(),
+                out_id,
+                "naga_task_wrapper",
+                &mut block,
+                0,
+            );
             let result = self.id_gen.next();
             block.body.push(Instruction::function_call(
                 self.get_vec3u_type_id(),
@@ -1001,6 +1020,6 @@ impl super::Writer {
             function.consume(block, ins);
         }
         function.to_words(&mut self.logical_layout.function_definitions);
-        Ok(out_id)
+        Ok((out_id, debug_wrapper_id))
     }
 }

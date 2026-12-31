@@ -26,6 +26,7 @@ impl BlockContext<'_> {
             predicate,
         ));
         self.cached[result] = id;
+        self.emit_named_expression_debug(result, block);
         Ok(())
     }
     pub(super) fn write_subgroup_operation(
@@ -112,6 +113,7 @@ impl BlockContext<'_> {
             arg_id,
         ));
         self.cached[result] = id;
+        self.emit_named_expression_debug(result, block);
         Ok(())
     }
     pub(super) fn write_subgroup_gather(
@@ -214,6 +216,7 @@ impl BlockContext<'_> {
             }
         }
         self.cached[result] = id;
+        self.emit_named_expression_debug(result, block);
         Ok(())
     }
     pub(super) fn write_subgroup_ballot_find_bit(
@@ -249,6 +252,7 @@ impl BlockContext<'_> {
                 arg_id,
             ));
         self.cached[result] = id;
+        self.emit_named_expression_debug(result, block);
         Ok(())
     }
 }

@@ -1737,6 +1737,8 @@ impl BlockContext<'_> {
                     func_id,
                     &[query_id, tracker_ids.initialized_tracker],
                 ));
+
+                self.emit_named_expression_debug(result, block);
             }
             crate::RayQueryFunction::GenerateIntersection { hit_t } => {
                 let hit_id = self.cached[hit_t];
