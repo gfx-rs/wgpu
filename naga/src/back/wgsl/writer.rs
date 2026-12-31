@@ -1577,6 +1577,12 @@ impl<W: Write> Writer<W> {
         match expressions[expr] {
             Expression::Literal(literal) => match literal {
                 crate::Literal::F16(value) => write!(self.out, "{value}h")?,
+                // Rust's default formatter prints f32::MAX and f32::MIN using "shortest mode", which is outside WGSL valid range for f32.
+                // Instead we use rust's "fixed mode" to print them correctly.
+                // See https://github.com/rust-lang/rust/blob/master/library/core/src/num/imp/flt2dec/mod.rs#L7-L47
+                crate::Literal::F32(value) if value.abs() == f32::MAX => {
+                    write!(self.out, "{value:.0}f")?
+                }
                 crate::Literal::F32(value) => write!(self.out, "{value}f")?,
                 crate::Literal::U16(value) => write!(self.out, "u16({value})")?,
                 crate::Literal::I16(value) => write!(self.out, "i16({value})")?,
