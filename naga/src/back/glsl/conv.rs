@@ -65,6 +65,18 @@ pub(in crate::back::glsl) const fn glsl_scalar(
     })
 }
 
+/// Returns the text to write around a value stored to an output varying.
+///
+/// `gl_SampleMask` is an array of `int`, but WGSL's `sample_mask` is a `u32`.
+pub(in crate::back::glsl) const fn output_cast(
+    binding: Option<&crate::Binding>,
+) -> (&'static str, &'static str) {
+    match binding {
+        Some(&crate::Binding::BuiltIn(crate::BuiltIn::SampleMask)) => ("int(", ")"),
+        _ => ("", ""),
+    }
+}
+
 /// Helper function that returns the glsl variable name for a builtin
 pub(in crate::back::glsl) const fn glsl_built_in(
     built_in: crate::BuiltIn,
@@ -110,12 +122,12 @@ pub(in crate::back::glsl) const fn glsl_built_in(
         Bi::PrimitiveIndex => "uint(gl_PrimitiveID)",
         Bi::Barycentric { perspective: true } => "gl_BaryCoordEXT",
         Bi::Barycentric { perspective: false } => "gl_BaryCoordNoPerspEXT",
-        Bi::SampleIndex => "gl_SampleID",
+        Bi::SampleIndex => "uint(gl_SampleID)",
         Bi::SampleMask => {
             if options.output {
-                "gl_SampleMask"
+                "gl_SampleMask[0]"
             } else {
-                "gl_SampleMaskIn"
+                "uint(gl_SampleMaskIn[0])"
             }
         }
         // compute
