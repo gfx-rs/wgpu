@@ -1134,19 +1134,19 @@ impl crate::CommandEncoder for super::CommandEncoder {
         if let Some(ext) = self.device.extension_fns.debug_utils.as_ref() {
             let cstr = self.temp.make_c_str(label);
             let vk_label = vk::DebugUtilsLabelEXT::default().label_name(cstr);
-            unsafe { ext.cmd_insert_debug_utils_label(self.active, &vk_label) };
+            unsafe { (ext.cmd_insert_debug_utils_label_ext)(self.active, &vk_label) };
         }
     }
     unsafe fn begin_debug_marker(&mut self, group_label: &str) {
         if let Some(ext) = self.device.extension_fns.debug_utils.as_ref() {
             let cstr = self.temp.make_c_str(group_label);
             let vk_label = vk::DebugUtilsLabelEXT::default().label_name(cstr);
-            unsafe { ext.cmd_begin_debug_utils_label(self.active, &vk_label) };
+            unsafe { (ext.cmd_begin_debug_utils_label_ext)(self.active, &vk_label) };
         }
     }
     unsafe fn end_debug_marker(&mut self) {
         if let Some(ext) = self.device.extension_fns.debug_utils.as_ref() {
-            unsafe { ext.cmd_end_debug_utils_label(self.active) };
+            unsafe { (ext.cmd_end_debug_utils_label_ext)(self.active) };
         }
     }
 
