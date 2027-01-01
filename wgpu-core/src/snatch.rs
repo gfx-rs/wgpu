@@ -43,6 +43,11 @@ impl<T> Snatchable<T> {
         unsafe { (*self.value.get()).take() }
     }
 
+    /// Set the value. Requires the snatchable lock's write guard.
+    pub fn put(&self, val: T, _guard: &mut ExclusiveSnatchGuard) {
+        unsafe { *self.value.get() = Some(val) }
+    }
+
     /// Take the value without a guard. This can only be used with exclusive access
     /// to self, so it does not require locking.
     ///

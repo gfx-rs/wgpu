@@ -1606,6 +1606,21 @@ impl Queue {
         Ok(())
     }
 
+    /// Flush `PendingWrites` if it contains a write to `texture`.
+    pub(crate) fn flush_writes_for_texture(
+        &self,
+        texture: &Arc<Texture>,
+    ) -> Result<(), DeviceError> {
+        let submission = self.allocate_submission(self.device.snatchable_lock.read())?;
+
+        let pending_writes = self.pending_writes.lock();
+        if pending_writes.contains_texture(texture) {
+            submission.submit(pending_writes)?;
+        }
+
+        Ok(())
+    }
+
     fn flush_pending_writes(&self) -> Result<Option<SubmissionIndex>, DeviceError> {
         let snatch_guard = self.device.snatchable_lock.read();
         let submission = self.allocate_submission(snatch_guard)?;

@@ -166,9 +166,16 @@ mod native {
         }))
         .unwrap();
         // Windows drivers report surfaces that don't match the window's size as outdated.
-        let config = surface
+        let mut config = surface
             .get_default_config(&adapter, size.width, size.height)
             .unwrap();
+        let writable = surface
+            .get_capabilities(&adapter)
+            .usages
+            .contains(wgpu::TextureUsages::COPY_DST);
+        if writable {
+            config.usage |= wgpu::TextureUsages::COPY_DST;
+        }
         surface.configure(&device, &config);
 
         for index in 0..40 {
@@ -193,13 +200,37 @@ mod native {
                 });
                 queue.submit([encoder.finish()]);
             }
-            if index % 4 == 3 {
-                queue.present(frame);
-            } else {
-                drop(frame);
+            if writable && index % 3 == 0 {
+                queue.write_texture(
+                    frame.texture.as_image_copy(),
+                    &[0; 16],
+                    wgpu::TexelCopyBufferLayout::default(),
+                    wgpu::Extent3d {
+                        width: 1,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                );
             }
+            match index % 8 {
+                1 => {
+                    frame.texture.destroy();
+                    drop(frame);
+                }
+                2 => {
+                    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let _frame = frame;
+                        std::panic::resume_unwind(Box::new(()));
+                    }));
+                    assert!(unwound.is_err());
+                }
+                3 | 7 => queue.present(frame),
+                _ => drop(frame),
+            }
+            // Writes to the dropped frame must not run after this destroys the image.
             if index % 5 == 0 {
                 surface.configure(&device, &config);
+                queue.submit([]);
             }
         }
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();

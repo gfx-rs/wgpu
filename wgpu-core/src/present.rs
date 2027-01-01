@@ -35,6 +35,8 @@ pub(crate) struct Presentation {
     pub(crate) device: Arc<Device>,
     pub(crate) config: wgt::SurfaceConfiguration<Vec<wgt::TextureFormat>>,
     pub(crate) acquired_texture: Option<Arc<resource::Texture>>,
+    /// A frame that was dropped while unwinding. The next acquire or configure discards it.
+    pub(crate) released_texture: Option<Arc<resource::Texture>>,
 }
 
 #[derive(Clone, Debug, Error)]
@@ -179,12 +181,20 @@ impl Surface {
         profiling::scope!("Surface::get_current_texture");
 
         // Keep this locked while acquiring, so the texture always belongs to this configuration.
-        let mut presentation = self.presentation.lock();
+        let mut presentation = loop {
+            let mut presentation = self.presentation.lock();
+            let present = presentation.as_mut().ok_or(SurfaceError::NotConfigured)?;
+            present.device.check_is_valid()?;
+            if present.acquired_texture.is_some() {
+                return Err(SurfaceError::AlreadyAcquired);
+            }
+            let Err(texture) = self.discard_textures(present) else {
+                break presentation;
+            };
+            drop(presentation);
+            texture.submit_writes();
+        };
         let present = presentation.as_mut().ok_or(SurfaceError::NotConfigured)?;
-        present.device.check_is_valid()?;
-        if present.acquired_texture.is_some() {
-            return Err(SurfaceError::AlreadyAcquired);
-        }
         let device = present.device.clone();
         let config = present.config.clone();
 
@@ -242,6 +252,7 @@ impl Surface {
                 } {
                     Ok(clear_view) => clear_view,
                     Err(e) => {
+                        unsafe { suf.discard_texture(ast.texture) };
                         // Device lost callbacks can use the surface, so unlock it first.
                         drop(presentation);
                         return Err(device.handle_hal_error(e).into());
@@ -403,7 +414,7 @@ impl Queue {
 
         let device = &self.device;
 
-        let result = {
+        let result = loop {
             let mut presentation = surface.presentation.lock();
             // Other threads can configure the surface in the meantime, which discards the texture.
             let Some(present) = presentation.as_mut().filter(|present| {
@@ -414,29 +425,32 @@ impl Queue {
             }) else {
                 return Ok(Status::Outdated);
             };
+
+            let raw_surface = surface.raw(device.backend()).unwrap();
+            let destroyed = texture
+                .check_destroyed(&device.snatchable_lock.read())
+                .is_err();
+            let Ok(raw) = texture.take_surface_texture() else {
+                // Other threads wrote to the texture after it was prepared.
+                drop(presentation);
+                texture.submit_writes();
+                continue;
+            };
             present.acquired_texture = None;
-            prepared?;
-
-            let mut exclusive_snatch_guard = device.snatchable_lock.write();
-            let inner = texture
-                .state()
-                .ok()
-                .and_then(|state| state.inner.snatch(&mut exclusive_snatch_guard));
-            drop(exclusive_snatch_guard);
-
-            match inner {
-                None => return Err(SurfaceError::TextureDestroyed),
-                Some(resource::TextureInner::Surface { raw }) => {
-                    let raw_surface = surface.raw(device.backend()).unwrap();
-                    let raw_queue = self.raw();
-                    // [`wgpu_hal::Queue::present`] requires the queue to be synchronized with submit calls and
-                    // other present calls. Locking command indices prevents submits which must increment the
-                    // submission index, and by `write`ing prevents other present calls.
-                    let _command_indices = device.command_indices.write();
-                    unsafe { raw_queue.present(raw_surface, raw, &damage_rects) }
-                }
-                _ => unreachable!(),
+            let raw = raw.ok_or(SurfaceError::TextureDestroyed)?;
+            // [`wgpu_hal::Queue::present`] requires the queue to be synchronized with submit calls and
+            // other present calls. Locking command indices prevents submits which must increment the
+            // submission index, and by `write`ing prevents other present calls.
+            let _command_indices = device.command_indices.write();
+            if destroyed {
+                unsafe { raw_surface.discard_texture(raw) };
+                return Err(SurfaceError::TextureDestroyed);
             }
+            if let Err(e) = prepared {
+                unsafe { raw_surface.discard_texture(raw) };
+                return Err(e.into());
+            }
+            break unsafe { self.raw().present(raw_surface, raw, &damage_rects) };
         };
 
         match result {
@@ -472,37 +486,54 @@ impl Surface {
     pub(crate) fn discard_inner(&self) -> Result<(), SurfaceError> {
         profiling::scope!("Surface::discard");
 
-        let mut presentation = self.presentation.lock();
-        let present = match presentation.as_mut() {
-            Some(present) => present,
-            None => return Err(SurfaceError::NotConfigured),
-        };
+        loop {
+            let mut presentation = self.presentation.lock();
+            let present = match presentation.as_mut() {
+                Some(present) => present,
+                None => return Err(SurfaceError::NotConfigured),
+            };
 
-        let device = &present.device;
+            let device = &present.device;
 
-        device.check_is_valid()?;
+            device.check_is_valid()?;
 
-        let texture = present
-            .acquired_texture
-            .take()
-            .ok_or(SurfaceError::NothingToPresent)?;
+            let texture = present
+                .acquired_texture
+                .clone()
+                .ok_or(SurfaceError::NothingToPresent)?;
 
-        let mut exclusive_snatch_guard = device.snatchable_lock.write();
-        let inner = texture
-            .state()
-            .ok()
-            .and_then(|state| state.inner.snatch(&mut exclusive_snatch_guard));
-        drop(exclusive_snatch_guard);
-
-        match inner {
-            None => return Err(SurfaceError::TextureDestroyed),
-            Some(resource::TextureInner::Surface { raw }) => {
-                let raw_surface = self.raw(device.backend()).unwrap();
-                unsafe { raw_surface.discard_texture(raw) };
+            if let Ok(discarded) = texture.discard_to_surface(self.raw(device.backend()).unwrap()) {
+                present.acquired_texture = None;
+                return if discarded {
+                    Ok(())
+                } else {
+                    Err(SurfaceError::TextureDestroyed)
+                };
             }
-            _ => unreachable!(),
+            drop(presentation);
+            texture.submit_writes();
         }
+    }
 
+    /// Gives the textures of `present` back to the raw surface.
+    ///
+    /// If this returns a texture, the caller must unlock the presentation, call
+    /// [`resource::Texture::submit_writes`] on the texture, and try again.
+    pub(crate) fn discard_textures(
+        &self,
+        present: &mut Presentation,
+    ) -> Result<(), Arc<resource::Texture>> {
+        let Some(surface) = self.raw(present.device.backend()) else {
+            return Ok(());
+        };
+        for slot in [&mut present.acquired_texture, &mut present.released_texture] {
+            if let Some(texture) = slot.take() {
+                if texture.discard_to_surface(surface).is_err() {
+                    *slot = Some(texture.clone());
+                    return Err(texture);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -516,8 +547,8 @@ impl Surface {
         self.release_inner()
     }
 
-    /// Like `discard`, drops the inner texture reference, but skips the
-    /// HAL `discard_texture` call. Safe to call during unwinding
+    /// Like `discard`, but leaves the hal work to the next acquire or configure. Safe to call
+    /// during unwinding.
     pub(crate) fn release_inner(&self) -> Result<(), SurfaceError> {
         profiling::scope!("Surface::release");
 
@@ -526,14 +557,11 @@ impl Surface {
             return Err(SurfaceError::NotConfigured);
         };
 
-        // `texture` is dropped here, decrementing the refcount of
-        // Arc<SwapchainAcquireSemaphore>. If this was the last Arc, the Texture
-        // is freed, which drops NativeSurfaceTextureMetadata and
-        // its Arc<SwapchainAcquireSemaphore>.
-        _ = present
+        let texture = present
             .acquired_texture
             .take()
             .ok_or(SurfaceError::NothingToPresent)?;
+        present.released_texture = Some(texture);
 
         Ok(())
     }
