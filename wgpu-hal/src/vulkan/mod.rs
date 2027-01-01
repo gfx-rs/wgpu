@@ -56,7 +56,7 @@ use arrayvec::ArrayVec;
 use ash::{ext, khr, vk};
 use bytemuck::{Pod, Zeroable};
 use hashbrown::HashSet;
-use wgpu_sync::{Mutex, RwLock};
+use wgpu_sync::{Lazy, Mutex, RwLock};
 
 use naga::FastHashMap;
 use wgt::InternalCounter;
@@ -647,8 +647,16 @@ bitflags::bitflags!(
         /// [`Fence`]: super::Fence
         /// [`FencePool`]: super::FencePool
         const DISABLE_TIMELINE_SEMAPHORES = 1 << 4;
+        /// Create pipelines on one thread at a time, in the whole process. NVIDIA's AArch64 driver
+        /// unlocks its global lists of shader cache blobs without release ordering (`swpa`), so
+        /// another thread can follow a node that is already freed. Seen in `libnvidia-eglcore.so`
+        /// 550.163.01 to 620.85.02; a fixed driver would unlock with `swpal`, `swpl` or `stlr`.
+        const SERIALIZE_PIPELINE_CREATION = 1 << 5;
     }
 );
+
+/// Held during pipeline creation with [`Workarounds::SERIALIZE_PIPELINE_CREATION`].
+static PIPELINE_CREATION_LOCK: Lazy<Mutex<()>> = Lazy::new(Default::default);
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct AttachmentKey {

@@ -11,7 +11,7 @@ use arrayvec::ArrayVec;
 use ash::{ext, vk};
 use hashbrown::hash_map::Entry;
 use scopeguard::{guard, ScopeGuard};
-use wgpu_sync::{Mutex, RwLock};
+use wgpu_sync::{Mutex, MutexGuard, RwLock};
 
 use super::{conv, descriptor::DescriptorCounts, RawTlasInstance};
 use crate::TlasInstance;
@@ -98,6 +98,12 @@ const MEMORY_PLANE_ASPECTS: [vk::ImageAspectFlags; 4] = [
 ];
 
 impl super::DeviceShared {
+    fn lock_pipeline_creation(&self) -> Option<MutexGuard<'static, ()>> {
+        self.workarounds
+            .contains(super::Workarounds::SERIALIZE_PIPELINE_CREATION)
+            .then(|| super::PIPELINE_CREATION_LOCK.lock())
+    }
+
     /// Set the name of `object` to `name`.
     ///
     /// If `name` contains an interior null byte, then the name set will be truncated to that byte.
@@ -3029,6 +3035,7 @@ impl crate::Device for super::Device {
 
         let mut raw_vec = {
             profiling::scope!("vkCreateGraphicsPipelines");
+            let _guard = self.shared.lock_pipeline_creation();
             unsafe {
                 self.shared
                     .raw
@@ -3112,6 +3119,7 @@ impl crate::Device for super::Device {
 
         let mut raw_vec = {
             profiling::scope!("vkCreateComputePipelines");
+            let _guard = self.shared.lock_pipeline_creation();
             unsafe {
                 self.shared
                     .raw
@@ -3248,6 +3256,7 @@ impl crate::Device for super::Device {
             .ray_tracing_pipelines
             .as_ref()
             .unwrap();
+        let guard = self.shared.lock_pipeline_creation();
         let pipelines = unsafe {
             fns.create_ray_tracing_pipelines(
                 vk::DeferredOperationKHR::null(),
@@ -3257,6 +3266,7 @@ impl crate::Device for super::Device {
             )
             .map_err(|(_, e)| super::map_pipeline_err(e))
         }?;
+        drop(guard);
 
         if let Some(raw_module) = compiled_ray_gen.temp_raw_module {
             unsafe { self.shared.raw.destroy_shader_module(raw_module, None) };

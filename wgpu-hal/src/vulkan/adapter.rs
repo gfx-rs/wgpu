@@ -2582,6 +2582,11 @@ impl super::Instance {
                 phd_capabilities.is_driver(vk::DriverId::ARM_PROPRIETARY)
                     && arm_driver_leaks_timeline_semaphores(&info.driver_info),
             );
+            workarounds.set(
+                super::Workarounds::SERIALIZE_PIPELINE_CREATION,
+                cfg!(target_arch = "aarch64")
+                    && phd_capabilities.is_driver(vk::DriverId::NVIDIA_PROPRIETARY),
+            );
         };
 
         if let Some(driver) = phd_capabilities.driver {
