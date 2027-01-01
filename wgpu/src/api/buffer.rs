@@ -844,8 +844,11 @@ pub(crate) struct MapContext {
     /// The set of buffers that are currently alive on the device.
     /// This is used to ensure that all buffers are unmapped before the device is destroyed.
     ///
-    /// We keep it here
+    /// Dropping the buffer removes `this` from the set.
     device_buffers: Arc<Mutex<HashSet<WeakMapContext>>>,
+
+    /// The buffer's entry in `device_buffers`.
+    this: WeakMapContext,
 }
 
 #[derive(Debug, Clone)]
@@ -865,10 +868,6 @@ impl Hash for WeakMapContext {
 }
 
 impl WeakMapContext {
-    fn alive(&self) -> bool {
-        self.0.strong_count() > 0
-    }
-
     pub(crate) fn unmap(&self) {
         if let Some(map_context) = self.0.upgrade() {
             map_context.lock().reset();
@@ -896,11 +895,14 @@ impl MapContext {
         mapped: Option<MappingInfo>,
         device_buffers: &Arc<Mutex<HashSet<WeakMapContext>>>,
     ) -> Arc<Mutex<Self>> {
-        let result = Arc::new(Mutex::new(Self {
-            mapped,
-            sub_ranges: Vec::new(),
-            device_buffers: Arc::clone(device_buffers),
-        }));
+        let result = Arc::new_cyclic(|this| {
+            Mutex::new(Self {
+                mapped,
+                sub_ranges: Vec::new(),
+                device_buffers: Arc::clone(device_buffers),
+                this: WeakMapContext(Weak::clone(this)),
+            })
+        });
         device_buffers
             .lock()
             .insert(WeakMapContext(Arc::downgrade(&result)));
@@ -985,7 +987,7 @@ impl MapContext {
 
 impl Drop for MapContext {
     fn drop(&mut self) {
-        self.device_buffers.lock().retain(|f| f.alive());
+        self.device_buffers.lock().remove(&self.this);
     }
 }
 
