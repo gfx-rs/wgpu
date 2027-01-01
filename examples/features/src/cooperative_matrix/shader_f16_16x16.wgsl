@@ -29,6 +29,11 @@ var<storage, read_write> matrix_c: array<f16>;
 @group(0) @binding(3)
 var<uniform> dimensions: vec4<u32>; // x=M, y=N, z=K, w=stride
 
+// Separate from `matrix_c`: a workgroup may have several subgroups, each of which
+// loads and stores the whole tile, and none may load what another has stored.
+@group(0) @binding(4)
+var<storage, read> matrix_c_in: array<f16>;
+
 // Workgroup size must be a multiple of subgroup size (64 on AMD)
 // Using 64x1x1 ensures compatibility while still processing 16x16 tiles
 @compute @workgroup_size(64, 1, 1)
@@ -47,7 +52,7 @@ fn main(@builtin(workgroup_id) workgroup_id: vec3<u32>) {
     // `coopLoad`/`coopStore` are column-major and would silently read/write
     // a transposed tile.
     let c_offset = tile_row * stride + tile_col;
-    var c_tile = coopLoadT<coop_mat16x16<f16, C>>(&matrix_c[c_offset], stride);
+    var c_tile = coopLoadT<coop_mat16x16<f16, C>>(&matrix_c_in[c_offset], stride);
 
     // Iterate over K dimension in tiles
     for (var k: u32 = 0u; k < K; k += TILE_SIZE) {

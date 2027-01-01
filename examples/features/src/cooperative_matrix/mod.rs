@@ -267,12 +267,17 @@ async fn execute(
         mapped_at_creation: false,
     });
 
+    let buffer_c_in = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Matrix C input"),
+        size: (num_elements_c * element_size) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+
     let buffer_c = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Matrix C"),
         size: (num_elements_c * element_size) as u64,
-        usage: wgpu::BufferUsages::STORAGE
-            | wgpu::BufferUsages::COPY_DST
-            | wgpu::BufferUsages::COPY_SRC,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
 
@@ -303,11 +308,11 @@ async fn execute(
         let matrix_c_f16: Vec<f16> = matrix_c_f32.iter().map(|&x| f16::from_f32(x)).collect();
         queue.write_buffer(&buffer_a, 0, bytemuck::cast_slice(&matrix_a_f16));
         queue.write_buffer(&buffer_b, 0, bytemuck::cast_slice(&matrix_b_f16));
-        queue.write_buffer(&buffer_c, 0, bytemuck::cast_slice(&matrix_c_f16));
+        queue.write_buffer(&buffer_c_in, 0, bytemuck::cast_slice(&matrix_c_f16));
     } else {
         queue.write_buffer(&buffer_a, 0, bytemuck::cast_slice(&matrix_a_f32));
         queue.write_buffer(&buffer_b, 0, bytemuck::cast_slice(&matrix_b_f32));
-        queue.write_buffer(&buffer_c, 0, bytemuck::cast_slice(&matrix_c_f32));
+        queue.write_buffer(&buffer_c_in, 0, bytemuck::cast_slice(&matrix_c_f32));
     }
     queue.write_buffer(&buffer_dims, 0, bytemuck::bytes_of(&dimensions));
 
@@ -355,6 +360,16 @@ async fn execute(
                 },
                 count: None,
             },
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
         ],
     });
 
@@ -377,6 +392,10 @@ async fn execute(
             wgpu::BindGroupEntry {
                 binding: 3,
                 resource: buffer_dims.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: buffer_c_in.as_entire_binding(),
             },
         ],
     });

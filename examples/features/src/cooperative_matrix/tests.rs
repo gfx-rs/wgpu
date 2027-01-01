@@ -120,13 +120,17 @@ var<storage, read> matrix_a: array<{ab}>;
 var<storage, read> matrix_b: array<{ab}>;
 @group(0) @binding(2)
 var<storage, read_write> matrix_c: array<{cr}>;
+// Separate from `matrix_c`: a workgroup may have several subgroups, each of which
+// loads and stores the whole tile, and none may load what another has stored.
+@group(0) @binding(3)
+var<storage, read> matrix_c_in: array<{cr}>;
 
 @compute @workgroup_size({workgroup_size}, 1, 1)
 fn main(@builtin(workgroup_id) workgroup_id: vec3<u32>) {{
     let tile_row = workgroup_id.x * {m}u;
     let tile_col = workgroup_id.y * {n}u;
     let c_offset = tile_row * N + tile_col;
-    var c_tile = coopLoadT<coop_mat{n}x{m}<{cr}, C>>(&matrix_c[c_offset], N);
+    var c_tile = coopLoadT<coop_mat{n}x{m}<{cr}, C>>(&matrix_c_in[c_offset], N);
 
     for (var k: u32 = 0u; k < KDIM; k += {k}u) {{
         let a_offset = tile_row * KDIM + k;
@@ -209,12 +213,16 @@ async fn execute_rectangular(
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
+    let buffer_c_in = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Matrix C input"),
+        size: bytes_c.len() as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
     let buffer_c = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Matrix C"),
         size: bytes_c.len() as u64,
-        usage: wgpu::BufferUsages::STORAGE
-            | wgpu::BufferUsages::COPY_DST
-            | wgpu::BufferUsages::COPY_SRC,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
     let staging_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -226,7 +234,7 @@ async fn execute_rectangular(
 
     queue.write_buffer(&buffer_a, 0, &bytes_ab);
     queue.write_buffer(&buffer_b, 0, &bytes_b);
-    queue.write_buffer(&buffer_c, 0, &bytes_c);
+    queue.write_buffer(&buffer_c_in, 0, &bytes_c);
 
     let storage = |read_only| wgpu::BindingType::Buffer {
         ty: wgpu::BufferBindingType::Storage { read_only },
@@ -254,6 +262,12 @@ async fn execute_rectangular(
                 ty: storage(false),
                 count: None,
             },
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: storage(true),
+                count: None,
+            },
         ],
     });
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -271,6 +285,10 @@ async fn execute_rectangular(
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: buffer_c.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: buffer_c_in.as_entire_binding(),
             },
         ],
     });
