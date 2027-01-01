@@ -4242,6 +4242,31 @@ fn limit_braced_statement_nesting() -> ThreadResult {
 }
 
 #[test]
+fn limit_else_if_chain_length() -> ThreadResult {
+    let chain = |else_ifs| {
+        format!(
+            "fn f() {{\nif true {{}}{}\n}}",
+            "\nelse if true {}".repeat(else_ifs)
+        )
+    };
+
+    let expected_diagnostic = r###"error: brace nesting limit reached
+    ┌─ wgsl:128:14
+    │
+128 │ else if true {}
+    │              ^ limit reached at this brace
+    │
+    = note: nesting limit is currently set to 127
+
+"###;
+
+    with_bigger_stack(|| {
+        naga::front::wgsl::parse_str(&chain(125)).unwrap();
+        check(&chain(126), expected_diagnostic);
+    })
+}
+
+#[test]
 fn too_many_unclosed_loops() -> ThreadResult {
     let too_many_braces = "fn f() {
        loop {
