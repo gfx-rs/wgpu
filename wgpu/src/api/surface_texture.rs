@@ -59,6 +59,8 @@ pub enum CurrentSurfaceTexture {
     ///
     /// Applications should skip the current frame and try again once the window
     /// is no longer occluded.
+    ///
+    /// On macOS, this is only returned on the main thread.
     Occluded,
     /// The underlying surface has changed, and therefore the surface configuration is outdated.
     ///
