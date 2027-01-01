@@ -47,6 +47,7 @@ wgpu/red.png
 wgpu/src/backend/webgpu/webgpu_sys/wasm_bindgen_clone_tmp
 
 # LLM-related
+/agent-docs/cache/
 .claude/settings.local.json
 
 # Wasm test generated files

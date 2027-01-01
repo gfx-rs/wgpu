@@ -88,6 +88,13 @@
       "description": "Rust toolchain should be stable - 3 in accordance with maximum-MSRV policy.",
       "matchManagers": ["rust-toolchain"],
       "minimumReleaseAge": "18 weeks"
+    },
+    {
+      "description": "Python dependencies (agent-docs) get a lock file PR of their own.",
+      "matchManagers": ["pep621"],
+      "matchUpdateTypes": ["lockFileMaintenance"],
+      "branchTopic": "uv.lock update",
+      "commitMessageAction": "Update uv.lock"
     }
   ],
   "customManagers": [
