@@ -25,6 +25,11 @@ var<storage, read_write> matrix_c: array<f32>;
 @group(0) @binding(3)
 var<uniform> dimensions: vec4<u32>; // x=M, y=N, z=K, w=stride
 
+// Separate from `matrix_c`: a workgroup may have several subgroups, each of which
+// loads and stores the whole tile, and none may load what another has stored.
+@group(0) @binding(4)
+var<storage, read> matrix_c_in: array<f32>;
+
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(workgroup_id) workgroup_id: vec3<u32>) {
     let M = dimensions.x;
@@ -38,7 +43,7 @@ fn main(@builtin(workgroup_id) workgroup_id: vec3<u32>) {
 
     // Load the C tile (accumulator)
     let c_offset = tile_row * stride + tile_col;
-    var c_tile = coopLoadT<coop_mat8x8<f32, C>>(&matrix_c[c_offset], stride);
+    var c_tile = coopLoadT<coop_mat8x8<f32, C>>(&matrix_c_in[c_offset], stride);
 
     // Iterate over K dimension in tiles
     for (var k: u32 = 0u; k < K; k += TILE_SIZE) {
