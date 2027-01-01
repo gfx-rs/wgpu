@@ -1,3 +1,4 @@
+import _thread
 import contextlib
 import io
 import json
@@ -290,6 +291,19 @@ def test_a_worker_that_dies_does_not_hang_the_build(tmp_path, monkeypatch):
     monkeypatch.setattr(fetch, "_refresh", die)
     with pytest.raises(BrokenProcessPool):
         fetch.build(tmp_path, [Doc("a", "A")])
+
+
+def hang(*args):
+    time.sleep(20)
+
+
+def test_ctrl_c_stops_the_build(tmp_path, monkeypatch):
+    monkeypatch.setattr(fetch, "_refresh", hang)
+    start = time.monotonic()
+    threading.Timer(1, _thread.interrupt_main).start()
+    with pytest.raises(KeyboardInterrupt):
+        fetch.build(tmp_path, [Doc("a", "A")])
+    assert time.monotonic() - start < 10
 
 
 def test_an_sdk_doc_needs_a_mac(tmp_path, monkeypatch, pool):

@@ -22,7 +22,7 @@ import tarfile
 import threading
 import time
 from collections.abc import MutableMapping
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from datetime import date
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
@@ -458,13 +458,17 @@ def build(
             else:
                 log.info("%s: skipped, it needs a Mac", doc.name)
         try:
-            for job in as_completed(jobs):
-                worked, text = job.result()
-                if worked:
-                    log.info("%s: %s", jobs[job], text)
-                else:
-                    log.warning("%s: the fetch failed: %s", jobs[job], text)
-                    failed.append(jobs[job])
+            waiting = set(jobs)
+            while waiting:
+                # On Windows, Ctrl-C does not stop a wait that has no timeout.
+                done, waiting = wait(waiting, timeout=0.5, return_when=FIRST_COMPLETED)
+                for job in done:
+                    worked, text = job.result()
+                    if worked:
+                        log.info("%s: %s", jobs[job], text)
+                    else:
+                        log.warning("%s: the fetch failed: %s", jobs[job], text)
+                        failed.append(jobs[job])
         except BaseException:
             # A signal, or a worker that died. Do not wait for the other workers.
             for worker in multiprocessing.active_children():
