@@ -1461,6 +1461,7 @@ features! {
         /// - Vulkan
         /// - DX12
         /// - Metal
+        /// - GL with `GL_ARB_color_buffer_float` or `EXT_color_buffer_float`
         /// - WebGPU
         ///
         /// This is a web and native feature.
