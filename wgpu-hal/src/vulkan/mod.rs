@@ -647,6 +647,13 @@ bitflags::bitflags!(
         /// [`Fence`]: super::Fence
         /// [`FencePool`]: super::FencePool
         const DISABLE_TIMELINE_SEMAPHORES = 1 << 4;
+        /// Import DXGI back buffers as images without a format list, so that the driver doesn't
+        /// compress them.
+        ///
+        /// Intel's Windows driver compresses images with a format list, but DXGI back buffers
+        /// aren't compressed. D3D12 then reads wrong pixels, and the device is lost after a few
+        /// frames. Observed with driver 101.7084 on a UHD 750.
+        const UNCOMPRESSED_DXGI_BACK_BUFFERS = 1 << 5;
     }
 );
 

@@ -486,8 +486,13 @@ fn supports_back_buffer_import(
 ) -> bool {
     let base_format = format.remove_srgb_suffix();
     let mut flags = vk::ImageCreateFlags::empty();
-    if base_format != base_format.add_srgb_suffix() {
-        // The import uses `MUTABLE_FORMAT` only with an sRGB view format; query that superset.
+    if base_format != base_format.add_srgb_suffix()
+        || adapter
+            .workarounds
+            .contains(crate::vulkan::Workarounds::UNCOMPRESSED_DXGI_BACK_BUFFERS)
+    {
+        // The import uses `MUTABLE_FORMAT` only with an sRGB view format or this workaround. Query
+        // that superset.
         flags |= vk::ImageCreateFlags::MUTABLE_FORMAT;
     }
     let mut external_info = vk::PhysicalDeviceExternalImageFormatInfo::default()
@@ -770,11 +775,16 @@ impl Surface for DxgiSurface {
                 texture_binding_view_dimension: None,
                 view_formats: view_formats.clone(),
             };
+            let any_view_format = device
+                .shared
+                .workarounds
+                .contains(crate::vulkan::Workarounds::UNCOMPRESSED_DXGI_BACK_BUFFERS);
             let texture = unsafe {
-                device.texture_from_shared_handle(
+                device.import_shared_handle(
                     handle.0,
                     vk::ExternalMemoryHandleTypeFlags::D3D12_RESOURCE,
                     &desc,
+                    any_view_format,
                 )
             }
             .map_err(|err| {
