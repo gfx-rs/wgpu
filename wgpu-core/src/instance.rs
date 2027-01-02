@@ -884,22 +884,34 @@ impl Surface {
             .map(|surface| surface.as_ref())
     }
 
-    /// Takes the current configuration, destroys its acquired texture and waits
-    /// for all work on its device to finish.
+    /// Takes the current configuration, discards the textures and waits for all
+    /// work on the device to finish.
     ///
-    /// Returns the device the surface was configured for. The raw surface is
-    /// still configured, so the caller must unconfigure it next.
-    fn take_presentation<'a>(
+    /// Returns the locked presentation and the device the surface was configured
+    /// for. The raw surface is still configured, so the caller must unconfigure
+    /// it before unlocking the presentation.
+    fn take_presentation(
         &self,
-        presentation: &mut MutexGuard<'a, Option<Presentation>>,
-    ) -> (Option<Arc<Device>>, UserClosures) {
+    ) -> (
+        MutexGuard<'_, Option<Presentation>>,
+        Option<Arc<Device>>,
+        UserClosures,
+    ) {
         let mut result = UserClosures::default();
         let mut device = None;
-        if let Some(mut present) = presentation.take() {
-            if let Some(texture) = present.acquired_texture.take() {
-                texture.destroy();
-            }
-
+        let mut presentation = loop {
+            let mut presentation = self.presentation.lock();
+            let Some(present) = presentation.as_mut() else {
+                break presentation;
+            };
+            // The surface can stay configured, so give the textures back to it.
+            let Err(texture) = self.discard_textures(present) else {
+                break presentation;
+            };
+            drop(presentation);
+            texture.submit_writes();
+        };
+        if let Some(present) = presentation.take() {
             let user_callbacks;
             {
                 // Wait for all work that uses the surface texture to finish
@@ -930,7 +942,7 @@ impl Surface {
             result.extend(user_callbacks);
             device = Some(present.device);
         }
-        (device, result)
+        (presentation, device, result)
     }
 
     /// Unconfigures the raw surface from `device`.
@@ -946,11 +958,8 @@ impl Surface {
         }
     }
 
-    fn unconfigure_inner<'a>(
-        &self,
-        presentation: &mut MutexGuard<'a, Option<Presentation>>,
-    ) -> UserClosures {
-        let (device, user_callbacks) = self.take_presentation(presentation);
+    fn unconfigure_inner(&self) -> UserClosures {
+        let (_presentation, device, user_callbacks) = self.take_presentation();
         if let Some(device) = device {
             unsafe { self.unconfigure_raw(&device) };
         }
@@ -959,12 +968,7 @@ impl Surface {
 
     pub fn unconfigure(self: &Arc<Self>) {
         profiling::scope!("Surface::unconfigure");
-        let user_callbacks;
-        {
-            let mut presentation = self.presentation.lock();
-            user_callbacks = self.unconfigure_inner(&mut presentation);
-        }
-        user_callbacks.fire();
+        self.unconfigure_inner().fire();
     }
 
     pub fn configure(
@@ -1046,10 +1050,8 @@ impl Surface {
         let result = {
             // we keep presentation locked for the entire duration of the configure call,
             // so that no change can happen in the middle of it.
-            let mut presentation = self.presentation.lock();
-
-            let previous_device;
-            (previous_device, user_callbacks) = self.take_presentation(&mut presentation);
+            let (mut presentation, previous_device, callbacks) = self.take_presentation();
+            user_callbacks = callbacks;
 
             let surface_raw = self.raw(device.backend()).unwrap();
             // `command_indices` serializes these calls with other queue
@@ -1075,6 +1077,7 @@ impl Surface {
                         device: Arc::clone(device),
                         config: config.clone(),
                         acquired_texture: None,
+                        released_texture: None,
                     });
                     Ok(())
                 }
@@ -1103,12 +1106,7 @@ impl Drop for Surface {
         profiling::scope!("Surface::drop");
 
         api_log!("Surface::drop {:?}", self as *const _);
-        let user_closures;
-        {
-            let mut presentation = self.presentation.lock();
-            user_closures = self.unconfigure_inner(&mut presentation);
-        }
-        user_closures.fire();
+        self.unconfigure_inner().fire();
     }
 }
 

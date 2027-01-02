@@ -35,7 +35,7 @@ use crate::{
     lock::{rank, Mutex, MutexGuard, RwLock},
     ray_tracing::{BlasCompactReadyPendingClosure, BlasPrepareCompactError},
     resource_log,
-    snatch::{SnatchGuard, Snatchable},
+    snatch::{ExclusiveSnatchGuard, SnatchGuard, Snatchable},
     timestamp_normalization::TimestampNormalizationBindGroup,
     track::{SharedTrackerIndexAllocator, TrackerIndex},
     weak_vec::WeakVec,
@@ -1832,9 +1832,16 @@ impl TextureClearMode {
     }
 }
 
+/// Surface textures can't be taken until the pending writes to them are submitted.
+#[derive(Debug)]
+pub(crate) struct SurfaceWritesPending;
+
 #[derive(Debug)]
 pub struct TextureState {
     pub(crate) inner: Snatchable<TextureInner>,
+    /// `Texture::destroy` moves raw surface textures here. They belong to the surface, so they
+    /// must still be presented or discarded.
+    destroyed_surface_texture: Snatchable<Box<dyn hal::DynSurfaceTexture>>,
 }
 
 #[derive(Debug)]
@@ -1868,6 +1875,7 @@ impl Texture {
         Texture {
             state: ResourceState::Valid(TextureState {
                 inner: Snatchable::new(inner),
+                destroyed_surface_texture: Snatchable::empty(),
             }),
             device: device.clone(),
             desc: desc.map_label(|label| label.to_string()),
@@ -2054,12 +2062,26 @@ impl Texture {
             return;
         };
 
+        let is_surface = matches!(
+            state.inner.get(&device.snatchable_lock.read()),
+            Some(TextureInner::Surface { .. })
+        );
+        if is_surface {
+            let keep_raw = |guard: &mut ExclusiveSnatchGuard| {
+                if let Some(TextureInner::Surface { raw }) = state.inner.snatch(guard) {
+                    state.destroyed_surface_texture.put(raw, guard);
+                }
+            };
+            while self.with_writes_submitted(keep_raw).is_err() {
+                self.submit_writes();
+            }
+            return;
+        }
+
         let temp = {
             let raw = match state.inner.snatch(&mut device.snatchable_lock.write()) {
                 Some(TextureInner::Native { raw }) => raw,
-                Some(TextureInner::Surface { .. }) => {
-                    return;
-                }
+                Some(TextureInner::Surface { .. }) => unreachable!(),
                 None => {
                     // Per spec, it is valid to call `destroy` multiple times.
                     return;
@@ -2103,6 +2125,74 @@ impl Texture {
         if let Some(last_submit_index) = last_submit_index {
             life_lock.schedule_resource_destruction(temp, last_submit_index);
         }
+    }
+
+    /// Calls `f` with the snatch lock held, or fails if writes to this surface texture are
+    /// pending.
+    ///
+    /// The surface can destroy the texture or acquire it again after `f` takes it, so later
+    /// submissions can't use it.
+    fn with_writes_submitted<R>(
+        self: &Arc<Self>,
+        f: impl FnOnce(&mut ExclusiveSnatchGuard) -> R,
+    ) -> Result<R, SurfaceWritesPending> {
+        let device = &self.device;
+        // `Queue::drop` takes the snatch lock, so this must outlive `guard`.
+        let queue = device.get_queue();
+        let mut guard = device.snatchable_lock.write();
+        // Pending writes never run on invalid devices.
+        if device.is_valid()
+            && queue
+                .as_ref()
+                .is_some_and(|queue| queue.pending_writes.lock().contains_texture(self))
+        {
+            return Err(SurfaceWritesPending);
+        }
+        Ok(f(&mut guard))
+    }
+
+    /// Submits pending writes to this surface texture.
+    ///
+    /// If this fails, it calls the device lost callback. The callback can use the surface, so
+    /// the caller must not hold the lock on `Surface::presentation`.
+    pub(crate) fn submit_writes(self: &Arc<Self>) {
+        if let Some(queue) = self.device.get_queue() {
+            // Failures make the device invalid, and later uses of the device report that.
+            let _ = queue.flush_writes_for_texture(self);
+        }
+    }
+
+    /// Takes the raw surface texture, also if the texture was destroyed.
+    ///
+    /// The caller must present or discard it. If this fails, the caller must call
+    /// [`Self::submit_writes`] and try again.
+    pub(crate) fn take_surface_texture(
+        self: &Arc<Self>,
+    ) -> Result<Option<Box<dyn hal::DynSurfaceTexture>>, SurfaceWritesPending> {
+        let Ok(state) = self.state() else {
+            return Ok(None);
+        };
+        self.with_writes_submitted(|guard| match state.inner.snatch(guard) {
+            Some(TextureInner::Surface { raw }) => Some(raw),
+            Some(TextureInner::Native { .. }) => unreachable!(),
+            None => state.destroyed_surface_texture.snatch(guard),
+        })
+    }
+
+    /// Gives the raw surface texture back to `surface`. Returns false if it was already taken.
+    ///
+    /// If this fails, the caller must call [`Self::submit_writes`] and try again.
+    pub(crate) fn discard_to_surface(
+        self: &Arc<Self>,
+        surface: &dyn hal::DynSurface,
+    ) -> Result<bool, SurfaceWritesPending> {
+        Ok(match self.take_surface_texture()? {
+            Some(raw) => {
+                unsafe { surface.discard_texture(raw) };
+                true
+            }
+            None => false,
+        })
     }
 
     fn create_view_inner(
