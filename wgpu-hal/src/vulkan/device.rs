@@ -511,6 +511,7 @@ impl super::Device {
         &self,
         desc: &crate::TextureDescriptor,
         external_memory_image_create_info: Option<&mut vk::ExternalMemoryImageCreateInfo>,
+        any_view_format: bool,
     ) -> Result<ImageWithoutMemory, crate::DeviceError> {
         let raw = self.create_vk_image(
             desc,
@@ -518,6 +519,7 @@ impl super::Device {
             vk::ImageCreateFlags::empty(),
             external_memory_image_create_info,
             None,
+            any_view_format,
         )?;
         let mut req = unsafe { self.shared.raw.get_image_memory_requirements(raw) };
 
@@ -629,6 +631,9 @@ impl super::Device {
     /// This is the lowest-level image creation helper, used by various other image creation
     /// paths. It does not allocate or bind memory.
     ///
+    /// `any_view_format` allows views of every compatible format, not only those in `desc`. Some
+    /// drivers don't compress such images.
+    ///
     /// # Panics
     ///
     /// If `extra_flags` contains flags other than [`vk::ImageCreateFlags::ALIAS`] and
@@ -640,6 +645,7 @@ impl super::Device {
         extra_flags: vk::ImageCreateFlags,
         external_memory_image_create_info: Option<&mut vk::ExternalMemoryImageCreateInfo>,
         drm_modifier_info: Option<&mut vk::ImageDrmFormatModifierExplicitCreateInfoEXT>,
+        any_view_format: bool,
     ) -> Result<vk::Image, crate::DeviceError> {
         assert!(
             (extra_flags & !(vk::ImageCreateFlags::ALIAS | vk::ImageCreateFlags::DISJOINT))
@@ -647,12 +653,16 @@ impl super::Device {
         );
 
         let copy_size = desc.copy_extent();
-        let params = self.vk_image_params(
+        let mut params = self.vk_image_params(
             desc,
             tiling,
             extra_flags,
             external_memory_image_create_info.is_some(),
         );
+        if any_view_format {
+            params.flags |= vk::ImageCreateFlags::MUTABLE_FORMAT;
+            params.view_formats.clear();
+        }
 
         let mut vk_info = vk::ImageCreateInfo::default()
             .flags(params.flags)
@@ -707,6 +717,23 @@ impl super::Device {
         handle_type: vk::ExternalMemoryHandleTypeFlags,
         desc: &crate::TextureDescriptor,
     ) -> Result<super::Texture, ImportTextureError> {
+        unsafe { self.import_shared_handle(handle, handle_type, desc, false) }
+    }
+
+    /// Implements [`Self::texture_from_shared_handle`]. See [`Self::create_vk_image`] for
+    /// `any_view_format`.
+    ///
+    /// # Safety
+    ///
+    /// The same as [`Self::texture_from_shared_handle`].
+    #[cfg(windows)]
+    pub(super) unsafe fn import_shared_handle(
+        &self,
+        handle: windows::Win32::Foundation::HANDLE,
+        handle_type: vk::ExternalMemoryHandleTypeFlags,
+        desc: &crate::TextureDescriptor,
+        any_view_format: bool,
+    ) -> Result<super::Texture, ImportTextureError> {
         let ext = self
             .shared
             .extension_fns
@@ -734,8 +761,11 @@ impl super::Device {
         let mut external_memory_image_info =
             vk::ExternalMemoryImageCreateInfo::default().handle_types(handle_type);
 
-        let image =
-            self.create_image_without_memory(desc, Some(&mut external_memory_image_info))?;
+        let image = self.create_image_without_memory(
+            desc,
+            Some(&mut external_memory_image_info),
+            any_view_format,
+        )?;
         let raw_image = guard(image.raw, |raw| unsafe {
             self.shared.raw.destroy_image(raw, None)
         });
@@ -924,6 +954,7 @@ impl super::Device {
             flags,
             Some(&mut external_memory_image_info),
             Some(&mut drm_modifier_info),
+            false,
         )?;
 
         let result = if disjoint {
@@ -1899,7 +1930,7 @@ impl crate::Device for super::Device {
         &self,
         desc: &crate::TextureDescriptor,
     ) -> Result<super::Texture, crate::DeviceError> {
-        let image = self.create_image_without_memory(desc, None)?;
+        let image = self.create_image_without_memory(desc, None, false)?;
 
         self.error_if_would_oom_on_resource_allocation(
             gpu_allocator::MemoryLocation::GpuOnly,

@@ -2582,6 +2582,10 @@ impl super::Instance {
                 phd_capabilities.is_driver(vk::DriverId::ARM_PROPRIETARY)
                     && arm_driver_leaks_timeline_semaphores(&info.driver_info),
             );
+            workarounds.set(
+                super::Workarounds::UNCOMPRESSED_DXGI_BACK_BUFFERS,
+                phd_capabilities.is_driver(vk::DriverId::INTEL_PROPRIETARY_WINDOWS),
+            );
         };
 
         if let Some(driver) = phd_capabilities.driver {
