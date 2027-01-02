@@ -407,10 +407,8 @@ impl Queue {
             Some(resource::TextureInner::Surface { raw }) => {
                 let raw_surface = surface.raw(device.backend()).unwrap();
                 let raw_queue = self.raw();
-                // [`wgpu_hal::Queue::present`] requires the queue to be synchronized with submit calls and
-                // other present calls. Locking command indices prevents submits which must increment the
-                // submission index, and by `write`ing prevents other present calls.
-                let _command_indices = device.command_indices.write();
+                // Take a lock to prevent other presents, submits and configures until we're done.
+                let _raw_queue_guard = device.lock_raw_queue();
                 unsafe { raw_queue.present(raw_surface, raw, &damage_rects) }
             }
             _ => unreachable!(),
